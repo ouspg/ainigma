@@ -1,0 +1,137 @@
+# Worker build contract. Points are published from here into PostgreSQL;
+# submission policy is managed there.
+# A new task needs a published DB definition, this TOML entry and task files.
+schema_version = 3
+track_key = "software-hardware-security"
+name = "Software and Hardware Security"
+version = "1.0.1"
+
+[[categories]]
+number = 3
+name = "Shellcoding"
+category_key = "week-03"
+
+[[categories.tasks]]
+id = "shellcoding-lab3-task-1"
+name = "Shellcoding lab 3 task 1"
+backend = "instance"
+points = 1
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.tasks.build]
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "1", PART = "A" }
+[[categories.tasks.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.tasks.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories.tasks]]
+id = "shellcoding-lab3-task-2"
+name = "Shellcoding lab 3 task 2"
+backend = "instance"
+points = 2
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.tasks.build]
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "2", PART = "A" }
+[[categories.tasks.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.tasks.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories.tasks]]
+id = "shellcoding-lab3-task-3a"
+name = "Shellcoding lab 3 task 3A"
+backend = "instance"
+points = "1/2"
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.tasks.build]
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "3", PART = "A" }
+[[categories.tasks.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.tasks.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories.tasks]]
+id = "shellcoding-lab3-task-3b"
+name = "Shellcoding lab 3 task 3B"
+backend = "instance"
+points = "1/2"
+required_labels = { "isolation.profile" = "setuid-exercise" }
+stages = [{ id = "answer", flag = { kind = "pure_random" } }]
+[categories.tasks.build]
+directory = "crates/ainigma-artifact-builder/assignments/week-03-shellcoding"
+builder = { shell = { entrypoint = "build.sh" } }
+parameters = { TASK = "3", PART = "B" }
+[[categories.tasks.build.output]]
+kind = { instance = "image-id.txt" }
+[[categories.tasks.build.output]]
+key = "overflow"
+kind = { resource = "overflow" }
+name = "overflow"
+
+[[categories]]
+number = 4
+name = "Reverse engineering"
+category_key = "week-04"
+
+[[categories.tasks]]
+id = "week4-malware-task-1"
+name = "Malware reverse engineering"
+version = "1.0.3"
+backend = "artifact"
+points = 1
+stages = [{ id = "answer", answer = { kind = "builder" } }]
+[categories.tasks.build]
+directory = "crates/ainigma-artifact-builder/assignments/week-04-reverse-engineering"
+builder = { shell = { entrypoint = "build_week4.sh" } }
+[[categories.tasks.build.output]]
+key = "binary"
+kind = { resource = "reversable.bin" }
+name = "reversable.bin"
+[[categories.tasks.build.output]]
+key = "encrypted-output"
+kind = { resource = "encrypted_output.txt" }
+name = "encrypted_output.txt"
+media_type = "text/plain"
+[[categories.tasks.build.output]]
+kind = { internal = "flag.txt" }
+
+[[categories.tasks]]
+id = "week4-malware-task-2"
+name = "Malicious document analysis"
+version = "1.0.2"
+backend = "artifact"
+points = 1
+stages = [
+  { id = "malicious_pdf", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_auto_execution_key", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_action_type", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_decoded_message", answer = { kind = "builder" } },
+  { id = "pdf_javascript_method", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "pdf_target", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "malicious_doc", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "macro_entrypoint", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "interpreter", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "powershell_option", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "written_filename", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+  { id = "executed_program", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
+]
+[categories.tasks.build]
+directory = "crates/ainigma-artifact-builder/assignments/week-04-malicious-documents"
+builder = { shell = { entrypoint = "build.sh" } }
+[[categories.tasks.build.output]]
+key = "documents"
+kind = { resource = "task2-documents.zip" }
+name = "task2-documents.zip"
+media_type = "application/zip"

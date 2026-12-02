@@ -6,13 +6,13 @@ create type private.participant_activity_kind as enum (
   'instance_ready',
   'repository_ready',
   'offering_access_granted',
-  'assignment_completed'
+  'task_completed'
 );
 
 create table private.participant_activity_events (
   event_id bigint generated always as identity,
   profile_id uuid not null,
-  assignment_id uuid,
+  task_id uuid,
   offering_id uuid not null,
   generation_id uuid,
   repository_profile_id uuid,
@@ -29,12 +29,12 @@ create table private.participant_activity_events (
   constraint participant_activity_events_generation_fkey foreign key (
     generation_id,
     profile_id,
-    assignment_id,
+    task_id,
     offering_id
-  ) references private.assignment_generations (
+  ) references private.task_generations (
     generation_id,
     profile_id,
-    assignment_id,
+    task_id,
     offering_id
   ) on delete restrict,
   constraint participant_activity_events_repository_fkey foreign key (
@@ -53,19 +53,19 @@ create table private.participant_activity_events (
     profile_id,
     offering_id
   ) on delete restrict,
-  constraint participant_activity_events_assignment_fkey foreign key (assignment_id, offering_id)
-    references private.assignments (id, offering_id) on delete restrict,
+  constraint participant_activity_events_task_fkey foreign key (task_id, offering_id)
+    references private.tasks (id, offering_id) on delete restrict,
   constraint participant_activity_events_target_check check (
     (
       event_kind in ('artifact_ready', 'instance_ready')
-      and assignment_id is not null
+      and task_id is not null
       and generation_id is not null
       and repository_profile_id is null
       and offering_membership_event_id is null
     )
     or (
       event_kind = 'repository_ready'
-      and assignment_id is null
+      and task_id is null
       and generation_id is null
       and repository_profile_id is not null
       and repository_profile_id = profile_id
@@ -73,14 +73,14 @@ create table private.participant_activity_events (
     )
     or (
       event_kind = 'offering_access_granted'
-      and assignment_id is null
+      and task_id is null
       and generation_id is null
       and repository_profile_id is null
       and offering_membership_event_id is not null
     )
     or (
-      event_kind = 'assignment_completed'
-      and assignment_id is not null
+      event_kind = 'task_completed'
+      and task_id is not null
       and generation_id is null
       and repository_profile_id is null
       and offering_membership_event_id is null
@@ -93,9 +93,9 @@ create unique index participant_activity_events_repository_key
 on private.participant_activity_events (offering_id, repository_profile_id)
 where repository_profile_id is not null;
 
-create unique index participant_activity_events_assignment_completion_key
-on private.participant_activity_events (profile_id, assignment_id)
-where event_kind = 'assignment_completed';
+create unique index participant_activity_events_task_completion_key
+on private.participant_activity_events (profile_id, task_id)
+where event_kind = 'task_completed';
 
 create trigger participant_activity_events_immutable
 before update or delete on private.participant_activity_events
@@ -158,7 +158,7 @@ begin
 end
 $function$;
 
-create function private.record_ready_assignment_activity()
+create function private.record_ready_task_activity()
 returns trigger
 language plpgsql
 security definer
@@ -175,7 +175,7 @@ begin
 
   insert into private.participant_activity_events (
     profile_id,
-    assignment_id,
+    task_id,
     offering_id,
     generation_id,
     event_kind,
@@ -183,7 +183,7 @@ begin
   )
   values (
     new.profile_id,
-    new.assignment_id,
+    new.task_id,
     new.offering_id,
     new.generation_id,
     v_event_kind,
@@ -200,19 +200,19 @@ begin
 end
 $function$;
 
-create trigger assignment_generations_record_ready_activity
-after update of status on private.assignment_generations
+create trigger task_generations_record_ready_activity
+after update of status on private.task_generations
 for each row
 when (
   old.status = 'pending'
   and new.status = 'ready'
   and new.backend in ('artifact', 'instance')
 )
-execute function private.record_ready_assignment_activity();
+execute function private.record_ready_task_activity();
 
 -- Record the first completed state after verified, reviewed, or bookmarked progress.
 -- The unique index makes retries and later reviews idempotent.
-create function private.record_completed_assignment_activity()
+create function private.record_completed_task_activity()
 returns trigger
 language plpgsql
 security definer
@@ -226,20 +226,20 @@ begin
   select count(*) filter (where score.is_required),
          count(*) filter (where score.is_required and score.completed)
   into v_required_total, v_required_completed
-  from private.assignment_subpart_scores(new.profile_id, new.offering_id, new.assignment_id) as score;
+  from private.task_stage_scores(new.profile_id, new.offering_id, new.task_id) as score;
 
   if v_required_total = 0 or v_required_completed <> v_required_total then
     return new;
   end if;
 
   insert into private.participant_activity_events (
-    profile_id, assignment_id, offering_id, event_kind, occurred_at
+    profile_id, task_id, offering_id, event_kind, occurred_at
   ) values (
-    new.profile_id, new.assignment_id, new.offering_id,
-    'assignment_completed', clock_timestamp()
+    new.profile_id, new.task_id, new.offering_id,
+    'task_completed', clock_timestamp()
   )
-  on conflict (profile_id, assignment_id)
-    where event_kind = 'assignment_completed' do nothing
+  on conflict (profile_id, task_id)
+    where event_kind = 'task_completed' do nothing
   returning event_id into v_event_id;
 
   if v_event_id is not null then
@@ -250,13 +250,13 @@ begin
 end
 $function$;
 
-create trigger assignment_subpart_progress_record_completed_activity
-after insert or update on private.assignment_subpart_progress
-for each row execute function private.record_completed_assignment_activity();
+create trigger task_stage_progress_record_completed_activity
+after insert or update on private.task_stage_progress
+for each row execute function private.record_completed_task_activity();
 
-create trigger assignment_bookmarks_record_completed_activity
-after insert or update on private.assignment_bookmarks
-for each row execute function private.record_completed_assignment_activity();
+create trigger task_bookmarks_record_completed_activity
+after insert or update on private.task_bookmarks
+for each row execute function private.record_completed_task_activity();
 
 create function private.record_ready_repository_activity()
 returns trigger
@@ -352,8 +352,8 @@ returns table (
   event_id bigint,
   offering_key text,
   track_key text,
-  assignment_id uuid,
-  assignment_key text,
+  task_id uuid,
+  task_key text,
   activity_kind private.participant_activity_kind,
   occurred_at timestamptz,
   is_cleared boolean
@@ -379,20 +379,20 @@ begin
     activity.event_id,
     offering.offering_key::text,
     offering.track_key::text,
-    activity.assignment_id,
-    assignment.assignment_key::text,
+    activity.task_id,
+    task.task_key::text,
     activity.event_kind,
     activity.occurred_at,
     activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
   from private.participant_activity_events as activity
-  left join private.assignment_generations as generation
+  left join private.task_generations as generation
     on generation.generation_id = activity.generation_id
    and generation.profile_id = activity.profile_id
-   and generation.assignment_id = activity.assignment_id
+   and generation.task_id = activity.task_id
    and generation.offering_id = activity.offering_id
-  left join private.assignments as assignment
-    on assignment.id = activity.assignment_id
-   and assignment.offering_id = activity.offering_id
+  left join private.tasks as task
+    on task.id = activity.task_id
+   and task.offering_id = activity.offering_id
   join public.offerings as offering
     on offering.id = activity.offering_id
   join private.active_participants as membership

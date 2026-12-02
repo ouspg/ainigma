@@ -122,7 +122,7 @@ impl IngressDatabase {
                      session_id, endpoint_id, endpoint_generation, unix_socket_path, expected_peer_uid, \
                      greatest(0, floor(extract(epoch from (hard_deadline_at - clock_timestamp())) * 1000))::bigint as hard_ms, \
                      idle_timeout_seconds, max_input_bytes, max_output_bytes, policy_revision \
-                     from private.admit_challenge_connection($1, $2, $3)",
+                     from private.admit_ingress_connection($1, $2, $3)",
                 )
                 .bind(digest.as_bytes().as_slice())
                 .bind(session_id)
@@ -186,7 +186,7 @@ impl IngressDatabase {
                      greatest(0, floor(extract(epoch from (lease_expires_at - clock_timestamp())) * 1000))::bigint as lease_ms, \
                      greatest(0, floor(extract(epoch from (hard_deadline_at - clock_timestamp())) * 1000))::bigint as hard_ms, \
                      idle_timeout_seconds, max_input_bytes, max_output_bytes \
-                     from private.renew_challenge_sessions($1, $2)",
+                     from private.renew_ingress_sessions($1, $2)",
                 )
                 .bind(self.process_generation)
                 .bind(reports)
@@ -230,7 +230,7 @@ impl IngressDatabase {
         }])
         .map_err(|_| DatabaseError::Contract("closure report"))?;
         self.timed(
-            sqlx::query("select * from private.close_challenge_sessions($1, $2)")
+            sqlx::query("select * from private.close_ingress_sessions($1, $2)")
                 .bind(self.process_generation)
                 .bind(reports)
                 .execute(&self.control_pool),

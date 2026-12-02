@@ -17,16 +17,16 @@ const fileInputParser = map(
     "--file",
     zod(filePathSchema, {
       metavar: "PATH",
-      placeholder: "course.md",
+      placeholder: "track.md",
     }),
-    { description: message`Read the course definition from PATH.` },
+    { description: message`Read the track from PATH.` },
   ),
   (path): Input => ({ kind: "file", path: filePathSchema.parse(path) }),
 );
 
 const stdinInputParser = map(
   flag("--stdin", {
-    description: message`Read the course definition from standard input.`,
+    description: message`Read the track from standard input.`,
   }),
   (): Input => ({ kind: "stdin" }),
 );

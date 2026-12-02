@@ -34,7 +34,7 @@ in
   ainigma.challengeWorkers = {
     enable = true;
     admissionEnabled = deploymentEnvironment == "production";
-    # Assignment images serve on 1337 (`socat
+    # Task images serve on 1337 (`socat
     # TCP-LISTEN:1337` in
     guestPort = 1337;
     ingressSopsFile =

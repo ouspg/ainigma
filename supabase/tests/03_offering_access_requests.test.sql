@@ -335,13 +335,13 @@ select t.is('requester',
   $$select jsonb_array_length(public.list_my_offerings()->'offerings')$$, 1,
   'confirmed GitHub organization membership activates offering access');
 select t.is('requester',
-  $$select activity_kind::text || '/' || (assignment_id is null)::text || '/' ||
-     (assignment_key is null)::text
+  $$select activity_kind::text || '/' || (task_id is null)::text || '/' ||
+     (task_key is null)::text
   from public.list_my_activity(null, 50)
   where offering_key = 'access-gate-course-test'
     and activity_kind = 'offering_access_granted'$$,
   'offering_access_granted/true/true'::text,
-  'the participant activity API exposes granted offering access without an assignment target');
+  'the participant activity API exposes granted offering access without a task target');
 select t.is('requester',
   $$select (public.request_offering_access('access-gate-course-access-gate-course-test', null)->>'state')$$,
   'active', 'a repeated request returns the existing active offering');
@@ -468,12 +468,12 @@ select t.is('requester',
   $$select public.get_my_offering_repository('access-gate-course-access-gate-course-test')->>'state'$$,
   'ready'::text, 'the participant can read the completed repository state');
 select t.is('requester',
-  $$select activity_kind::text || '/' || (assignment_id is null)::text || '/' || (assignment_key is null)::text
+  $$select activity_kind::text || '/' || (task_id is null)::text || '/' || (task_key is null)::text
   from public.list_my_activity(null, 50)
   where offering_key = 'access-gate-course-test'
     and activity_kind = 'repository_ready'$$,
   'repository_ready/true/true'::text,
-  'the participant activity API exposes repository readiness without an assignment target');
+  'the participant activity API exposes repository readiness without a task target');
 select extensions.throws_ok(
   $$
     update private.offering_repository_provisioning

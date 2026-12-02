@@ -2,7 +2,7 @@
   "name": "@ainigma/publisher",
   "version": "0.0.1",
   "private": true,
-  "description": "Course publisher and repository developer/operator CLI.",
+  "description": "Track publisher and repository developer/operator CLI.",
   "bin": {
     "ainigma": "./src/bin/ainigma.ts"
   },

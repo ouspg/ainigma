@@ -192,11 +192,11 @@ select extensions.is(
   ),
   1::bigint, 'the published catalog exposes the unreleased rolling offering by definition key');
 select t.denied('ainigma_publisher',
-  $$select private.publish_offering_assignments(
+  $$select private.publish_offering_tasks(
     'test-course-a-test-course-a-live-web-test', '[]'::jsonb
   )$$,
-  'PT409', 'offering_release_required_for_assignments',
-  'assignment publication fails explicitly until the offering has a release');
+  'PT409', 'offering_release_required_for_tasks',
+  'task publication fails explicitly until the offering has a release');
 select t.remember('release_id',
   t.value('ainigma_maintenance', $$select private.register_track_release(
       (t.offering_row('a')).definition_key, repeat('d', 40), repeat('d', 64),

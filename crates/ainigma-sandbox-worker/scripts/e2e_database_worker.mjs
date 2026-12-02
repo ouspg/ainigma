@@ -168,7 +168,7 @@ const current = () => workers.at(-1);
 const listening = (worker) =>
   awaitReady(worker, "database sandbox worker is listening", "the worker");
 
-// The challenge ingress, on a free loopback port in place of the public 31337.
+// The ingress, on a free loopback port in place of the public 31337.
 let ingress;
 async function startIngress() {
   const probe = net.createServer();
@@ -181,7 +181,7 @@ async function startIngress() {
     AINIGMA_INGRESS_LISTEN: `127.0.0.1:${port}`,
   });
   service.port = port;
-  await awaitReady(service, "challenge ingress ready", "the ingress");
+  await awaitReady(service, "ingress ready", "the ingress");
   return service;
 }
 const workerLog = () =>
@@ -262,7 +262,7 @@ function snapshot() {
   }));
   const instances = json(`select coalesce(json_agg(json_build_object('instance_id', instance_id,
     'state', state, 'profile_id', profile_id) order by authorized_at), '[]')
-    from private.assignment_instances`);
+    from private.task_instances`);
   return JSON.stringify({ vms, instances }, null, 2);
 }
 
@@ -323,7 +323,7 @@ function as(userId, query) {
 }
 const instancesOf = (participant) =>
   json(`select coalesce(json_agg(row_to_json(instance) order by instance.authorized_at), '[]')
-    from private.assignment_instances as instance where instance.profile_id = '${participant.profileId}'`);
+    from private.task_instances as instance where instance.profile_id = '${participant.profileId}'`);
 const liveInstance = (participant) =>
   instancesOf(participant).find((instance) => instance.state !== "stopped") ?? null;
 const readyInstance = (participant) => {
@@ -331,12 +331,12 @@ const readyInstance = (participant) => {
   return instance?.state === "ready" ? instance : null;
 };
 const instanceState = (instanceId) =>
-  sql(`select state from private.assignment_instances where instance_id = '${instanceId}'`).trim();
+  sql(`select state from private.task_instances where instance_id = '${instanceId}'`).trim();
 // The invariant every step must keep: the engine runs exactly the labs the
 // database says are ready, by name.
 function assertEngineMatchesDatabase(step) {
   const readyVms = json(`select coalesce(json_agg(instance_id), '[]')
-    from private.assignment_instances where state = 'ready'`).map(vmName);
+    from private.task_instances where state = 'ready'`).map(vmName);
   assert.deepEqual(
     running()
       .map((machine) => machine.name)
@@ -346,9 +346,9 @@ function assertEngineMatchesDatabase(step) {
   );
 }
 const openInstances = () =>
-  Number(sql(`select count(*) from private.assignment_instances where state <> 'stopped'`));
+  Number(sql(`select count(*) from private.task_instances where state <> 'stopped'`));
 
-// The fake artifact builder: every queued build of the instance assignment
+// The fake artifact builder: every queued build of the instance task
 // commits the real demo image, as the artifact builder would after building.
 function completeBuilds() {
   return Number(
@@ -360,12 +360,13 @@ function completeBuilds() {
       v_built integer := 0;
     begin
       loop
-        select * into v from private.claim_next_assignment_work(
-          '${builderProcess}', 'build_assignment_artifact');
+        select * into v from private.claim_next_task_work(
+          '${builderProcess}', 'build_task_artifact', 300,
+          '${JSON.stringify(world.buildable)}'::jsonb);
         exit when not found;
-        perform private.register_generated_assignment_verifier(v.operation_id,
+        perform private.register_generated_task_verifier(v.operation_id,
           (v.claim->>'lease_token')::uuid, 'answer', 'vm-e2e-' || v.operation_id, '${world.pepper}');
-        perform private.complete_assignment_artifact_build(v.operation_id,
+        perform private.complete_task_artifact_build(v.operation_id,
           (v.claim->>'lease_token')::uuid, '${artifactRef}', '${imageDigest}');
         v_built := v_built + 1;
       end loop;
@@ -378,20 +379,20 @@ function completeBuilds() {
 const requestLab = (participant) =>
   as(
     participant.userId,
-    `select public.request_assignment_generation('${world.assignmentId}', '${world.version}',
+    `select public.request_task_generation('${world.taskId}', '${world.version}',
       'lab-${participant.key}-${randomUUID()}');`,
   );
 const workspaceState = (participant) =>
   as(
     participant.userId,
-    `select workspace_state from public.get_my_assignment_workspace_status('${world.assignmentId}');`,
+    `select workspace_state from public.get_my_task_workspace_status('${world.taskId}');`,
   ).trim();
 
 function buildWorld() {
   const output = sql(`begin;
     ${sqlWithIncludes(toolkit)}
     select t.register_pepper();
-    select t.publish_assignments(array['delivery-instance']);
+    select t.publish_tasks(array['delivery-instance']);
     select t.new_person(participant.key),
       t.act('ainigma_maintenance', format(
         'select private.add_offering_membership(t.offering_id(''a''), t.profile(%1$L), ''participant'','
@@ -399,8 +400,16 @@ function buildWorld() {
     from (select 'vm_participant_' || n as key from generate_series(1, ${participantCount}) as n) as participant;
     select 'WORLD|' || json_build_object(
       'offeringId', t.offering_id('a'), 'offeringRouteKey', t.offering('a'),
-      'assignmentId', t.assignment_id('delivery-instance'),
-      'version', t.assignment_version('delivery-instance'),
+      'taskId', t.task_id('delivery-instance'),
+      'version', t.task_version('delivery-instance'),
+      -- What a builder declares from its track contract: exactly this task version.
+      'buildable', (select json_agg(json_build_object('track_key', version.track_key,
+          'task_key', version.task_key, 'version', version.task_version))
+        from private.task_versions as version
+        join private.tasks as task
+          on task.task_definition_id = version.task_definition_id
+        where task.id = t.task_id('delivery-instance')
+          and version.task_version = t.task_version('delivery-instance')),
       'pepper', t.id('pepper'), 'ownerUserId', t.user_id('owner'),
       'ownerProfileId', t.profile('owner'),
       'participants', (select json_agg(json_build_object(
@@ -409,10 +418,10 @@ function buildWorld() {
     drop schema t cascade;
     commit;`);
   world = JSON.parse(output.match(/^WORLD\|(.+)$/m)[1]);
-  sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);
+  sql(`select private.configure_task_instance_capacity(${capacity}, 2, 300, 3600, 7200);
     insert into private.worker_hosts (worker_host_id, database_login_role, worker_kind, host_label)
     values ('${randomUUID()}', 'postgres', 'artifact_builder', 'vm-e2e-builder');
-    select private.register_worker_assignment_support(host.worker_host_id, 'instance')
+    select private.register_worker_task_support(host.worker_host_id, 'instance')
     from private.worker_hosts as host where host.database_login_role = 'postgres';
     set role ainigma_artifact_builder;
     select private.start_worker_process('${builderProcess}');
@@ -425,7 +434,7 @@ function buildWorld() {
   );
   sql(`select private.register_worker_host('${workerHostId}', '${workerLogin}', 'instance_worker',
       'vm-e2e-${run}', '${world.offeringId}');
-    select private.register_worker_assignment_support('${workerHostId}', 'instance');`);
+    select private.register_worker_task_support('${workerHostId}', 'instance');`);
   // The ingress, and the one worker endpoint it may open: this worker's socket.
   psql(
     `create role ${ingressLogin} login password '${password}';
@@ -441,7 +450,7 @@ function buildWorld() {
 }
 const ingressSessions = (participant) =>
   json(`select coalesce(json_agg(row_to_json(session) order by session.admitted_at), '[]')
-    from private.challenge_ingress_sessions as session
+    from private.ingress_sessions as session
     where session.profile_id = '${participant.profileId}'`);
 
 // Nothing a lab owned may outlive it: no worker-owned VM, no open control or
@@ -450,8 +459,8 @@ function assertNothingLeft() {
   assert.deepEqual(managed(), [], "every worker-owned VM is deleted");
   assert.equal(openInstances(), 0, "every instance is stopped");
   for (const [table, kind] of [
-    ["assignment_instance_control_operations", null],
-    ["assignment_generation_operations", "provision_instance"],
+    ["task_instance_control_operations", null],
+    ["task_generation_operations", "provision_instance"],
   ]) {
     const filter = kind ? `and operation_kind = '${kind}'` : "";
     assert.equal(
@@ -514,7 +523,7 @@ try {
   ingress = await startIngress();
   const visitor = ready.at(-1);
   const visited = readyInstance(visitor);
-  const ticket = as(visitor.userId, `select ticket from public.get_my_challenge_ticket();`).trim();
+  const ticket = as(visitor.userId, `select ticket from public.get_my_ingress_ticket();`).trim();
   assert.match(ticket, /^ain1_/, "the participant holds a challenge ticket");
   const connection = await throughIngress(ticket);
   assert.equal(connection.greeting, "OK", "the ingress admits the participant's ticket");
@@ -544,7 +553,7 @@ try {
   const stoppedPort = loopbackPort(stopped.instance_id);
   as(
     ready[0].userId,
-    `select public.request_assignment_instance_stop('${stopped.instance_id}', 'stop-${run}');`,
+    `select public.request_task_instance_stop('${stopped.instance_id}', 'stop-${run}');`,
   );
   await until(() => instanceState(stopped.instance_id) === "stopped", "stopped lab cleanup");
   assert.equal(vmOf(stopped.instance_id), undefined, "the stopped lab's VM is deleted");
@@ -599,7 +608,7 @@ try {
   const oldLab = readyInstance(restarting);
   as(
     restarting.userId,
-    `select public.request_assignment_instance_restart('${oldLab.instance_id}', 'restart-${run}');`,
+    `select public.request_task_instance_restart('${oldLab.instance_id}', 'restart-${run}');`,
   );
   await until(() => instanceState(oldLab.instance_id) === "stopped", "old lab cleanup on restart");
   assert.equal(vmOf(oldLab.instance_id), undefined, "the replaced lab's VM is deleted");
@@ -641,10 +650,10 @@ try {
 
   // 8. A lab reaches its lifetime and is destroyed then, with no one asking.
   //    Restarting the lab stopped in step 3 boots it under a 60-second cap.
-  sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 60, 7200);`);
+  sql(`select private.configure_task_instance_capacity(${capacity}, 2, 300, 60, 7200);`);
   as(
     ready[0].userId,
-    `select public.request_assignment_instance_restart('${stopped.instance_id}', 'relaunch-${run}');`,
+    `select public.request_task_instance_restart('${stopped.instance_id}', 'relaunch-${run}');`,
   );
   assert.equal(completeBuilds(), 1, "the relaunch build is committed");
   const shortLived = await until(() => readyInstance(ready[0]), "the short-lived lab");
@@ -662,7 +671,7 @@ try {
 
   // 9. The worker is down when the participants stop what remains. The cleanups
   //    wait durably and run once a worker is up.
-  sql(`select private.configure_assignment_instance_capacity(${capacity}, 2, 300, 3600, 7200);`);
+  sql(`select private.configure_task_instance_capacity(${capacity}, 2, 300, 3600, 7200);`);
   await crash(current());
   const remaining = participants
     .filter(liveInstance)
@@ -671,7 +680,7 @@ try {
   for (const [participant, lab] of remaining) {
     as(
       participant.userId,
-      `select public.request_assignment_instance_stop('${lab.instance_id}', 'offline-${participant.key}');`,
+      `select public.request_task_instance_stop('${lab.instance_id}', 'offline-${participant.key}');`,
     );
     assert.equal(instanceState(lab.instance_id), "cleanup_pending", "the stop waits for a worker");
   }
@@ -690,7 +699,7 @@ try {
     const lab = instancesOf(participant).at(-1);
     as(
       participant.userId,
-      `select public.request_assignment_instance_restart('${lab.instance_id}', '${key}-${run}');`,
+      `select public.request_task_instance_restart('${lab.instance_id}', '${key}-${run}');`,
     );
     assert.equal(completeBuilds(), 1, "the relaunch build is committed");
   };
@@ -698,11 +707,11 @@ try {
   const doomed = await until(() => readyInstance(ready[0]), "a lab to destroy");
   as(
     ready[0].userId,
-    `select public.request_assignment_instance_stop('${doomed.instance_id}', 'cleanup-crash-${run}');`,
+    `select public.request_task_instance_stop('${doomed.instance_id}', 'cleanup-crash-${run}');`,
   );
   const claimedCleanup = await until(
     () =>
-      sql(`select status from private.assignment_instance_control_operations
+      sql(`select status from private.task_instance_control_operations
         where instance_id = '${doomed.instance_id}' and status in ('claimed', 'completed')
         order by requested_at desc limit 1`).trim(),
     "the cleanup being claimed",
@@ -737,7 +746,7 @@ try {
   );
   as(
     waiting.userId,
-    `select public.request_assignment_instance_stop('${provisioning.instance_id}', 'provisioning-stop-${run}');`,
+    `select public.request_task_instance_stop('${provisioning.instance_id}', 'provisioning-stop-${run}');`,
   );
   await until(
     () => instanceState(provisioning.instance_id) === "stopped",
@@ -762,11 +771,11 @@ try {
   const restarted = await until(() => readyInstance(waiting), "a lab to restart");
   as(
     waiting.userId,
-    `select public.request_assignment_instance_restart('${restarted.instance_id}', 'restart-then-stop-${run}');`,
+    `select public.request_task_instance_restart('${restarted.instance_id}', 'restart-then-stop-${run}');`,
   );
   as(
     waiting.userId,
-    `select public.request_assignment_instance_stop('${restarted.instance_id}', 'stop-after-restart-${run}');`,
+    `select public.request_task_instance_stop('${restarted.instance_id}', 'stop-after-restart-${run}');`,
   );
   await until(
     () => instanceState(restarted.instance_id) === "stopped",

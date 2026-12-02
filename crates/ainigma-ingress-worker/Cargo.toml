@@ -2,7 +2,7 @@
 name = "ainigma-ingress-worker"
 version = "0.1.0"
 edition = "2024"
-description = "Bounded challenge ingress and shared plaintext relay for Ainigma"
+description = "Bounded ingress and shared plaintext relay for Ainigma"
 
 [features]
 default = []

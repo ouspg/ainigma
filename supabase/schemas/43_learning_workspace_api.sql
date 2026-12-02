@@ -1,5 +1,5 @@
 -- One request-sized participant projection. Offering structure and presentation stay
--- in the compiled Git manifest; progress is calculated from durable assignment
+-- in the compiled Git manifest; progress is calculated from durable task
 -- state, and announcements come from the operational offering feed.
 create function public.get_my_learning_workspace()
 returns jsonb
@@ -30,10 +30,10 @@ begin
     where offering.status in ('published', 'archived')
       or membership.role in ('owner', 'instructor')
   ),
-  subpart_scores as (
+  stage_scores as (
     select offering.id as offering_id, score.*
     from enrolled_offerings as offering
-    cross join lateral private.assignment_subpart_scores(v_profile_id, offering.id) as score
+    cross join lateral private.task_stage_scores(v_profile_id, offering.id) as score
   ),
   offering_progress as (
     select
@@ -50,40 +50,40 @@ begin
       ) as available_points,
       coalesce(bool_or(score.has_activity), false) as has_activity
     from enrolled_offerings as offering
-    left join subpart_scores as score on score.offering_id = offering.id
+    left join stage_scores as score on score.offering_id = offering.id
     group by offering.id
   ),
-  assignment_progress as (
+  task_progress as (
     select
-      score.assignment_id,
+      score.task_id,
       count(*) filter (where score.is_required)::integer as required_total,
       count(*) filter (where score.is_required and score.completed)::integer as required_completed,
       coalesce(bool_or(score.has_activity), false) as has_activity
-    from subpart_scores as score
-    group by score.assignment_id
+    from stage_scores as score
+    group by score.task_id
   ),
-  available_assignments as (
+  available_tasks as (
     select
-      assignment.id,
-      assignment.assignment_key,
+      task.id,
+      task.task_key,
       offering.offering_key,
       offering.track_key,
-      private.effective_assignment_deadline(
-        assignment.id,
+      private.effective_task_deadline(
+        task.id,
         offering.id,
         v_profile_id
       ) as effective_deadline,
-      private.assignment_progress_status(
+      private.task_progress_status(
         coalesce(progress.required_total, 0),
         coalesce(progress.required_completed, 0),
         coalesce(progress.has_activity, false)
       ) as progress_status
     from enrolled_offerings as offering
-    join private.assignments as assignment on assignment.offering_id = offering.id
-    left join assignment_progress as progress on progress.assignment_id = assignment.id
+    join private.tasks as task on task.offering_id = offering.id
+    left join task_progress as progress on progress.task_id = task.id
     where offering.status = 'published'
       and offering.role = 'participant'
-      and assignment.availability = 'enabled'
+      and task.availability = 'enabled'
   ),
   recent_activity as materialized (
     select * from public.list_my_activity(null, 51)
@@ -109,7 +109,7 @@ begin
               when progress.required_total = 0 then null
               else (progress.required_completed::bigint * 100 / progress.required_total)::integer
             end,
-            'progress_status', private.assignment_progress_status(
+            'progress_status', private.task_progress_status(
               progress.required_total,
               progress.required_completed,
               progress.has_activity
@@ -149,21 +149,21 @@ begin
       ),
       '[]'::jsonb
     ),
-    'assignments', coalesce(
+    'tasks', coalesce(
       (
         select jsonb_agg(
           jsonb_build_object(
-            'id', assignment.id,
-            'offering_key', assignment.offering_key,
-            'track_key', assignment.track_key,
-            'assignment_key', assignment.assignment_key,
-            'effective_deadline', assignment.effective_deadline,
-            'progress_status', assignment.progress_status
+            'id', task.id,
+            'offering_key', task.offering_key,
+            'track_key', task.track_key,
+            'task_key', task.task_key,
+            'effective_deadline', task.effective_deadline,
+            'progress_status', task.progress_status
           )
-          order by assignment.effective_deadline nulls last,
-            assignment.offering_key, assignment.assignment_key
+          order by task.effective_deadline nulls last,
+            task.offering_key, task.task_key
         )
-        from available_assignments as assignment
+        from available_tasks as task
       ),
       '[]'::jsonb
     ),

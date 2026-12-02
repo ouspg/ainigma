@@ -43,7 +43,7 @@ void test("challenge registrations validate stable identities before SQL generat
   const sql = challengeRegistrationSql(registration);
   assert.match(sql, /register_ingress_host/);
   assert.match(sql, /register_worker_host/);
-  assert.match(sql, /register_worker_assignment_support/);
+  assert.match(sql, /register_worker_task_support/);
   assert.match(sql, /register_worker_ingress_endpoint/);
   assert.match(sql, /set_worker_ingress_endpoint_enabled/);
   assert.match(sql, /bind_ingress_worker_endpoint/);

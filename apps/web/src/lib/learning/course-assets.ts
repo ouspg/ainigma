@@ -1,11 +1,11 @@
 import type { AppPath } from "../routes";
 import { courseAssetUrlPrefix, courseFilePreviewUrlPrefix } from "./course-asset-path";
 import { COURSE_FILE_PREVIEW_LOADERS } from "./generated/course-file-previews";
-import { COURSE_ASSIGNMENT_FILES } from "./generated/course-files";
+import { COURSE_TASK_FILES } from "./generated/course-files";
 import type { CourseFile } from "./course-files";
 
 const assetsByUrl = new Map<AppPath, CourseFile>(
-  Object.values(COURSE_ASSIGNMENT_FILES)
+  Object.values(COURSE_TASK_FILES)
     .flat()
     .map((file) => [file.url, file]),
 );

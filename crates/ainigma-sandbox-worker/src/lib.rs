@@ -14,8 +14,7 @@ pub use config::{
     SandboxRuntime, SandboxSpec, ServiceSpec, is_in_port_range,
 };
 pub use database_worker::{
-    ASSIGNMENT_WORK_NOTIFICATION_CHANNEL, DatabaseWorkerConfig, DatabaseWorkerError,
-    run_database_worker,
+    DatabaseWorkerConfig, DatabaseWorkerError, TASK_WORK_NOTIFICATION_CHANNEL, run_database_worker,
 };
 pub use error::{Result, WorkerError};
 pub use fleet::{SandboxEvent, SandboxInfo, SandboxState};

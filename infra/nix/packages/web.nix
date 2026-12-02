@@ -28,7 +28,7 @@ let
   webDist = "${webApp}/dist"; # Astro's default outDir
   astroCache = "${webApp}/.astro"; # Astro's generated types and cache
   serverEntry = "${webDist}/server/entry.mjs"; # @astrojs/node standalone entry
-  courseRoot = requirePath "the authored course root" "courses";
+  courseRoot = requirePath "the authored track root" "tracks";
   assetRoot = "courses"; # runtime mount for served course assets
   wrapperName = "ainigma-web"; # ${wrapperName} binary consumed by infra/nix/modules/front.nix
 

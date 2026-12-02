@@ -1,59 +1,56 @@
 import type { APIRoute } from "astro";
 import {
-  loadAssignmentDownloads,
-  loadAssignmentWorkspaceStatus,
-  loadChallengeConnectionStatus,
-  requestAssignmentInstanceControl,
-  requestAssignmentWorkspace,
-  revealChallengeTicket,
-  rotateChallengeTicket,
-} from "../../../../lib/assignment-workspace/repository";
-import { assignmentWorkspaceMutationSchema } from "../../../../lib/assignment-workspace/contract";
-import { assignmentKeySchema } from "../../../../lib/learning/identifier-schemas";
+  loadTaskDownloads,
+  loadTaskWorkspaceStatus,
+  loadIngressConnectionStatus,
+  requestTaskInstanceControl,
+  requestTaskWorkspace,
+  revealIngressTicket,
+  rotateIngressTicket,
+} from "../../../../lib/task-workspace/repository";
+import { taskWorkspaceMutationSchema } from "../../../../lib/task-workspace/contract";
+import { taskKeySchema } from "../../../../lib/learning/identifier-schemas";
 import { jsonResponse, mapRpcError, requireEndpointRequest } from "../../../../lib/http/endpoint";
 import { readBoundedJson } from "../../../../lib/http/request-body";
-import {
-  loadAssignmentProgress,
-  submitAssignmentAnswer,
-} from "../../../../lib/progress/assignment-progress";
+import { loadTaskProgress, submitTaskAnswer } from "../../../../lib/progress/task-progress";
 import { routes } from "../../../../lib/routes";
 import type { CourseRouteKey } from "../../../../lib/learning/identifiers";
 
-type WorkspaceSupabaseClient = Parameters<typeof loadAssignmentWorkspaceStatus>[0];
-type AssignmentProgress = Awaited<ReturnType<typeof loadAssignmentProgress>>;
+type WorkspaceSupabaseClient = Parameters<typeof loadTaskWorkspaceStatus>[0];
+type TaskProgress = Awaited<ReturnType<typeof loadTaskProgress>>;
 
 async function loadWorkspaceResponse(
   supabase: WorkspaceSupabaseClient,
   courseRouteKey: CourseRouteKey,
-  progress: AssignmentProgress,
+  progress: TaskProgress,
 ) {
-  const workspace = await loadAssignmentWorkspaceStatus(supabase, progress.assignmentId);
+  const workspace = await loadTaskWorkspaceStatus(supabase, progress.taskId);
   if (
-    workspace.assignmentId !== progress.assignmentId ||
-    workspace.assignmentKey !== progress.assignmentKey ||
-    workspace.assignmentVersion !== progress.assignmentVersion
+    workspace.taskId !== progress.taskId ||
+    workspace.taskKey !== progress.taskKey ||
+    workspace.taskVersion !== progress.taskVersion
   ) {
     throw new Error("The assignment service returned a mismatched workspace result.");
   }
   const [downloadRecords, connection] = await Promise.all([
     workspace.state === "ready" && workspace.generationId
-      ? loadAssignmentDownloads(supabase, progress.assignmentId, workspace.generationId)
+      ? loadTaskDownloads(supabase, progress.taskId, workspace.generationId)
       : Promise.resolve([]),
     workspace.hasInstance
-      ? loadChallengeConnectionStatus(supabase, progress.assignmentId)
+      ? loadIngressConnectionStatus(supabase, progress.taskId)
       : Promise.resolve(null),
   ]);
   const downloads = downloadRecords.map((download) => ({
     ...download,
-    href: routes.courseAssignmentDownload.path({
+    href: routes.courseTaskDownload.path({
       courseRouteKey,
-      assignmentKey: progress.assignmentKey,
+      taskKey: progress.taskKey,
       outputId: download.outputId,
     }),
   }));
-  const answers = progress.answerSubparts.map((subpartKey) => ({
-    subpartKey,
-    completed: progress.completedSteps.includes(subpartKey),
+  const answers = progress.answerStages.map((stageKey) => ({
+    stageKey,
+    completed: progress.completedSteps.includes(stageKey),
   }));
   return {
     workspace,
@@ -69,21 +66,15 @@ async function loadWorkspaceResponse(
 }
 
 export const GET: APIRoute = async (context) => {
-  const authorized = requireEndpointRequest(context, "courseAssignmentWorkspace");
+  const authorized = requireEndpointRequest(context, "courseTaskWorkspace");
   const { courseRouteKey } = authorized.params;
-  const assignmentKey = assignmentKeySchema.safeParse(
-    context.url.searchParams.get("assignmentKey"),
-  );
-  if (!assignmentKey.success) {
-    return jsonResponse({ error: "invalid_assignment_workspace_request" }, 400);
+  const taskKey = taskKeySchema.safeParse(context.url.searchParams.get("taskKey"));
+  if (!taskKey.success) {
+    return jsonResponse({ error: "invalid_task_workspace_request" }, 400);
   }
 
   try {
-    const progress = await loadAssignmentProgress(
-      authorized.supabase,
-      courseRouteKey,
-      assignmentKey.data,
-    );
+    const progress = await loadTaskProgress(authorized.supabase, courseRouteKey, taskKey.data);
     return jsonResponse(await loadWorkspaceResponse(authorized.supabase, courseRouteKey, progress));
   } catch (error) {
     return mapRpcError(error, context);
@@ -91,26 +82,26 @@ export const GET: APIRoute = async (context) => {
 };
 
 export const POST: APIRoute = async (context) => {
-  const authorized = requireEndpointRequest(context, "courseAssignmentWorkspace");
+  const authorized = requireEndpointRequest(context, "courseTaskWorkspace");
   const { courseRouteKey } = authorized.params;
   const body = await readBoundedJson(context.request, 256 * 1_024);
   if ("response" in body) return body.response;
-  const mutation = assignmentWorkspaceMutationSchema.safeParse(body.data);
+  const mutation = taskWorkspaceMutationSchema.safeParse(body.data);
   if (!mutation.success) {
-    return jsonResponse({ error: "invalid_assignment_workspace_request" }, 400);
+    return jsonResponse({ error: "invalid_task_workspace_request" }, 400);
   }
 
   try {
-    const progress = await loadAssignmentProgress(
+    const progress = await loadTaskProgress(
       authorized.supabase,
       courseRouteKey,
-      mutation.data.assignmentKey,
+      mutation.data.taskKey,
     );
     if (mutation.data.action === "start") {
-      await requestAssignmentWorkspace(
+      await requestTaskWorkspace(
         authorized.supabase,
-        progress.assignmentId,
-        progress.assignmentVersion,
+        progress.taskId,
+        progress.taskVersion,
         mutation.data.idempotencyKey,
       );
       return jsonResponse(
@@ -119,19 +110,16 @@ export const POST: APIRoute = async (context) => {
     }
 
     if (mutation.data.action === "stop" || mutation.data.action === "restart") {
-      const workspace = await loadAssignmentWorkspaceStatus(
-        authorized.supabase,
-        progress.assignmentId,
-      );
+      const workspace = await loadTaskWorkspaceStatus(authorized.supabase, progress.taskId);
       if (
-        workspace.assignmentId !== progress.assignmentId ||
-        workspace.assignmentKey !== progress.assignmentKey ||
+        workspace.taskId !== progress.taskId ||
+        workspace.taskKey !== progress.taskKey ||
         !workspace.hasInstance ||
         workspace.instanceId !== mutation.data.instanceId
       ) {
         return jsonResponse({ error: "instance_changed" }, 409);
       }
-      await requestAssignmentInstanceControl(
+      await requestTaskInstanceControl(
         authorized.supabase,
         mutation.data.action,
         mutation.data.instanceId,
@@ -143,42 +131,36 @@ export const POST: APIRoute = async (context) => {
     }
 
     if (mutation.data.action === "submit_answer") {
-      if (!progress.answerSubparts.includes(mutation.data.subpartKey)) {
-        return jsonResponse({ error: "assignment_subpart_not_found" }, 404);
+      if (!progress.answerStages.includes(mutation.data.stageKey)) {
+        return jsonResponse({ error: "task_stage_not_found" }, 404);
       }
-      const answer = await submitAssignmentAnswer(authorized.supabase, {
-        assignmentId: progress.assignmentId,
+      const answer = await submitTaskAnswer(authorized.supabase, {
+        taskId: progress.taskId,
         answer: mutation.data.value,
         idempotencyKey: mutation.data.idempotencyKey,
-        subpartKey: mutation.data.subpartKey,
+        stageKey: mutation.data.stageKey,
       });
-      if (
-        answer.assignmentId !== progress.assignmentId ||
-        answer.subpartKey !== mutation.data.subpartKey
-      ) {
+      if (answer.taskId !== progress.taskId || answer.stageKey !== mutation.data.stageKey) {
         throw new Error("The assignment service returned a mismatched answer result.");
       }
       return jsonResponse({
-        subpartKey: answer.subpartKey,
+        stageKey: answer.stageKey,
         generationId: answer.generationId,
         verdict: answer.verdict,
       });
     }
 
-    const workspace = await loadAssignmentWorkspaceStatus(
-      authorized.supabase,
-      progress.assignmentId,
-    );
+    const workspace = await loadTaskWorkspaceStatus(authorized.supabase, progress.taskId);
     if (!workspace.hasInstance) {
-      return jsonResponse({ error: "assignment_has_no_remote_instance" }, 409);
+      return jsonResponse({ error: "task_has_no_remote_instance" }, 409);
     }
 
     // Ticket RPCs deliberately remain account-scoped and reusable. Loading
-    // progress above binds this request to an assignment in the offering.
+    // progress above binds this request to a task in the offering.
     const ticket =
       mutation.data.action === "reveal"
-        ? await revealChallengeTicket(authorized.supabase)
-        : await rotateChallengeTicket(authorized.supabase, mutation.data.expectedGeneration);
+        ? await revealIngressTicket(authorized.supabase)
+        : await rotateIngressTicket(authorized.supabase, mutation.data.expectedGeneration);
     return jsonResponse({ ticket });
   } catch (error) {
     return mapRpcError(error, context);

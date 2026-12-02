@@ -1,0 +1,12824 @@
+SET local check_function_bodies = off;
+
+DROP POLICY "assignment_downloads_participant_download" ON "storage"."objects";
+
+DROP POLICY "assignment_downloads_worker_upload" ON "storage"."objects";
+
+DROP TRIGGER "offering_memberships_close_challenge_sessions" ON "public"."offering_memberships";
+
+DROP TRIGGER "offering_memberships_ensure_challenge_ticket" ON "public"."offering_memberships";
+
+DROP TRIGGER "offering_memberships_revoke_assignment_execution" ON "public"."offering_memberships";
+
+DROP TRIGGER "offerings_advance_assignment_contracts" ON "public"."offerings";
+
+DROP TRIGGER "offerings_close_archived_challenge_execution" ON "public"."offerings";
+
+DROP INDEX "private"."participant_activity_events_assignment_completion_key";
+
+DROP VIEW "private"."assignment_submission_details";
+
+ALTER TABLE "private"."assignment_bookmarks"
+  DROP CONSTRAINT "assignment_bookmarks_assignment_fkey";
+
+ALTER TABLE "private"."assignment_bookmarks"
+  DROP CONSTRAINT "assignment_bookmarks_membership_fkey";
+
+ALTER TABLE "private"."assignment_bookmarks"
+  DROP CONSTRAINT "assignment_bookmarks_release_mapping_fkey";
+
+ALTER TABLE "private"."assignment_bookmarks"
+  DROP CONSTRAINT "assignment_bookmarks_subpart_fkey";
+
+ALTER TABLE "private"."assignment_definitions"
+  DROP CONSTRAINT "assignment_definitions_external_group_fkey";
+
+ALTER TABLE "private"."assignment_generation_artifacts"
+  DROP CONSTRAINT "assignment_generation_artifacts_generation_fkey";
+
+ALTER TABLE "private"."assignment_generation_artifacts"
+  DROP CONSTRAINT "assignment_generation_artifacts_operation_fkey";
+
+ALTER TABLE "private"."assignment_generation_operations"
+  DROP CONSTRAINT "assignment_generation_operations_generation_fkey";
+
+ALTER TABLE "private"."assignment_generation_operations"
+  DROP CONSTRAINT "assignment_generation_operations_worker_host_id_fkey";
+
+ALTER TABLE "private"."assignment_generation_outputs"
+  DROP CONSTRAINT "assignment_generation_outputs_operation_id_generation_id_p_fkey";
+
+ALTER TABLE "private"."assignment_generations"
+  DROP CONSTRAINT "assignment_generations_assignment_fkey";
+
+ALTER TABLE "private"."assignment_generations"
+  DROP CONSTRAINT "assignment_generations_membership_fkey";
+
+ALTER TABLE "private"."assignment_generations"
+  DROP CONSTRAINT "assignment_generations_release_mapping_fkey";
+
+ALTER TABLE "private"."assignment_generations"
+  DROP CONSTRAINT "assignment_generations_state_fkey";
+
+ALTER TABLE "private"."assignment_generations"
+  DROP CONSTRAINT "assignment_generations_version_fkey";
+
+ALTER TABLE "private"."assignment_group_deadline_events"
+  DROP CONSTRAINT "assignment_group_deadline_events_actor_profile_id_fkey";
+
+ALTER TABLE "private"."assignment_group_deadline_events"
+  DROP CONSTRAINT "assignment_group_deadline_events_group_fkey";
+
+ALTER TABLE "private"."assignment_group_deadline_events"
+  DROP CONSTRAINT "assignment_group_deadline_events_target_membership_fkey";
+
+ALTER TABLE "private"."assignment_group_participant_extensions"
+  DROP CONSTRAINT "assignment_group_participant_extensions_group_fkey";
+
+ALTER TABLE "private"."assignment_group_participant_extensions"
+  DROP CONSTRAINT "assignment_group_participant_extensions_membership_fkey";
+
+ALTER TABLE "private"."assignment_groups"
+  DROP CONSTRAINT "assignment_groups_offering_id_fkey";
+
+ALTER TABLE "private"."assignment_ingress_accounting"
+  DROP CONSTRAINT "assignment_ingress_accounting_assignment_id_fkey";
+
+ALTER TABLE "private"."assignment_ingress_accounting"
+  DROP CONSTRAINT "assignment_ingress_accounting_policy_fkey";
+
+ALTER TABLE "private"."assignment_ingress_accounting"
+  DROP CONSTRAINT "assignment_ingress_accounting_profile_id_fkey";
+
+ALTER TABLE "private"."assignment_ingress_policies"
+  DROP CONSTRAINT "assignment_ingress_policies_assignment_id_fkey";
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  DROP CONSTRAINT "assignment_instance_control_instance_fkey";
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  DROP CONSTRAINT "assignment_instance_control_operations_worker_host_id_fkey";
+
+ALTER TABLE "private"."assignment_instance_control_operations"
+  DROP CONSTRAINT "assignment_instance_control_successor_generation_fkey";
+
+ALTER TABLE "private"."assignment_instances"
+  DROP CONSTRAINT "assignment_instances_generation_fkey";
+
+ALTER TABLE "private"."assignment_instances"
+  DROP CONSTRAINT "assignment_instances_operation_fkey";
+
+ALTER TABLE "private"."assignment_instances"
+  DROP CONSTRAINT "assignment_instances_worker_host_id_fkey";
+
+ALTER TABLE "private"."assignment_participant_states"
+  DROP CONSTRAINT "assignment_participant_states_assignment_fkey";
+
+ALTER TABLE "private"."assignment_participant_states"
+  DROP CONSTRAINT "assignment_participant_states_membership_fkey";
+
+ALTER TABLE "private"."assignment_request_limits"
+  DROP CONSTRAINT "assignment_request_limits_profile_id_fkey";
+
+ALTER TABLE "private"."assignment_score_events"
+  DROP CONSTRAINT "assignment_score_events_generation_fkey";
+
+ALTER TABLE "private"."assignment_score_events"
+  DROP CONSTRAINT "assignment_score_events_membership_fkey";
+
+ALTER TABLE "private"."assignment_score_events"
+  DROP CONSTRAINT "assignment_score_events_reviewer_membership_fkey";
+
+ALTER TABLE "private"."assignment_score_events"
+  DROP CONSTRAINT "assignment_score_events_submission_fkey";
+
+ALTER TABLE "private"."assignment_score_events"
+  DROP CONSTRAINT "assignment_score_events_subpart_fkey";
+
+ALTER TABLE "private"."assignment_submission_answers"
+  DROP CONSTRAINT "assignment_submission_answers_submission_fkey";
+
+ALTER TABLE "private"."assignment_submissions"
+  DROP CONSTRAINT "assignment_submissions_fingerprint_pepper_fkey";
+
+ALTER TABLE "private"."assignment_submissions"
+  DROP CONSTRAINT "assignment_submissions_generation_fkey";
+
+ALTER TABLE "private"."assignment_submissions"
+  DROP CONSTRAINT "assignment_submissions_membership_fkey";
+
+ALTER TABLE "private"."assignment_submissions"
+  DROP CONSTRAINT "assignment_submissions_subpart_fkey";
+
+ALTER TABLE "private"."assignment_submissions"
+  DROP CONSTRAINT "assignment_submissions_verifier_fkey";
+
+ALTER TABLE "private"."assignment_subpart_progress"
+  DROP CONSTRAINT "assignment_subpart_progress_generation_fkey";
+
+ALTER TABLE "private"."assignment_subpart_progress"
+  DROP CONSTRAINT "assignment_subpart_progress_membership_fkey";
+
+ALTER TABLE "private"."assignment_subpart_progress"
+  DROP CONSTRAINT "assignment_subpart_progress_score_event_fkey";
+
+ALTER TABLE "private"."assignment_subpart_progress"
+  DROP CONSTRAINT "assignment_subpart_progress_subpart_fkey";
+
+ALTER TABLE "private"."assignment_verifiers"
+  DROP CONSTRAINT "assignment_verifiers_generation_fkey";
+
+ALTER TABLE "private"."assignment_verifiers"
+  DROP CONSTRAINT "assignment_verifiers_pepper_fkey";
+
+ALTER TABLE "private"."assignment_verifiers"
+  DROP CONSTRAINT "assignment_verifiers_subpart_fkey";
+
+ALTER TABLE "private"."assignment_verifiers"
+  DROP CONSTRAINT "assignment_verifiers_version_fkey";
+
+ALTER TABLE "private"."assignment_version_subparts"
+  DROP CONSTRAINT "assignment_version_subparts_version_fkey";
+
+ALTER TABLE "private"."assignment_versions"
+  DROP CONSTRAINT "assignment_versions_definition_fkey";
+
+ALTER TABLE "private"."assignments"
+  DROP CONSTRAINT "assignments_definition_fkey";
+
+ALTER TABLE "private"."assignments"
+  DROP CONSTRAINT "assignments_group_fkey";
+
+ALTER TABLE "private"."assignments"
+  DROP CONSTRAINT "assignments_ingress_policy_fkey";
+
+ALTER TABLE "private"."assignments"
+  DROP CONSTRAINT "assignments_offering_fkey";
+
+ALTER TABLE "private"."assignments"
+  DROP CONSTRAINT "assignments_release_fkey";
+
+ALTER TABLE "private"."assignments"
+  DROP CONSTRAINT "assignments_release_mapping_fkey";
+
+ALTER TABLE "private"."assignments"
+  DROP CONSTRAINT "assignments_version_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_assignment_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_endpoint_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_endpoint_id_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_ingress_host_id_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_instance_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_policy_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_profile_id_fkey";
+
+ALTER TABLE "private"."challenge_ingress_sessions"
+  DROP CONSTRAINT "challenge_ingress_sessions_worker_host_id_fkey";
+
+ALTER TABLE "private"."challenge_tickets"
+  DROP CONSTRAINT "challenge_tickets_profile_id_fkey";
+
+ALTER TABLE "private"."participant_activity_events"
+  DROP CONSTRAINT "participant_activity_events_assignment_fkey";
+
+ALTER TABLE "private"."participant_activity_events"
+  DROP CONSTRAINT "participant_activity_events_generation_fkey";
+
+ALTER TABLE "private"."participant_activity_events"
+  DROP CONSTRAINT "participant_activity_events_target_check";
+
+ALTER TABLE "private"."track_release_assignments"
+  DROP CONSTRAINT "track_release_assignments_definition_fkey";
+
+ALTER TABLE "private"."track_release_assignments"
+  DROP CONSTRAINT "track_release_assignments_release_fkey";
+
+ALTER TABLE "private"."track_release_assignments"
+  DROP CONSTRAINT "track_release_assignments_version_fkey";
+
+ALTER TABLE "private"."worker_assignment_support"
+  DROP CONSTRAINT "worker_assignment_support_worker_host_id_fkey";
+
+DROP FUNCTION "private"."admit_challenge_connection"(bytea, uuid, uuid);
+
+DROP FUNCTION "private"."advance_offering_assignment_contracts"();
+
+DROP FUNCTION "private"."assignment_generation_instance_prerequisites_complete"(uuid);
+
+DROP FUNCTION "private"."assignment_instance_control_result"(uuid, uuid);
+
+DROP FUNCTION "private"."assignment_progress_status"(integer, integer, boolean);
+
+DROP FUNCTION "private"."assignment_queue_delivery"(text, uuid, text, integer);
+
+DROP FUNCTION "private"."assignment_required_answers_complete"(uuid, uuid);
+
+DROP FUNCTION "private"."assignment_submission_fingerprint"(uuid, text, text);
+
+DROP FUNCTION "private"."assignment_hmac_digest"(uuid, text);
+
+DROP FUNCTION "private"."assignment_subpart_scores"(uuid, uuid, uuid);
+
+DROP FUNCTION "private"."assignment_version_buildable"(uuid, jsonb);
+
+DROP FUNCTION "private"."assignment_version_compatible"(private.assignment_semver, private.assignment_semver);
+
+DROP FUNCTION "private"."assignment_version_subpart_points"(uuid, uuid, numeric, numeric);
+
+DROP FUNCTION "private"."backfill_assignment_ingress_policies"(uuid, integer);
+
+DROP FUNCTION "private"."backfill_challenge_tickets"(uuid, integer);
+
+DROP FUNCTION "private"."can_download_assignment_object"(text, text);
+
+DROP FUNCTION "private"."can_upload_assignment_download_object"(text, text);
+
+DROP FUNCTION "private"."cancel_assignment_instance_generation"(uuid, text);
+
+DROP FUNCTION "private"."challenge_execution_eligible"(uuid, uuid, uuid, timestamp WITH time zone);
+
+DROP FUNCTION "private"."claim_assignment_artifact_build"(uuid, uuid, integer);
+
+DROP FUNCTION "private"."claim_assignment_instance_cleanup"(uuid, uuid, integer);
+
+DROP FUNCTION "private"."claim_assignment_instance_provision"(uuid, uuid, integer);
+
+DROP FUNCTION "private"."claim_next_assignment_work"(uuid, text, integer, jsonb);
+
+DROP FUNCTION "private"."claim_worker_challenge_session"(uuid, uuid);
+
+DROP FUNCTION "private"."close_challenge_sessions"(uuid, jsonb);
+
+DROP FUNCTION "private"."close_membership_challenge_sessions"();
+
+DROP FUNCTION "private"."complete_assignment_artifact_build"(uuid, uuid, text, text);
+
+DROP FUNCTION "private"."complete_assignment_instance_cleanup"(uuid, uuid, uuid, uuid);
+
+DROP FUNCTION "private"."complete_assignment_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer);
+
+DROP FUNCTION "private"."configure_assignment_instance_capacity"(integer, integer, integer, integer, integer);
+
+DROP FUNCTION "private"."consume_assignment_request_limit"(uuid, uuid, boolean);
+
+DROP FUNCTION "private"."current_challenge_relay_side"();
+
+DROP FUNCTION "private"."effective_assignment_deadline"(uuid, uuid, uuid);
+
+DROP FUNCTION "private"."effective_assignment_group_deadline"(uuid, uuid, uuid);
+
+DROP FUNCTION "private"."emit_assignment_instance_cleanup"(uuid, integer);
+
+DROP FUNCTION "private"."end_challenge_assignment_execution"(uuid, uuid, text);
+
+DROP FUNCTION "private"."enqueue_assignment_generation_operation"(uuid);
+
+DROP FUNCTION "private"."enqueue_assignment_operation"(uuid, private.assignment_generation_operation_kind);
+
+DROP FUNCTION "private"."ensure_assignment_instance_cleanup"(uuid, integer);
+
+DROP FUNCTION "private"."ensure_challenge_ticket"(uuid);
+
+DROP FUNCTION "private"."ensure_membership_challenge_ticket"();
+
+DROP FUNCTION "private"."fail_assignment_artifact_build"(uuid, uuid, text);
+
+DROP FUNCTION "private"."fail_assignment_instance_provision"(uuid, uuid, uuid, uuid, text);
+
+DROP FUNCTION "private"."get_assignment_work_input"(uuid, uuid);
+
+DROP FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.assignment_generation_operations, uuid);
+
+DROP FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.assignment_instance_control_operations, uuid);
+
+DROP FUNCTION "private"."lock_assignment_operation"(uuid);
+
+DROP FUNCTION "private"."new_challenge_ticket"();
+
+DROP FUNCTION "private"."normalize_assignment_answer"(private.assignment_normalizer, text);
+
+DROP FUNCTION "private"."parse_assignment_subpart_input"(jsonb);
+
+DROP FUNCTION "private"."publish_assignment_ingress_policy"(uuid, jsonb);
+
+DROP FUNCTION "private"."publish_assignment_release"(text, uuid, jsonb, uuid);
+
+DROP FUNCTION "private"."publish_offering_assignments"(text, jsonb);
+
+DROP FUNCTION "private"."publish_track_release_assignments"(uuid, jsonb);
+
+DROP FUNCTION "private"."purge_assignment_submission_answers"(integer);
+
+DROP FUNCTION "private"."reap_challenge_ingress_sessions"(uuid, uuid, timestamp WITH time zone);
+
+DROP FUNCTION "private"."register_assignment_definition"(text, text);
+
+DROP FUNCTION "private"."register_assignment_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb);
+
+DROP FUNCTION "private"."register_assignment_verifier_pepper"(uuid);
+
+DROP FUNCTION "private"."register_assignment_version"(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text);
+
+DROP FUNCTION
+  "private"."register_assignment_version_subpart"(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind,
+  integer, private.assignment_scoring_mode, boolean);
+
+DROP FUNCTION "private"."register_generated_assignment_verifier"(uuid, uuid, text, text, uuid);
+
+DROP FUNCTION "private"."register_shared_assignment_verifier"(uuid, text, text, uuid);
+
+DROP FUNCTION "private"."register_worker_assignment_support"(uuid, private.assignment_backend, private.assignment_capability[], jsonb);
+
+DROP FUNCTION "private"."renew_assignment_artifact_build"(uuid, uuid, integer);
+
+DROP FUNCTION "private"."renew_assignment_instance_cleanup"(uuid, uuid, integer);
+
+DROP FUNCTION "private"."renew_assignment_instance_provision"(uuid, uuid, integer);
+
+DROP FUNCTION "private"."renew_challenge_sessions"(uuid, jsonb);
+
+DROP FUNCTION "private"."report_assignment_instance_lost"(uuid, uuid, uuid);
+
+DROP FUNCTION "private"."revoke_assignment_execution"();
+
+DROP FUNCTION "private"."valid_assignment_buildable"(jsonb);
+
+DROP FUNCTION "private"."valid_challenge_relay_reports"(jsonb, jsonb);
+
+DROP FUNCTION "private"."worker_supports_assignment_version"(uuid, uuid);
+
+DROP FUNCTION "public"."extend_assignment_group_deadline"(text, text, timestamp WITH time zone, text, text, uuid);
+
+DROP FUNCTION "public"."get_my_assignment_download"(uuid, uuid);
+
+DROP FUNCTION "public"."get_my_assignment_generation"(uuid);
+
+DROP FUNCTION "public"."get_my_assignment_instance"(uuid);
+
+DROP FUNCTION "public"."get_my_assignment_outputs"(uuid);
+
+DROP FUNCTION "public"."get_my_assignment_progress"(text, text);
+
+DROP FUNCTION "public"."get_my_assignment_submission"(uuid);
+
+DROP FUNCTION "public"."get_my_assignment_workspace_status"(uuid);
+
+DROP FUNCTION "public"."get_my_challenge_connection_status"();
+
+DROP FUNCTION "public"."get_my_challenge_ticket"();
+
+DROP FUNCTION "public"."get_my_offering_progress"(text);
+
+DROP FUNCTION "public"."get_offering_assignment_submission"(text, uuid);
+
+DROP FUNCTION "public"."list_my_activity"(bigint, integer);
+
+DROP FUNCTION "public"."list_my_assignment_instances"(text, text);
+
+DROP FUNCTION "public"."list_my_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer);
+
+DROP FUNCTION "public"."list_offering_assignment_scores"(text, text, bigint, integer);
+
+DROP FUNCTION "public"."list_offering_assignment_submissions"(text, text, timestamp WITH time zone, uuid, integer);
+
+DROP FUNCTION "public"."request_assignment_generation"(uuid, text, text);
+
+DROP FUNCTION "public"."request_assignment_instance_restart"(uuid, text);
+
+DROP FUNCTION "public"."request_assignment_instance_stop"(uuid, text);
+
+DROP FUNCTION "public"."review_assignment_submission"(text, uuid, boolean, integer, integer, text, text);
+
+DROP FUNCTION "public"."rotate_my_challenge_ticket"(integer);
+
+DROP FUNCTION "public"."set_my_assignment_bookmark"(text, text, text, text, boolean);
+
+DROP FUNCTION "public"."submit_assignment_answer"(uuid, text, text, text);
+
+DROP TYPE "private"."assignment_completion_source";
+
+DROP TYPE "private"."assignment_progress_status";
+
+DROP TYPE "private"."assignment_subpart_input";
+
+DROP TYPE "public"."assignment_workspace_state";
+
+ALTER TABLE "private"."participant_activity_events"
+  DROP COLUMN "assignment_id";
+
+DROP TABLE "private"."assignment_bookmarks";
+
+DROP FUNCTION "private"."validate_assignment_bookmark_subpart"();
+
+DROP TABLE "private"."assignment_definitions";
+
+DROP TABLE "private"."assignment_generation_artifacts";
+
+DROP TABLE "private"."assignment_generation_operations";
+
+DROP TYPE "private"."assignment_generation_operation_status";
+
+DROP TABLE "private"."assignment_generation_outputs";
+
+DROP FUNCTION "private"."assignment_download_object_name"(uuid, text, text);
+
+DROP DOMAIN "private"."assignment_download_media_type";
+
+DROP DOMAIN "private"."assignment_download_name";
+
+DROP TYPE "private"."assignment_generation_output_kind";
+
+DROP TABLE "private"."assignment_generations";
+
+DROP FUNCTION "private"."record_ready_assignment_activity"();
+
+DROP TYPE "private"."assignment_generation_slot";
+
+DROP TYPE "private"."assignment_generation_status";
+
+DROP TABLE "private"."assignment_group_deadline_events";
+
+DROP TABLE "private"."assignment_group_participant_extensions";
+
+DROP TABLE "private"."assignment_groups";
+
+DROP DOMAIN "private"."assignment_group_key";
+
+DROP TABLE "private"."assignment_ingress_accounting";
+
+DROP TABLE "private"."assignment_ingress_policies";
+
+DROP TABLE "private"."assignment_instance_capacity";
+
+DROP TABLE "private"."assignment_instance_control_operations";
+
+DROP FUNCTION "private"."sync_assignment_queue_delivery"();
+
+DROP TYPE "private"."assignment_instance_control_kind";
+
+DROP TYPE "private"."assignment_instance_control_status";
+
+DROP TABLE "private"."assignment_instances";
+
+DROP FUNCTION "private"."schedule_assignment_instance_cleanup"();
+
+DROP TYPE "private"."assignment_generation_operation_kind";
+
+DROP TYPE "private"."assignment_instance_state";
+
+DROP TABLE "private"."assignment_participant_states";
+
+DROP FUNCTION "private"."close_completed_challenge_execution"();
+
+DROP TABLE "private"."assignment_request_limits";
+
+DROP TABLE "private"."assignment_score_events";
+
+DROP FUNCTION "private"."validate_assignment_score_event"();
+
+DROP TYPE "private"."assignment_score_event_kind";
+
+DROP TABLE "private"."assignment_submission_answers";
+
+DROP TABLE "private"."assignment_submissions";
+
+DROP FUNCTION "private"."validate_assignment_submission_scoring_mode"();
+
+DROP DOMAIN "private"."assignment_idempotency_key";
+
+DROP TYPE "private"."assignment_submission_verdict";
+
+DROP TABLE "private"."assignment_subpart_progress";
+
+DROP FUNCTION "private"."record_completed_assignment_activity"();
+
+DROP TYPE "private"."assignment_progress_source";
+
+DROP TABLE "private"."assignment_verifier_peppers";
+
+DROP TYPE "private"."assignment_verifier_pepper_status";
+
+DROP TABLE "private"."assignment_verifiers";
+
+DROP TYPE "private"."assignment_verifier_algorithm";
+
+DROP TABLE "private"."assignment_version_subparts";
+
+DROP FUNCTION
+  "private"."valid_assignment_subpart_contract"(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer,
+  private.assignment_scoring_mode);
+
+DROP FUNCTION "private"."validate_assignment_subpart_publication"();
+
+DROP DOMAIN "private"."assignment_answer_byte_limit";
+
+DROP DOMAIN "private"."assignment_subpart_key";
+
+DROP DOMAIN "private"."assignment_weight";
+
+DROP TYPE "private"."assignment_normalizer";
+
+DROP TYPE "private"."assignment_scoring_mode";
+
+DROP TYPE "private"."assignment_subpart_type";
+
+DROP TYPE "private"."assignment_verifier_kind";
+
+DROP TABLE "private"."assignment_versions";
+
+DROP DOMAIN "private"."assignment_semver";
+
+DROP FUNCTION "private"."valid_assignment_semver"(text);
+
+DROP TABLE "private"."assignments";
+
+DROP FUNCTION "private"."assert_instance_assignment_deadline"();
+
+DROP FUNCTION "private"."initialize_assignment_ingress_policy"();
+
+DROP FUNCTION "private"."refresh_assignment_generation_locks"();
+
+DROP TYPE "private"."assignment_availability";
+
+DROP TABLE "private"."challenge_ingress_sessions";
+
+DROP TYPE "private"."challenge_ingress_session_state";
+
+DROP TABLE "private"."challenge_tickets";
+
+DROP TABLE "private"."track_release_assignments";
+
+DROP FUNCTION "private"."validate_assignment_release_publication"();
+
+DROP DOMAIN "private"."assignment_key";
+
+DROP TABLE "private"."worker_assignment_support";
+
+DROP DOMAIN "private"."assignment_capability_set";
+
+DROP FUNCTION "private"."valid_assignment_capabilities"(private.assignment_capability[]);
+
+DROP DOMAIN "private"."assignment_capability";
+
+DROP DOMAIN "private"."assignment_label_map";
+
+DROP FUNCTION "private"."valid_assignment_labels"(jsonb);
+
+DROP TYPE "private"."assignment_backend";
+
+CREATE TABLE "private"."categories" (
+  "id"          uuid NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id" uuid NOT NULL,
+  CONSTRAINT "categories_id_offering_unique" UNIQUE (id, offering_id),
+  CONSTRAINT "categories_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."categories"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."categories"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."category_deadline_events" (
+  "id"                 bigint                   GENERATED ALWAYS AS IDENTITY NOT NULL,
+  "category_id"        uuid                     NOT NULL,
+  "offering_id"        uuid                     NOT NULL,
+  "target_profile_id"  uuid,
+  "previous_deadline"  timestamp with time zone,
+  "new_deadline"       timestamp with time zone NOT NULL,
+  "effective_deadline" timestamp with time zone NOT NULL,
+  "actor_profile_id"   uuid                     NOT NULL,
+  CONSTRAINT "category_deadline_events_pkey" PRIMARY KEY (id),
+  CONSTRAINT "category_deadline_events_target_check" CHECK (((target_profile_id IS NULL) OR (target_profile_id <> actor_profile_id)))
+);
+
+ALTER TABLE "private"."category_deadline_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."category_deadline_events"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."category_participant_extensions" (
+  "category_id"    uuid                     NOT NULL,
+  "offering_id"    uuid                     NOT NULL,
+  "profile_id"     uuid                     NOT NULL,
+  "extended_until" timestamp with time zone NOT NULL,
+  "created_at"     timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "updated_at"     timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "category_participant_extensions_id_offering_profile_key" UNIQUE (category_id, offering_id, profile_id),
+  CONSTRAINT "category_participant_extensions_pkey" PRIMARY KEY (category_id, profile_id)
+);
+
+ALTER TABLE "private"."category_participant_extensions"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."category_participant_extensions"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."ingress_sessions" (
+  "session_id"                 uuid                     NOT NULL,
+  "profile_id"                 uuid                     NOT NULL,
+  "task_id"                    uuid                     NOT NULL,
+  "offering_id"                uuid                     NOT NULL,
+  "ticket_generation"          private.positive_integer NOT NULL,
+  "instance_id"                uuid                     NOT NULL,
+  "instance_incarnation"       uuid                     NOT NULL,
+  "generation_id"              uuid                     NOT NULL,
+  "service_name"               text                     NOT NULL DEFAULT 'main'::text,
+  "ingress_host_id"            uuid                     NOT NULL,
+  "ingress_process_generation" uuid                     NOT NULL,
+  "worker_host_id"             uuid                     NOT NULL,
+  "worker_process_generation"  uuid,
+  "endpoint_id"                uuid                     NOT NULL,
+  "endpoint_generation"        uuid                     NOT NULL,
+  "policy_revision"            private.positive_integer NOT NULL,
+  CONSTRAINT "ingress_sessions_pkey" PRIMARY KEY (session_id),
+  CONSTRAINT "ingress_sessions_service_check" CHECK ((service_name = 'main'::text))
+);
+
+ALTER TABLE "private"."ingress_sessions"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."ingress_sessions"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."ingress_tickets" (
+  "profile_id"   uuid                     NOT NULL,
+  "token"        text                     NOT NULL,
+  "token_digest" private.sha256_digest    NOT NULL,
+  "generation"   private.positive_integer NOT NULL DEFAULT 1,
+  "revoked_at"   timestamp with time zone,
+  "created_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "rotated_at"   timestamp with time zone,
+  "updated_at"   timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "ingress_tickets_pkey" PRIMARY KEY (profile_id),
+  CONSTRAINT "ingress_tickets_rotation_check" CHECK (((((generation)::integer = 1) AND (rotated_at IS NULL)) OR (((generation)::integer > 1) AND (rotated_at IS NOT NULL)))),
+  CONSTRAINT "ingress_tickets_token_check" CHECK (((char_length(token) = 48) AND (token ~ '^ain1_[A-Za-z0-9_-]{43}$'::text))),
+  CONSTRAINT "ingress_tickets_token_digest_key" UNIQUE (token_digest)
+);
+
+ALTER TABLE "private"."ingress_tickets"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."ingress_tickets"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_bookmarks" (
+  "profile_id"         uuid NOT NULL,
+  "task_id"            uuid NOT NULL,
+  "offering_id"        uuid NOT NULL,
+  "track_release_id"   uuid NOT NULL,
+  "task_definition_id" uuid NOT NULL,
+  "task_version_id"    uuid NOT NULL,
+  "stage_id"           uuid NOT NULL,
+  CONSTRAINT "task_bookmarks_id_offering_unique" UNIQUE (profile_id, task_id, offering_id, stage_id)
+);
+
+ALTER TABLE "private"."task_bookmarks"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_bookmarks"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_definitions" (
+  "id"        uuid              NOT NULL DEFAULT gen_random_uuid(),
+  "track_key" private.track_key NOT NULL,
+  CONSTRAINT "task_definitions_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."task_definitions"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_definitions"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_generation_artifacts" (
+  "generation_id" uuid NOT NULL,
+  "profile_id"    uuid NOT NULL,
+  "task_id"       uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
+  "operation_id"  uuid NOT NULL,
+  CONSTRAINT "task_generation_artifacts_pkey" PRIMARY KEY (generation_id)
+);
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_generation_artifacts"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_generation_operations" (
+  "operation_id"  uuid NOT NULL DEFAULT gen_random_uuid(),
+  "generation_id" uuid NOT NULL,
+  "profile_id"    uuid NOT NULL,
+  "task_id"       uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
+  CONSTRAINT "task_generation_operations_pkey" PRIMARY KEY (operation_id)
+);
+
+ALTER TABLE "private"."task_generation_operations"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_generation_operations"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_generation_outputs" (
+  "output_id"     uuid NOT NULL DEFAULT gen_random_uuid(),
+  "generation_id" uuid NOT NULL,
+  "profile_id"    uuid NOT NULL,
+  "task_id"       uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
+  "operation_id"  uuid NOT NULL,
+  CONSTRAINT "task_generation_outputs_pkey" PRIMARY KEY (output_id)
+);
+
+ALTER TABLE "private"."task_generation_outputs"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_generation_outputs"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_generations" (
+  "generation_id"      uuid NOT NULL DEFAULT gen_random_uuid(),
+  "profile_id"         uuid NOT NULL,
+  "task_id"            uuid NOT NULL,
+  "offering_id"        uuid NOT NULL,
+  "track_release_id"   uuid NOT NULL,
+  "task_definition_id" uuid NOT NULL,
+  "task_version_id"    uuid NOT NULL,
+  CONSTRAINT "task_generations_context_unique" UNIQUE (generation_id, profile_id, task_id, offering_id, task_version_id),
+  CONSTRAINT "task_generations_id_tuple_unique" UNIQUE (generation_id, profile_id, task_id, offering_id),
+  CONSTRAINT "task_generations_pkey" PRIMARY KEY (generation_id)
+);
+
+ALTER TABLE "private"."task_generations"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_generations"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_ingress_accounting" (
+  "profile_id"             uuid                        NOT NULL,
+  "task_id"                uuid                        NOT NULL,
+  "applied_revision"       private.positive_integer    NOT NULL,
+  "bucket_tokens"          numeric                     NOT NULL,
+  "bucket_updated_at"      timestamp with time zone    NOT NULL,
+  "strikes"                private.nonnegative_integer NOT NULL DEFAULT 0,
+  "last_violation_at"      timestamp with time zone,
+  "restriction_started_at" timestamp with time zone,
+  "restriction_until"      timestamp with time zone,
+  "updated_at"             timestamp with time zone    NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "task_ingress_accounting_bucket_check" CHECK ((bucket_tokens >= (0)::numeric)),
+  CONSTRAINT "task_ingress_accounting_pkey" PRIMARY KEY (profile_id, task_id),
+  CONSTRAINT "task_ingress_accounting_restriction_check" CHECK ((((restriction_started_at IS NULL) AND (restriction_until IS NULL)) OR ((restriction_started_at IS
+    NOT NULL) AND (restriction_until IS NOT NULL) AND (restriction_until > restriction_started_at))))
+);
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_ingress_policies" (
+  "task_id"                  uuid                     NOT NULL,
+  "revision"                 private.positive_integer NOT NULL,
+  "enabled"                  boolean                  NOT NULL,
+  "max_concurrent_sessions"  private.positive_integer NOT NULL,
+  "refill_tokens"            private.positive_integer NOT NULL,
+  "refill_period_seconds"    private.positive_integer NOT NULL,
+  "bucket_capacity"          private.positive_integer NOT NULL,
+  "rolling_hour_limit"       private.positive_integer NOT NULL,
+  "session_duration_seconds" private.positive_integer NOT NULL,
+  "idle_timeout_seconds"     private.positive_integer NOT NULL,
+  "max_input_bytes"          bigint                   NOT NULL,
+  "max_output_bytes"         bigint                   NOT NULL,
+  "cooldown_initial_seconds" private.positive_integer NOT NULL,
+  "cooldown_second_seconds"  private.positive_integer NOT NULL,
+  "cooldown_max_seconds"     private.positive_integer NOT NULL,
+  "strike_decay_seconds"     private.positive_integer NOT NULL,
+  "published_at"             timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "task_ingress_policies_limits_check"
+    CHECK
+    ((((max_concurrent_sessions)::integer >= 1) AND ((max_concurrent_sessions)::integer <= 16) AND ((refill_tokens)::integer >= 1) AND ((refill_tokens)::integer <= 60) AND
+    ((refill_period_seconds)::integer >= 1) AND ((refill_period_seconds)::integer <= 3600) AND ((bucket_capacity)::integer >= 1) AND ((bucket_capacity)::integer <= 60) AND
+    ((rolling_hour_limit)::integer >= 1) AND ((rolling_hour_limit)::integer <= 1000) AND ((session_duration_seconds)::integer >= 30) AND
+    ((session_duration_seconds)::integer <= 7200) AND ((idle_timeout_seconds)::integer >= 10) AND ((idle_timeout_seconds)::integer <= 1800) AND
+    ((idle_timeout_seconds)::integer <= (session_duration_seconds)::integer) AND (max_input_bytes >= 1024) AND (max_input_bytes <= 67108864) AND (max_output_bytes >= 1024) AND
+    (max_output_bytes <= 268435456) AND ((cooldown_initial_seconds)::integer >= 1) AND ((cooldown_initial_seconds)::integer <= 3600) AND
+    ((cooldown_second_seconds)::integer >= (cooldown_initial_seconds)::integer) AND ((cooldown_second_seconds)::integer <= 7200) AND
+    ((cooldown_max_seconds)::integer >= (cooldown_second_seconds)::integer) AND ((cooldown_max_seconds)::integer <= 86400) AND ((strike_decay_seconds)::integer >= 60) AND
+    ((strike_decay_seconds)::integer <= 86400))),
+  CONSTRAINT "task_ingress_policies_pkey" PRIMARY KEY (task_id, revision)
+);
+
+ALTER TABLE "private"."task_ingress_policies"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_ingress_policies"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_instance_capacity" (
+  "capacity_key"                  boolean                  NOT NULL DEFAULT true,
+  "global_resource_limit"         private.positive_integer NOT NULL DEFAULT 20,
+  "max_concurrent_provisioning"   private.positive_integer NOT NULL DEFAULT 2,
+  "provisioning_timeout_seconds"  private.positive_integer NOT NULL DEFAULT 120,
+  "max_lifetime_seconds"          private.positive_integer NOT NULL DEFAULT 2700,
+  "max_absolute_lifetime_seconds" private.positive_integer NOT NULL DEFAULT 7200,
+  "updated_at"                    timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "task_instance_capacity_global_limit_check" CHECK ((((global_resource_limit)::integer >= 1) AND ((global_resource_limit)::integer <= 1000))),
+  CONSTRAINT "task_instance_capacity_lifetime_check"
+    CHECK
+    ((((max_lifetime_seconds)::integer >= 60) AND ((max_lifetime_seconds)::integer <= 7200) AND ((max_absolute_lifetime_seconds)::integer >= 60) AND
+    ((max_absolute_lifetime_seconds)::integer <= 7200) AND ((max_lifetime_seconds)::integer <= (max_absolute_lifetime_seconds)::integer))),
+  CONSTRAINT "task_instance_capacity_pkey" PRIMARY KEY (capacity_key),
+  CONSTRAINT "task_instance_capacity_provisioning_limit_check"
+    CHECK
+    ((((max_concurrent_provisioning)::integer >= 1) AND ((max_concurrent_provisioning)::integer <= 20) AND ((max_concurrent_provisioning)::integer <=
+    (global_resource_limit)::integer))),
+  CONSTRAINT "task_instance_capacity_provisioning_timeout_check" CHECK ((((provisioning_timeout_seconds)::integer >= 30) AND ((provisioning_timeout_seconds)::integer <= 900))),
+  CONSTRAINT "task_instance_capacity_singleton_check" CHECK (capacity_key)
+);
+
+ALTER TABLE "private"."task_instance_capacity"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_instance_capacity"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_instance_control_operations" (
+  "control_operation_id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "generation_id"        uuid NOT NULL,
+  "profile_id"           uuid NOT NULL,
+  "task_id"              uuid NOT NULL,
+  "offering_id"          uuid NOT NULL,
+  "instance_id"          uuid NOT NULL,
+  "instance_incarnation" uuid NOT NULL,
+  CONSTRAINT "task_instance_control_operations_pkey" PRIMARY KEY (control_operation_id)
+);
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_instances" (
+  "instance_id"   uuid NOT NULL DEFAULT gen_random_uuid(),
+  "generation_id" uuid NOT NULL,
+  "profile_id"    uuid NOT NULL,
+  "task_id"       uuid NOT NULL,
+  "offering_id"   uuid NOT NULL,
+  "operation_id"  uuid NOT NULL,
+  CONSTRAINT "task_instances_generation_unique" UNIQUE (generation_id),
+  CONSTRAINT "task_instances_pkey" PRIMARY KEY (instance_id)
+);
+
+ALTER TABLE "private"."task_instances"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_instances"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_participant_states" (
+  "profile_id"           uuid                     NOT NULL,
+  "task_id"              uuid                     NOT NULL,
+  "offering_id"          uuid                     NOT NULL,
+  "started_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "generation_locked_at" timestamp with time zone,
+  "created_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "updated_at"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "task_participant_states_lock_check" CHECK (((generation_locked_at IS NULL) OR (generation_locked_at >= started_at))),
+  CONSTRAINT "task_participant_states_pkey" PRIMARY KEY (profile_id, task_id),
+  CONSTRAINT "task_participant_states_task_unique" UNIQUE (profile_id, task_id, offering_id)
+);
+
+ALTER TABLE "private"."task_participant_states"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_participant_states"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_request_limits" (
+  "profile_id"      uuid                       NOT NULL,
+  "scope_key"       text                       NOT NULL,
+  "recent_requests" timestamp with time zone[] NOT NULL DEFAULT '{}'::timestamp WITH time zone[],
+  CONSTRAINT "task_request_limits_pkey" PRIMARY KEY (profile_id, scope_key),
+  CONSTRAINT "task_request_limits_recent_requests_check" CHECK ((cardinality(recent_requests) <= 6)),
+  CONSTRAINT "task_request_limits_scope_key_check" CHECK (((scope_key = 'generation'::text) OR (scope_key ~ '^submission:[0-9a-f-]{36}$'::text)))
+);
+
+ALTER TABLE "private"."task_request_limits"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_request_limits"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_score_events" (
+  "score_event_id" bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+  CONSTRAINT "task_score_events_pkey" PRIMARY KEY (score_event_id)
+);
+
+ALTER TABLE "private"."task_score_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_score_events"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_stage_progress" (
+  "profile_id"      uuid NOT NULL,
+  "task_id"         uuid NOT NULL,
+  "offering_id"     uuid NOT NULL,
+  "task_version_id" uuid NOT NULL,
+  "stage_id"        uuid NOT NULL
+);
+
+ALTER TABLE "private"."task_stage_progress"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_stage_progress"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_submission_answers" (
+  "submission_id"     uuid                     NOT NULL,
+  "profile_id"        uuid                     NOT NULL,
+  "task_id"           uuid                     NOT NULL,
+  "offering_id"       uuid                     NOT NULL,
+  "submitted_answer"  text                     NOT NULL,
+  "normalized_answer" text,
+  "created_at"        timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT "task_submission_answers_normalized_length_check" CHECK (((normalized_answer IS NULL) OR (octet_length(normalized_answer) <= 65536))),
+  CONSTRAINT "task_submission_answers_pkey" PRIMARY KEY (submission_id),
+  CONSTRAINT "task_submission_answers_raw_length_check" CHECK ((octet_length(submitted_answer) <= 65536))
+);
+
+ALTER TABLE "private"."task_submission_answers"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_submission_answers"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_submissions" (
+  "submission_id"   uuid NOT NULL DEFAULT gen_random_uuid(),
+  "profile_id"      uuid NOT NULL,
+  "task_id"         uuid NOT NULL,
+  "offering_id"     uuid NOT NULL,
+  "task_version_id" uuid NOT NULL,
+  "generation_id"   uuid NOT NULL,
+  "stage_id"        uuid NOT NULL,
+  CONSTRAINT "task_submissions_id_tuple_unique" UNIQUE (submission_id, profile_id, task_id, offering_id),
+  CONSTRAINT "task_submissions_pkey" PRIMARY KEY (submission_id)
+);
+
+ALTER TABLE "private"."task_submissions"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_submissions"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_verifier_peppers" (
+  "pepper_key_id"   uuid NOT NULL DEFAULT gen_random_uuid(),
+  "vault_secret_id" uuid NOT NULL,
+  CONSTRAINT "task_verifier_peppers_pkey" PRIMARY KEY (pepper_key_id),
+  CONSTRAINT "task_verifier_peppers_vault_secret_id_key" UNIQUE (vault_secret_id)
+);
+
+ALTER TABLE "private"."task_verifier_peppers"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_verifier_peppers"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_verifiers" (
+  "verifier_id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  CONSTRAINT "task_verifiers_pkey" PRIMARY KEY (verifier_id)
+);
+
+ALTER TABLE "private"."task_verifiers"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_verifiers"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_version_stages" (
+  "id"                 uuid NOT NULL DEFAULT gen_random_uuid(),
+  "task_version_id"    uuid NOT NULL,
+  "task_definition_id" uuid NOT NULL,
+  CONSTRAINT "task_version_stages_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."task_version_stages"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_version_stages"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."task_versions" (
+  "id"                 uuid              NOT NULL DEFAULT gen_random_uuid(),
+  "task_definition_id" uuid              NOT NULL,
+  "track_key"          private.track_key NOT NULL,
+  CONSTRAINT "task_versions_definition_unique" UNIQUE (id, task_definition_id),
+  CONSTRAINT "task_versions_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."task_versions"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."task_versions"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."tasks" (
+  "id"                 uuid              NOT NULL DEFAULT gen_random_uuid(),
+  "offering_id"        uuid              NOT NULL,
+  "track_key"          private.track_key NOT NULL,
+  "track_release_id"   uuid              NOT NULL,
+  "task_definition_id" uuid              NOT NULL,
+  "task_version_id"    uuid              NOT NULL,
+  CONSTRAINT "tasks_generation_parent_unique" UNIQUE (id, offering_id, task_definition_id),
+  CONSTRAINT "tasks_id_offering_unique" UNIQUE (id, offering_id),
+  CONSTRAINT "tasks_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "private"."tasks"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."tasks"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."track_release_tasks" (
+  "track_release_id"   uuid              NOT NULL,
+  "track_key"          private.track_key NOT NULL,
+  "task_definition_id" uuid              NOT NULL,
+  "task_version_id"    uuid              NOT NULL,
+  CONSTRAINT "track_release_tasks_pkey" PRIMARY KEY (track_release_id, task_definition_id),
+  CONSTRAINT "track_release_tasks_version_unique" UNIQUE (track_release_id, task_definition_id, task_version_id)
+);
+
+ALTER TABLE "private"."track_release_tasks"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_release_tasks"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."worker_task_support" (
+  "worker_host_id" uuid NOT NULL
+);
+
+ALTER TABLE "private"."worker_task_support"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."worker_task_support"
+  FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD COLUMN "task_id" uuid;
+
+ALTER TABLE "public"."profiles"
+  ALTER COLUMN "display_name" SET DEFAULT 'Participant'::text;
+
+CREATE DOMAIN "private"."category_key" AS text CONSTRAINT "category_key_check"
+  CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{1,63}$'::text)));
+
+ALTER TABLE "private"."categories"
+  ADD COLUMN "category_key" private.category_key NOT NULL;
+
+ALTER TABLE "private"."categories"
+  ADD COLUMN "submission_deadline" timestamp WITH time zone;
+
+ALTER TABLE "private"."categories"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."categories"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE DOMAIN "private"."task_answer_byte_limit" AS integer CONSTRAINT "task_answer_byte_limit_check"
+  CHECK (((VALUE >= 1) AND (VALUE <= 65536)));
+
+CREATE DOMAIN "private"."task_capability" AS text CONSTRAINT "task_capability_check"
+  CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9:_-]{0,63}$'::text)));
+
+CREATE DOMAIN "private"."task_download_media_type" AS text CONSTRAINT "task_download_media_type_check"
+  CHECK
+    (((VALUE = btrim(VALUE)) AND ((octet_length(VALUE) >= 3) AND (octet_length(VALUE) <= 255)) AND (VALUE ~
+    '^[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*/[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*$'::text)));
+
+CREATE DOMAIN "private"."task_download_name" AS text CONSTRAINT "task_download_name_check"
+  CHECK
+    (((VALUE = btrim(VALUE)) AND ((octet_length(VALUE) >= 1) AND (octet_length(VALUE) <= 255)) AND (VALUE <> ALL (ARRAY['.'::text, '..'::text])) AND (POSITION(('/'::text) IN
+    (VALUE)) = 0) AND (POSITION((chr(92)) IN (VALUE)) = 0) AND (VALUE !~ '[[:cntrl:]]'::text)));
+
+CREATE DOMAIN "private"."task_idempotency_key" AS text CONSTRAINT "task_idempotency_key_check"
+  CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 8) AND (char_length(VALUE) <= 128)) AND (VALUE !~ '[[:space:]]'::text)));
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD COLUMN "idempotency_key" private.task_idempotency_key NOT NULL;
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD COLUMN "reason" private.reason_text NOT NULL;
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE DOMAIN "private"."task_key" AS text CONSTRAINT "task_key_check"
+  CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{2,127}$'::text)));
+
+ALTER TABLE "private"."task_definitions"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."task_definitions"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "category_id" uuid NOT NULL;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "task_key" private.task_key NOT NULL;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE DOMAIN "private"."task_stage_key" AS text CONSTRAINT "task_stage_key_check"
+  CHECK (((VALUE = btrim(VALUE)) AND (VALUE ~ '^[a-z][a-z0-9_-]{0,63}$'::text)));
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD COLUMN "stage_key" private.task_stage_key NOT NULL;
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD COLUMN "completed" boolean NOT NULL;
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "stage_key" private.task_stage_key NOT NULL;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "stage_key" private.task_stage_key NOT NULL;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "idempotency_key" private.task_idempotency_key NOT NULL;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "fingerprint_pepper_key_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "submission_fingerprint" private.sha256_digest NOT NULL;
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "stage_key" private.task_stage_key NOT NULL;
+
+CREATE DOMAIN "private"."task_weight" AS integer CONSTRAINT "task_weight_check"
+  CHECK (((VALUE >= 0) AND (VALUE <= 1000000)));
+
+CREATE TYPE "private"."ingress_session_state" AS ENUM (
+  'reserved',
+  'active',
+  'closing',
+  'closed'
+);
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "state" private.ingress_session_state NOT NULL DEFAULT 'reserved'::private.ingress_session_state;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "admitted_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "activated_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "hard_deadline_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "idle_timeout_seconds" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "max_input_bytes" bigint NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "max_output_bytes" bigint NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "ingress_lease_expires_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "worker_lease_expires_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "ingress_closed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "worker_closed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "ingress_input_bytes" bigint NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "ingress_output_bytes" bigint NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "worker_input_bytes" bigint NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "worker_output_bytes" bigint NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "outcome" text;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "close_reason" text;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "closed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TYPE "private"."participant_activity_kind" RENAME TO "participant_activity_kind__pgdelta_replaced";
+
+CREATE TYPE "private"."participant_activity_kind" AS ENUM (
+  'artifact_ready',
+  'instance_ready',
+  'repository_ready',
+  'offering_access_granted',
+  'task_completed'
+);
+
+ALTER TABLE "private"."participant_activity_events"
+  ALTER COLUMN "event_kind" TYPE "private"."participant_activity_kind" USING "event_kind"::text::"private"."participant_activity_kind";
+
+DROP TYPE "private"."participant_activity_kind__pgdelta_replaced";
+
+CREATE TYPE "private"."task_availability" AS ENUM (
+  'draft',
+  'enabled',
+  'disabled'
+);
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "availability" private.task_availability NOT NULL DEFAULT 'enabled'::private.task_availability;
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."tasks"
+  ADD COLUMN "ingress_policy_revision" private.positive_integer;
+
+CREATE TYPE "private"."task_backend" AS ENUM (
+  'static',
+  'artifact',
+  'instance'
+);
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "backend" private.task_backend NOT NULL;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "backend" private.task_backend NOT NULL;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "points_numerator" private.exact_fraction_numerator NOT NULL;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "points_denominator" private.exact_fraction_denominator NOT NULL;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."worker_task_support"
+  ADD COLUMN "task_backend" private.task_backend NOT NULL;
+
+ALTER TABLE "private"."worker_task_support"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."task_completion_source" AS ENUM (
+  'bookmark',
+  'solve',
+  'review'
+);
+
+CREATE TYPE "private"."task_generation_operation_kind" AS ENUM (
+  'build_task_artifact',
+  'provision_instance'
+);
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD COLUMN "operation_kind" private.task_generation_operation_kind NOT NULL DEFAULT 'build_task_artifact'::private.task_generation_operation_kind;
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD COLUMN "artifact_ref" text NOT NULL;
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD COLUMN "committed_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "operation_kind" private.task_generation_operation_kind NOT NULL;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "operation_kind" private.task_generation_operation_kind NOT NULL DEFAULT 'build_task_artifact'::private.task_generation_operation_kind;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "output_key" text NOT NULL;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "operation_kind" private.task_generation_operation_kind NOT NULL DEFAULT 'provision_instance'::private.task_generation_operation_kind;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "worker_host_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "process_generation" uuid NOT NULL;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "provision_lease_token" uuid NOT NULL;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "instance_incarnation" uuid NOT NULL DEFAULT gen_random_uuid();
+
+CREATE TYPE "private"."task_generation_operation_status" AS ENUM (
+  'queued',
+  'claimed',
+  'completed',
+  'failed',
+  'cancelled'
+);
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "status" private.task_generation_operation_status NOT NULL DEFAULT 'queued'::private.task_generation_operation_status;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "worker_host_id" uuid;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "process_generation" uuid;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "lease_token" uuid;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "lease_expires_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "requested_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "claimed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "completed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "failed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "cancelled_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD COLUMN "terminal_reason" private.reason_text;
+
+CREATE TYPE "private"."task_generation_output_kind" AS ENUM (
+  'download',
+  'instruction_data'
+);
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "output_kind" private.task_generation_output_kind NOT NULL;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "download_name" private.task_download_name;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "media_type" private.task_download_media_type;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "object_ref" text;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "size_bytes" bigint;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "instruction_data" jsonb;
+
+CREATE TYPE "private"."task_generation_slot" AS ENUM (
+  'current',
+  'pending'
+);
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "slot" private.task_generation_slot;
+
+CREATE TYPE "private"."task_generation_status" AS ENUM (
+  'pending',
+  'ready',
+  'failed',
+  'cancelled',
+  'superseded'
+);
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "status" private.task_generation_status NOT NULL;
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "request_idempotency_key" private.task_idempotency_key NOT NULL;
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "requested_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "ready_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "failed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "cancelled_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "superseded_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "terminal_reason" private.reason_text;
+
+ALTER TABLE "private"."task_generations"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."task_instance_control_kind" AS ENUM (
+  'stop',
+  'restart'
+);
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "control_kind" private.task_instance_control_kind NOT NULL;
+
+CREATE TYPE "private"."task_instance_control_status" AS ENUM (
+  'queued',
+  'claimed',
+  'completed',
+  'cancelled'
+);
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "status" private.task_instance_control_status NOT NULL DEFAULT 'queued'::private.task_instance_control_status;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "successor_generation_id" uuid;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "request_idempotency_key" private.task_idempotency_key NOT NULL;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "worker_host_id" uuid;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "process_generation" uuid;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "lease_token" uuid;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "lease_expires_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "attempt_count" private.nonnegative_integer NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "requested_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "claimed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "completed_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "cancelled_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "terminal_reason" private.reason_text;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."task_instance_state" AS ENUM (
+  'provisioning',
+  'ready',
+  'cleanup_pending',
+  'stopped'
+);
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "state" private.task_instance_state NOT NULL;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "resource_units" private.positive_integer NOT NULL DEFAULT 1;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "provider_instance_ref" text;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "connection_protocol" text;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "connection_host" private.network_host;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "connection_port" private.network_port;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "authorized_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "provisioning_deadline_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "expires_at" timestamp WITH time zone NOT NULL;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "ready_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "stopped_at" timestamp WITH time zone;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "failure_reason" private.reason_text;
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_instances"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."task_normalizer" AS ENUM (
+  'exact-v1',
+  'trim-v1'
+);
+
+CREATE TYPE "private"."task_progress_source" AS ENUM (
+  'solve',
+  'review'
+);
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "source" private.task_progress_source NOT NULL DEFAULT 'solve'::private.task_progress_source;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "source_generation_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "source_score_event_id" bigint NOT NULL;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "credit_numerator" numeric NOT NULL;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "credit_denominator" numeric NOT NULL;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "completed_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."task_progress_status" AS ENUM (
+  'not_started',
+  'in_progress',
+  'completed'
+);
+
+CREATE TYPE "private"."task_score_event_kind" AS ENUM (
+  'solve',
+  'revoke',
+  'restore',
+  'review'
+);
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "event_kind" private.task_score_event_kind NOT NULL DEFAULT 'solve'::private.task_score_event_kind;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "profile_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "task_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "offering_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "task_version_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "generation_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "stage_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "stage_key" private.task_stage_key NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "source_submission_id" uuid;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "attempt_number" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "credit_numerator" numeric NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "credit_denominator" numeric NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "points_awarded_numerator" numeric NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "points_awarded_denominator" numeric NOT NULL;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "reviewer_profile_id" uuid;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "reviewer_role" private.offering_membership_role;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "review_completed" boolean;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "feedback" text;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "idempotency_key" private.task_idempotency_key;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "reason" private.reason_text;
+
+ALTER TABLE "private"."task_score_events"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+CREATE TYPE "private"."task_scoring_mode" AS ENUM (
+  'automatic',
+  'manual'
+);
+
+CREATE TYPE "private"."task_stage_type" AS ENUM (
+  'generated_answer',
+  'shared_answer',
+  'bookmark'
+);
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "stage_type" private.task_stage_type NOT NULL;
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "weight" private.task_weight NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "is_required" boolean NOT NULL DEFAULT true;
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "scoring_mode" private.task_scoring_mode NOT NULL DEFAULT 'automatic'::private.task_scoring_mode;
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "normalizer" private.task_normalizer;
+
+CREATE TYPE "private"."task_submission_verdict" AS ENUM (
+  'correct',
+  'incorrect',
+  'invalid_format',
+  'verifier_error',
+  'submitted_for_review'
+);
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "verdict" private.task_submission_verdict NOT NULL;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "verifier_id" uuid;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "attempt_number" private.positive_integer NOT NULL;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "credit_awarded_numerator" numeric NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "credit_awarded_denominator" numeric NOT NULL DEFAULT 1;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "points_awarded_numerator" numeric NOT NULL DEFAULT 0;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "points_awarded_denominator" numeric NOT NULL DEFAULT 1;
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "submitted_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_submissions"
+  ADD COLUMN "answer_retention_until" timestamp WITH time zone NOT NULL;
+
+CREATE TYPE "private"."task_verifier_algorithm" AS ENUM (
+  'hmac-sha256-v1'
+);
+
+ALTER TABLE "private"."task_verifier_peppers"
+  ADD COLUMN "algorithm" private.task_verifier_algorithm NOT NULL DEFAULT 'hmac-sha256-v1'::private.task_verifier_algorithm;
+
+CREATE TYPE "private"."task_verifier_kind" AS ENUM (
+  'shared',
+  'generated'
+);
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "verifier_kind" private.task_verifier_kind NOT NULL;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "task_version_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "stage_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "stage_key" private.task_stage_key NOT NULL;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "generation_id" uuid;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "profile_id" uuid;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "task_id" uuid;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "offering_id" uuid;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "pepper_key_id" uuid NOT NULL;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "algorithm" private.task_verifier_algorithm NOT NULL;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "expected_digest" private.sha256_digest NOT NULL;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "verifier_kind" private.task_verifier_kind;
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "max_answer_bytes" private.task_answer_byte_limit;
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_version_stages"
+  ADD COLUMN "allow_generated_answer_reuse" boolean NOT NULL DEFAULT false;
+
+CREATE TYPE "private"."task_stage_input" AS (
+  "stage_key"                    private.task_stage_key,
+  "stage_type"                   private.task_stage_type,
+  "weight"                       private.task_weight,
+  "is_required"                  boolean,
+  "scoring_mode"                 private.task_scoring_mode,
+  "normalizer"                   private.task_normalizer,
+  "verifier_kind"                private.task_verifier_kind,
+  "max_answer_bytes"             private.task_answer_byte_limit,
+  "shared_answer"                text,
+  "pepper_id"                    uuid,
+  "allow_generated_answer_reuse" boolean
+);
+
+CREATE TYPE "private"."task_verifier_pepper_status" AS ENUM (
+  'active',
+  'retired'
+);
+
+ALTER TABLE "private"."task_verifier_peppers"
+  ADD COLUMN "status" private.task_verifier_pepper_status NOT NULL DEFAULT 'active'::private.task_verifier_pepper_status;
+
+ALTER TABLE "private"."task_verifier_peppers"
+  ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."task_verifier_peppers"
+  ADD COLUMN "retired_at" timestamp WITH time zone;
+
+CREATE TYPE "public"."task_workspace_state" AS ENUM (
+  'not_started',
+  'building',
+  'waiting_for_capacity',
+  'provisioning',
+  'ready',
+  'stopping',
+  'stopped',
+  'failed'
+);
+
+CREATE OR REPLACE FUNCTION private.admit_ingress_connection (
+  p_token_digest       bytea,
+  p_session_id         uuid,
+  p_process_generation uuid
+)
+  RETURNS TABLE (
+    admitted             boolean,
+    result_code          text,
+    retry_at             timestamp with time zone,
+    session_id           uuid,
+    endpoint_id          uuid,
+    endpoint_generation  uuid,
+    unix_socket_path     text,
+    expected_peer_uid    bigint,
+    hard_deadline_at     timestamp with time zone,
+    idle_timeout_seconds integer,
+    max_input_bytes      bigint,
+    max_output_bytes     bigint,
+    policy_revision      integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_now timestamptz;
+  v_ingress private.ingress_hosts%rowtype;
+  v_ingress_ticket private.ingress_tickets%rowtype;
+  v_instance private.task_instances%rowtype;
+  v_task private.tasks%rowtype;
+  v_policy private.task_ingress_policies%rowtype;
+  v_endpoint private.worker_ingress_endpoints%rowtype;
+  v_account private.task_ingress_accounting%rowtype;
+  v_old_policy private.task_ingress_policies%rowtype;
+  v_existing private.ingress_sessions%rowtype;
+  v_active_count bigint;
+  v_hour_count bigint;
+  v_hour_retry timestamptz;
+  v_rate_retry timestamptz;
+  v_cooldown_seconds integer;
+  v_elapsed_seconds numeric;
+  v_hard_deadline timestamptz;
+begin
+  if p_token_digest is null or octet_length(p_token_digest) <> 32
+    or p_session_id is null or p_process_generation is null
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_admission_request';
+  end if;
+
+  select host.* into v_ingress
+  from private.ingress_hosts as host
+  where host.ingress_host_id = private.current_ingress_host_id();
+  if not found or v_ingress.status <> 'active' then
+    raise sqlstate 'PT403' using message = 'ingress_host_not_active';
+  end if;
+  if v_ingress.current_process_generation is distinct from p_process_generation then
+    raise sqlstate 'PT409' using message = 'ingress_process_fenced';
+  end if;
+
+  -- These first reads discover the participant to lock. They establish no
+  -- authority; every value is re-read after the participant is locked.
+  select ingress_ticket.* into v_ingress_ticket
+  from private.ingress_tickets as ingress_ticket
+  where ingress_ticket.token_digest = p_token_digest
+    and ingress_ticket.revoked_at is null;
+  -- A refusal is the output row with only its verdict and reason set; every
+  -- other output column stays NULL.
+  if not found then
+    admitted := false; result_code := 'invalid_ticket'; return next; return;
+  end if;
+  select instance.* into v_instance
+  from private.task_instances as instance
+  where instance.profile_id = v_ingress_ticket.profile_id
+    and instance.state = 'ready';
+  if not found then
+    admitted := false; result_code := 'backend_unavailable'; return next; return;
+  end if;
+
+  perform private.lock_participant(v_instance.offering_id, v_ingress_ticket.profile_id);
+  v_now := clock_timestamp();
+  select ingress_ticket.* into v_ingress_ticket
+  from private.ingress_tickets as ingress_ticket
+  where ingress_ticket.profile_id = v_ingress_ticket.profile_id
+    and ingress_ticket.token_digest = p_token_digest
+    and ingress_ticket.revoked_at is null
+  for update;
+  if not found then
+    admitted := false; result_code := 'invalid_ticket'; return next; return;
+  end if;
+  select instance.* into v_instance
+  from private.task_instances as instance
+  where instance.profile_id = v_ingress_ticket.profile_id
+    and instance.offering_id = v_instance.offering_id
+    and instance.state = 'ready'
+  for update;
+  if not found or v_instance.expires_at <= v_now then
+    admitted := false; result_code := 'backend_unavailable'; return next; return;
+  end if;
+
+  select task.* into strict v_task
+  from private.tasks as task
+  where task.id = v_instance.task_id
+    and task.offering_id = v_instance.offering_id;
+  if not private.task_execution_eligible(
+    v_ingress_ticket.profile_id, v_task.id, v_task.offering_id, v_now
+  ) then
+    admitted := false; result_code := 'access_closed'; return next; return;
+  end if;
+  select policy.* into v_policy
+  from private.task_ingress_policies as policy
+  where policy.task_id = v_task.id
+    and policy.revision = v_task.ingress_policy_revision;
+  if not found or not v_policy.enabled then
+    admitted := false; result_code := 'ingress_disabled'; return next; return;
+  end if;
+
+  -- A routable local endpoint is required before accounting is touched.
+  select endpoint.* into v_endpoint
+  from private.worker_ingress_endpoints as endpoint
+  join private.ingress_allowed_worker_endpoints as allowed
+    on allowed.endpoint_id = endpoint.endpoint_id
+   and allowed.ingress_host_id = v_ingress.ingress_host_id
+  join private.worker_hosts as worker
+    on worker.worker_host_id = endpoint.worker_host_id
+  where endpoint.worker_host_id = v_instance.worker_host_id
+    and endpoint.enabled
+    and endpoint.transport = 'local_unix'
+    and worker.worker_kind = 'instance_worker'
+    and worker.status = 'active'
+    and worker.offering_id = v_instance.offering_id;
+  if not found then
+    admitted := false; result_code := 'route_unavailable'; return next; return;
+  end if;
+
+  select session.* into v_existing
+  from private.ingress_sessions as session
+  where session.session_id = p_session_id
+  for update;
+  if found then
+    if v_existing.profile_id <> v_ingress_ticket.profile_id
+      or v_existing.ticket_generation <> v_ingress_ticket.generation
+      or v_existing.ingress_host_id <> v_ingress.ingress_host_id
+      or v_existing.ingress_process_generation <> p_process_generation
+    then
+      admitted := false; result_code := 'connection_id_conflict'; return next; return;
+    end if;
+    return query select v_existing.state in ('reserved', 'active'),
+      case when v_existing.state in ('reserved', 'active') then 'admitted' else 'session_closed' end,
+      null::timestamptz, v_existing.session_id, v_existing.endpoint_id,
+      v_existing.endpoint_generation, v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint,
+      v_existing.hard_deadline_at, v_existing.idle_timeout_seconds::integer,
+      v_existing.max_input_bytes, v_existing.max_output_bytes,
+      v_existing.policy_revision::integer;
+    return;
+  end if;
+
+  perform private.reap_ingress_sessions(
+    v_ingress_ticket.profile_id, v_task.id, v_now
+  );
+  insert into private.task_ingress_accounting (
+    profile_id, task_id, applied_revision, bucket_tokens, bucket_updated_at
+  ) values (
+    v_ingress_ticket.profile_id, v_task.id, v_policy.revision,
+    v_policy.bucket_capacity, v_now
+  ) on conflict (profile_id, task_id) do nothing;
+  select accounting.* into strict v_account
+  from private.task_ingress_accounting as accounting
+  where accounting.profile_id = v_ingress_ticket.profile_id
+    and accounting.task_id = v_task.id
+  for update;
+
+  select policy.* into strict v_old_policy
+  from private.task_ingress_policies as policy
+  where policy.task_id = v_account.task_id
+    and policy.revision = v_account.applied_revision;
+  v_elapsed_seconds := greatest(
+    0::numeric,
+    extract(epoch from v_now - v_account.bucket_updated_at)
+  );
+  v_account.bucket_tokens := least(
+    v_old_policy.bucket_capacity::numeric,
+    v_account.bucket_tokens
+      + (v_elapsed_seconds * v_old_policy.refill_tokens::numeric
+        / v_old_policy.refill_period_seconds::numeric)
+  );
+  -- A larger new capacity never manufactures credit; a smaller one clamps it.
+  v_account.bucket_tokens := least(v_account.bucket_tokens, v_policy.bucket_capacity::numeric);
+  v_account.bucket_updated_at := v_now;
+  v_account.applied_revision := v_policy.revision;
+
+  if v_account.restriction_until is not null and v_account.restriction_until > v_now then
+    update private.task_ingress_accounting as accounting
+    set bucket_tokens = v_account.bucket_tokens,
+        bucket_updated_at = v_account.bucket_updated_at,
+        applied_revision = v_account.applied_revision
+    where accounting.profile_id = v_account.profile_id
+      and accounting.task_id = v_account.task_id;
+    return query select false, 'admission_restricted'::text, v_account.restriction_until,
+      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+    return;
+  end if;
+
+  select count(*) into v_active_count
+  from private.ingress_sessions as session
+  where session.profile_id = v_ingress_ticket.profile_id
+    and session.task_id = v_task.id
+    and session.state in ('reserved', 'active', 'closing')
+    and not (
+      (session.ingress_closed_at is not null or session.ingress_lease_expires_at <= v_now)
+      and (
+        session.worker_closed_at is not null
+        or session.worker_lease_expires_at is null
+        or session.worker_lease_expires_at <= v_now
+      )
+    );
+  if v_active_count >= v_policy.max_concurrent_sessions then
+    update private.task_ingress_accounting as accounting
+    set bucket_tokens = v_account.bucket_tokens,
+        bucket_updated_at = v_account.bucket_updated_at,
+        applied_revision = v_account.applied_revision
+    where accounting.profile_id = v_account.profile_id
+      and accounting.task_id = v_account.task_id;
+    return query select false, 'session_limit'::text, null::timestamptz,
+      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+    return;
+  end if;
+
+  select count(*), min(session.admitted_at) + interval '1 hour'
+  into v_hour_count, v_hour_retry
+  from private.ingress_sessions as session
+  where session.profile_id = v_ingress_ticket.profile_id
+    and session.task_id = v_task.id
+    and session.admitted_at > v_now - interval '1 hour';
+
+  if v_account.bucket_tokens < 1 or v_hour_count >= v_policy.rolling_hour_limit then
+    if v_account.last_violation_at is null
+      or v_account.last_violation_at + pg_catalog.make_interval(secs => v_policy.strike_decay_seconds) <= v_now
+    then
+      v_account.strikes := 0;
+    end if;
+    v_account.strikes := v_account.strikes + 1;
+    v_cooldown_seconds := case
+      when v_account.strikes = 1 then v_policy.cooldown_initial_seconds
+      when v_account.strikes = 2 then v_policy.cooldown_second_seconds
+      else v_policy.cooldown_max_seconds
+    end;
+    if v_account.bucket_tokens < 1 then
+      v_rate_retry := v_now + pg_catalog.make_interval(
+        secs => ceil(
+          (1 - v_account.bucket_tokens)
+          * v_policy.refill_period_seconds::numeric
+          / v_policy.refill_tokens::numeric
+        )::integer
+      );
+    end if;
+    v_account.restriction_started_at := v_now;
+    v_account.restriction_until := greatest(
+      v_now + pg_catalog.make_interval(secs => v_cooldown_seconds),
+      coalesce(v_rate_retry, v_now),
+      case when v_hour_count >= v_policy.rolling_hour_limit then v_hour_retry else v_now end
+    );
+    v_account.last_violation_at := v_now;
+    update private.task_ingress_accounting as accounting
+    set applied_revision = v_account.applied_revision,
+        bucket_tokens = v_account.bucket_tokens,
+        bucket_updated_at = v_account.bucket_updated_at,
+        strikes = v_account.strikes,
+        last_violation_at = v_account.last_violation_at,
+        restriction_started_at = v_account.restriction_started_at,
+        restriction_until = v_account.restriction_until
+    where accounting.profile_id = v_account.profile_id
+      and accounting.task_id = v_account.task_id;
+    return query select false, 'admission_restricted'::text, v_account.restriction_until,
+      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+    return;
+  end if;
+
+  v_account.bucket_tokens := v_account.bucket_tokens - 1;
+  update private.task_ingress_accounting as accounting
+  set applied_revision = v_account.applied_revision,
+      bucket_tokens = v_account.bucket_tokens,
+      bucket_updated_at = v_account.bucket_updated_at,
+      restriction_started_at = null,
+      restriction_until = null
+  where accounting.profile_id = v_account.profile_id
+    and accounting.task_id = v_account.task_id;
+
+  -- A session lasts its policy duration. The task deadline is enforced
+  -- live instead: the lab never outlives it, leases never outlive the lab, and
+  -- every renewal rechecks eligibility. An extension thus reaches live sessions;
+  -- a deadline moved earlier ends them at their next renewal, within one lease.
+  v_hard_deadline := v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds);
+  insert into private.ingress_sessions (
+    session_id, profile_id, task_id, offering_id, ticket_generation,
+    instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
+    worker_host_id, endpoint_id, endpoint_generation, policy_revision,
+    admitted_at, hard_deadline_at, idle_timeout_seconds,
+    max_input_bytes, max_output_bytes, ingress_lease_expires_at
+  ) values (
+    p_session_id, v_ingress_ticket.profile_id, v_task.id, v_task.offering_id,
+    v_ingress_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation,
+    v_instance.generation_id,
+    v_ingress.ingress_host_id, p_process_generation, v_instance.worker_host_id,
+    v_endpoint.endpoint_id, v_endpoint.endpoint_generation, v_policy.revision,
+    v_now, v_hard_deadline, v_policy.idle_timeout_seconds,
+    v_policy.max_input_bytes, v_policy.max_output_bytes,
+    least(v_now + interval '30 seconds', v_hard_deadline, v_instance.expires_at)
+  );
+
+  return query select true, 'admitted'::text, null::timestamptz,
+    p_session_id, v_endpoint.endpoint_id, v_endpoint.endpoint_generation,
+    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint, v_hard_deadline,
+    v_policy.idle_timeout_seconds::integer, v_policy.max_input_bytes,
+    v_policy.max_output_bytes, v_policy.revision::integer;
+end
+$function$;
+
+ALTER FUNCTION "private"."admit_ingress_connection"(bytea, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.advance_offering_task_contracts()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  update private.tasks as task
+  set track_release_id = mapping.track_release_id,
+      task_version_id = mapping.task_version_id
+  from private.track_release_tasks as mapping
+  where task.offering_id = new.id
+    and mapping.track_release_id = new.track_release_id
+    and mapping.task_definition_id = task.task_definition_id
+    and mapping.task_key = task.task_key
+    and (task.track_release_id <> mapping.track_release_id
+      or task.task_version_id <> mapping.task_version_id);
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."advance_offering_task_contracts"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.advance_open_offerings_to_release (
+  p_track_release_id uuid
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_track_key text;
+  v_updated_count integer;
+begin
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
+
+  if v_track_key is null then
+    raise no_data_found using message = 'track_release_not_found';
+  end if;
+
+  -- One statement updates several offerings. Lock them first, in lock order
+  -- (24_task_operations), as the update itself takes rows in any order.
+  perform 1
+  from public.offerings as offering
+  where offering.track_key = v_track_key
+    and offering.status <> 'archived'
+    and offering.track_release_id is distinct from p_track_release_id
+  order by offering.id
+  for no key update;
+
+  update public.offerings as offering
+  set track_release_id = p_track_release_id
+  where offering.track_key = v_track_key
+    and offering.status <> 'archived'
+    and offering.track_release_id is distinct from p_track_release_id;
+
+  get diagnostics v_updated_count = row_count;
+  return v_updated_count;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.assert_instance_task_deadline()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_group_id uuid;
+begin
+  if tg_table_name = 'categories' then
+    v_group_id := new.id;
+  else
+    v_group_id := new.category_id;
+  end if;
+  if exists (
+    select 1
+    from private.categories as group_row
+    join private.tasks as task
+      on task.category_id = group_row.id
+    join private.task_versions as version
+      on version.id = task.task_version_id
+    where group_row.id = v_group_id
+      and group_row.submission_deadline is null
+      and version.backend = 'instance'
+  ) then
+    raise sqlstate 'PT400' using message = 'instance_task_deadline_required';
+  end if;
+  return null;
+end
+$function$;
+
+ALTER FUNCTION "private"."assert_instance_task_deadline"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.backfill_ingress_tickets (
+  p_after_profile_id uuid    DEFAULT NULL::uuid,
+  p_limit            integer DEFAULT 500
+)
+  RETURNS TABLE (
+    processed       integer,
+    last_profile_id uuid
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid;
+  v_processed integer := 0;
+  v_last uuid;
+begin
+  if p_limit is null or p_limit not between 1 and 1000 then
+    raise sqlstate 'PT400' using message = 'invalid_backfill_limit';
+  end if;
+  for v_profile_id in
+    select distinct membership.profile_id
+    from private.active_participants as membership
+    where p_after_profile_id is null or membership.profile_id > p_after_profile_id
+    order by membership.profile_id
+    limit p_limit
+  loop
+    perform private.ensure_ingress_ticket(v_profile_id);
+    v_processed := v_processed + 1;
+    v_last := v_profile_id;
+  end loop;
+  return query select v_processed, v_last;
+end
+$function$;
+
+ALTER FUNCTION "private"."backfill_ingress_tickets"(uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.backfill_task_ingress_policies (
+  p_after_task_id uuid    DEFAULT NULL::uuid,
+  p_limit         integer DEFAULT 500
+)
+  RETURNS TABLE (
+    processed    integer,
+    last_task_id uuid
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_task_id uuid;
+  v_processed integer := 0;
+  v_last uuid;
+begin
+  if p_limit is null or p_limit not between 1 and 1000 then
+    raise sqlstate 'PT400' using message = 'invalid_backfill_limit';
+  end if;
+  -- The page is the next tasks by ID. Publishing locks each one's
+  -- offering, so the page is processed in lock order (24_task_operations).
+  for v_task_id in
+    select page.id from (
+      select task.id, task.offering_id from private.tasks as task
+      where task.ingress_policy_revision is null
+        and (p_after_task_id is null or task.id > p_after_task_id)
+      order by task.id limit p_limit
+    ) as page
+    order by page.offering_id, page.id
+  loop
+    perform private.publish_task_ingress_policy(v_task_id, '{}'::jsonb);
+    v_processed := v_processed + 1;
+    v_last := greatest(v_last, v_task_id);
+  end loop;
+  return query select v_processed, v_last;
+end
+$function$;
+
+ALTER FUNCTION "private"."backfill_task_ingress_policies"(uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.bind_instance_worker_offering (
+  p_worker_host_id uuid,
+  p_offering_id    uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_worker private.worker_hosts%rowtype;
+begin
+  if p_worker_host_id is null or p_offering_id is null then
+    raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
+  end if;
+
+  if not exists (select 1 from public.offerings as offering where offering.id = p_offering_id) then
+    raise sqlstate 'PT404' using message = 'worker_offering_not_found';
+  end if;
+
+  select host.*
+  into v_worker
+  from private.worker_hosts as host
+  where host.worker_host_id = p_worker_host_id
+  for update;
+
+  if not found or v_worker.worker_kind <> 'instance_worker' then
+    raise sqlstate 'PT404' using message = 'instance_worker_not_found';
+  end if;
+
+  if v_worker.offering_id = p_offering_id then
+    return v_worker.worker_host_id;
+  end if;
+
+  if v_worker.offering_id is not null then
+    raise sqlstate 'PT409' using message = 'worker_offering_binding_conflict';
+  end if;
+
+  if exists (
+    select 1
+    from private.task_instances as instance
+    where instance.worker_host_id = p_worker_host_id
+      and instance.offering_id <> p_offering_id
+  ) then
+    raise sqlstate 'PT409' using message = 'worker_owned_instance_scope_conflict';
+  end if;
+
+  update private.worker_hosts as host
+  set offering_id = p_offering_id
+  where host.worker_host_id = p_worker_host_id;
+
+  return p_worker_host_id;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.can_download_task_object (
+  p_bucket_id   text,
+  p_object_name text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (EXISTS ( SELECT 1
+            FROM ((((((private.task_generation_outputs output
+              JOIN private.task_generations generation
+                ON
+                (((generation.generation_id = output.generation_id) AND (generation.profile_id = output.profile_id) AND (generation.task_id = output.task_id) AND
+                (generation.offering_id = output.offering_id))))
+              JOIN private.task_generation_artifacts artifact
+                ON
+                (((artifact.generation_id = output.generation_id) AND (artifact.profile_id = output.profile_id) AND (artifact.task_id = output.task_id) AND (artifact.offering_id =
+                output.offering_id))))
+              JOIN private.tasks task
+                ON (((task.id = output.task_id) AND (task.task_version_id = generation.task_version_id) AND (task.availability = 'enabled'::private.task_availability))))
+              JOIN public.offerings offering ON (((offering.id = output.offering_id) AND (offering.status = 'published'::private.offering_status))))
+              JOIN private.auth_user_links auth_link ON (((auth_link.profile_id = output.profile_id) AND (auth_link.auth_user_id = private.request_auth_user_id()))))
+              JOIN private.active_participants membership ON (((membership.offering_id = output.offering_id) AND (membership.profile_id = output.profile_id))))
+           WHERE
+             ((output.output_kind = 'download'::private.task_generation_output_kind) AND (output.object_ref = can_download_task_object.p_object_name) AND (generation.slot =
+             'current'::private.task_generation_slot) AND (generation.status = 'ready'::private.task_generation_status))))), false)
+  AS "coalesce";
+END;
+
+ALTER FUNCTION "private"."can_download_task_object"(text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.cancel_task_instance_generation (
+  p_generation_id uuid,
+  p_reason        text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_reason text;
+begin
+  if p_generation_id is null or p_reason is null then
+    raise sqlstate 'PT400' using message = 'instance_generation_cancellation_required';
+  end if;
+  v_reason := btrim(p_reason);
+  if char_length(v_reason) not between 1 and 2000 then
+    raise sqlstate 'PT400' using message = 'invalid_instance_generation_cancellation_reason';
+  end if;
+  update private.task_generations as generation
+  set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = v_reason
+  where generation.generation_id = p_generation_id and generation.backend = 'instance'
+    and generation.slot = 'pending' and generation.status = 'pending';
+  if found then
+    update private.task_generation_operations as operation
+    set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = v_reason
+    where operation.generation_id = p_generation_id and operation.status in ('queued', 'claimed');
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."cancel_task_instance_generation"(uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_next_task_work (
+  p_process_generation uuid,
+  p_operation_kind     text,
+  p_lease_seconds      integer DEFAULT 300,
+  p_buildable          jsonb   DEFAULT NULL::jsonb
+)
+  RETURNS TABLE (
+    operation_id   uuid,
+    operation_kind text,
+    claim          jsonb
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_candidate record;
+  v_claim jsonb;
+begin
+  if p_process_generation is null or p_operation_kind is null
+    or p_operation_kind not in ('build_task_artifact', 'provision_instance', 'cleanup_instance')
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+    or (case when p_operation_kind = 'build_task_artifact'
+      then not private.valid_task_buildable(p_buildable)
+      else p_buildable is not null end) then
+    raise sqlstate 'PT400' using message = 'invalid_task_delivery_request';
+  end if;
+  select * into v_host from private.worker_hosts
+  where worker_host_id = private.current_worker_host_id();
+  if not found or v_host.status <> 'active'
+    or (p_operation_kind = 'build_task_artifact' and v_host.worker_kind <> 'artifact_builder')
+    or (p_operation_kind <> 'build_task_artifact' and v_host.worker_kind <> 'instance_worker') then
+    raise sqlstate 'PT403' using message = 'worker_capability_required';
+  end if;
+  if v_host.current_process_generation is distinct from p_process_generation then
+    raise sqlstate 'PT409' using message = 'worker_process_fenced';
+  end if;
+
+  for v_candidate in
+    select operation.operation_id as id, operation.offering_id, operation.profile_id,
+      operation.requested_at
+    from private.task_generation_operations as operation
+    join private.task_generations as generation using (generation_id)
+    where p_operation_kind <> 'cleanup_instance'
+      and operation.operation_kind::text = p_operation_kind
+      and (operation.status = 'queued' or
+        (operation.status = 'claimed' and (
+          operation.lease_expires_at <= clock_timestamp()
+          -- A new process generation on this *same host* fences its
+          -- predecessor.  It may recover that predecessor's operation
+          -- immediately; it never steals a live lease from another host.
+          or (operation.worker_host_id = v_host.worker_host_id
+              and operation.process_generation is distinct from p_process_generation)
+        )))
+      and generation.slot = 'pending' and generation.status = 'pending'
+      and (
+        p_operation_kind <> 'provision_instance'
+        or generation.offering_id = v_host.offering_id
+      )
+      and private.worker_supports_task_version(v_host.worker_host_id, generation.task_version_id)
+      and (
+        p_operation_kind <> 'build_task_artifact'
+        or private.task_version_buildable(generation.task_version_id, p_buildable)
+      )
+    union all
+    select control.control_operation_id, control.offering_id, control.profile_id,
+      control.requested_at
+    from private.task_instance_control_operations as control
+    join private.task_instances as instance
+      on instance.instance_id = control.instance_id
+     and instance.instance_incarnation = control.instance_incarnation
+    where p_operation_kind = 'cleanup_instance' and instance.worker_host_id = v_host.worker_host_id
+      and (control.status = 'queued' or
+        (control.status = 'claimed' and (
+          control.lease_expires_at <= clock_timestamp()
+          or (control.worker_host_id = v_host.worker_host_id
+              and control.process_generation is distinct from p_process_generation)
+        )))
+    order by requested_at, id
+    limit 100
+  loop
+    begin
+      -- A busy participant is skipped, not waited for: the loop takes participants in
+      -- delivery order, not lock order, so it never waits for one while it
+      -- may hold another.
+      if not private.try_lock_participant(v_candidate.offering_id, v_candidate.profile_id) then
+        continue;
+      end if;
+      -- A new process generation has already fenced its predecessor in the
+      -- domain rows. Release only that predecessor's PGMQ visibility before
+      -- reading, so recovery is immediate instead of waiting for the old
+      -- visibility timeout. A lease belonging to another host is never
+      -- released here.
+      if p_operation_kind = 'cleanup_instance' then
+        if exists (
+          select 1
+          from private.task_instance_control_operations as control
+          where control.control_operation_id = v_candidate.id
+            and control.status = 'claimed'
+            and control.worker_host_id = v_host.worker_host_id
+            and control.process_generation is distinct from p_process_generation
+        ) then
+          perform private.task_queue_delivery(p_operation_kind, v_candidate.id, 'release');
+        end if;
+      elsif exists (
+        select 1
+        from private.task_generation_operations as operation
+        where operation.operation_id = v_candidate.id
+          and operation.status = 'claimed'
+          and operation.worker_host_id = v_host.worker_host_id
+          and operation.process_generation is distinct from p_process_generation
+      ) then
+        perform private.task_queue_delivery(p_operation_kind, v_candidate.id, 'release');
+      end if;
+      if not private.task_queue_delivery(p_operation_kind, v_candidate.id, 'read', p_lease_seconds) then
+        continue;
+      end if;
+      if p_operation_kind = 'build_task_artifact' then
+        select to_jsonb(result) into v_claim
+        from private.claim_task_artifact_build(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+      elsif p_operation_kind = 'provision_instance' then
+        select to_jsonb(result) into v_claim
+        from private.claim_task_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+      else
+        select to_jsonb(result) into v_claim
+        from private.claim_task_instance_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+      end if;
+      if v_claim is null then
+        continue;
+      end if;
+      return query select v_candidate.id, p_operation_kind, v_claim;
+      return;
+    exception when sqlstate 'PT409' or sqlstate 'PT403' then
+      -- Capacity/authorization may change between discovery and claim. The
+      -- subtransaction rolls back visibility as well as partial reservations.
+      continue;
+    end;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_next_task_work"(uuid, text, integer, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_task_artifact_build (
+  p_operation_id       uuid,
+  p_process_generation uuid,
+  p_lease_seconds      integer DEFAULT 300
+)
+  RETURNS TABLE (
+    operation_id       uuid,
+    generation_id      uuid,
+    task_id            uuid,
+    task_version       text,
+    backend            text,
+    lease_token        uuid,
+    lease_expires_at   timestamp with time zone,
+    process_generation uuid
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_worker_host_id uuid;
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_state private.task_participant_states%rowtype;
+  v_task_version private.task_versions%rowtype;
+begin
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
+  from private.task_generation_operations as target
+  where target.operation_id = p_operation_id;
+
+  if p_operation_id is null or p_process_generation is null
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+  then
+    raise sqlstate 'PT400' using message = 'invalid_artifact_build_claim';
+  end if;
+
+  v_host := private.require_worker_host('artifact_builder', p_process_generation);
+  v_worker_host_id := v_host.worker_host_id;
+
+  v_operation := private.lock_task_operation(p_operation_id);
+
+  if v_operation.operation_kind <> 'build_task_artifact' then
+    raise sqlstate 'PT403' using message = 'artifact_build_operation_required';
+  end if;
+
+  if v_operation.status not in ('queued', 'claimed') then
+    raise sqlstate 'PT409' using message = 'task_operation_not_claimable';
+  end if;
+
+  select state.*
+  into v_state
+  from private.task_participant_states as state
+  where state.profile_id = v_operation.profile_id
+    and state.task_id = v_operation.task_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_state_not_found';
+  end if;
+
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id
+  for update;
+
+  if not found
+    or v_generation.slot <> 'pending'
+    or v_generation.status <> 'pending'
+  then
+    raise sqlstate 'PT409' using message = 'task_generation_not_pending';
+  end if;
+
+  if v_state.generation_locked_at is not null then
+    raise sqlstate 'PT409' using message = 'task_generation_locked';
+  end if;
+
+  select version.*
+  into v_task_version
+  from private.task_versions as version
+  where version.id = v_generation.task_version_id
+    and version.task_definition_id = v_generation.task_definition_id;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_version_not_found';
+  end if;
+
+  if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
+    raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
+  end if;
+
+  if v_operation.status = 'claimed' then
+    if v_operation.worker_host_id = v_worker_host_id
+      and v_operation.process_generation = p_process_generation
+      and v_operation.lease_expires_at > clock_timestamp()
+    then
+      return query
+      select v_operation.operation_id,
+             v_operation.generation_id,
+             v_operation.task_id,
+             v_task_version.task_version::text,
+             v_generation.backend::text,
+             v_operation.lease_token,
+             v_operation.lease_expires_at,
+             v_operation.process_generation;
+      return;
+    elsif v_operation.lease_expires_at > clock_timestamp() then
+      raise sqlstate 'PT409' using message = 'task_operation_leased';
+    end if;
+  end if;
+
+  update private.task_generation_operations as operation
+  set status = 'claimed',
+      worker_host_id = v_worker_host_id,
+      process_generation = p_process_generation,
+      lease_token = gen_random_uuid(),
+      lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds),
+      attempt_count = operation.attempt_count + 1,
+      claimed_at = clock_timestamp(),
+      completed_at = null,
+      failed_at = null,
+      cancelled_at = null,
+      terminal_reason = null
+  where operation.operation_id = v_operation.operation_id
+  returning operation.* into v_operation;
+
+  return query
+  select v_operation.operation_id,
+         v_operation.generation_id,
+         v_operation.task_id,
+         v_task_version.task_version::text,
+         v_generation.backend::text,
+         v_operation.lease_token,
+         v_operation.lease_expires_at,
+         v_operation.process_generation;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_task_artifact_build"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_task_instance_cleanup (
+  p_control_operation_id uuid,
+  p_process_generation   uuid,
+  p_lease_seconds        integer DEFAULT 300
+)
+  RETURNS TABLE (
+    control_operation_id    uuid,
+    generation_id           uuid,
+    instance_id             uuid,
+    instance_incarnation    uuid,
+    lease_token             uuid,
+    lease_expires_at        timestamp with time zone,
+    process_generation      uuid,
+    control_kind            text,
+    successor_generation_id uuid
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_worker_host_id uuid; v_host private.worker_hosts%rowtype;
+  v_control private.task_instance_control_operations%rowtype;
+  v_instance private.task_instances%rowtype;
+begin
+  perform private.lock_participant(target.offering_id, target.profile_id)
+  from private.task_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
+  if p_control_operation_id is null or p_process_generation is null
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+  then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_claim'; end if;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  v_worker_host_id := v_host.worker_host_id;
+  select control.* into v_control from private.task_instance_control_operations as control
+  where control.control_operation_id = p_control_operation_id for update;
+  if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
+  select instance.* into v_instance from private.task_instances as instance
+  where instance.instance_id = v_control.instance_id and instance.instance_incarnation = v_control.instance_incarnation
+    and instance.worker_host_id = v_worker_host_id for update;
+  if not found then raise sqlstate 'PT403' using message = 'instance_cleanup_host_mismatch'; end if;
+  if v_control.status = 'claimed' and v_control.worker_host_id = v_worker_host_id
+    and v_control.process_generation = p_process_generation and v_control.lease_expires_at > clock_timestamp()
+  then
+    return query select v_control.control_operation_id, v_control.generation_id, v_instance.instance_id,
+      v_instance.instance_incarnation, v_control.lease_token, v_control.lease_expires_at,
+      v_control.process_generation, v_control.control_kind::text, v_control.successor_generation_id;
+    return;
+  end if;
+  if v_control.status not in ('queued', 'claimed')
+    or (v_control.status = 'claimed' and v_control.lease_expires_at > clock_timestamp()
+      and (v_control.worker_host_id is distinct from v_worker_host_id
+        or v_control.process_generation = p_process_generation))
+  then raise sqlstate 'PT409' using message = 'instance_cleanup_not_claimable'; end if;
+  if v_instance.state = 'ready'
+    and v_instance.expires_at > clock_timestamp()
+    and private.task_execution_eligible(
+      v_instance.profile_id, v_instance.task_id, v_instance.offering_id, clock_timestamp()
+    )
+  then
+    perform private.task_queue_delivery(
+      'cleanup_instance', v_control.control_operation_id, 'renew',
+      least(3600, greatest(1, ceil(extract(epoch from
+        least(
+          v_instance.expires_at,
+          private.effective_task_deadline(
+            v_instance.task_id, v_instance.offering_id, v_instance.profile_id
+          )
+        ) - clock_timestamp()
+      ))::integer))
+    );
+    return;
+  end if;
+  if v_instance.state not in ('ready', 'cleanup_pending') then
+    raise sqlstate 'PT409' using message = 'instance_cleanup_not_claimable';
+  end if;
+  update private.task_instance_control_operations as control
+  set status = 'claimed', worker_host_id = v_worker_host_id, process_generation = p_process_generation,
+      lease_token = gen_random_uuid(), lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds),
+      attempt_count = control.attempt_count + 1, claimed_at = clock_timestamp(),
+      completed_at = null, cancelled_at = null, terminal_reason = null
+  where control.control_operation_id = v_control.control_operation_id returning control.* into v_control;
+  if v_instance.state = 'ready' then
+    update private.task_instances as instance
+    set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id
+      and instance.instance_incarnation = v_instance.instance_incarnation
+    returning instance.* into v_instance;
+  end if;
+  return query select v_control.control_operation_id, v_control.generation_id, v_instance.instance_id,
+    v_instance.instance_incarnation, v_control.lease_token, v_control.lease_expires_at,
+    v_control.process_generation, v_control.control_kind::text, v_control.successor_generation_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_task_instance_cleanup"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_task_instance_provision (
+  p_operation_id       uuid,
+  p_process_generation uuid,
+  p_lease_seconds      integer DEFAULT 300
+)
+  RETURNS TABLE (
+    instance_id              uuid,
+    operation_id             uuid,
+    generation_id            uuid,
+    task_id                  uuid,
+    task_version             text,
+    instance_incarnation     uuid,
+    provision_lease_token    uuid,
+    provisioning_deadline_at timestamp with time zone,
+    expires_at               timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_worker_host_id uuid;
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_state private.task_participant_states%rowtype;
+  v_task_version private.task_versions%rowtype;
+  v_instance private.task_instances%rowtype;
+  v_capacity private.task_instance_capacity%rowtype;
+  v_reserved_units bigint;
+  v_provisioning_count bigint;
+  v_deadline timestamptz;
+  v_terminal_reason text;
+  v_now timestamptz;
+  v_expires_at timestamptz;
+  v_lease_token uuid;
+begin
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
+  from private.task_generation_operations as target where target.operation_id = p_operation_id;
+  if p_operation_id is null or p_process_generation is null
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+  then raise sqlstate 'PT400' using message = 'invalid_instance_provision_claim'; end if;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  v_worker_host_id := v_host.worker_host_id;
+  v_operation := private.lock_task_operation(p_operation_id);
+  if v_operation.operation_kind <> 'provision_instance' then
+    raise sqlstate 'PT403' using message = 'instance_provision_operation_required';
+  end if;
+  if v_host.offering_id is distinct from v_operation.offering_id then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
+  end if;
+  select instance.* into v_instance from private.task_instances as instance
+  where instance.operation_id = v_operation.operation_id for update;
+
+  if found then
+    if v_instance.worker_host_id <> v_worker_host_id then
+      raise sqlstate 'PT409' using message = 'instance_instance_host_conflict';
+    end if;
+    if v_instance.state <> 'provisioning' then
+      raise sqlstate 'PT409' using message = 'instance_instance_state_conflict';
+    end if;
+    -- A provision has a hard deadline independent of its renewable lease.
+    -- Retire an expired reservation instead of giving a new process a claim
+    -- that can never complete. This also schedules cleanup of a stray sandbox.
+    if v_instance.provisioning_deadline_at <= clock_timestamp()
+      or v_instance.expires_at <= clock_timestamp()
+    then
+      update private.task_generations as generation
+      set slot = null, status = 'failed', failed_at = clock_timestamp(),
+          terminal_reason = 'instance_provisioning_deadline_expired'
+      where generation.generation_id = v_operation.generation_id
+        and generation.status = 'pending';
+      update private.task_generation_operations as operation
+      set status = 'failed', failed_at = clock_timestamp(),
+          terminal_reason = 'instance_provisioning_deadline_expired'
+      where operation.operation_id = v_operation.operation_id;
+      update private.task_instances as instance
+      set state = 'cleanup_pending', failure_reason = 'instance_provisioning_deadline_expired'
+      where instance.instance_id = v_instance.instance_id;
+      return;
+    end if;
+    if v_operation.status = 'claimed' and v_operation.worker_host_id = v_worker_host_id
+      and v_operation.process_generation = p_process_generation
+      and v_operation.lease_expires_at > clock_timestamp()
+    then
+      return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
+        v_operation.task_id, (select version.task_version::text from private.task_generations as generation
+          join private.task_versions as version on version.id = generation.task_version_id
+          where generation.generation_id = v_operation.generation_id),
+        v_instance.instance_incarnation, v_instance.provision_lease_token,
+        v_instance.provisioning_deadline_at, v_instance.expires_at;
+      return;
+    end if;
+    if v_operation.status not in ('queued', 'claimed')
+      or (v_operation.status = 'claimed' and v_operation.lease_expires_at > clock_timestamp()
+        and (v_operation.worker_host_id is distinct from v_worker_host_id
+          or v_operation.process_generation = p_process_generation))
+    then raise sqlstate 'PT409' using message = 'task_operation_not_claimable'; end if;
+    v_lease_token := gen_random_uuid();
+    update private.task_generation_operations as operation
+    set status = 'claimed', worker_host_id = v_worker_host_id, process_generation = p_process_generation,
+        lease_token = v_lease_token, lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds),
+        attempt_count = operation.attempt_count + 1, claimed_at = clock_timestamp(),
+        completed_at = null, failed_at = null, cancelled_at = null, terminal_reason = null
+    where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
+    update private.task_instances as instance
+    set worker_host_id = v_worker_host_id, process_generation = p_process_generation,
+        provision_lease_token = v_lease_token
+    where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
+    return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
+      v_operation.task_id, (select version.task_version::text from private.task_generations as generation
+        join private.task_versions as version on version.id = generation.task_version_id
+        where generation.generation_id = v_operation.generation_id),
+      v_instance.instance_incarnation, v_instance.provision_lease_token,
+      v_instance.provisioning_deadline_at, v_instance.expires_at;
+    return;
+  end if;
+
+  if v_operation.status not in ('queued', 'claimed')
+    or (v_operation.status = 'claimed' and v_operation.lease_expires_at > clock_timestamp()
+      and (v_operation.worker_host_id is distinct from v_worker_host_id
+        or v_operation.process_generation = p_process_generation))
+  then raise sqlstate 'PT409' using message = 'task_operation_not_claimable'; end if;
+  select state.* into v_state from private.task_participant_states as state
+  where state.profile_id = v_operation.profile_id and state.task_id = v_operation.task_id for update;
+  if not found or v_state.generation_locked_at is not null then
+    raise sqlstate 'PT409' using message = 'task_generation_locked';
+  end if;
+  select generation.* into v_generation from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id for update;
+  if not found or v_generation.backend <> 'instance' or v_generation.slot <> 'pending'
+    or v_generation.status <> 'pending'
+  then raise sqlstate 'PT409' using message = 'task_generation_not_pending'; end if;
+  if not private.task_generation_instance_prerequisites_complete(v_generation.generation_id) then
+    raise sqlstate 'PT409' using message = 'instance_generation_prerequisites_incomplete';
+  end if;
+  if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
+    raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
+  end if;
+  if exists (select 1 from private.task_instances as instance
+    where instance.profile_id = v_generation.profile_id
+      and instance.state in ('provisioning', 'ready', 'cleanup_pending')) then
+    raise sqlstate 'PT409' using message = 'participant_instance_instance_exists';
+  end if;
+  insert into private.task_instance_capacity (capacity_key) values (true)
+  on conflict (capacity_key) do nothing;
+  select capacity.* into v_capacity from private.task_instance_capacity as capacity
+  where capacity.capacity_key for update;
+  select coalesce(sum(instance.resource_units), 0)::bigint,
+    coalesce(sum(case when instance.state = 'provisioning' then 1 else 0 end), 0)::bigint
+  into v_reserved_units, v_provisioning_count
+  from private.task_instances as instance
+  where instance.state in ('provisioning', 'ready', 'cleanup_pending');
+  if v_reserved_units + 1 > v_capacity.global_resource_limit then
+    raise sqlstate 'PT409' using message = 'instance_capacity_unavailable';
+  end if;
+  if v_provisioning_count >= v_capacity.max_concurrent_provisioning then
+    raise sqlstate 'PT409' using message = 'instance_provisioning_capacity_unavailable';
+  end if;
+  v_deadline := private.effective_task_deadline(v_generation.task_id, v_generation.offering_id, v_generation.profile_id);
+  -- A sandbox lifetime is bounded by the task deadline, so a pending
+  -- generation whose deadline is missing or already closed can never be
+  -- provisioned.  Fail it terminally; a rejection here would only be skipped
+  -- by the delivery loop and leave the participant waiting indefinitely.
+  if v_deadline is null or v_deadline <= clock_timestamp() then
+    v_terminal_reason := case when v_deadline is null
+      then 'instance_execution_deadline_required'
+      else 'task_deadline_closed'
+    end;
+    update private.task_generations as generation
+    set slot = null, status = 'failed', failed_at = clock_timestamp(),
+        terminal_reason = v_terminal_reason
+    where generation.generation_id = v_operation.generation_id
+      and generation.status = 'pending';
+    update private.task_generation_operations as operation
+    set status = 'failed', failed_at = clock_timestamp(),
+        terminal_reason = v_terminal_reason
+    where operation.operation_id = v_operation.operation_id
+      and operation.status in ('queued', 'claimed');
+    return;
+  end if;
+  v_now := clock_timestamp();
+  v_expires_at := least(v_now + pg_catalog.make_interval(secs => v_capacity.max_lifetime_seconds),
+    v_now + pg_catalog.make_interval(secs => v_capacity.max_absolute_lifetime_seconds), v_deadline);
+  if v_expires_at <= v_now then raise sqlstate 'PT409' using message = 'instance_execution_window_closed'; end if;
+  select version.* into v_task_version from private.task_versions as version
+  where version.id = v_generation.task_version_id;
+  if not found then raise sqlstate 'PT409' using message = 'task_version_not_found'; end if;
+  v_lease_token := gen_random_uuid();
+  update private.task_generation_operations as operation
+  set status = 'claimed', worker_host_id = v_worker_host_id, process_generation = p_process_generation,
+      lease_token = v_lease_token, lease_expires_at = v_now + pg_catalog.make_interval(secs => p_lease_seconds),
+      attempt_count = operation.attempt_count + 1, claimed_at = v_now,
+      completed_at = null, failed_at = null, cancelled_at = null, terminal_reason = null
+  where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
+  insert into private.task_instances (
+    generation_id, profile_id, task_id, offering_id, operation_id, operation_kind,
+    worker_host_id, process_generation, provision_lease_token, state, resource_units,
+    authorized_at, provisioning_deadline_at, expires_at
+  ) values (
+    v_generation.generation_id, v_generation.profile_id, v_generation.task_id, v_generation.offering_id,
+    v_operation.operation_id, v_operation.operation_kind, v_worker_host_id, p_process_generation,
+    v_lease_token, 'provisioning', 1, v_now,
+    v_now + pg_catalog.make_interval(secs => v_capacity.provisioning_timeout_seconds), v_expires_at
+  ) returning * into v_instance;
+  return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
+    v_operation.task_id, v_task_version.task_version::text,
+    v_instance.instance_incarnation, v_instance.provision_lease_token,
+    v_instance.provisioning_deadline_at, v_instance.expires_at;
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_task_instance_provision"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.claim_worker_ingress_session (
+  p_session_id         uuid,
+  p_process_generation uuid
+)
+  RETURNS TABLE (
+    claimed                   boolean,
+    result_code               text,
+    instance_id               uuid,
+    instance_incarnation      uuid,
+    service_name              text,
+    hard_deadline_at          timestamp with time zone,
+    idle_timeout_seconds      integer,
+    max_input_bytes           bigint,
+    max_output_bytes          bigint,
+    worker_lease_expires_at   timestamp with time zone,
+    expected_ingress_peer_uid bigint
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_now timestamptz;
+  v_worker private.worker_hosts%rowtype;
+  v_session private.ingress_sessions%rowtype;
+  v_instance private.task_instances%rowtype;
+begin
+  if p_session_id is null or p_process_generation is null then
+    raise sqlstate 'PT400' using message = 'invalid_worker_session_claim';
+  end if;
+  select host.* into v_worker from private.worker_hosts as host
+  where host.worker_host_id = private.current_worker_host_id();
+  if not found or v_worker.status <> 'active' or v_worker.worker_kind <> 'instance_worker' then
+    raise sqlstate 'PT403' using message = 'worker_host_not_active';
+  end if;
+  if v_worker.current_process_generation is distinct from p_process_generation then
+    raise sqlstate 'PT409' using message = 'worker_process_fenced';
+  end if;
+
+  select session.* into v_session
+  from private.ingress_sessions as session
+  where session.session_id = p_session_id;
+  if not found then
+    raise sqlstate 'PT404' using message = 'ingress_session_not_found';
+  end if;
+  perform private.lock_participant(v_session.offering_id, v_session.profile_id);
+  select instance.* into v_instance
+  from private.task_instances as instance
+  where instance.instance_id = v_session.instance_id
+    and instance.instance_incarnation = v_session.instance_incarnation
+    and instance.worker_host_id = v_worker.worker_host_id
+  for update;
+  v_now := clock_timestamp();
+  select session.* into strict v_session
+  from private.ingress_sessions as session
+  where session.session_id = p_session_id for update;
+
+  if v_session.worker_host_id <> v_worker.worker_host_id
+    or v_session.offering_id <> v_worker.offering_id
+  then
+    raise sqlstate 'PT403' using message = 'ingress_session_worker_mismatch';
+  end if;
+  if v_session.state <> 'reserved' then
+    return query select false, 'session_not_claimable'::text, null::uuid, null::uuid,
+      null::text, null::timestamptz, null::integer, null::bigint, null::bigint,
+      null::timestamptz, null::bigint;
+    return;
+  end if;
+  if v_session.ingress_lease_expires_at <= v_now or v_session.hard_deadline_at <= v_now
+    or not private.task_execution_eligible(
+      v_session.profile_id, v_session.task_id, v_session.offering_id, v_now
+    )
+    or not exists (
+      select 1 from private.ingress_tickets as ingress_ticket
+      where ingress_ticket.profile_id = v_session.profile_id
+        and ingress_ticket.generation = v_session.ticket_generation
+        and ingress_ticket.revoked_at is null
+    )
+    or v_instance.instance_id is null
+    or v_instance.state <> 'ready'
+    or v_instance.expires_at <= v_now
+  then
+    update private.ingress_sessions as session
+    set state = 'closing', outcome = 'claim_denied',
+        close_reason = 'session authorization changed before backend claim'
+    where session.session_id = p_session_id;
+    return query select false, 'authorization_expired'::text, null::uuid, null::uuid,
+      null::text, null::timestamptz, null::integer, null::bigint, null::bigint,
+      null::timestamptz, null::bigint;
+    return;
+  end if;
+
+  update private.ingress_sessions as session
+  set state = 'active', activated_at = v_now,
+      worker_process_generation = p_process_generation,
+      worker_lease_expires_at = least(
+        v_now + interval '30 seconds', session.hard_deadline_at, v_instance.expires_at
+      )
+  where session.session_id = p_session_id
+  returning session.* into v_session;
+  return query select true, 'claimed'::text, v_session.instance_id,
+    v_session.instance_incarnation, v_session.service_name,
+    v_session.hard_deadline_at, v_session.idle_timeout_seconds::integer,
+    v_session.max_input_bytes, v_session.max_output_bytes,
+    v_session.worker_lease_expires_at,
+    (select ingress.expected_peer_uid::bigint
+     from private.ingress_hosts as ingress
+     where ingress.ingress_host_id = v_session.ingress_host_id);
+end
+$function$;
+
+ALTER FUNCTION "private"."claim_worker_ingress_session"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.close_archived_offering_execution()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if old.status <> 'archived' and new.status = 'archived' then
+    update private.ingress_sessions as session
+    set state = 'closing', outcome = coalesce(session.outcome, 'offering_archived'),
+        close_reason = coalesce(session.close_reason, 'offering archived')
+    where session.offering_id = new.id
+      and session.state in ('reserved', 'active');
+    update private.task_instances as instance
+    set state = 'cleanup_pending', failure_reason = 'offering archived'
+    where instance.offering_id = new.id
+      and instance.state in ('provisioning', 'ready');
+  end if;
+  return new;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.close_completed_task_execution()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if old.generation_locked_at is null and new.generation_locked_at is not null then
+    perform private.end_task_execution(
+      new.profile_id, new.task_id, 'task completed'
+    );
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."close_completed_task_execution"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.close_ingress_sessions (
+  p_process_generation uuid,
+  p_reports            jsonb
+)
+  RETURNS TABLE (
+    session_id uuid,
+    state      private.ingress_session_state
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_side text;
+  v_ingress_id uuid;
+  v_worker_id uuid;
+  v_current_generation uuid;
+  v_session_id uuid;
+  v_offering_id uuid;
+  v_profile_id uuid;
+  v_input_bytes bigint;
+  v_output_bytes bigint;
+  v_outcome text;
+  v_reason text;
+  v_session private.ingress_sessions%rowtype;
+  v_now timestamptz;
+begin
+  if p_process_generation is null or p_reports is null
+    or pg_catalog.jsonb_typeof(p_reports) <> 'array'
+    or pg_catalog.jsonb_array_length(p_reports) not between 1 and 100
+    or (select count(*) <> count(distinct value->>'session_id')
+        from pg_catalog.jsonb_array_elements(p_reports))
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_closure_batch';
+  end if;
+  v_side := private.current_ingress_relay_side();
+  if v_side = 'ingress' then
+    v_ingress_id := private.current_ingress_host_id();
+    select host.current_process_generation into v_current_generation
+    from private.ingress_hosts as host where host.ingress_host_id = v_ingress_id;
+  else
+    v_worker_id := private.current_worker_host_id();
+    select host.current_process_generation into v_current_generation
+    from private.worker_hosts as host where host.worker_host_id = v_worker_id;
+  end if;
+  if v_current_generation is distinct from p_process_generation then
+    raise sqlstate 'PT409' using message = 'relay_process_fenced';
+  end if;
+
+  if not private.valid_ingress_relay_reports(p_reports,
+    '{"session_id":"string","input_bytes":"number","output_bytes":"number","outcome":"string","reason":"string"}')
+    or exists (
+      select 1
+      from pg_catalog.jsonb_to_recordset(p_reports) as report(outcome text, reason text)
+      where report.outcome <> pg_catalog.btrim(report.outcome)
+        or pg_catalog.char_length(report.outcome) not between 1 and 64
+        or report.reason <> pg_catalog.btrim(report.reason)
+        or pg_catalog.char_length(report.reason) not between 1 and 255
+    )
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_closure_report';
+  end if;
+
+  -- Participants are locked in lock order, as in renew_ingress_sessions.
+  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
+    select report.session_id, session.offering_id, session.profile_id,
+      report.input_bytes, report.output_bytes, report.outcome, report.reason
+    from pg_catalog.jsonb_to_recordset(p_reports)
+      as report(session_id uuid, input_bytes bigint, output_bytes bigint, outcome text, reason text)
+    left join private.ingress_sessions as session
+      on session.session_id = report.session_id
+    order by session.offering_id, session.profile_id, report.session_id
+  loop
+    if v_offering_id is null then
+      continue;
+    end if;
+    perform private.lock_participant(v_offering_id, v_profile_id);
+    select session.* into v_session
+    from private.ingress_sessions as session
+    where session.session_id = v_session_id for update;
+    if not found then
+      continue;
+    end if;
+    if (v_side = 'ingress' and (
+        v_session.ingress_host_id is distinct from v_ingress_id
+        or v_session.ingress_process_generation is distinct from p_process_generation
+      )) or (v_side = 'worker' and (
+        v_session.worker_host_id is distinct from v_worker_id
+        or v_session.worker_process_generation is distinct from p_process_generation
+      ))
+    then
+      raise sqlstate 'PT403' using message = 'ingress_session_owner_mismatch';
+    end if;
+    if v_input_bytes > v_session.max_input_bytes or v_output_bytes > v_session.max_output_bytes
+      or v_input_bytes < (case when v_side = 'ingress' then v_session.ingress_input_bytes else v_session.worker_input_bytes end)
+      or v_output_bytes < (case when v_side = 'ingress' then v_session.ingress_output_bytes else v_session.worker_output_bytes end)
+    then
+      raise sqlstate 'PT400' using message = 'invalid_ingress_cumulative_counters';
+    end if;
+    v_now := clock_timestamp();
+    if v_side = 'ingress' then
+      update private.ingress_sessions as session
+      set ingress_input_bytes = v_input_bytes,
+          ingress_output_bytes = v_output_bytes,
+          ingress_closed_at = coalesce(session.ingress_closed_at, v_now),
+          worker_closed_at = case
+            when session.state = 'reserved' then coalesce(session.worker_closed_at, v_now)
+            else session.worker_closed_at end,
+          state = case
+            when session.state = 'reserved'
+              or session.worker_closed_at is not null
+              or session.worker_lease_expires_at <= v_now
+            then 'closed'::private.ingress_session_state
+            else 'closing'::private.ingress_session_state end,
+          outcome = coalesce(session.outcome, v_outcome),
+          close_reason = coalesce(session.close_reason, v_reason),
+          closed_at = case
+            when session.state = 'reserved'
+              or session.worker_closed_at is not null
+              or session.worker_lease_expires_at <= v_now
+            then coalesce(session.closed_at, v_now)
+            else session.closed_at end
+      where session.session_id = v_session_id
+      returning session.* into v_session;
+    else
+      update private.ingress_sessions as session
+      set worker_input_bytes = v_input_bytes,
+          worker_output_bytes = v_output_bytes,
+          worker_closed_at = coalesce(session.worker_closed_at, v_now),
+          state = case
+            when session.ingress_closed_at is not null
+              or session.ingress_lease_expires_at <= v_now
+            then 'closed'::private.ingress_session_state
+            else 'closing'::private.ingress_session_state end,
+          outcome = coalesce(session.outcome, v_outcome),
+          close_reason = coalesce(session.close_reason, v_reason),
+          closed_at = case
+            when session.ingress_closed_at is not null
+              or session.ingress_lease_expires_at <= v_now
+            then coalesce(session.closed_at, v_now)
+            else session.closed_at end
+      where session.session_id = v_session_id
+      returning session.* into v_session;
+    end if;
+    return query select v_session.session_id, v_session.state;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."close_ingress_sessions"(uuid, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.close_membership_ingress_sessions()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if old.role = 'participant' and old.status = 'active'
+    and (new.role <> 'participant' or new.status <> 'active')
+  then
+    update private.ingress_sessions as session
+    set state = 'closing', outcome = coalesce(session.outcome, 'membership_revoked'),
+        close_reason = coalesce(session.close_reason, 'active participant membership ended')
+    where session.profile_id = new.profile_id
+      and session.offering_id = new.offering_id
+      and session.state in ('reserved', 'active');
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."close_membership_ingress_sessions"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_task_artifact_build (
+  p_operation_id    uuid,
+  p_lease_token     uuid,
+  p_artifact_ref    text,
+  p_artifact_digest text
+)
+  RETURNS TABLE (
+    operation_id      uuid,
+    generation_id     uuid,
+    operation_status  text,
+    generation_status text,
+    slot              text,
+    artifact_digest   text
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_worker_host_id uuid;
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_state private.task_participant_states%rowtype;
+  v_artifact private.task_generation_artifacts%rowtype;
+begin
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
+  from private.task_generation_operations as target
+  where target.operation_id = p_operation_id;
+
+  if p_operation_id is null or p_lease_token is null
+    or p_artifact_ref is null or p_artifact_digest is null
+  then
+    raise sqlstate 'PT400' using message = 'artifact_completion_request_required';
+  end if;
+
+  if p_artifact_ref <> btrim(p_artifact_ref)
+    or char_length(p_artifact_ref) not between 1 and 2048
+    or p_artifact_ref ~ '[[:cntrl:]]'
+    or not private.valid_sha256_hex(p_artifact_digest)
+  then
+    raise sqlstate 'PT400' using message = 'invalid_artifact_provenance';
+  end if;
+
+  v_host := private.require_worker_host('artifact_builder');
+  v_worker_host_id := v_host.worker_host_id;
+
+  v_operation := private.lock_task_operation(p_operation_id);
+
+  if v_operation.operation_kind <> 'build_task_artifact'
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
+  then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_conflict';
+  end if;
+
+  if v_operation.status = 'completed' then
+    select artifact.*
+    into v_artifact
+    from private.task_generation_artifacts as artifact
+    where artifact.generation_id = v_operation.generation_id
+      and artifact.profile_id = v_operation.profile_id
+      and artifact.task_id = v_operation.task_id
+      and artifact.offering_id = v_operation.offering_id;
+
+    if not found
+      or v_artifact.artifact_ref <> p_artifact_ref
+      or v_artifact.artifact_digest <> p_artifact_digest
+    then
+      raise sqlstate 'PT409' using message = 'artifact_completion_conflict';
+    end if;
+
+    select generation.*
+    into v_generation
+    from private.task_generations as generation
+    where generation.generation_id = v_operation.generation_id;
+
+    return query
+    select v_operation.operation_id,
+           v_operation.generation_id,
+           v_operation.status::text,
+           v_generation.status::text,
+           v_generation.slot::text,
+           v_artifact.artifact_digest::text;
+    return;
+  end if;
+
+  if v_operation.status <> 'claimed' then
+    raise sqlstate 'PT409' using message = 'task_operation_not_claimed';
+  end if;
+
+  if v_operation.lease_expires_at <= clock_timestamp() then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_expired';
+  end if;
+
+  select state.*
+  into v_state
+  from private.task_participant_states as state
+  where state.profile_id = v_operation.profile_id
+    and state.task_id = v_operation.task_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_state_not_found';
+  end if;
+
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id
+  for update;
+
+  if not found
+    or v_generation.slot <> 'pending'
+    or v_generation.status <> 'pending'
+  then
+    raise sqlstate 'PT409' using message = 'task_generation_not_pending';
+  end if;
+
+  if v_state.generation_locked_at is not null then
+    raise sqlstate 'PT409' using message = 'task_generation_locked';
+  end if;
+
+  if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
+    raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
+  end if;
+
+  if exists (
+    select 1
+    from private.task_generation_artifacts as artifact
+    where artifact.generation_id = v_generation.generation_id
+  ) then
+    raise sqlstate 'PT409' using message = 'artifact_already_committed';
+  end if;
+
+  if exists (
+    select 1
+    from private.task_version_stages as stage
+    where stage.task_version_id = v_generation.task_version_id
+      and stage.task_definition_id = v_generation.task_definition_id
+      and stage.stage_type in ('generated_answer', 'shared_answer')
+      and stage.scoring_mode = 'automatic'
+      and not exists (
+        select 1
+        from private.task_verifiers as verifier
+        where verifier.task_version_id = stage.task_version_id
+          and verifier.stage_id = stage.id
+          and verifier.stage_key = stage.stage_key
+          and (
+            (
+              stage.verifier_kind = 'shared'
+              and verifier.verifier_kind = 'shared'
+              and verifier.generation_id is null
+            )
+            or (
+              stage.verifier_kind = 'generated'
+              and verifier.verifier_kind = 'generated'
+              and verifier.generation_id = v_generation.generation_id
+              and verifier.profile_id = v_generation.profile_id
+              and verifier.task_id = v_generation.task_id
+              and verifier.offering_id = v_generation.offering_id
+            )
+          )
+      )
+  ) then
+    raise sqlstate 'PT409' using message = 'task_verifiers_incomplete';
+  end if;
+
+  if v_generation.backend = 'artifact'
+    and not exists (
+      select 1
+      from private.task_generation_outputs as output
+      where output.generation_id = v_generation.generation_id
+        and output.profile_id = v_generation.profile_id
+        and output.task_id = v_generation.task_id
+        and output.offering_id = v_generation.offering_id
+        and output.output_kind = 'download'
+    )
+  then
+    raise sqlstate 'PT409' using message = 'task_download_output_required';
+  end if;
+
+  insert into private.task_generation_artifacts (
+    generation_id,
+    profile_id,
+    task_id,
+    offering_id,
+    operation_id,
+    operation_kind,
+    artifact_ref,
+    artifact_digest
+  )
+  values (
+    v_generation.generation_id,
+    v_generation.profile_id,
+    v_generation.task_id,
+    v_generation.offering_id,
+    v_operation.operation_id,
+    v_operation.operation_kind,
+    p_artifact_ref,
+    p_artifact_digest
+  )
+  returning * into v_artifact;
+
+  if v_generation.backend = 'artifact' then
+    update private.task_generations as generation
+    set slot = null,
+        status = 'superseded',
+        superseded_at = clock_timestamp()
+    where generation.profile_id = v_generation.profile_id
+      and generation.task_id = v_generation.task_id
+      and generation.slot = 'current';
+
+    update private.task_generations as generation
+    set slot = 'current',
+        status = 'ready',
+        ready_at = clock_timestamp()
+    where generation.generation_id = v_generation.generation_id
+    returning generation.* into v_generation;
+  end if;
+
+  update private.task_generation_operations as operation
+  set status = 'completed',
+      completed_at = clock_timestamp()
+  where operation.operation_id = v_operation.operation_id
+  returning operation.* into v_operation;
+
+  if v_generation.backend = 'instance' then
+    perform private.enqueue_task_operation(
+      v_generation.generation_id,
+      'provision_instance'
+    );
+  end if;
+
+  return query
+  select v_operation.operation_id,
+         v_operation.generation_id,
+         v_operation.status::text,
+         v_generation.status::text,
+         v_generation.slot::text,
+         v_artifact.artifact_digest::text;
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_task_artifact_build"(uuid, uuid, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_task_instance_cleanup (
+  p_control_operation_id uuid,
+  p_lease_token          uuid,
+  p_instance_id          uuid,
+  p_instance_incarnation uuid
+)
+  RETURNS TABLE (
+    control_operation_id    uuid,
+    instance_id             uuid,
+    generation_id           uuid,
+    control_kind            text,
+    control_status          text,
+    instance_state          text,
+    successor_generation_id uuid
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_control private.task_instance_control_operations%rowtype;
+  v_instance private.task_instances%rowtype;
+begin
+  perform private.lock_participant(target.offering_id, target.profile_id)
+  from private.task_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
+  if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
+  then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
+  v_host := private.require_worker_host('instance_worker');
+  select control.* into v_control from private.task_instance_control_operations as control
+  where control.control_operation_id = p_control_operation_id for update;
+  if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
+  if not private.holds_worker_lease(v_host, v_control, p_lease_token)
+  then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
+  select instance.* into v_instance from private.task_instances as instance
+  where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
+    and instance.instance_id = v_control.instance_id and instance.instance_incarnation = v_control.instance_incarnation
+  for update;
+  if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
+  if v_control.status = 'completed' then
+    if v_instance.state <> 'stopped' then raise sqlstate 'PT409' using message = 'instance_cleanup_completion_conflict'; end if;
+    return query select v_control.control_operation_id, v_instance.instance_id, v_instance.generation_id,
+      v_control.control_kind::text, v_control.status::text, v_instance.state::text,
+      v_control.successor_generation_id;
+    return;
+  end if;
+  if v_control.status <> 'claimed' or v_control.lease_expires_at <= clock_timestamp()
+    or v_instance.state <> 'cleanup_pending'
+  then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_expired'; end if;
+  update private.task_instances as instance
+  set state = 'stopped', stopped_at = coalesce(instance.stopped_at, clock_timestamp()), failure_reason = null
+  where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
+  update private.task_instance_control_operations as control
+  set status = 'completed', completed_at = clock_timestamp()
+  where control.control_operation_id = v_control.control_operation_id returning control.* into v_control;
+  return query select v_control.control_operation_id, v_instance.instance_id, v_instance.generation_id,
+    v_control.control_kind::text, v_control.status::text, v_instance.state::text,
+    v_control.successor_generation_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_task_instance_cleanup"(uuid, uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.complete_task_instance_provision (
+  p_operation_id          uuid,
+  p_provision_lease_token uuid,
+  p_instance_id           uuid,
+  p_instance_incarnation  uuid,
+  p_provider_instance_ref text,
+  p_connection_protocol   text    DEFAULT NULL::text,
+  p_connection_host       text    DEFAULT NULL::text,
+  p_connection_port       integer DEFAULT NULL::integer
+)
+  RETURNS TABLE (
+    instance_id           uuid,
+    operation_id          uuid,
+    generation_id         uuid,
+    operation_status      text,
+    generation_status     text,
+    slot                  text,
+    instance_state        text,
+    instance_incarnation  uuid,
+    expires_at            timestamp with time zone,
+    provider_instance_ref text,
+    connection_protocol   text,
+    connection_host       text,
+    connection_port       integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_state private.task_participant_states%rowtype;
+  v_instance private.task_instances%rowtype;
+  v_active boolean;
+begin
+  select private.lock_participant(target.offering_id, target.profile_id) into v_active
+  from private.task_generation_operations as target where target.operation_id = p_operation_id;
+  if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
+    or p_instance_incarnation is null or p_provider_instance_ref is null
+  then raise sqlstate 'PT400' using message = 'instance_provision_completion_required'; end if;
+  if p_provider_instance_ref <> btrim(p_provider_instance_ref)
+    or char_length(p_provider_instance_ref) not between 1 and 255
+    or p_provider_instance_ref ~ '[[:cntrl:]]'
+  then raise sqlstate 'PT400' using message = 'invalid_provider_instance_ref'; end if;
+  if (p_connection_protocol is null) <> (p_connection_host is null)
+    or (p_connection_protocol is null) <> (p_connection_port is null)
+    or (p_connection_protocol is not null and (
+      p_connection_protocol <> btrim(p_connection_protocol)
+      or p_connection_protocol !~ '^[A-Za-z][A-Za-z0-9+.-]*$'
+      or p_connection_host <> btrim(p_connection_host)
+      or p_connection_host ~ '[[:cntrl:][:space:]]'
+      or p_connection_port not between 1 and 65535
+    ))
+  then raise sqlstate 'PT400' using message = 'invalid_instance_connection_descriptor'; end if;
+  v_host := private.require_worker_host('instance_worker');
+  v_operation := private.lock_task_operation(p_operation_id);
+  if v_host.offering_id is distinct from v_operation.offering_id then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
+  end if;
+  if v_operation.operation_kind <> 'provision_instance'
+    or not private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
+  then raise sqlstate 'PT409' using message = 'task_operation_lease_conflict'; end if;
+  -- Its lab ended (schedule_task_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' then
+    raise sqlstate 'PT409' using message = 'instance_provision_superseded';
+  end if;
+  if not v_active then raise sqlstate 'PT403' using message = 'task_membership_inactive'; end if;
+  select instance.* into v_instance from private.task_instances as instance
+  where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
+    and instance.operation_id = v_operation.operation_id for update;
+  if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
+  select generation.* into v_generation from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id for update;
+  if not found then raise sqlstate 'PT409' using message = 'task_generation_not_pending'; end if;
+  if v_operation.status = 'completed' then
+    if v_instance.provider_instance_ref <> p_provider_instance_ref or v_instance.state <> 'ready'
+      or v_instance.connection_protocol is distinct from p_connection_protocol
+      or v_instance.connection_host is distinct from p_connection_host
+      or v_instance.connection_port is distinct from p_connection_port
+    then raise sqlstate 'PT409' using message = 'instance_completion_conflict'; end if;
+    return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
+      v_operation.status::text, v_generation.status::text, v_generation.slot::text,
+      v_instance.state::text, v_instance.instance_incarnation, v_instance.expires_at,
+      v_instance.provider_instance_ref, v_instance.connection_protocol,
+      v_instance.connection_host::text, v_instance.connection_port::integer;
+    return;
+  end if;
+  if v_operation.status <> 'claimed' or v_operation.lease_expires_at <= clock_timestamp()
+    or v_instance.state <> 'provisioning' or v_instance.provision_lease_token <> p_provision_lease_token
+  then raise sqlstate 'PT409' using message = 'task_operation_not_claimed'; end if;
+  if v_instance.provisioning_deadline_at <= clock_timestamp() or v_instance.expires_at <= clock_timestamp()
+  then raise sqlstate 'PT409' using message = 'instance_provisioning_deadline_expired'; end if;
+  if v_generation.backend <> 'instance' or v_generation.slot <> 'pending' or v_generation.status <> 'pending'
+  then raise sqlstate 'PT409' using message = 'task_generation_not_pending'; end if;
+  if not private.task_generation_instance_prerequisites_complete(v_generation.generation_id) then
+    raise sqlstate 'PT409' using message = 'instance_generation_prerequisites_incomplete';
+  end if;
+  select state.* into v_state from private.task_participant_states as state
+  where state.profile_id = v_operation.profile_id and state.task_id = v_operation.task_id for update;
+  if not found or v_state.generation_locked_at is not null then
+    raise sqlstate 'PT409' using message = 'task_generation_locked';
+  end if;
+  if not private.task_execution_eligible(
+    v_operation.profile_id, v_operation.task_id, v_operation.offering_id, clock_timestamp()
+  ) then
+    raise sqlstate 'PT409' using message = 'instance_execution_window_closed';
+  end if;
+  update private.task_instances as instance
+  set state = 'ready', provider_instance_ref = p_provider_instance_ref,
+      connection_protocol = p_connection_protocol, connection_host = p_connection_host,
+      connection_port = p_connection_port, ready_at = clock_timestamp(), failure_reason = null
+  where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
+  update private.task_generations as generation
+  set slot = null, status = 'superseded', superseded_at = clock_timestamp()
+  where generation.profile_id = v_generation.profile_id and generation.task_id = v_generation.task_id
+    and generation.slot = 'current';
+  update private.task_generations as generation
+  set slot = 'current', status = 'ready', ready_at = clock_timestamp()
+  where generation.generation_id = v_generation.generation_id returning generation.* into v_generation;
+  update private.task_generation_operations as operation
+  set status = 'completed', completed_at = clock_timestamp()
+  where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
+  return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
+    v_operation.status::text, v_generation.status::text, v_generation.slot::text,
+    v_instance.state::text, v_instance.instance_incarnation, v_instance.expires_at,
+    v_instance.provider_instance_ref, v_instance.connection_protocol,
+    v_instance.connection_host::text, v_instance.connection_port::integer;
+end
+$function$;
+
+ALTER FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.configure_task_instance_capacity (
+  p_global_resource_limit         integer,
+  p_max_concurrent_provisioning   integer,
+  p_provisioning_timeout_seconds  integer,
+  p_max_lifetime_seconds          integer,
+  p_max_absolute_lifetime_seconds integer
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if p_global_resource_limit is null or p_max_concurrent_provisioning is null
+    or p_provisioning_timeout_seconds is null or p_max_lifetime_seconds is null
+    or p_max_absolute_lifetime_seconds is null
+    or p_global_resource_limit not between 1 and 1000
+    or p_max_concurrent_provisioning not between 1 and 20
+    or p_max_concurrent_provisioning > p_global_resource_limit
+    or p_provisioning_timeout_seconds not between 30 and 900
+    or p_max_lifetime_seconds not between 60 and 7200
+    or p_max_absolute_lifetime_seconds not between 60 and 7200
+    or p_max_lifetime_seconds > p_max_absolute_lifetime_seconds
+  then
+    raise sqlstate 'PT400' using message = 'invalid_instance_capacity_configuration';
+  end if;
+
+  insert into private.task_instance_capacity (capacity_key)
+  values (true) on conflict (capacity_key) do nothing;
+  update private.task_instance_capacity as capacity
+  set global_resource_limit = p_global_resource_limit,
+      max_concurrent_provisioning = p_max_concurrent_provisioning,
+      provisioning_timeout_seconds = p_provisioning_timeout_seconds,
+      max_lifetime_seconds = p_max_lifetime_seconds,
+      max_absolute_lifetime_seconds = p_max_absolute_lifetime_seconds,
+      updated_at = clock_timestamp()
+  where capacity.capacity_key;
+end
+$function$;
+
+ALTER FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.consume_task_request_limit (
+  p_profile_id uuid,
+  p_task_id    uuid    DEFAULT NULL::uuid,
+  p_consume    boolean DEFAULT true
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_scope text := case when p_task_id is null then 'generation'
+    else 'submission:' || p_task_id::text end;
+  v_limit integer := case when p_task_id is null then 6 else 2 end;
+  v_window interval := case when p_task_id is null then interval '1 hour' else interval '1 minute' end;
+  v_recent timestamptz[];
+  v_now timestamptz;
+begin
+  insert into private.task_request_limits(profile_id, scope_key)
+  values (p_profile_id, v_scope) on conflict do nothing;
+  select recent_requests into v_recent from private.task_request_limits
+  where profile_id = p_profile_id and scope_key = v_scope for update;
+  v_now := clock_timestamp();
+  select coalesce(array_agg(requested_at), '{}'::timestamptz[]) into v_recent
+  from unnest(v_recent) as request(requested_at)
+  where requested_at > v_now - v_window;
+  if cardinality(v_recent) >= v_limit then
+    raise sqlstate 'PT429' using message = 'task_request_rate_limited';
+  end if;
+  if p_consume then
+    update private.task_request_limits
+    set recent_requests = array_append(v_recent, v_now)
+    where profile_id = p_profile_id and scope_key = v_scope;
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."consume_task_request_limit"(uuid, uuid, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.current_ingress_relay_side()
+  RETURNS text
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_is_ingress boolean := pg_catalog.pg_has_role(session_user, 'ainigma_ingress', 'MEMBER');
+  v_is_worker boolean := pg_catalog.pg_has_role(session_user, 'ainigma_instance_worker', 'MEMBER');
+begin
+  if v_is_ingress = v_is_worker then
+    raise sqlstate 'PT403' using message = 'ingress_relay_role_required';
+  end if;
+  return case when v_is_ingress then 'ingress' else 'worker' end;
+end
+$function$;
+
+ALTER FUNCTION "private"."current_ingress_relay_side"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.effective_category_deadline (
+  p_category_id uuid,
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS timestamp WITH time zone
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_effective_deadline timestamptz;
+begin
+  select case
+    when group_row.submission_deadline is null then extension_row.extended_until
+    when extension_row.extended_until is null then group_row.submission_deadline
+    else greatest(group_row.submission_deadline, extension_row.extended_until)
+  end
+  into v_effective_deadline
+  from private.categories as group_row
+  left join private.category_participant_extensions as extension_row
+    on extension_row.category_id = group_row.id
+   and extension_row.offering_id = group_row.offering_id
+   and extension_row.profile_id = p_profile_id
+  where group_row.id = p_category_id
+    and group_row.offering_id = p_offering_id;
+
+  return v_effective_deadline;
+end
+$function$;
+
+ALTER FUNCTION "private"."effective_category_deadline"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.effective_task_deadline (
+  p_task_id     uuid,
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS timestamp WITH time zone
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT private.effective_category_deadline(task.category_id, task.offering_id, effective_task_deadline.p_profile_id)
+  AS effective_category_deadline
+    FROM private.tasks task
+   WHERE ((task.id = effective_task_deadline.p_task_id) AND (task.offering_id = effective_task_deadline.p_offering_id));
+END;
+
+ALTER FUNCTION "private"."effective_task_deadline"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.emit_task_instance_cleanup (
+  p_control_operation_id uuid,
+  p_delay_seconds        integer DEFAULT 0
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_control private.task_instance_control_operations%rowtype;
+begin
+  if p_control_operation_id is null or p_delay_seconds is null or p_delay_seconds < 0 then
+    raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_delivery';
+  end if;
+  select control.* into v_control from private.task_instance_control_operations as control
+  where control.control_operation_id = p_control_operation_id for update;
+  if not found or v_control.status not in ('queued', 'claimed') then return; end if;
+  if not private.task_queue_delivery('cleanup_instance', v_control.control_operation_id, 'exists') then
+    perform private.send_work('cleanup_instance', pg_catalog.jsonb_build_object(
+      'queue_message_schema_version', 1,
+      'control_operation_id', v_control.control_operation_id,
+      'instance_id', v_control.instance_id,
+      'instance_incarnation', v_control.instance_incarnation,
+      'operation', 'cleanup_instance'
+    ), p_delay_seconds);
+  elsif p_delay_seconds = 0 and v_control.status = 'queued' then
+    perform private.task_queue_delivery('cleanup_instance', v_control.control_operation_id, 'release');
+  elsif p_delay_seconds > 0 and v_control.status = 'queued' then
+    perform private.task_queue_delivery(
+      'cleanup_instance', v_control.control_operation_id, 'renew',
+      least(3600, greatest(1, p_delay_seconds))
+    );
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."emit_task_instance_cleanup"(uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.end_task_execution (
+  p_profile_id uuid,
+  p_task_id    uuid,
+  p_reason     text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if p_profile_id is null or p_task_id is null or p_reason is null
+    or p_reason <> btrim(p_reason) or char_length(p_reason) not between 1 and 255
+  then
+    raise sqlstate 'PT400' using message = 'invalid_task_execution_end';
+  end if;
+  update private.ingress_sessions as session
+  set state = 'closing', outcome = coalesce(session.outcome, 'access_closed'),
+      close_reason = coalesce(session.close_reason, p_reason)
+  where session.profile_id = p_profile_id
+    and session.task_id = p_task_id
+    and session.state in ('reserved', 'active');
+
+  update private.task_instances as instance
+  set state = 'cleanup_pending', failure_reason = p_reason
+  where instance.profile_id = p_profile_id
+    and instance.task_id = p_task_id
+    and instance.state in ('provisioning', 'ready');
+end
+$function$;
+
+ALTER FUNCTION "private"."end_task_execution"(uuid, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.enqueue_task_generation_operation (
+  p_generation_id uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  return private.enqueue_task_operation(p_generation_id, 'build_task_artifact');
+end
+$function$;
+
+ALTER FUNCTION "private"."enqueue_task_generation_operation"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.enqueue_task_operation (
+  p_generation_id  uuid,
+  p_operation_kind private.task_generation_operation_kind
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_generation private.task_generations%rowtype;
+  v_operation_id uuid;
+  v_task_version text;
+  v_inserted boolean := false;
+  v_queue text;
+begin
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.generation_id = p_generation_id
+    and generation.slot = 'pending'
+    and generation.status = 'pending';
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'pending_generation_not_found';
+  end if;
+
+  if p_operation_kind = 'build_task_artifact'
+    and v_generation.backend not in ('artifact', 'instance')
+  then
+    raise sqlstate 'PT400' using message = 'artifact_operation_backend_mismatch';
+  elsif p_operation_kind = 'provision_instance'
+    and v_generation.backend <> 'instance'
+  then
+    raise sqlstate 'PT400' using message = 'instance_operation_backend_mismatch';
+  end if;
+
+  v_queue := case p_operation_kind
+    when 'build_task_artifact' then 'build_task_artifact'
+    when 'provision_instance' then 'provision_instance'
+  end;
+
+  select version.task_version::text
+  into v_task_version
+  from private.task_versions as version
+  where version.id = v_generation.task_version_id
+    and version.task_definition_id = v_generation.task_definition_id;
+
+  insert into private.task_generation_operations (
+    generation_id,
+    profile_id,
+    task_id,
+    offering_id,
+    operation_kind
+  )
+  values (
+    v_generation.generation_id,
+    v_generation.profile_id,
+    v_generation.task_id,
+    v_generation.offering_id,
+    p_operation_kind
+  )
+  on conflict (generation_id, operation_kind) do nothing
+  returning operation_id into v_operation_id;
+
+  if v_operation_id is null then
+    select operation.operation_id
+    into strict v_operation_id
+    from private.task_generation_operations as operation
+    where operation.generation_id = v_generation.generation_id
+      and operation.operation_kind = p_operation_kind;
+  else
+    v_inserted := true;
+  end if;
+
+  if v_inserted then
+    perform private.send_work(
+      v_queue,
+      pg_catalog.jsonb_build_object(
+        'queue_message_schema_version', 1,
+        'operation_id', v_operation_id,
+        'generation_id', v_generation.generation_id,
+        'task_id', v_generation.task_id,
+        'task_version', v_task_version,
+        'backend', v_generation.backend::text,
+        'operation', p_operation_kind::text
+      )
+    );
+  end if;
+
+  return v_operation_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."enqueue_task_operation"(uuid, private.task_generation_operation_kind) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.ensure_ingress_ticket (
+  p_profile_id uuid
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_ticket record;
+  v_generation integer;
+begin
+  if p_profile_id is null then
+    raise sqlstate 'PT400' using message = 'profile_id_required';
+  end if;
+  if not exists (
+    select 1
+    from private.active_participants as membership
+    where membership.profile_id = p_profile_id
+  ) then
+    raise sqlstate 'PT409' using message = 'active_participant_membership_required';
+  end if;
+
+  select generated.* into strict v_ticket
+  from private.new_ingress_ticket() as generated;
+  insert into private.ingress_tickets (
+    profile_id, token, token_digest
+  ) values (
+    p_profile_id, v_ticket.token, v_ticket.token_digest
+  )
+  on conflict (profile_id) do nothing
+  returning generation into v_generation;
+
+  if v_generation is null then
+    select ingress_ticket.generation into strict v_generation
+    from private.ingress_tickets as ingress_ticket
+    where ingress_ticket.profile_id = p_profile_id;
+  end if;
+  return v_generation;
+end
+$function$;
+
+ALTER FUNCTION "private"."ensure_ingress_ticket"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.ensure_membership_ingress_ticket()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if new.role = 'participant' and new.status = 'active'
+    and (tg_op = 'INSERT' or old.role is distinct from new.role or old.status is distinct from new.status)
+  then
+    perform private.ensure_ingress_ticket(new.profile_id);
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."ensure_membership_ingress_ticket"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.ensure_task_instance_cleanup (
+  p_instance_id   uuid,
+  p_delay_seconds integer DEFAULT 0
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_instance private.task_instances%rowtype;
+  v_control private.task_instance_control_operations%rowtype;
+  v_key private.task_idempotency_key;
+begin
+  if p_instance_id is null or p_delay_seconds is null or p_delay_seconds < 0 then
+    raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_request';
+  end if;
+  select instance.* into v_instance from private.task_instances as instance
+  where instance.instance_id = p_instance_id for update;
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  select control.* into v_control from private.task_instance_control_operations as control
+  where control.instance_id = v_instance.instance_id
+    and control.instance_incarnation = v_instance.instance_incarnation
+    and control.status in ('queued', 'claimed')
+  for update;
+  if found then
+    perform private.emit_task_instance_cleanup(v_control.control_operation_id, p_delay_seconds);
+    return v_control.control_operation_id;
+  end if;
+  v_key := ('cleanup-' || pg_catalog.md5(
+    v_instance.instance_id::text || ':' || v_instance.instance_incarnation::text
+  ))::private.task_idempotency_key;
+  insert into private.task_instance_control_operations (
+    generation_id, profile_id, task_id, offering_id, instance_id, instance_incarnation,
+    control_kind, status, request_idempotency_key
+  ) values (
+    v_instance.generation_id, v_instance.profile_id, v_instance.task_id, v_instance.offering_id,
+    v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'queued', v_key
+  ) returning * into v_control;
+  perform private.emit_task_instance_cleanup(v_control.control_operation_id, p_delay_seconds);
+  return v_control.control_operation_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."ensure_task_instance_cleanup"(uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.fail_task_artifact_build (
+  p_operation_id uuid,
+  p_lease_token  uuid,
+  p_reason       text
+)
+  RETURNS TABLE (
+    operation_id      uuid,
+    generation_id     uuid,
+    operation_status  text,
+    generation_status text
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_reason text;
+begin
+  perform private.lock_participant(target.offering_id, target.profile_id)
+  from private.task_generation_operations as target
+  where target.operation_id = p_operation_id;
+
+  if p_operation_id is null or p_lease_token is null or p_reason is null then
+    raise sqlstate 'PT400' using message = 'artifact_failure_request_required';
+  end if;
+
+  v_reason := btrim(p_reason);
+  if char_length(v_reason) not between 1 and 2000 then
+    raise sqlstate 'PT400' using message = 'invalid_artifact_failure_reason';
+  end if;
+
+  v_host := private.require_worker_host('artifact_builder');
+
+  v_operation := private.lock_task_operation(p_operation_id);
+
+  if v_operation.operation_kind <> 'build_task_artifact'
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
+  then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_conflict';
+  end if;
+
+  if v_operation.status = 'failed' then
+    select generation.*
+    into v_generation
+    from private.task_generations as generation
+    where generation.generation_id = v_operation.generation_id;
+
+    return query
+    select v_operation.operation_id,
+           v_operation.generation_id,
+           v_operation.status::text,
+           v_generation.status::text;
+    return;
+  end if;
+
+  if v_operation.status <> 'claimed' then
+    raise sqlstate 'PT409' using message = 'task_operation_not_claimed';
+  end if;
+
+  if v_operation.lease_expires_at <= clock_timestamp() then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_expired';
+  end if;
+
+  perform 1
+  from private.task_participant_states as state
+  where state.profile_id = v_operation.profile_id
+    and state.task_id = v_operation.task_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_state_not_found';
+  end if;
+
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id
+  for update;
+
+  if not found or v_generation.slot <> 'pending' or v_generation.status <> 'pending' then
+    raise sqlstate 'PT409' using message = 'task_generation_not_pending';
+  end if;
+
+  update private.task_generations as generation
+  set slot = null,
+      status = 'failed',
+      failed_at = clock_timestamp(),
+      terminal_reason = v_reason
+  where generation.generation_id = v_generation.generation_id;
+
+  update private.task_generation_operations as operation
+  set status = 'failed',
+      failed_at = clock_timestamp(),
+      terminal_reason = v_reason
+  where operation.operation_id = v_operation.operation_id
+  returning operation.* into v_operation;
+
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id;
+
+  return query
+  select v_operation.operation_id,
+         v_operation.generation_id,
+         v_operation.status::text,
+         v_generation.status::text;
+end
+$function$;
+
+ALTER FUNCTION "private"."fail_task_artifact_build"(uuid, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.fail_task_instance_provision (
+  p_operation_id          uuid,
+  p_provision_lease_token uuid,
+  p_instance_id           uuid,
+  p_instance_incarnation  uuid,
+  p_reason                text
+)
+  RETURNS TABLE (
+    instance_id       uuid,
+    operation_id      uuid,
+    generation_id     uuid,
+    operation_status  text,
+    generation_status text,
+    instance_state    text
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_instance private.task_instances%rowtype;
+  v_reason text;
+begin
+  perform private.lock_participant(target.offering_id, target.profile_id)
+  from private.task_generation_operations as target where target.operation_id = p_operation_id;
+  if p_operation_id is null or p_provision_lease_token is null or p_instance_id is null
+    or p_instance_incarnation is null or p_reason is null
+  then raise sqlstate 'PT400' using message = 'instance_provision_failure_required'; end if;
+  v_reason := btrim(p_reason);
+  if char_length(v_reason) not between 1 and 2000 then
+    raise sqlstate 'PT400' using message = 'invalid_instance_failure_reason';
+  end if;
+  v_host := private.require_worker_host('instance_worker');
+  v_operation := private.lock_task_operation(p_operation_id);
+  if v_host.offering_id is distinct from v_operation.offering_id then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
+  end if;
+  if v_operation.operation_kind <> 'provision_instance'
+    or not private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
+  then raise sqlstate 'PT409' using message = 'task_operation_lease_conflict'; end if;
+  select instance.* into v_instance from private.task_instances as instance
+  where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
+    and instance.operation_id = v_operation.operation_id for update;
+  if not found then raise sqlstate 'PT409' using message = 'instance_instance_not_found'; end if;
+  select generation.* into v_generation from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id for update;
+  -- Its lab ended (schedule_task_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' then
+    raise sqlstate 'PT409' using message = 'instance_provision_superseded';
+  end if;
+  if v_operation.status = 'failed' then
+    return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
+      v_operation.status::text, v_generation.status::text, v_instance.state::text;
+    return;
+  end if;
+  if v_operation.status <> 'claimed' or v_operation.lease_expires_at <= clock_timestamp()
+    or v_instance.state <> 'provisioning'
+  then raise sqlstate 'PT409' using message = 'task_operation_not_claimed'; end if;
+  update private.task_generations as generation
+  set slot = null, status = 'failed', failed_at = clock_timestamp(), terminal_reason = v_reason
+  where generation.generation_id = v_generation.generation_id returning generation.* into v_generation;
+  update private.task_generation_operations as operation
+  set status = 'failed', failed_at = clock_timestamp(), terminal_reason = v_reason
+  where operation.operation_id = v_operation.operation_id returning operation.* into v_operation;
+  update private.task_instances as instance
+  set state = 'cleanup_pending', failure_reason = v_reason
+  where instance.instance_id = v_instance.instance_id returning instance.* into v_instance;
+  return query select v_instance.instance_id, v_operation.operation_id, v_operation.generation_id,
+    v_operation.status::text, v_generation.status::text, v_instance.state::text;
+end
+$function$;
+
+ALTER FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid, uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.get_task_work_input (
+  p_operation_id uuid,
+  p_lease_token  uuid
+)
+  RETURNS TABLE (
+    input_schema_version integer,
+    generation_id        uuid,
+    task_key             text,
+    task_version         text,
+    backend              text,
+    source_ref           text,
+    source_digest        text,
+    image_ref            text,
+    image_digest         text,
+    track_key            text
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_operation private.task_generation_operations%rowtype;
+  v_host private.worker_hosts%rowtype;
+begin
+  perform private.lock_active_participant(operation.offering_id, operation.profile_id)
+  from private.task_generation_operations as operation where operation.operation_id = p_operation_id;
+  select * into v_host from private.worker_hosts
+  where worker_host_id = private.current_worker_host_id();
+  select * into v_operation from private.task_generation_operations as operation
+  where operation.operation_id = p_operation_id and operation.status = 'claimed'
+    and private.holds_worker_lease(v_host, operation, p_lease_token) and operation.lease_expires_at > clock_timestamp()
+    and v_host.status = 'active'
+    and ((v_host.worker_kind = 'artifact_builder' and operation.operation_kind = 'build_task_artifact')
+      or (v_host.worker_kind = 'instance_worker' and operation.operation_kind = 'provision_instance'));
+  if not found then raise sqlstate 'PT404' using message = 'task_work_not_found'; end if;
+  return query
+  select 1, generation.generation_id, task.task_key::text,
+    version.task_version::text, generation.backend::text,
+    case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
+    case when v_host.worker_kind = 'artifact_builder' then release.track_release_digest end,
+    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
+    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end,
+    task.track_key::text
+  from private.task_generations as generation
+  join private.tasks as task on task.id = generation.task_id
+  join private.task_versions as version on version.id = generation.task_version_id
+  join private.track_releases as release on release.id = generation.track_release_id
+  left join private.task_generation_artifacts as artifact on artifact.generation_id = generation.generation_id
+  where generation.generation_id = v_operation.generation_id
+    and generation.slot = 'pending' and generation.status = 'pending'
+    and (
+      v_host.worker_kind <> 'instance_worker'
+      or generation.offering_id = v_host.offering_id
+    )
+    and private.worker_supports_task_version(v_host.worker_host_id, version.id);
+  if not found then raise sqlstate 'PT404' using message = 'task_work_not_found'; end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."get_task_work_input"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.holds_worker_lease (
+  p_host        private.worker_hosts,
+  p_leased      private.task_generation_operations,
+  p_lease_token uuid
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+RETURN
+  (((p_leased).worker_host_id = (p_host).worker_host_id) AND ((p_leased).process_generation = (p_host).current_process_generation) AND ((p_leased).lease_token = p_lease_token));
+
+ALTER FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.task_generation_operations, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.holds_worker_lease (
+  p_host        private.worker_hosts,
+  p_leased      private.task_instance_control_operations,
+  p_lease_token uuid
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+RETURN
+  (((p_leased).worker_host_id = (p_host).worker_host_id) AND ((p_leased).process_generation = (p_host).current_process_generation) AND ((p_leased).lease_token = p_lease_token));
+
+ALTER FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.task_instance_control_operations, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.initialize_task_ingress_policy()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  perform private.publish_task_ingress_policy(new.id, '{}'::jsonb);
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."initialize_task_ingress_policy"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.lock_active_participant (
+  p_offering_id uuid,
+  p_profile_id  uuid
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  if not private.lock_participant(p_offering_id, p_profile_id) then
+    raise sqlstate 'PT403' using message = 'task_membership_inactive';
+  end if;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.lock_task_operation (
+  p_operation_id uuid
+)
+  RETURNS private.task_generation_operations
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_operation private.task_generation_operations;
+begin
+  select operation.* into v_operation
+  from private.task_generation_operations as operation
+  where operation.operation_id = p_operation_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_operation_not_found';
+  end if;
+  return v_operation;
+end
+$function$;
+
+ALTER FUNCTION "private"."lock_task_operation"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.new_ingress_ticket()
+  RETURNS TABLE (
+    token        text,
+    token_digest bytea
+  )
+  LANGUAGE sql
+  SET search_path TO ''
+  AS $function$
+  with secret as (
+    select extensions.gen_random_bytes(32) as value
+  )
+  select
+    'ain1_' || pg_catalog.translate(
+      pg_catalog.rtrim(pg_catalog.encode(secret.value, 'base64'), '='),
+      '+/',
+      '-_'
+    ),
+    extensions.digest(secret.value, 'sha256')
+  from secret
+$function$;
+
+ALTER FUNCTION "private"."new_ingress_ticket"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.normalize_task_answer (
+  p_normalizer private.task_normalizer,
+  p_answer     text
+)
+  RETURNS text
+  LANGUAGE plpgsql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+  AS $function$
+begin
+  return case p_normalizer
+    when 'exact-v1' then p_answer
+    when 'trim-v1' then btrim(p_answer)
+  end;
+end
+$function$;
+
+ALTER FUNCTION "private"."normalize_task_answer"(private.task_normalizer, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.parse_task_stage_input (
+  p_value jsonb
+)
+  RETURNS private.task_stage_input
+  LANGUAGE plpgsql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+declare v_part private.task_stage_input;
+begin
+  if not private.jsonb_matches_object_shape(p_value,
+    '{"stage_key":"string","stage_type":"string","weight":"number","is_required":"boolean"}',
+    '{"scoring_mode":"string","normalizer":"string","verifier_kind":"string","max_answer_bytes":"number","shared_answer":"string","pepper_id":"string","allow_generated_answer_reuse":"boolean"}')
+    or not private.jsonb_is_nonnegative_integer(p_value->'weight')
+    or (
+      p_value ? 'max_answer_bytes'
+      and p_value->'max_answer_bytes' <> 'null'::jsonb
+      and not private.jsonb_is_nonnegative_integer(p_value->'max_answer_bytes')
+    ) then
+    raise sqlstate 'PT400' using message = 'invalid_task_stage_input';
+  end if;
+
+  begin
+    v_part := jsonb_populate_record(null::private.task_stage_input, p_value);
+  exception
+    when invalid_text_representation or numeric_value_out_of_range or check_violation then
+      raise sqlstate 'PT400' using message = 'invalid_task_stage_input';
+  end;
+  v_part.scoring_mode := coalesce(v_part.scoring_mode, 'automatic');
+  v_part.allow_generated_answer_reuse := coalesce(v_part.allow_generated_answer_reuse, false);
+  if not private.valid_task_stage_contract(v_part.stage_type, v_part.weight,
+    v_part.normalizer, v_part.verifier_kind, v_part.max_answer_bytes, v_part.scoring_mode)
+    or (v_part.allow_generated_answer_reuse and (
+      v_part.stage_type <> 'generated_answer'
+      or v_part.scoring_mode <> 'automatic'
+      or v_part.verifier_kind is distinct from 'generated'))
+    or (v_part.scoring_mode = 'automatic' and v_part.verifier_kind = 'shared'
+      and (v_part.shared_answer is null or v_part.pepper_id is null))
+    or ((v_part.scoring_mode <> 'automatic' or v_part.verifier_kind is distinct from 'shared')
+      and (v_part.shared_answer is not null or v_part.pepper_id is not null)) then
+    raise sqlstate 'PT400' using message = 'invalid_task_stage_input';
+  end if;
+  return v_part;
+end
+$function$;
+
+ALTER FUNCTION "private"."parse_task_stage_input"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.provision_live_offering (
+  p_offering_key            text,
+  p_track_key               text,
+  p_code                    text,
+  p_owner_auth_user_id      uuid,
+  p_starts_at               timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_ends_at                 timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
+  p_external_url            text                                     DEFAULT NULL::text,
+  p_membership_verification private.offering_membership_verification DEFAULT 'approval_only'::private.offering_membership_verification,
+  p_status                  private.offering_status                  DEFAULT 'published'::private.offering_status
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering public.offerings%rowtype;
+  v_offering_id uuid;
+  v_owner_profile_id uuid;
+  v_existing_owner_profile_id uuid;
+begin
+  if p_offering_key is null or p_offering_key = '' then
+    raise sqlstate 'PT400' using message = 'offering_key_required';
+  end if;
+
+  if p_track_key is null or p_track_key = '' then
+    raise sqlstate 'PT400' using message = 'track_key_required';
+  end if;
+
+  if p_owner_auth_user_id is null then
+    raise sqlstate 'PT400' using message = 'owner_auth_user_id_required';
+  end if;
+
+  -- Serialize retries for one definition and offering pair before checking and inserting the row.
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('offering:' || p_track_key || ':' || p_offering_key, 0)
+  );
+
+  if not exists (
+    select 1
+    from private.track_external_groups as definition
+    where definition.track_key = p_track_key
+  ) then
+    raise sqlstate 'PT404' using message = 'track_not_found';
+  end if;
+
+  v_owner_profile_id := private.ensure_auth_user_profile(p_owner_auth_user_id);
+
+  select offering.*
+  into v_offering
+  from public.offerings as offering
+  where offering.offering_key = p_offering_key
+    and offering.track_key = p_track_key
+  for no key update;
+
+  if found then
+    select membership.profile_id
+    into v_existing_owner_profile_id
+    from public.offering_memberships as membership
+    where membership.offering_id = v_offering.id
+      and membership.role = 'owner'
+      and membership.status = 'active';
+
+    if v_existing_owner_profile_id is null then
+      raise sqlstate 'PT409' using message = 'offering_owner_missing';
+    end if;
+
+    if v_existing_owner_profile_id <> v_owner_profile_id then
+      raise sqlstate 'PT409' using message = 'offering_owner_conflict';
+    end if;
+
+    return v_offering.id;
+  end if;
+
+  insert into public.offerings (
+    offering_key,
+    track_key,
+    track_release_id,
+    code,
+    status,
+    starts_at,
+    ends_at,
+    external_url,
+    membership_verification
+  )
+  values (
+    p_offering_key,
+    p_track_key,
+    null,
+    p_code,
+    p_status,
+    p_starts_at,
+    p_ends_at,
+    p_external_url,
+    p_membership_verification
+  )
+  returning id into v_offering_id;
+
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (v_offering_id, v_owner_profile_id, 'owner', 'active');
+
+  perform private.record_offering_membership_event(
+    v_offering_id, v_owner_profile_id, null, null, 'owner', 'active', v_owner_profile_id,
+    'initial rolling offering owner'
+  );
+
+  return v_offering_id;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.publish_offering_tasks (
+  p_offering_route_key text,
+  p_tasks              jsonb
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_track_key text;
+  v_release_id uuid;
+  v_item jsonb;
+  v_task_key private.task_key;
+  v_category_key private.category_key;
+  v_deadline timestamptz;
+  v_group_id uuid;
+  v_definition_id uuid;
+  v_version_id uuid;
+  v_existing private.tasks%rowtype;
+  v_ingress_policy jsonb;
+  v_inserted integer := 0;
+begin
+  if p_offering_route_key is null or p_tasks is null
+    or pg_catalog.jsonb_typeof(p_tasks) <> 'array'
+  then
+    raise sqlstate 'PT400' using message = 'invalid_task_publication';
+  end if;
+
+  select offering.id,
+         offering.track_key,
+         offering.track_release_id
+  into v_offering_id,
+       v_track_key,
+       v_release_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key
+  for no key update;
+
+  if v_offering_id is null then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  if v_release_id is null then
+    raise sqlstate 'PT409' using message = 'offering_release_required_for_tasks';
+  end if;
+
+  for v_item in
+    select value
+    from pg_catalog.jsonb_array_elements(p_tasks) as item(value)
+  loop
+    if v_item->>'task_key' is null or v_item->>'category_key' is null then
+      raise sqlstate 'PT400' using message = 'invalid_task_publication';
+    end if;
+
+    v_task_key := (v_item->>'task_key')::private.task_key;
+    v_category_key := (v_item->>'category_key')::private.category_key;
+    v_deadline := case
+      when v_item ? 'submission_deadline'
+        and v_item->>'submission_deadline' is not null
+      then (v_item->>'submission_deadline')::timestamptz
+      else null
+    end;
+    v_ingress_policy := coalesce(
+      nullif(v_item->'ingress_policy', 'null'::jsonb),
+      '{}'::jsonb
+    );
+
+    select group_row.id
+    into v_group_id
+    from private.categories as group_row
+    where group_row.offering_id = v_offering_id
+      and group_row.category_key = v_category_key
+    for update;
+
+    if v_group_id is null then
+      insert into private.categories (
+        offering_id,
+        category_key,
+        submission_deadline
+      )
+      values (v_offering_id, v_category_key, v_deadline)
+      returning id into v_group_id;
+    end if;
+    -- Publication initializes new groups only. Existing deadlines belong to
+    -- the audited staff API, so release retries cannot undo their extensions.
+
+    select release_task.task_definition_id,
+           release_task.task_version_id
+    into v_definition_id,
+         v_version_id
+    from private.track_release_tasks as release_task
+    where release_task.track_release_id = v_release_id
+      and release_task.track_key = v_track_key
+      and release_task.task_key = v_task_key;
+
+    if v_definition_id is null or v_version_id is null then
+      raise sqlstate 'PT400' using message = 'task_not_published_in_release';
+    end if;
+
+    insert into private.tasks (
+      offering_id,
+      track_key,
+      track_release_id,
+      task_definition_id,
+      task_version_id,
+      task_key,
+      category_id
+    )
+    values (
+      v_offering_id,
+      v_track_key,
+      v_release_id,
+      v_definition_id,
+      v_version_id,
+      v_task_key,
+      v_group_id
+    )
+    on conflict (offering_id, task_key) do nothing
+    returning * into v_existing;
+
+    if v_existing.id is null then
+      select task.*
+      into strict v_existing
+      from private.tasks as task
+      where task.offering_id = v_offering_id
+        and task.task_key = v_task_key
+      for update;
+
+      if v_existing.task_definition_id <> v_definition_id
+        or v_existing.category_id <> v_group_id
+      then
+        raise sqlstate 'PT409' using message = 'task_publication_conflict';
+      end if;
+
+      update private.tasks
+      set track_release_id = v_release_id,
+          task_version_id = v_version_id
+      where id = v_existing.id
+        and (track_release_id <> v_release_id
+          or task_version_id <> v_version_id);
+    else
+      v_inserted := v_inserted + 1;
+    end if;
+
+    perform private.publish_task_ingress_policy(
+      v_existing.id,
+      v_ingress_policy
+    );
+  end loop;
+
+  return v_inserted;
+end
+$function$;
+
+ALTER FUNCTION "private"."publish_offering_tasks"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.publish_task_ingress_policy (
+  p_task_id  uuid,
+  p_override jsonb DEFAULT '{}'::jsonb
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_override jsonb := coalesce(p_override, '{}'::jsonb);
+  v_revision integer;
+  v_enabled boolean := true;
+  v_max_concurrent integer := 1;
+  v_refill_tokens integer := 6;
+  v_refill_period integer := 60;
+  v_bucket_capacity integer := 3;
+  v_hour_limit integer := 60;
+  v_duration integer := 300;
+  v_idle integer := 120;
+  v_input bigint := 1048576;
+  v_output bigint := 8388608;
+  v_cooldown_initial integer := 30;
+  v_cooldown_second integer := 120;
+  v_cooldown_max integer := 600;
+  v_strike_decay integer := 3600;
+begin
+  if p_task_id is null
+    or not private.jsonb_matches_object_shape(
+      v_override,
+      '{}'::jsonb,
+      '{"enabled":"boolean","max_concurrent_sessions":"number","refill_tokens":"number","refill_period_seconds":"number","bucket_capacity":"number","rolling_hour_limit":"number","session_duration_seconds":"number","idle_timeout_seconds":"number","max_input_bytes":"number","max_output_bytes":"number","cooldown_initial_seconds":"number","cooldown_second_seconds":"number","cooldown_max_seconds":"number","strike_decay_seconds":"number"}'::jsonb
+    )
+    or exists (
+      select 1
+      from pg_catalog.jsonb_each(v_override) as field(key, value)
+      where pg_catalog.jsonb_typeof(field.value) = 'number'
+        and not private.jsonb_is_nonnegative_integer(field.value)
+    )
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_policy';
+  end if;
+
+  begin
+    v_enabled := coalesce((v_override->>'enabled')::boolean, v_enabled);
+    v_max_concurrent := coalesce((v_override->>'max_concurrent_sessions')::integer, v_max_concurrent);
+    v_refill_tokens := coalesce((v_override->>'refill_tokens')::integer, v_refill_tokens);
+    v_refill_period := coalesce((v_override->>'refill_period_seconds')::integer, v_refill_period);
+    v_bucket_capacity := coalesce((v_override->>'bucket_capacity')::integer, v_bucket_capacity);
+    v_hour_limit := coalesce((v_override->>'rolling_hour_limit')::integer, v_hour_limit);
+    v_duration := coalesce((v_override->>'session_duration_seconds')::integer, v_duration);
+    v_idle := coalesce((v_override->>'idle_timeout_seconds')::integer, v_idle);
+    v_input := coalesce((v_override->>'max_input_bytes')::bigint, v_input);
+    v_output := coalesce((v_override->>'max_output_bytes')::bigint, v_output);
+    v_cooldown_initial := coalesce((v_override->>'cooldown_initial_seconds')::integer, v_cooldown_initial);
+    v_cooldown_second := coalesce((v_override->>'cooldown_second_seconds')::integer, v_cooldown_second);
+    v_cooldown_max := coalesce((v_override->>'cooldown_max_seconds')::integer, v_cooldown_max);
+    v_strike_decay := coalesce((v_override->>'strike_decay_seconds')::integer, v_strike_decay);
+  exception when invalid_text_representation or numeric_value_out_of_range then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_policy';
+  end;
+
+  if v_max_concurrent not between 1 and 16
+    or v_refill_tokens not between 1 and 60
+    or v_refill_period not between 1 and 3600
+    or v_bucket_capacity not between 1 and 60
+    or v_hour_limit not between 1 and 1000
+    or v_duration not between 30 and 7200
+    or v_idle not between 10 and least(1800, v_duration)
+    or v_input not between 1024 and 67108864
+    or v_output not between 1024 and 268435456
+    or v_cooldown_initial not between 1 and 3600
+    or v_cooldown_second not between v_cooldown_initial and 7200
+    or v_cooldown_max not between v_cooldown_second and 86400
+    or v_strike_decay not between 60 and 86400
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_policy';
+  end if;
+
+  -- A policy is offering configuration: publishing it waits for, and then
+  -- excludes, the offering's admissions and renewals.
+  perform 1
+  from public.offerings as offering
+  join private.tasks as task on task.offering_id = offering.id
+  where task.id = p_task_id
+  for no key update of offering;
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  select policy.revision::integer into v_revision
+  from private.task_ingress_policies as policy
+  where policy.task_id = p_task_id
+    and policy.enabled = v_enabled
+    and policy.max_concurrent_sessions = v_max_concurrent
+    and policy.refill_tokens = v_refill_tokens
+    and policy.refill_period_seconds = v_refill_period
+    and policy.bucket_capacity = v_bucket_capacity
+    and policy.rolling_hour_limit = v_hour_limit
+    and policy.session_duration_seconds = v_duration
+    and policy.idle_timeout_seconds = v_idle
+    and policy.max_input_bytes = v_input
+    and policy.max_output_bytes = v_output
+    and policy.cooldown_initial_seconds = v_cooldown_initial
+    and policy.cooldown_second_seconds = v_cooldown_second
+    and policy.cooldown_max_seconds = v_cooldown_max
+    and policy.strike_decay_seconds = v_strike_decay
+  order by policy.revision desc
+  limit 1;
+
+  if v_revision is null then
+    select coalesce(max(policy.revision::integer), 0) + 1 into v_revision
+    from private.task_ingress_policies as policy
+    where policy.task_id = p_task_id;
+    insert into private.task_ingress_policies (
+      task_id, revision, enabled, max_concurrent_sessions,
+      refill_tokens, refill_period_seconds, bucket_capacity, rolling_hour_limit,
+      session_duration_seconds, idle_timeout_seconds, max_input_bytes, max_output_bytes,
+      cooldown_initial_seconds, cooldown_second_seconds, cooldown_max_seconds,
+      strike_decay_seconds
+    ) values (
+      p_task_id, v_revision, v_enabled, v_max_concurrent,
+      v_refill_tokens, v_refill_period, v_bucket_capacity, v_hour_limit,
+      v_duration, v_idle, v_input, v_output,
+      v_cooldown_initial, v_cooldown_second, v_cooldown_max, v_strike_decay
+    );
+  end if;
+
+  update private.tasks as task
+  set ingress_policy_revision = v_revision
+  where task.id = p_task_id
+    and task.ingress_policy_revision is distinct from v_revision;
+  return v_revision;
+end
+$function$;
+
+ALTER FUNCTION "private"."publish_task_ingress_policy"(uuid, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.publish_task_release (
+  p_offering_route_key  text,
+  p_release_id          uuid,
+  p_tasks               jsonb,
+  p_expected_release_id uuid
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering public.offerings%rowtype;
+  v_item jsonb;
+  v_part_json jsonb;
+  v_part private.task_stage_input;
+  v_points private.exact_fraction_input;
+  v_definition_id uuid;
+  v_version_id uuid;
+  v_capabilities private.task_capability[];
+  v_mapping jsonb := '[]'::jsonb;
+  v_offering_tasks jsonb := '[]'::jsonb;
+  v_count integer;
+begin
+  if p_tasks is null or jsonb_typeof(p_tasks) <> 'array'
+    or p_release_id is null then
+    raise sqlstate 'PT400' using message = 'invalid_task_publication';
+  end if;
+  if jsonb_array_length(p_tasks) = 0 then
+    raise sqlstate 'PT400' using message = 'empty_task_publication';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_tasks) as item(value)
+    where not private.jsonb_matches_object_shape(item.value,
+      '{"task_key":"string","task_version":"string","backend":"string","category_key":"string","points":"object","stages":"array"}',
+      '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string","ingress_policy":"object"}'))
+    or (select count(*) <> count(distinct value->>'task_key') from jsonb_array_elements(p_tasks)) then
+    raise sqlstate 'PT400' using message = 'invalid_task_publication';
+  end if;
+  select * into v_offering from public.offerings where route_key = p_offering_route_key for no key update;
+  if not found then raise sqlstate 'PT404' using message = 'offering_not_found'; end if;
+  if v_offering.status = 'archived' then
+    raise sqlstate 'PT409' using message = 'offering_archived';
+  end if;
+  if v_offering.track_release_id is distinct from p_expected_release_id
+    and v_offering.track_release_id is distinct from p_release_id then
+    raise sqlstate 'PT409' using message = 'track_release_changed';
+  end if;
+  if not exists (select 1 from private.track_releases
+    where id = p_release_id and track_key = v_offering.track_key) then
+    raise sqlstate 'PT404' using message = 'track_release_not_found';
+  end if;
+  -- Match the lower-level release publisher's lock order before registering
+  -- stages. Sort natural keys so multi-task publications also agree.
+  perform pg_advisory_xact_lock(hashtextextended('task-release:' || p_release_id::text, 0));
+  for v_item in select value from jsonb_array_elements(p_tasks) order by value->>'task_key'
+  loop
+    v_definition_id := private.register_task_definition(v_offering.track_key, v_item->>'task_key');
+    v_points := private.parse_exact_fraction_input(v_item->'points');
+    if exists (select 1 from jsonb_array_elements(coalesce(nullif(v_item->'required_capabilities', 'null'), '[]')) as capability(value)
+      where jsonb_typeof(value) <> 'string') then
+      raise sqlstate 'PT400' using message = 'invalid_task_publication';
+    end if;
+    select coalesce(array_agg(value::private.task_capability), '{}'::private.task_capability[])
+    into v_capabilities
+    from jsonb_array_elements_text(coalesce(nullif(v_item->'required_capabilities', 'null'), '[]'));
+    v_version_id := private.register_task_version(v_definition_id, v_item->>'task_version',
+      (v_item->>'backend')::private.task_backend, v_points.numerator,
+      v_points.denominator, v_capabilities,
+      coalesce(nullif(v_item->'required_labels', 'null'), '{}'), v_item->>'content_digest');
+    if exists (select 1 from jsonb_array_elements(v_item->'stages') as part(value)
+      group by value->>'stage_key' having count(*) > 1) then
+      raise sqlstate 'PT400' using message = 'duplicate_task_stage';
+    end if;
+    for v_part_json in select value from jsonb_array_elements(v_item->'stages') order by value->>'stage_key'
+    loop
+      v_part := private.parse_task_stage_input(v_part_json);
+      if v_item->>'backend' = 'static'
+        and v_part.scoring_mode = 'automatic'
+        and v_part.verifier_kind = 'generated'
+      then
+        raise sqlstate 'PT400' using message = 'static_task_requires_shared_verifier';
+      end if;
+      perform private.register_task_version_stage(v_version_id, v_part.stage_key,
+        v_part.stage_type, v_part.weight, v_part.is_required, v_part.normalizer,
+        v_part.verifier_kind, v_part.max_answer_bytes, v_part.scoring_mode,
+        v_part.allow_generated_answer_reuse);
+      if v_part.scoring_mode = 'automatic' and v_part.verifier_kind = 'shared' then
+        perform private.register_shared_task_verifier(v_version_id, v_part.stage_key,
+          v_part.shared_answer, v_part.pepper_id);
+      end if;
+    end loop;
+    if (select count(*) from private.task_version_stages where task_version_id = v_version_id)
+      <> jsonb_array_length(v_item->'stages') then
+      raise sqlstate 'PT409' using message = 'task_stage_set_mismatch';
+    end if;
+    v_mapping := v_mapping || jsonb_build_object('task_key', v_item->>'task_key',
+      'task_version', v_item->>'task_version');
+    v_offering_tasks := v_offering_tasks || jsonb_build_object('task_key', v_item->>'task_key',
+      'category_key', v_item->>'category_key', 'submission_deadline', v_item->>'submission_deadline',
+      'ingress_policy', coalesce(nullif(v_item->'ingress_policy', 'null'::jsonb), '{}'::jsonb));
+  end loop;
+  perform private.publish_track_release_tasks(p_release_id, v_mapping);
+  if (select count(*) from private.track_release_tasks where track_release_id = p_release_id)
+    <> jsonb_array_length(p_tasks) then
+    raise sqlstate 'PT409' using message = 'release_task_set_mismatch';
+  end if;
+  update public.offerings set track_release_id = p_release_id
+  where id = v_offering.id and track_release_id is distinct from p_release_id;
+  v_count := private.publish_offering_tasks(p_offering_route_key, v_offering_tasks);
+  return v_count;
+end
+$function$;
+
+ALTER FUNCTION "private"."publish_task_release"(text, uuid, jsonb, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.publish_track_release_tasks (
+  p_track_release_id uuid,
+  p_tasks            jsonb
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_track_key text;
+  v_item jsonb;
+  v_task_key private.task_key;
+  v_task_version private.task_semver;
+  v_definition_id uuid;
+  v_version_id uuid;
+  v_existing_version_id uuid;
+  v_points_numerator integer;
+  v_total_weight bigint;
+  v_inserted integer := 0;
+  v_already_published boolean;
+begin
+  if p_track_release_id is null or p_tasks is null
+    or pg_catalog.jsonb_typeof(p_tasks) <> 'array'
+  then
+    raise sqlstate 'PT400' using message = 'invalid_release_task_publication';
+  end if;
+
+  -- One atomic mapping set per release; identical/subset retries are safe.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'task-release:' || p_track_release_id::text, 0
+  ));
+  select exists (
+    select 1 from private.track_release_tasks
+    where track_release_id = p_track_release_id
+  ) into v_already_published;
+
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
+
+  if v_track_key is null then
+    raise sqlstate 'PT404' using message = 'track_release_not_found';
+  end if;
+
+  for v_item in
+    select value
+    from pg_catalog.jsonb_array_elements(p_tasks) as item(value)
+    order by value->>'task_key'
+  loop
+    if v_item->>'task_key' is null or v_item->>'task_version' is null then
+      raise sqlstate 'PT400' using message = 'invalid_release_task_publication';
+    end if;
+
+    v_task_key := (v_item->>'task_key')::private.task_key;
+    v_task_version := (v_item->>'task_version')::private.task_semver;
+
+    select definition.id
+    into v_definition_id
+    from private.task_definitions as definition
+    where definition.track_key = v_track_key
+      and definition.task_key = v_task_key;
+
+    select version.id, version.points_numerator
+    into v_version_id, v_points_numerator
+    from private.task_versions as version
+    where version.task_definition_id = v_definition_id
+      and version.task_version = v_task_version;
+
+    if v_definition_id is null or v_version_id is null then
+      raise sqlstate 'PT400' using message = 'task_version_not_registered';
+    end if;
+
+    select coalesce(sum(stage.weight), 0)
+    into v_total_weight
+    from private.task_version_stages as stage
+    where stage.task_version_id = v_version_id;
+
+    if v_points_numerator > 0 and v_total_weight = 0 then
+      raise sqlstate 'PT400' using message = 'invalid_task_weight_total';
+    end if;
+
+    if v_already_published and not exists (
+      select 1 from private.track_release_tasks
+      where track_release_id = p_track_release_id
+        and task_key = v_task_key
+    ) then
+      raise sqlstate 'PT409' using message = 'release_task_set_published';
+    end if;
+
+    insert into private.track_release_tasks (
+      track_release_id,
+      track_key,
+      task_definition_id,
+      task_version_id,
+      task_key
+    )
+    values (
+      p_track_release_id,
+      v_track_key,
+      v_definition_id,
+      v_version_id,
+      v_task_key
+    )
+    on conflict (track_release_id, task_key) do nothing
+    returning task_version_id into v_existing_version_id;
+
+    if v_existing_version_id is null then
+      select release_task.task_version_id
+      into strict v_existing_version_id
+      from private.track_release_tasks as release_task
+      where release_task.track_release_id = p_track_release_id
+        and release_task.task_key = v_task_key;
+
+      if v_existing_version_id <> v_version_id then
+        raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
+      end if;
+    else
+      v_inserted := v_inserted + 1;
+    end if;
+  end loop;
+
+  return v_inserted;
+end
+$function$;
+
+ALTER FUNCTION "private"."publish_track_release_tasks"(uuid, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.purge_task_submission_answers (
+  p_limit integer DEFAULT 1000
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_limit integer;
+  v_deleted integer;
+begin
+  v_limit := coalesce(p_limit, 1000);
+  if v_limit < 1 or v_limit > 10000 then
+    raise sqlstate 'PT400' using message = 'invalid_retention_batch_size';
+  end if;
+
+  with candidates as (
+    select answer.submission_id
+    from private.task_submission_answers as answer
+    join private.task_submissions as submission
+      on submission.submission_id = answer.submission_id
+    left join lateral (
+      select event_row.created_at
+      from private.task_score_events as event_row
+      where event_row.event_kind = 'review'
+        and event_row.source_submission_id = submission.submission_id
+      order by event_row.score_event_id desc
+      limit 1
+    ) as latest_review on true
+    where submission.answer_retention_until <= clock_timestamp()
+      and (
+        submission.verdict <> 'submitted_for_review'
+        or latest_review.created_at is not null
+      )
+      and greatest(
+        submission.answer_retention_until,
+        coalesce(
+          latest_review.created_at + interval '90 days',
+          submission.answer_retention_until
+        )
+      ) <= clock_timestamp()
+    order by greatest(
+      submission.answer_retention_until,
+      coalesce(
+        latest_review.created_at + interval '90 days',
+        submission.answer_retention_until
+      )
+    ), answer.submission_id
+    limit v_limit
+  )
+  delete from private.task_submission_answers as answer
+  using candidates
+  where answer.submission_id = candidates.submission_id;
+
+  get diagnostics v_deleted = row_count;
+  return v_deleted;
+end
+$function$;
+
+ALTER FUNCTION "private"."purge_task_submission_answers"(integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.reap_ingress_sessions (
+  p_profile_id uuid,
+  p_task_id    uuid,
+  p_now        timestamp with time zone DEFAULT clock_timestamp()
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_count integer;
+  v_updated integer;
+begin
+  update private.ingress_sessions as session
+  set state = 'closed',
+      ingress_closed_at = coalesce(session.ingress_closed_at, p_now),
+      worker_closed_at = coalesce(session.worker_closed_at, p_now),
+      outcome = coalesce(session.outcome, 'reservation_expired'),
+      close_reason = coalesce(session.close_reason, 'reservation authorization lease expired'),
+      closed_at = coalesce(session.closed_at, p_now)
+  where session.profile_id = p_profile_id
+    and session.task_id = p_task_id
+    and session.state = 'reserved'
+    and least(session.ingress_lease_expires_at, session.hard_deadline_at) <= p_now;
+  get diagnostics v_count = row_count;
+
+  update private.ingress_sessions as session
+  set state = case
+        when (session.ingress_closed_at is not null or session.ingress_lease_expires_at <= p_now)
+         and (session.worker_closed_at is not null or session.worker_lease_expires_at <= p_now)
+        then 'closed'::private.ingress_session_state
+        else 'closing'::private.ingress_session_state
+      end,
+      outcome = coalesce(session.outcome, 'authorization_expired'),
+      close_reason = coalesce(session.close_reason, 'session authorization ended'),
+      closed_at = case
+        when (session.ingress_closed_at is not null or session.ingress_lease_expires_at <= p_now)
+         and (session.worker_closed_at is not null or session.worker_lease_expires_at <= p_now)
+        then coalesce(session.closed_at, p_now)
+        else session.closed_at
+      end
+  where session.profile_id = p_profile_id
+    and session.task_id = p_task_id
+    and session.state in ('active', 'closing')
+    and (
+      session.hard_deadline_at <= p_now
+      or session.ingress_lease_expires_at <= p_now
+      or session.worker_lease_expires_at <= p_now
+    );
+  get diagnostics v_updated = row_count;
+  v_count := v_count + v_updated;
+  return v_count;
+end
+$function$;
+
+ALTER FUNCTION "private"."reap_ingress_sessions"(uuid, uuid, timestamp WITH time zone) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_completed_task_activity()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_event_id bigint;
+  v_required_total integer;
+  v_required_completed integer;
+begin
+  select count(*) filter (where score.is_required),
+         count(*) filter (where score.is_required and score.completed)
+  into v_required_total, v_required_completed
+  from private.task_stage_scores(new.profile_id, new.offering_id, new.task_id) as score;
+
+  if v_required_total = 0 or v_required_completed <> v_required_total then
+    return new;
+  end if;
+
+  insert into private.participant_activity_events (
+    profile_id, task_id, offering_id, event_kind, occurred_at
+  ) values (
+    new.profile_id, new.task_id, new.offering_id,
+    'task_completed', clock_timestamp()
+  )
+  on conflict (profile_id, task_id)
+    where event_kind = 'task_completed' do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_completed_task_activity"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.record_ready_task_activity()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_event_id bigint;
+  v_event_kind private.participant_activity_kind;
+begin
+  v_event_kind := case new.backend
+    when 'artifact' then 'artifact_ready'::private.participant_activity_kind
+    when 'instance' then 'instance_ready'::private.participant_activity_kind
+  end;
+
+  insert into private.participant_activity_events (
+    profile_id,
+    task_id,
+    offering_id,
+    generation_id,
+    event_kind,
+    occurred_at
+  )
+  values (
+    new.profile_id,
+    new.task_id,
+    new.offering_id,
+    new.generation_id,
+    v_event_kind,
+    new.ready_at
+  )
+  on conflict on constraint participant_activity_events_generation_key do nothing
+  returning event_id into v_event_id;
+
+  if v_event_id is not null then
+    perform private.send_participant_activity_broadcast(new.profile_id, v_event_id);
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."record_ready_task_activity"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.refresh_task_generation_locks()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  -- A points-only edit preserves completion. New unfinished required answer
+  -- parts unlock generation, while bookmarks never impose a generation lock.
+  update private.task_participant_states as state
+  set generation_locked_at = case
+    when private.task_required_answers_complete(new.id, state.profile_id) then coalesce(state.generation_locked_at, clock_timestamp())
+    else null end
+  where state.task_id = new.id;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."refresh_task_generation_locks"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_generated_task_verifier (
+  p_operation_id    uuid,
+  p_lease_token     uuid,
+  p_stage_key       text,
+  p_expected_answer text,
+  p_pepper_key_id   uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_state private.task_participant_states%rowtype;
+  v_stage private.task_version_stages%rowtype;
+  v_normalized_answer text;
+  v_expected_digest bytea;
+  v_existing private.task_verifiers%rowtype;
+  v_verifier_id uuid;
+  v_previous private.task_verifiers%rowtype;
+  v_previous_digest bytea;
+begin
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
+  from private.task_generation_operations as target
+  where target.operation_id = p_operation_id;
+
+  if p_operation_id is null or p_lease_token is null
+    or p_stage_key is null or p_expected_answer is null or p_pepper_key_id is null
+  then
+    raise sqlstate 'PT400' using message = 'generated_verifier_request_required';
+  end if;
+
+  v_host := private.require_worker_host('artifact_builder');
+
+  v_operation := private.lock_task_operation(p_operation_id);
+
+  if v_operation.operation_kind <> 'build_task_artifact'
+    or v_operation.status <> 'claimed'
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
+  then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_conflict';
+  end if;
+
+  if v_operation.lease_expires_at <= clock_timestamp() then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_expired';
+  end if;
+
+  select state.*
+  into v_state
+  from private.task_participant_states as state
+  where state.profile_id = v_operation.profile_id
+    and state.task_id = v_operation.task_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_state_not_found';
+  end if;
+
+  if v_state.generation_locked_at is not null then
+    raise sqlstate 'PT409' using message = 'task_generation_locked';
+  end if;
+
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.generation_id = v_operation.generation_id
+  for update;
+
+  if not found
+    or v_generation.slot <> 'pending'
+    or v_generation.status <> 'pending'
+  then
+    raise sqlstate 'PT409' using message = 'task_generation_not_pending';
+  end if;
+
+  select stage.*
+  into v_stage
+  from private.task_version_stages as stage
+  where stage.task_version_id = v_generation.task_version_id
+    and stage.task_definition_id = v_generation.task_definition_id
+    and stage.stage_key = p_stage_key
+    and stage.stage_type in ('generated_answer', 'shared_answer')
+    and stage.scoring_mode = 'automatic'
+    and stage.verifier_kind = 'generated';
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'generated_verifier_stage_not_found';
+  end if;
+
+  if octet_length(p_expected_answer) > v_stage.max_answer_bytes then
+    raise sqlstate 'PT400' using message = 'answer_too_large';
+  end if;
+
+  v_normalized_answer := private.normalize_task_answer(
+    v_stage.normalizer,
+    p_expected_answer
+  );
+
+  if octet_length(v_normalized_answer) > v_stage.max_answer_bytes then
+    raise sqlstate 'PT400' using message = 'answer_too_large';
+  end if;
+
+  if not exists (
+    select 1
+    from private.task_verifier_peppers as pepper
+    where pepper.pepper_key_id = p_pepper_key_id
+      and pepper.status = 'active'
+      and pepper.algorithm = 'hmac-sha256-v1'
+  ) then
+    raise sqlstate 'PT409' using message = 'verifier_pepper_unavailable';
+  end if;
+
+  v_expected_digest := private.task_hmac_digest(
+    p_pepper_key_id,
+    v_normalized_answer
+  );
+
+  if v_expected_digest is null then
+    raise sqlstate 'PT409' using message = 'verifier_pepper_unavailable';
+  end if;
+
+  if v_expected_digest <> private.task_hmac_digest(
+    p_pepper_key_id,
+    v_normalized_answer
+  ) then
+    raise sqlstate 'PT500' using message = 'verifier_self_test_failed';
+  end if;
+
+  -- The participant-task lock above serializes registration and promotion.
+  -- Replay-sensitive stages compare using each historical pepper so rotation
+  -- cannot permit flag reuse. Reusable indicators still keep the same-generation
+  -- digest conflict check below.
+  if not v_stage.allow_generated_answer_reuse then
+    for v_previous in
+      select verifier.*
+      from private.task_verifiers as verifier
+      where verifier.verifier_kind = 'generated'
+        and verifier.profile_id = v_generation.profile_id
+        and verifier.task_id = v_generation.task_id
+        and verifier.stage_key = v_stage.stage_key
+        and verifier.generation_id <> v_generation.generation_id
+    loop
+      v_previous_digest := private.task_hmac_digest(
+        v_previous.pepper_key_id, v_normalized_answer
+      );
+      if v_previous_digest is null then
+        raise sqlstate 'PT409' using message = 'verifier_history_unavailable';
+      end if;
+      if v_previous_digest = v_previous.expected_digest then
+        raise sqlstate 'PT409' using message = 'generated_answer_reused';
+      end if;
+    end loop;
+  end if;
+
+  insert into private.task_verifiers (
+    verifier_kind,
+    task_version_id,
+    stage_id,
+    stage_key,
+    generation_id,
+    profile_id,
+    task_id,
+    offering_id,
+    pepper_key_id,
+    algorithm,
+    expected_digest
+  )
+  values (
+    'generated',
+    v_stage.task_version_id,
+    v_stage.id,
+    v_stage.stage_key,
+    v_generation.generation_id,
+    v_generation.profile_id,
+    v_generation.task_id,
+    v_generation.offering_id,
+    p_pepper_key_id,
+    'hmac-sha256-v1',
+    v_expected_digest
+  )
+  on conflict (generation_id, stage_id) where verifier_kind = 'generated'
+  do nothing
+  returning verifier_id into v_verifier_id;
+
+  if v_verifier_id is null then
+    select verifier.*
+    into strict v_existing
+    from private.task_verifiers as verifier
+    where verifier.verifier_kind = 'generated'
+      and verifier.generation_id = v_generation.generation_id
+      and verifier.profile_id = v_generation.profile_id
+      and verifier.task_id = v_generation.task_id
+      and verifier.offering_id = v_generation.offering_id
+      and verifier.stage_id = v_stage.id;
+
+    if v_existing.pepper_key_id <> p_pepper_key_id
+      or v_existing.algorithm <> 'hmac-sha256-v1'
+      or v_existing.expected_digest <> v_expected_digest
+    then
+      raise sqlstate 'PT409' using message = 'generated_verifier_conflict';
+    end if;
+
+    v_verifier_id := v_existing.verifier_id;
+  end if;
+
+  return v_verifier_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_generated_task_verifier"(uuid, uuid, text, text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_shared_task_verifier (
+  p_task_version_id uuid,
+  p_stage_key       text,
+  p_expected_answer text,
+  p_pepper_key_id   uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_stage private.task_version_stages%rowtype;
+  v_normalized_answer text;
+  v_expected_digest bytea;
+  v_existing private.task_verifiers%rowtype;
+  v_verifier_id uuid;
+begin
+  if p_expected_answer is null then
+    raise sqlstate 'PT400' using message = 'expected_answer_required';
+  end if;
+
+  select stage.*
+  into v_stage
+  from private.task_version_stages as stage
+  where stage.task_version_id = p_task_version_id
+    and stage.stage_key = p_stage_key;
+
+  if not found
+    or v_stage.scoring_mode <> 'automatic'
+    or v_stage.verifier_kind <> 'shared'
+    or v_stage.stage_type = 'bookmark'
+  then
+    raise sqlstate 'PT404' using message = 'task_stage_not_found';
+  end if;
+
+  if octet_length(p_expected_answer) > v_stage.max_answer_bytes then
+    raise sqlstate 'PT400' using message = 'answer_too_large';
+  end if;
+
+  v_normalized_answer := private.normalize_task_answer(
+    v_stage.normalizer,
+    p_expected_answer
+  );
+
+  if octet_length(v_normalized_answer) > v_stage.max_answer_bytes then
+    raise sqlstate 'PT400' using message = 'answer_too_large';
+  end if;
+
+  if not exists (
+    select 1
+    from private.task_verifier_peppers as pepper
+    where pepper.pepper_key_id = p_pepper_key_id
+      and pepper.status = 'active'
+      and pepper.algorithm = 'hmac-sha256-v1'
+  ) then
+    raise sqlstate 'PT409' using message = 'verifier_pepper_unavailable';
+  end if;
+
+  v_expected_digest := private.task_hmac_digest(
+    p_pepper_key_id,
+    v_normalized_answer
+  );
+
+  if v_expected_digest is null then
+    raise sqlstate 'PT409' using message = 'verifier_pepper_unavailable';
+  end if;
+
+  -- Compute a second digest before publication so a malformed Vault or crypto
+  -- result cannot create a verifier that can never be self-tested.
+  if v_expected_digest <> private.task_hmac_digest(
+    p_pepper_key_id,
+    v_normalized_answer
+  ) then
+    raise sqlstate 'PT500' using message = 'verifier_self_test_failed';
+  end if;
+
+  insert into private.task_verifiers (
+    verifier_kind,
+    task_version_id,
+    stage_id,
+    stage_key,
+    pepper_key_id,
+    algorithm,
+    expected_digest
+  )
+  values (
+    'shared',
+    v_stage.task_version_id,
+    v_stage.id,
+    v_stage.stage_key,
+    p_pepper_key_id,
+    'hmac-sha256-v1',
+    v_expected_digest
+  )
+  on conflict (task_version_id, stage_id) where verifier_kind = 'shared'
+  do nothing
+  returning verifier_id into v_verifier_id;
+
+  if v_verifier_id is null then
+    select verifier.*
+    into strict v_existing
+    from private.task_verifiers as verifier
+    where verifier.verifier_kind = 'shared'
+      and verifier.task_version_id = v_stage.task_version_id
+      and verifier.stage_id = v_stage.id;
+
+    if v_existing.pepper_key_id <> p_pepper_key_id
+      or v_existing.algorithm <> 'hmac-sha256-v1'
+      or v_existing.expected_digest <> v_expected_digest
+    then
+      raise sqlstate 'PT409' using message = 'shared_verifier_conflict';
+    end if;
+
+    v_verifier_id := v_existing.verifier_id;
+  end if;
+
+  return v_verifier_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_shared_task_verifier"(uuid, text, text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_task_definition (
+  p_track_key text,
+  p_task_key  text
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_definition_id uuid;
+  v_key private.task_key;
+begin
+  v_key := p_task_key::private.task_key;
+
+  insert into private.task_definitions (
+    track_key,
+    task_key
+  )
+  values (
+    p_track_key,
+    v_key
+  )
+  on conflict (track_key, task_key) do nothing
+  returning id into v_definition_id;
+
+  if v_definition_id is null then
+    select definition.id
+    into strict v_definition_id
+    from private.task_definitions as definition
+    where definition.track_key = p_track_key
+      and definition.task_key = v_key;
+  end if;
+
+  return v_definition_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_task_definition"(text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_task_generation_output (
+  p_operation_id     uuid,
+  p_lease_token      uuid,
+  p_output_key       text,
+  p_output_kind      text,
+  p_download_name    text   DEFAULT NULL::text,
+  p_media_type       text   DEFAULT NULL::text,
+  p_object_ref       text   DEFAULT NULL::text,
+  p_object_digest    text   DEFAULT NULL::text,
+  p_size_bytes       bigint DEFAULT NULL::bigint,
+  p_instruction_data jsonb  DEFAULT NULL::jsonb
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_operation private.task_generation_operations%rowtype;
+  v_output private.task_generation_outputs%rowtype;
+  v_output_kind private.task_generation_output_kind;
+  v_download_name private.task_download_name;
+  v_media_type private.task_download_media_type;
+  v_download_count integer;
+  v_download_size bigint;
+begin
+  begin
+    v_output_kind := p_output_kind::private.task_generation_output_kind;
+  exception
+    when invalid_text_representation then
+      raise sqlstate 'PT400' using message = 'invalid_task_output';
+  end;
+
+  if v_output_kind is null
+    or p_output_key is null
+    or p_output_key !~ '^[a-z][a-z0-9_-]{0,63}$'
+  then
+    raise sqlstate 'PT400' using message = 'invalid_task_output';
+  end if;
+
+  perform 1 from private.get_task_work_input(p_operation_id, p_lease_token);
+  select * into v_operation from private.task_generation_operations
+  where operation_id = p_operation_id and operation_kind = 'build_task_artifact'
+  for update;
+  if not found then raise sqlstate 'PT404' using message = 'task_work_not_found'; end if;
+
+  if v_output_kind = 'download' then
+    begin
+      v_download_name := p_download_name::private.task_download_name;
+      v_media_type := p_media_type::private.task_download_media_type;
+    exception
+      when check_violation then
+        raise sqlstate 'PT400' using message = 'invalid_task_download_metadata';
+    end;
+
+    if v_download_name is null
+      or v_media_type is null
+      or p_object_digest is null
+      or not private.valid_sha256_hex(p_object_digest)
+      or p_object_ref is distinct from private.task_download_object_name(
+        v_operation.generation_id, p_output_key, p_object_digest
+      )
+      or p_size_bytes is null
+      or p_size_bytes not between 0 and 52428800
+      or p_instruction_data is not null
+    then
+      raise sqlstate 'PT400' using message = 'invalid_task_download';
+    end if;
+  elsif p_download_name is not null
+    or p_media_type is not null
+    or p_object_ref is not null
+    or p_object_digest is not null
+    or p_size_bytes is not null
+    or p_instruction_data is null
+    or jsonb_typeof(p_instruction_data) <> 'object'
+    or octet_length(p_instruction_data::text) > 65536
+  then
+    raise sqlstate 'PT400' using message = 'invalid_task_instruction_output';
+  end if;
+
+  -- Matching retries remain successful even after the generation has reached
+  -- its output limits. Conflicting retries cannot replace sealed metadata.
+  select * into v_output
+  from private.task_generation_outputs as output
+  where output.generation_id = v_operation.generation_id
+    and output.output_key = p_output_key;
+  if found then
+    if v_output.output_kind is distinct from v_output_kind
+      or v_output.download_name is distinct from v_download_name
+      or v_output.media_type is distinct from v_media_type
+      or v_output.object_ref is distinct from p_object_ref
+      or v_output.object_digest is distinct from p_object_digest
+      or v_output.size_bytes is distinct from p_size_bytes
+      or v_output.instruction_data is distinct from p_instruction_data
+    then
+      raise sqlstate 'PT409' using message = 'task_output_conflict';
+    end if;
+    return v_output.output_id;
+  end if;
+
+  if v_output_kind = 'download' then
+    select count(*)::integer, coalesce(sum(output.size_bytes), 0)::bigint
+    into v_download_count, v_download_size
+    from private.task_generation_outputs as output
+    where output.generation_id = v_operation.generation_id
+      and output.output_kind = 'download';
+
+    if v_download_count >= 16 then
+      raise sqlstate 'PT400' using message = 'task_download_count_exceeded';
+    end if;
+    if v_download_size + p_size_bytes > 209715200 then
+      raise sqlstate 'PT400' using message = 'task_download_total_size_exceeded';
+    end if;
+  end if;
+
+  insert into private.task_generation_outputs (
+    generation_id, profile_id, task_id, offering_id, operation_id,
+    output_key, output_kind, download_name, media_type, object_ref, object_digest,
+    size_bytes, instruction_data
+  ) values (v_operation.generation_id, v_operation.profile_id, v_operation.task_id,
+    v_operation.offering_id, v_operation.operation_id, p_output_key, v_output_kind,
+    v_download_name, v_media_type, p_object_ref, p_object_digest, p_size_bytes,
+    p_instruction_data)
+  returning * into v_output;
+  return v_output.output_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_task_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_task_verifier_pepper (
+  p_vault_secret_id uuid
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_pepper_key_id uuid;
+begin
+  if p_vault_secret_id is null
+    or not exists (
+      select 1
+      from vault.decrypted_secrets as secret
+      where secret.id = p_vault_secret_id
+    )
+  then
+    raise sqlstate 'PT404' using message = 'vault_secret_not_found';
+  end if;
+
+  insert into private.task_verifier_peppers (vault_secret_id)
+  values (p_vault_secret_id)
+  on conflict (vault_secret_id) do nothing
+  returning pepper_key_id into v_pepper_key_id;
+
+  if v_pepper_key_id is null then
+    select pepper.pepper_key_id
+    into strict v_pepper_key_id
+    from private.task_verifier_peppers as pepper
+    where pepper.vault_secret_id = p_vault_secret_id;
+  end if;
+
+  return v_pepper_key_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_task_verifier_pepper"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_task_version (
+  p_task_definition_id    uuid,
+  p_task_version          text,
+  p_backend               private.task_backend,
+  p_points_numerator      integer,
+  p_points_denominator    integer                   DEFAULT 1,
+  p_required_capabilities private.task_capability[] DEFAULT '{}'::private.task_capability[],
+  p_required_labels       jsonb                     DEFAULT '{}'::jsonb,
+  p_content_digest        text                      DEFAULT NULL::text
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_version_id uuid;
+  v_version private.task_semver;
+  v_points private.exact_fraction_input;
+  v_definition private.task_definitions%rowtype;
+  v_existing private.task_versions%rowtype;
+begin
+  v_version := p_task_version::private.task_semver;
+
+  begin
+    v_points := row(p_points_numerator, p_points_denominator)::private.exact_fraction_input;
+  exception
+    when numeric_value_out_of_range or check_violation then
+      raise sqlstate 'PT400' using message = 'invalid_task_points';
+  end;
+
+  if not private.valid_reduced_fraction(v_points.numerator, v_points.denominator) then
+    raise sqlstate 'PT400' using message = 'invalid_task_points';
+  end if;
+
+  select definition.*
+  into v_definition
+  from private.task_definitions as definition
+  where definition.id = p_task_definition_id;
+
+  if v_definition.id is null then
+    raise sqlstate 'PT404' using message = 'task_definition_not_found';
+  end if;
+
+  insert into private.task_versions (
+    task_definition_id,
+    track_key,
+    task_key,
+    task_version,
+    backend,
+    points_numerator,
+    points_denominator,
+    required_capabilities,
+    required_labels,
+    content_digest
+  )
+  values (
+    v_definition.id,
+    v_definition.track_key,
+    v_definition.task_key,
+    v_version,
+    p_backend,
+    v_points.numerator,
+    v_points.denominator,
+    coalesce(p_required_capabilities, '{}'),
+    coalesce(p_required_labels, '{}'),
+    p_content_digest
+  )
+  on conflict (task_definition_id, task_version) do nothing
+  returning id into v_version_id;
+
+  if v_version_id is null then
+    select version.*
+    into strict v_existing
+    from private.task_versions as version
+    where version.task_definition_id = v_definition.id
+      and version.task_version = v_version;
+
+    if v_existing.backend <> p_backend
+      or v_existing.points_numerator <> v_points.numerator
+      or v_existing.points_denominator <> v_points.denominator
+      or v_existing.required_capabilities <> coalesce(p_required_capabilities, '{}')
+      or v_existing.required_labels <> coalesce(p_required_labels, '{}')
+      or v_existing.content_digest is distinct from p_content_digest
+    then
+      raise sqlstate 'PT409' using message = 'task_version_metadata_mismatch';
+    end if;
+
+    v_version_id := v_existing.id;
+  end if;
+
+  return v_version_id;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_task_version"(uuid, text, private.task_backend, integer, integer, private.task_capability[], jsonb, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_task_version_stage (
+  p_task_version_id              uuid,
+  p_stage_key                    text,
+  p_stage_type                   private.task_stage_type,
+  p_weight                       integer                    DEFAULT 0,
+  p_is_required                  boolean                    DEFAULT true,
+  p_normalizer                   private.task_normalizer    DEFAULT NULL::private.task_normalizer,
+  p_verifier_kind                private.task_verifier_kind DEFAULT NULL::private.task_verifier_kind,
+  p_max_answer_bytes             integer                    DEFAULT NULL::integer,
+  p_scoring_mode                 private.task_scoring_mode  DEFAULT 'automatic'::private.task_scoring_mode,
+  p_allow_generated_answer_reuse boolean                    DEFAULT false
+)
+  RETURNS uuid
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_stage_id uuid;
+  v_stage_key private.task_stage_key;
+  v_version private.task_versions%rowtype;
+  v_existing private.task_version_stages%rowtype;
+begin
+  v_stage_key := p_stage_key::private.task_stage_key;
+
+  select version.*
+  into v_version
+  from private.task_versions as version
+  where version.id = p_task_version_id;
+
+  if v_version.id is null then
+    raise sqlstate 'PT404' using message = 'task_version_not_found';
+  end if;
+
+  insert into private.task_version_stages (
+    task_version_id,
+    task_definition_id,
+    task_key,
+    stage_key,
+    stage_type,
+    weight,
+    is_required,
+    scoring_mode,
+    normalizer,
+    verifier_kind,
+    max_answer_bytes,
+    allow_generated_answer_reuse
+  )
+  values (
+    v_version.id,
+    v_version.task_definition_id,
+    v_version.task_key,
+    v_stage_key,
+    p_stage_type,
+    p_weight,
+    p_is_required,
+    p_scoring_mode,
+    p_normalizer,
+    p_verifier_kind,
+    p_max_answer_bytes,
+    p_allow_generated_answer_reuse
+  )
+  on conflict (task_version_id, stage_key) do nothing
+  returning id into v_stage_id;
+
+  if v_stage_id is null then
+    select stage.*
+    into strict v_existing
+    from private.task_version_stages as stage
+    where stage.task_version_id = v_version.id
+      and stage.stage_key = v_stage_key;
+
+    if v_existing.stage_type <> p_stage_type
+      or v_existing.weight <> p_weight
+      or v_existing.is_required <> p_is_required
+      or v_existing.scoring_mode <> p_scoring_mode
+      or v_existing.normalizer is distinct from p_normalizer
+      or v_existing.verifier_kind is distinct from p_verifier_kind
+      or v_existing.max_answer_bytes is distinct from p_max_answer_bytes
+      or v_existing.allow_generated_answer_reuse is distinct from p_allow_generated_answer_reuse
+    then
+      raise sqlstate 'PT409' using message = 'task_stage_metadata_mismatch';
+    end if;
+
+    v_stage_id := v_existing.id;
+  end if;
+
+  return v_stage_id;
+end
+$function$;
+
+ALTER FUNCTION
+  "private"."register_task_version_stage"(uuid, text, private.task_stage_type, integer, boolean, private.task_normalizer, private.task_verifier_kind, integer,
+  private.task_scoring_mode, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.register_worker_task_support (
+  p_worker_host_id uuid,
+  p_task_backend   private.task_backend,
+  p_capabilities   private.task_capability[] DEFAULT '{}'::private.task_capability[],
+  p_labels         jsonb                     DEFAULT '{}'::jsonb
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if p_worker_host_id is null or p_task_backend is null then
+    raise sqlstate 'PT400' using message = 'invalid_worker_support';
+  end if;
+
+  if not exists (
+    select 1 from private.worker_hosts as host
+    where host.worker_host_id = p_worker_host_id
+      and host.status <> 'disabled'
+  ) then
+    raise sqlstate 'PT404' using message = 'worker_host_not_found';
+  end if;
+
+  insert into private.worker_task_support (
+    worker_host_id,
+    task_backend,
+    capabilities,
+    labels
+  )
+  values (
+    p_worker_host_id,
+    p_task_backend,
+    coalesce(p_capabilities, '{}'),
+    coalesce(p_labels, '{}')
+  )
+  on conflict (worker_host_id, task_backend) do update
+  set capabilities = excluded.capabilities,
+      labels = excluded.labels;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_worker_task_support"(uuid, private.task_backend, private.task_capability[], jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.renew_ingress_sessions (
+  p_process_generation uuid,
+  p_reports            jsonb
+)
+  RETURNS TABLE (
+    session_id           uuid,
+    renewed              boolean,
+    result_code          text,
+    lease_expires_at     timestamp with time zone,
+    hard_deadline_at     timestamp with time zone,
+    idle_timeout_seconds integer,
+    max_input_bytes      bigint,
+    max_output_bytes     bigint
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_side text;
+  v_ingress_id uuid;
+  v_worker_id uuid;
+  v_current_generation uuid;
+  v_session_id uuid;
+  v_offering_id uuid;
+  v_profile_id uuid;
+  v_input_bytes bigint;
+  v_output_bytes bigint;
+  v_session private.ingress_sessions%rowtype;
+  v_instance private.task_instances%rowtype;
+  v_policy private.task_ingress_policies%rowtype;
+  v_now timestamptz;
+  v_extended_expiry timestamptz;
+  v_rank bigint;
+begin
+  if p_process_generation is null or p_reports is null
+    or pg_catalog.jsonb_typeof(p_reports) <> 'array'
+    or pg_catalog.jsonb_array_length(p_reports) not between 1 and 100
+    or (select count(*) <> count(distinct value->>'session_id')
+        from pg_catalog.jsonb_array_elements(p_reports))
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_renewal_batch';
+  end if;
+  v_side := private.current_ingress_relay_side();
+  if v_side = 'ingress' then
+    v_ingress_id := private.current_ingress_host_id();
+    select host.current_process_generation into v_current_generation
+    from private.ingress_hosts as host where host.ingress_host_id = v_ingress_id;
+  else
+    v_worker_id := private.current_worker_host_id();
+    select host.current_process_generation into v_current_generation
+    from private.worker_hosts as host where host.worker_host_id = v_worker_id;
+  end if;
+  if v_current_generation is distinct from p_process_generation then
+    raise sqlstate 'PT409' using message = 'relay_process_fenced';
+  end if;
+
+  if not private.valid_ingress_relay_reports(p_reports,
+    '{"session_id":"string","input_bytes":"number","output_bytes":"number"}')
+  then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_renewal_report';
+  end if;
+
+  -- Participants are locked in lock order (24_task_operations), whatever
+  -- order the relay sent, so concurrent batches never wait on each other in a
+  -- cycle. Each result row names its session and comes back in that order.
+  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes in
+    select report.session_id, session.offering_id, session.profile_id,
+      report.input_bytes, report.output_bytes
+    from pg_catalog.jsonb_to_recordset(p_reports)
+      as report(session_id uuid, input_bytes bigint, output_bytes bigint)
+    left join private.ingress_sessions as session
+      on session.session_id = report.session_id
+    order by session.offering_id, session.profile_id, report.session_id
+  loop
+    if v_offering_id is null then
+      return query select v_session_id, false, 'session_not_found'::text,
+        null::timestamptz, null::timestamptz, null::integer, null::bigint, null::bigint;
+      continue;
+    end if;
+    perform private.lock_participant(v_offering_id, v_profile_id);
+    select session.* into strict v_session
+    from private.ingress_sessions as session
+    where session.session_id = v_session_id for update;
+    -- Cleanup takes the same participant and instance locks. Once it changes the
+    -- state, no renewal may extend or revive that incarnation.
+    select instance.* into v_instance
+    from private.task_instances as instance
+    where instance.instance_id = v_session.instance_id
+      and instance.instance_incarnation = v_session.instance_incarnation
+    for update;
+    v_now := clock_timestamp();
+
+    -- A worker owns a session only once it has claimed it; an unclaimed
+    -- reservation has no worker process, so it never matches.
+    if (v_side = 'ingress' and (
+        v_session.ingress_host_id is distinct from v_ingress_id
+        or v_session.ingress_process_generation is distinct from p_process_generation
+      )) or (v_side = 'worker' and (
+        v_session.worker_host_id is distinct from v_worker_id
+        or v_session.worker_process_generation is distinct from p_process_generation
+      ))
+    then
+      return query select v_session_id, false, 'session_owner_mismatch'::text,
+        null::timestamptz, v_session.hard_deadline_at,
+        v_session.idle_timeout_seconds::integer, v_session.max_input_bytes, v_session.max_output_bytes;
+      continue;
+    end if;
+
+    select policy.* into v_policy
+    from private.tasks as task
+    join private.task_ingress_policies as policy
+      on policy.task_id = task.id
+     and policy.revision = task.ingress_policy_revision
+    where task.id = v_session.task_id;
+
+    if v_session.state <> 'active'
+      or (v_side = 'ingress' and v_session.ingress_lease_expires_at <= v_now)
+      or (v_side = 'worker' and v_session.worker_lease_expires_at <= v_now)
+      or v_session.hard_deadline_at <= v_now
+      or not found
+      or not v_policy.enabled
+      or not private.task_execution_eligible(
+        v_session.profile_id, v_session.task_id, v_session.offering_id, v_now
+      )
+      or not exists (
+        select 1 from private.ingress_tickets as ingress_ticket
+        where ingress_ticket.profile_id = v_session.profile_id
+          and ingress_ticket.generation = v_session.ticket_generation
+          and ingress_ticket.revoked_at is null
+      )
+      or v_instance.instance_id is null
+      or v_instance.state <> 'ready'
+      or v_instance.expires_at <= v_now
+    then
+      update private.ingress_sessions as session
+      set state = case when session.state = 'closed' then session.state else 'closing' end,
+          outcome = coalesce(session.outcome, 'authorization_expired'),
+          close_reason = coalesce(session.close_reason, 'session authorization no longer valid')
+      where session.session_id = v_session_id;
+      return query select v_session_id, false, 'authorization_expired'::text,
+        null::timestamptz, v_session.hard_deadline_at,
+        v_session.idle_timeout_seconds::integer, v_session.max_input_bytes, v_session.max_output_bytes;
+      continue;
+    end if;
+
+    -- Policy limits only tighten for a live session; relaxed limits never
+    -- enlarge it. The task deadline is not a session limit: eligibility
+    -- above rechecks it and the lab expiry caps every lease.
+    v_session.hard_deadline_at := least(
+      v_session.hard_deadline_at,
+      v_session.admitted_at + pg_catalog.make_interval(secs => v_policy.session_duration_seconds)
+    );
+    v_session.idle_timeout_seconds := least(
+      v_session.idle_timeout_seconds::integer, v_policy.idle_timeout_seconds::integer
+    );
+    v_session.max_input_bytes := least(v_session.max_input_bytes, v_policy.max_input_bytes);
+    v_session.max_output_bytes := least(v_session.max_output_bytes, v_policy.max_output_bytes);
+
+    select count(*) into v_rank
+    from private.ingress_sessions as older
+    where older.profile_id = v_session.profile_id
+      and older.task_id = v_session.task_id
+      and older.state in ('reserved', 'active', 'closing')
+      and (older.admitted_at, older.session_id) <= (v_session.admitted_at, v_session.session_id);
+
+    if v_rank > v_policy.max_concurrent_sessions
+      or v_input_bytes < (case when v_side = 'ingress' then v_session.ingress_input_bytes else v_session.worker_input_bytes end)
+      or v_output_bytes < (case when v_side = 'ingress' then v_session.ingress_output_bytes else v_session.worker_output_bytes end)
+      or v_input_bytes > v_session.max_input_bytes
+      or v_output_bytes > v_session.max_output_bytes
+      or v_session.hard_deadline_at <= v_now
+    then
+      update private.ingress_sessions as session
+      set state = 'closing',
+          hard_deadline_at = v_session.hard_deadline_at,
+          idle_timeout_seconds = v_session.idle_timeout_seconds,
+          max_input_bytes = v_session.max_input_bytes,
+          max_output_bytes = v_session.max_output_bytes,
+          outcome = coalesce(session.outcome,
+            case when v_rank > v_policy.max_concurrent_sessions then 'concurrency_tightened' else 'limit_reached' end),
+          close_reason = coalesce(session.close_reason,
+            case when v_rank > v_policy.max_concurrent_sessions
+              then 'newer session closed by tightened concurrency policy'
+              else 'session limit reached or invalid cumulative counter' end)
+      where session.session_id = v_session_id;
+      return query select v_session_id, false, 'close_required'::text,
+        null::timestamptz, v_session.hard_deadline_at,
+        v_session.idle_timeout_seconds::integer, v_session.max_input_bytes, v_session.max_output_bytes;
+      continue;
+    end if;
+
+    -- Only the authenticated sandbox relay extends a live lab. Recheck the
+    -- threshold under the instance lock so retries and concurrent connections
+    -- cannot stack extensions. The original authorization time anchors the cap.
+    if v_side = 'worker' and v_instance.expires_at < v_now + interval '5 minutes' then
+      select least(
+        v_instance.expires_at + interval '15 minutes',
+        v_instance.authorized_at + pg_catalog.make_interval(secs => capacity.max_absolute_lifetime_seconds),
+        private.effective_task_deadline(
+          v_instance.task_id, v_instance.offering_id, v_instance.profile_id
+        )
+      ) into v_extended_expiry
+      from private.task_instance_capacity as capacity
+      where capacity.capacity_key;
+      if v_extended_expiry > v_instance.expires_at then
+        update private.task_instances as instance
+        set expires_at = v_extended_expiry
+        where instance.instance_id = v_instance.instance_id
+        returning instance.* into v_instance;
+      end if;
+    end if;
+
+    if v_side = 'ingress' then
+      update private.ingress_sessions as session
+      set ingress_input_bytes = v_input_bytes,
+          ingress_output_bytes = v_output_bytes,
+          ingress_lease_expires_at = least(
+            v_now + interval '30 seconds', v_session.hard_deadline_at, v_instance.expires_at
+          ),
+          hard_deadline_at = v_session.hard_deadline_at,
+          idle_timeout_seconds = v_session.idle_timeout_seconds,
+          max_input_bytes = v_session.max_input_bytes,
+          max_output_bytes = v_session.max_output_bytes
+      where session.session_id = v_session_id
+      returning session.ingress_lease_expires_at into lease_expires_at;
+    else
+      update private.ingress_sessions as session
+      set worker_input_bytes = v_input_bytes,
+          worker_output_bytes = v_output_bytes,
+          worker_lease_expires_at = least(
+            v_now + interval '30 seconds', v_session.hard_deadline_at, v_instance.expires_at
+          ),
+          hard_deadline_at = v_session.hard_deadline_at,
+          idle_timeout_seconds = v_session.idle_timeout_seconds,
+          max_input_bytes = v_session.max_input_bytes,
+          max_output_bytes = v_session.max_output_bytes
+      where session.session_id = v_session_id
+      returning session.worker_lease_expires_at into lease_expires_at;
+    end if;
+    return query select v_session_id, true, 'renewed'::text, lease_expires_at,
+      v_session.hard_deadline_at, v_session.idle_timeout_seconds::integer,
+      v_session.max_input_bytes, v_session.max_output_bytes;
+  end loop;
+end
+$function$;
+
+ALTER FUNCTION "private"."renew_ingress_sessions"(uuid, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.renew_task_artifact_build (
+  p_operation_id  uuid,
+  p_lease_token   uuid,
+  p_lease_seconds integer DEFAULT 300
+)
+  RETURNS timestamp WITH time zone
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_lease_expires_at timestamptz;
+begin
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
+  from private.task_generation_operations as target
+  where target.operation_id = p_operation_id;
+
+  if p_operation_id is null or p_lease_token is null
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+  then
+    raise sqlstate 'PT400' using message = 'invalid_artifact_build_renewal';
+  end if;
+
+  v_host := private.require_worker_host('artifact_builder');
+
+  v_operation := private.lock_task_operation(p_operation_id);
+
+  if v_operation.operation_kind <> 'build_task_artifact'
+    or v_operation.status <> 'claimed'
+    or not private.holds_worker_lease(v_host, v_operation, p_lease_token)
+  then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_conflict';
+  end if;
+
+  if v_operation.lease_expires_at <= clock_timestamp() then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_expired';
+  end if;
+
+  update private.task_generation_operations as operation
+  set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
+  where operation.operation_id = v_operation.operation_id
+    and operation.status = 'claimed'
+    and private.holds_worker_lease(v_host, operation, p_lease_token)
+    and operation.lease_expires_at > clock_timestamp()
+  returning operation.lease_expires_at into v_lease_expires_at;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_operation_lease_conflict';
+  end if;
+
+  return v_lease_expires_at;
+end
+$function$;
+
+ALTER FUNCTION "private"."renew_task_artifact_build"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.renew_task_instance_cleanup (
+  p_control_operation_id uuid,
+  p_lease_token          uuid,
+  p_lease_seconds        integer DEFAULT 300
+)
+  RETURNS timestamp WITH time zone
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_host private.worker_hosts%rowtype; v_expires_at timestamptz;
+begin
+  perform private.lock_participant(target.offering_id, target.profile_id)
+  from private.task_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
+  if p_control_operation_id is null or p_lease_token is null
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+  then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_renewal'; end if;
+  v_host := private.require_worker_host('instance_worker');
+  update private.task_instance_control_operations as control
+  set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
+  where control.control_operation_id = p_control_operation_id and control.status = 'claimed'
+    and private.holds_worker_lease(v_host, control, p_lease_token) and control.lease_expires_at > clock_timestamp()
+  returning control.lease_expires_at into v_expires_at;
+  if not found then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
+  return v_expires_at;
+end
+$function$;
+
+ALTER FUNCTION "private"."renew_task_instance_cleanup"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.renew_task_instance_provision (
+  p_operation_id          uuid,
+  p_provision_lease_token uuid,
+  p_lease_seconds         integer DEFAULT 300
+)
+  RETURNS timestamp WITH time zone
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_active boolean;
+  v_host private.worker_hosts%rowtype;
+  v_operation private.task_generation_operations%rowtype;
+  v_lease_expires_at timestamptz;
+begin
+  select private.lock_participant(target.offering_id, target.profile_id) into v_active
+  from private.task_generation_operations as target where target.operation_id = p_operation_id;
+  if p_operation_id is null or p_provision_lease_token is null
+    or not private.valid_worker_lease_seconds(p_lease_seconds)
+  then raise sqlstate 'PT400' using message = 'invalid_instance_provision_renewal'; end if;
+  v_host := private.require_worker_host('instance_worker');
+  select operation.* into v_operation from private.task_generation_operations as operation
+  where operation.operation_id = p_operation_id for update;
+  if v_host.offering_id is distinct from v_operation.offering_id then
+    raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
+  end if;
+  -- Its lab ended (schedule_task_instance_cleanup): not a lost lease.
+  if v_operation.status = 'cancelled' and private.holds_worker_lease(v_host, v_operation, p_provision_lease_token)
+  then raise sqlstate 'PT409' using message = 'instance_provision_superseded'; end if;
+  if not v_active then raise sqlstate 'PT403' using message = 'task_membership_inactive'; end if;
+  update private.task_generation_operations as operation
+  set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
+  where operation.operation_id = p_operation_id and operation.operation_kind = 'provision_instance'
+    and operation.status = 'claimed' and private.holds_worker_lease(v_host, operation, p_provision_lease_token)
+    and operation.lease_expires_at > clock_timestamp()
+  returning operation.lease_expires_at into v_lease_expires_at;
+  if not found then raise sqlstate 'PT409' using message = 'task_operation_lease_conflict'; end if;
+  return v_lease_expires_at;
+end
+$function$;
+
+ALTER FUNCTION "private"."renew_task_instance_provision"(uuid, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.report_task_instance_lost (
+  p_process_generation   uuid,
+  p_instance_id          uuid,
+  p_instance_incarnation uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts%rowtype;
+  v_instance private.task_instances%rowtype;
+begin
+  if p_process_generation is null or p_instance_id is null or p_instance_incarnation is null
+  then raise sqlstate 'PT400' using message = 'instance_loss_report_required'; end if;
+  perform private.lock_participant(target.offering_id, target.profile_id)
+  from private.task_instances as target where target.instance_id = p_instance_id;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  select instance.* into v_instance from private.task_instances as instance
+  where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
+    and instance.worker_host_id = v_host.worker_host_id
+  for update;
+  if not found then return false; end if;
+  if v_instance.state = 'ready' then
+    update private.task_instances as instance set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id;
+  end if;
+  return v_instance.state in ('provisioning', 'ready', 'cleanup_pending');
+end
+$function$;
+
+ALTER FUNCTION "private"."report_task_instance_lost"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.revoke_task_execution()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if old.role = 'participant' and old.status = 'active'
+    and (new.role <> 'participant' or new.status <> 'active')
+  then
+    with cancelled as (
+      update private.task_generations as generation
+      set slot = null, status = 'cancelled', cancelled_at = clock_timestamp(),
+          terminal_reason = 'task membership revoked'
+      where generation.offering_id = new.offering_id and generation.profile_id = new.profile_id
+        and generation.slot = 'pending'
+      returning generation.generation_id
+    )
+    update private.task_generation_operations as operation
+    set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'task membership revoked'
+    where operation.generation_id in (select generation_id from cancelled)
+      and operation.status in ('queued', 'claimed');
+    update private.task_instances as instance
+    set state = 'cleanup_pending', failure_reason = 'task membership revoked'
+    where instance.offering_id = new.offering_id and instance.profile_id = new.profile_id
+      and instance.state in ('provisioning', 'ready', 'cleanup_pending');
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."revoke_task_execution"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.schedule_task_instance_cleanup()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_delay_seconds integer;
+  v_effective_deadline timestamptz;
+begin
+  if new.state = 'ready' and old.state is distinct from 'ready' then
+    v_effective_deadline := private.effective_task_deadline(
+      new.task_id, new.offering_id, new.profile_id
+    );
+    v_delay_seconds := greatest(1, ceil(extract(epoch from
+      least(new.expires_at, coalesce(v_effective_deadline, new.expires_at))
+      - clock_timestamp()
+    ))::integer);
+    perform private.ensure_task_instance_cleanup(new.instance_id, v_delay_seconds);
+  elsif new.state = 'cleanup_pending' and old.state is distinct from 'cleanup_pending' then
+    -- Whatever ended the lab, its provision ends with it, so its worker learns
+    -- the provision was superseded rather than fenced. A path that fails the
+    -- provision does so first, and this then changes nothing.
+    if old.state = 'provisioning' then
+      perform private.cancel_task_instance_generation(
+        new.generation_id, coalesce(new.failure_reason, 'instance stopped')
+      );
+    end if;
+    perform private.ensure_task_instance_cleanup(new.instance_id, 0);
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."schedule_task_instance_cleanup"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.sync_task_queue_delivery()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_queue text;
+  v_id uuid;
+begin
+  if tg_table_name = 'task_instance_control_operations' then
+    v_queue := 'cleanup_instance';
+    v_id := new.control_operation_id;
+  else
+    v_queue := new.operation_kind::text;
+    v_id := new.operation_id;
+  end if;
+  if new.status::text in ('completed', 'failed', 'cancelled') then
+    perform private.task_queue_delivery(v_queue, v_id, 'archive');
+  elsif new.status::text = 'claimed' then
+    perform private.task_queue_delivery(v_queue, v_id, 'renew',
+      greatest(1, least(3600, ceil(extract(epoch from new.lease_expires_at - clock_timestamp()))::integer)));
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."sync_task_queue_delivery"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_download_object_name (
+  p_generation_id uuid,
+  p_output_key    text,
+  p_object_digest text
+)
+  RETURNS text
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (((((p_generation_id)::text || '/'::text) || p_output_key) || '/'::text) || p_object_digest);
+END;
+
+CREATE OR REPLACE FUNCTION private.can_upload_task_download_object (
+  p_bucket_id   text,
+  p_object_name text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+   COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (p_object_name ~
+   '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z][a-z0-9_-]{0,63}/[0-9a-f]{64}$'::text) AND (EXISTS ( SELECT 1
+            FROM ((private.task_generation_operations operation
+              JOIN private.task_generations generation
+                ON
+                (((generation.generation_id = operation.generation_id) AND (generation.profile_id = operation.profile_id) AND (generation.task_id = operation.task_id) AND
+                (generation.offering_id = operation.offering_id))))
+              JOIN private.worker_hosts host ON ((host.worker_host_id = operation.worker_host_id)))
+           WHERE
+             ((operation.operation_kind = 'build_task_artifact'::private.task_generation_operation_kind) AND (operation.status =
+             'claimed'::private.task_generation_operation_status) AND (operation.lease_expires_at > statement_timestamp()) AND
+             (operation.process_generation = host.current_process_generation) AND (host.status = 'active'::private.worker_host_status) AND
+             (host.worker_kind = 'artifact_builder'::private.worker_kind) AND ((host.database_login_role)::text = (auth.jwt() ->> 'worker_login'::text)) AND
+             (generation.slot = 'pending'::private.task_generation_slot) AND (generation.status = 'pending'::private.task_generation_status) AND
+             (can_upload_task_download_object.p_object_name = private.task_download_object_name(generation.generation_id, split_part(can_upload_task_download_object.p_object_name,
+             '/'::text, 2), split_part(can_upload_task_download_object.p_object_name, '/'::text, 3))))))), false)
+  AS "coalesce";
+END;
+
+ALTER FUNCTION "private"."can_upload_task_download_object"(text, text) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."task_download_object_name"(uuid, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_execution_eligible (
+  p_profile_id  uuid,
+  p_task_id     uuid,
+  p_offering_id uuid,
+  p_now         timestamp with time zone DEFAULT clock_timestamp()
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+  select exists (
+    select 1
+    from private.tasks as task
+    join public.offerings as offering
+      on offering.id = task.offering_id
+    join private.active_participants as membership
+      on membership.offering_id = task.offering_id
+     and membership.profile_id = p_profile_id
+    where task.id = p_task_id
+      and task.offering_id = p_offering_id
+      and task.availability = 'enabled'
+      and offering.status = 'published'
+      and private.effective_task_deadline(
+        task.id, task.offering_id, p_profile_id
+      ) > p_now
+      and not private.task_required_answers_complete(
+        task.id, p_profile_id
+      )
+  )
+$function$;
+
+ALTER FUNCTION "private"."task_execution_eligible"(uuid, uuid, uuid, timestamp WITH time zone) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_generation_instance_prerequisites_complete (
+  p_generation_id uuid
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (EXISTS ( SELECT 1
+            FROM ((private.task_generations generation
+              JOIN private.task_generation_artifacts artifact
+                ON
+                (((artifact.generation_id = generation.generation_id) AND (artifact.profile_id = generation.profile_id) AND (artifact.task_id = generation.task_id) AND
+                (artifact.offering_id = generation.offering_id))))
+              JOIN private.task_generation_operations builder_operation
+                ON
+                (((builder_operation.operation_id = artifact.operation_id) AND (builder_operation.operation_kind = 'build_task_artifact'::private.task_generation_operation_kind)
+                AND (builder_operation.status = 'completed'::private.task_generation_operation_status))))
+           WHERE
+             ((generation.generation_id = task_generation_instance_prerequisites_complete.p_generation_id) AND (generation.backend = 'instance'::private.task_backend) AND
+             (generation.slot = 'pending'::private.task_generation_slot) AND (generation.status = 'pending'::private.task_generation_status) AND (NOT (EXISTS ( SELECT 1
+                    FROM private.task_version_stages stage
+                   WHERE
+                     ((stage.task_version_id = generation.task_version_id) AND (stage.task_definition_id = generation.task_definition_id) AND (stage.stage_type = ANY
+                     (ARRAY['generated_answer'::private.task_stage_type, 'shared_answer'::private.task_stage_type])) AND
+                     (stage.scoring_mode = 'automatic'::private.task_scoring_mode) AND (NOT (EXISTS ( SELECT 1
+                            FROM private.task_verifiers verifier
+                           WHERE
+                             ((verifier.task_version_id = stage.task_version_id) AND (verifier.stage_id = stage.id) AND ((verifier.stage_key)::text = (stage.stage_key)::text) AND
+                             (((stage.verifier_kind = 'shared'::private.task_verifier_kind) AND (verifier.verifier_kind = 'shared'::private.task_verifier_kind) AND
+                             (verifier.generation_id IS NULL)) OR
+                             ((stage.verifier_kind = 'generated'::private.task_verifier_kind) AND (verifier.verifier_kind = 'generated'::private.task_verifier_kind) AND
+                             (verifier.generation_id = generation.generation_id) AND (verifier.profile_id = generation.profile_id) AND (verifier.task_id = generation.task_id) AND
+                             (verifier.offering_id = generation.offering_id))))))))))))))
+  AS "exists";
+END;
+
+ALTER FUNCTION "private"."task_generation_instance_prerequisites_complete"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_hmac_digest (
+  p_pepper_key_id     uuid,
+  p_normalized_answer text
+)
+  RETURNS bytea
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT extensions.hmac(task_hmac_digest.p_normalized_answer, secret.decrypted_secret, 'sha256'::text)
+  AS hmac
+    FROM (private.task_verifier_peppers pepper
+      JOIN vault.decrypted_secrets secret ON ((secret.id = pepper.vault_secret_id)))
+   WHERE ((pepper.pepper_key_id = task_hmac_digest.p_pepper_key_id) AND (pepper.algorithm = 'hmac-sha256-v1'::private.task_verifier_algorithm));
+END;
+
+ALTER FUNCTION "private"."task_hmac_digest"(uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_instance_control_result (
+  p_control_operation_id uuid,
+  p_profile_id           uuid
+)
+  RETURNS TABLE (
+    control_operation_id        uuid,
+    instance_id                 uuid,
+    generation_id               uuid,
+    control_kind                private.task_instance_control_kind,
+    control_status              private.task_instance_control_status,
+    successor_generation_id     uuid,
+    successor_generation_status private.task_generation_status,
+    instance_state              private.task_instance_state,
+    requested_at                timestamp with time zone,
+    completed_at                timestamp with time zone
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT control.control_operation_id,
+     control.instance_id,
+     control.generation_id,
+     control.control_kind,
+     control.status,
+     control.successor_generation_id,
+     successor.status,
+     instance.state,
+     control.requested_at,
+     control.completed_at
+    FROM ((private.task_instance_control_operations control
+      JOIN private.task_instances instance ON (((instance.instance_id = control.instance_id) AND (instance.instance_incarnation = control.instance_incarnation))))
+      LEFT JOIN private.task_generations successor ON ((successor.generation_id = control.successor_generation_id)))
+   WHERE ((control.control_operation_id = task_instance_control_result.p_control_operation_id) AND (control.profile_id = task_instance_control_result.p_profile_id));
+END;
+
+ALTER FUNCTION "private"."task_instance_control_result"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_progress_status (
+  p_required_total     integer,
+  p_required_completed integer,
+  p_has_activity       boolean
+)
+  RETURNS private.task_progress_status
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select case
+    when p_required_total > 0 and p_required_completed = p_required_total then 'completed'
+    when p_has_activity then 'in_progress'
+    else 'not_started'
+  end::private.task_progress_status;
+$function$;
+
+ALTER FUNCTION "private"."task_progress_status"(integer, integer, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_queue_delivery (
+  p_queue        text,
+  p_operation_id uuid,
+  p_action       text,
+  p_visibility   integer DEFAULT 300
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_key text := case when p_queue = 'cleanup_instance' then 'control_operation_id' else 'operation_id' end;
+  v_message_id bigint;
+  v_found boolean := false;
+begin
+  if p_queue not in ('build_task_artifact', 'provision_instance', 'cleanup_instance')
+    or p_action not in ('read', 'exists', 'renew', 'release', 'archive')
+    or p_operation_id is null or p_visibility is null or p_visibility not between 1 and 3600
+  then
+    raise sqlstate 'PT400' using message = 'invalid_task_queue_operation';
+  end if;
+  if pg_catalog.to_regclass(format('pgmq.%I', 'q_' || p_queue)) is null then
+    return false;
+  end if;
+  if p_action = 'read' then
+    select msg.msg_id into v_message_id
+    from pgmq.read(p_queue, p_visibility, 1, jsonb_build_object(v_key, p_operation_id)) as msg;
+    return found;
+  end if;
+  for v_message_id in execute format(
+    'select msg_id from pgmq.%I where message->>$1 = $2 order by msg_id', 'q_' || p_queue
+  ) using v_key, p_operation_id::text loop
+    v_found := true;
+    if p_action = 'archive' then
+      perform pgmq.archive(p_queue, v_message_id);
+    elsif p_action = 'renew' then
+      perform pgmq.set_vt(p_queue, v_message_id, p_visibility);
+    elsif p_action = 'release' then
+      perform pgmq.set_vt(p_queue, v_message_id, 0);
+    end if;
+  end loop;
+  -- `release` makes a retry immediately visible.  Wake listeners after the
+  -- visibility transition is part of the enclosing transaction; PostgreSQL
+  -- emits the notification only if that transaction commits.
+  if p_action = 'release' and v_found then
+    perform pg_catalog.pg_notify(
+      'ainigma_assignment_work',
+      jsonb_build_object('queue', p_queue)::text
+    );
+  end if;
+  return v_found;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.task_stage_scores (
+  p_profile_id  uuid,
+  p_offering_id uuid,
+  p_task_id     uuid DEFAULT NULL::uuid
+)
+  RETURNS TABLE (
+    task_id                      uuid,
+    stage_id                     uuid,
+    stage_key                    private.task_stage_key,
+    stage_type                   private.task_stage_type,
+    is_required                  boolean,
+    weight                       integer,
+    available_points_numerator   numeric,
+    available_points_denominator numeric,
+    earned_points_numerator      numeric,
+    earned_points_denominator    numeric,
+    completed                    boolean,
+    completion_source            private.task_completion_source,
+    bookmarked                   boolean,
+    generation_locked            boolean,
+    has_activity                 boolean
+  )
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+  with contracts as (
+    select task.id as task_id,
+           task.offering_id,
+           task.task_definition_id,
+           task.task_key,
+           version.points_numerator,
+           version.points_denominator,
+           stage.id as stage_id,
+           stage.stage_key,
+           stage.stage_type,
+           stage.is_required,
+           stage.weight,
+           sum(stage.weight) over (partition by task.id) as total_weight
+    from private.tasks as task
+    join private.task_versions as version
+      on version.id = task.task_version_id
+     and version.task_definition_id = task.task_definition_id
+     and version.task_key = task.task_key
+    join private.task_version_stages as stage
+      on stage.task_version_id = task.task_version_id
+     and stage.task_definition_id = task.task_definition_id
+     and stage.task_key = task.task_key
+    where task.offering_id = p_offering_id
+      and (p_task_id is null or task.id = p_task_id)
+  )
+  select contract.task_id, contract.stage_id, contract.stage_key,
+    contract.stage_type, contract.is_required, contract.weight::integer,
+    (available).numerator, (available).denominator,
+    (earned).numerator, (earned).denominator,
+    case when contract.stage_type = 'bookmark' then coalesce(bookmark.completed, false)
+      else progress.profile_id is not null end,
+    (case when contract.stage_type = 'bookmark' and bookmark.completed then 'bookmark'
+      when contract.stage_type <> 'bookmark' and progress.profile_id is not null
+        then progress.source::text end)::private.task_completion_source,
+    coalesce(bookmark.completed, false), state.generation_locked_at is not null,
+    state.started_at is not null or progress.profile_id is not null or bookmark.profile_id is not null
+  from contracts as contract
+  left join private.task_stage_progress as progress
+    on progress.profile_id = p_profile_id and progress.task_id = contract.task_id
+   and progress.stage_key = contract.stage_key
+  left join private.task_bookmarks as bookmark
+    on bookmark.profile_id = p_profile_id and bookmark.task_id = contract.task_id
+   and bookmark.stage_key = contract.stage_key
+   and bookmark.task_definition_id = contract.task_definition_id
+  left join private.task_participant_states as state
+    on state.profile_id = p_profile_id and state.task_id = contract.task_id
+   and state.offering_id = contract.offering_id
+  cross join lateral private.weighted_points(
+    contract.points_numerator,
+    contract.points_denominator,
+    contract.weight,
+    contract.total_weight,
+    1,
+    1
+  ) as available
+  cross join lateral private.weighted_points(
+    contract.points_numerator,
+    contract.points_denominator,
+    contract.weight,
+    contract.total_weight,
+    coalesce(progress.credit_numerator, 0),
+    coalesce(progress.credit_denominator, 1)
+  ) as earned;
+$function$;
+
+CREATE OR REPLACE FUNCTION private.task_required_answers_complete (
+  p_task_id    uuid,
+  p_profile_id uuid
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT ((count(*) > 0) AND bool_and(score.completed))
+    FROM (private.tasks task
+      CROSS JOIN LATERAL private.task_stage_scores(task_required_answers_complete.p_profile_id, task.offering_id, task.id)
+        score(task_id, stage_id, stage_key, stage_type, is_required, weight, available_points_numerator, available_points_denominator, earned_points_numerator,
+        earned_points_denominator, completed, completion_source, bookmarked, generation_locked, has_activity))
+   WHERE
+     ((task.id = task_required_answers_complete.p_task_id) AND score.is_required AND (score.stage_type = ANY (ARRAY['generated_answer'::private.task_stage_type,
+     'shared_answer'::private.task_stage_type])));
+END;
+
+ALTER FUNCTION "private"."task_required_answers_complete"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."task_stage_scores"(uuid, uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_submission_fingerprint (
+  p_pepper_key_id uuid,
+  p_context       text,
+  p_answer        text
+)
+  RETURNS bytea
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT private.task_hmac_digest(p_pepper_key_id, ((p_context || chr(31)) || p_answer))
+  AS task_hmac_digest;
+END;
+
+ALTER FUNCTION "private"."task_submission_fingerprint"(uuid, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.task_version_stage_points (
+  p_task_version_id    uuid,
+  p_stage_id           uuid,
+  p_credit_numerator   numeric,
+  p_credit_denominator numeric
+)
+  RETURNS private.rational_value
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+  select private.weighted_points(
+    version.points_numerator,
+    version.points_denominator,
+    stage.weight,
+    weights.total_weight,
+    p_credit_numerator,
+    p_credit_denominator
+  )
+  from private.task_versions as version
+  join private.task_version_stages as stage
+    on stage.task_version_id = version.id
+   and stage.task_definition_id = version.task_definition_id
+   and stage.task_key = version.task_key
+   and stage.id = p_stage_id
+  cross join lateral (
+    select sum(weight)::numeric as total_weight
+    from private.task_version_stages
+    where task_version_id = version.id
+  ) as weights
+  where version.id = p_task_version_id;
+$function$;
+
+ALTER FUNCTION "private"."task_version_stage_points"(uuid, uuid, numeric, numeric) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_ingress_relay_reports (
+  p_reports jsonb,
+  p_shape   jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(pg_catalog.bool_and(
+    private.jsonb_matches_object_shape(report.value, p_shape)
+    and private.jsonb_is_nonnegative_integer(report.value->'input_bytes')
+    and private.jsonb_is_nonnegative_integer(report.value->'output_bytes')
+    and pg_catalog.pg_input_is_valid(report.value->>'session_id', 'uuid')
+    and pg_catalog.pg_input_is_valid(report.value->>'input_bytes', 'bigint')
+    and pg_catalog.pg_input_is_valid(report.value->>'output_bytes', 'bigint')
+  ), false)
+  from pg_catalog.jsonb_array_elements(p_reports) as report(value)
+$function$;
+
+ALTER FUNCTION "private"."valid_ingress_relay_reports"(jsonb, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_task_capabilities (
+  p_capabilities private.task_capability[]
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT ((cardinality(p_capabilities) <= 32) AND (array_position(p_capabilities, (NULL::text)::private.task_capability) IS NULL) AND (( SELECT count(*) AS count
+            FROM unnest(valid_task_capabilities.p_capabilities) capability(VALUE)) = ( SELECT count(DISTINCT capability.value) AS count
+            FROM unnest(valid_task_capabilities.p_capabilities) capability(VALUE))));
+END;
+
+ALTER FUNCTION "private"."valid_task_capabilities"(private.task_capability[]) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_task_labels (
+  p_labels jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT ((jsonb_typeof(p_labels) = 'object'::text) AND (( SELECT count(*) AS count
+            FROM jsonb_object_keys(valid_task_labels.p_labels) label(key)) <= 64) AND (NOT (EXISTS ( SELECT 1
+            FROM jsonb_each(valid_task_labels.p_labels) label(key, VALUE)
+           WHERE
+             ((label.key !~ '^[a-z][a-z0-9_.:-]{0,63}$'::text) OR (jsonb_typeof(label.value) <> 'string'::text) OR ((label.value #>> '{}'::text[]) = ''::text) OR ((label.value #>>
+             '{}'::text[]) <> btrim((label.value #>> '{}'::text[]))) OR (char_length((label.value #>> '{}'::text[])) > 128))))));
+END;
+
+ALTER FUNCTION "private"."valid_task_labels"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_task_semver (
+  p_value text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(
+    p_value = pg_catalog.btrim(p_value)
+    and pg_catalog.char_length(p_value) between 5 and 255
+    and p_value ~ '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$',
+    false
+  );
+$function$;
+
+CREATE OR REPLACE FUNCTION private.valid_task_buildable (
+  p_buildable jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+         CASE
+             WHEN (jsonb_typeof(p_buildable) IS DISTINCT FROM 'array'::text) THEN false
+             ELSE ((jsonb_array_length(p_buildable) >= 1) AND (jsonb_array_length(p_buildable) <= 256) AND (NOT (EXISTS ( SELECT 1
+                FROM jsonb_array_elements(valid_task_buildable.p_buildable) declared(VALUE)
+               WHERE
+                 ((NOT private.jsonb_matches_object_shape(declared.value, '{"version": "string", "task_key": "string", "track_key": "string"}'::jsonb)) OR (NOT
+                 private.valid_task_semver((declared.value ->> 'version'::text))))))))
+         END
+  AS "case";
+END;
+
+ALTER FUNCTION "private"."valid_task_buildable"(jsonb) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."valid_task_semver"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.valid_task_stage_contract (
+  p_type             private.task_stage_type,
+  p_weight           integer,
+  p_normalizer       private.task_normalizer,
+  p_verifier_kind    private.task_verifier_kind,
+  p_max_answer_bytes integer,
+  p_scoring_mode     private.task_scoring_mode  DEFAULT 'automatic'::private.task_scoring_mode
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+  select coalesce(p_weight >= 0 and (
+    (p_type = 'bookmark' and p_weight = 0 and p_normalizer is null
+      and p_verifier_kind is null and p_max_answer_bytes is null
+      and p_scoring_mode = 'automatic')
+    or (p_scoring_mode = 'automatic'
+      and p_type in ('generated_answer', 'shared_answer')
+      and (p_type <> 'shared_answer' or p_weight = 0)
+      and p_normalizer is not null and p_verifier_kind is not null
+      and p_max_answer_bytes is not null and p_max_answer_bytes between 1 and 65536)
+    or (p_scoring_mode = 'manual'
+      and p_type = 'generated_answer'
+      and p_normalizer is null and p_verifier_kind is null
+      and p_max_answer_bytes is not null and p_max_answer_bytes between 1 and 65536)
+  ), false);
+$function$;
+
+ALTER FUNCTION "private"."valid_task_stage_contract"(private.task_stage_type, integer, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode)
+  OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.validate_task_bookmark_stage()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_stage_type private.task_stage_type;
+begin
+  select stage.stage_type
+  into v_stage_type
+  from private.task_version_stages as stage
+  where stage.id = new.stage_id
+    and stage.task_version_id = new.task_version_id
+    and stage.stage_key = new.stage_key;
+
+  if v_stage_type is distinct from 'bookmark' then
+    raise check_violation using message = 'bookmark_stage_required';
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."validate_task_bookmark_stage"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.validate_task_release_publication()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'task-contract:' || new.task_definition_id::text, 0
+  ));
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."validate_task_release_publication"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.validate_task_score_event()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_submission private.task_submissions%rowtype;
+  v_reviewer_role private.offering_membership_role;
+  v_reviewer_status private.offering_membership_status;
+  v_offering_status private.offering_status;
+  v_current_task_version_id uuid;
+  v_current_stage_id uuid;
+  v_current_max_points private.rational_value;
+  v_expected_credit private.rational_value;
+begin
+  if new.event_kind <> 'review' then
+    return new;
+  end if;
+
+  select submission.*
+  into v_submission
+  from private.task_submissions as submission
+  where submission.submission_id = new.source_submission_id;
+
+  if not found or row(
+    new.profile_id,
+    new.task_id,
+    new.offering_id,
+    new.task_version_id,
+    new.generation_id,
+    new.stage_id,
+    new.stage_key,
+    new.attempt_number
+  ) is distinct from row(
+    v_submission.profile_id,
+    v_submission.task_id,
+    v_submission.offering_id,
+    v_submission.task_version_id,
+    v_submission.generation_id,
+    v_submission.stage_id,
+    v_submission.stage_key,
+    v_submission.attempt_number
+  ) then
+    raise check_violation using message = 'task_review_submission_mismatch';
+  end if;
+
+  select membership.role,
+         membership.status,
+         offering.status,
+         task.task_version_id,
+         current_stage.id
+  into v_reviewer_role,
+       v_reviewer_status,
+       v_offering_status,
+       v_current_task_version_id,
+       v_current_stage_id
+  from public.offerings as offering
+  join public.offering_memberships as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = new.reviewer_profile_id
+  join private.tasks as task
+    on task.id = new.task_id
+   and task.offering_id = offering.id
+  join private.task_version_stages as current_stage
+    on current_stage.task_version_id = task.task_version_id
+   and current_stage.task_definition_id = task.task_definition_id
+   and current_stage.task_key = task.task_key
+   and current_stage.stage_key = new.stage_key
+  where offering.id = new.offering_id;
+
+  if not found
+    or v_reviewer_status <> 'active'
+    or v_reviewer_role not in ('owner', 'instructor')
+    or new.reviewer_role <> v_reviewer_role
+    or v_offering_status = 'archived'
+  then
+    raise check_violation using message = 'task_review_contract_mismatch';
+  end if;
+
+  v_current_max_points := private.task_version_stage_points(
+    v_current_task_version_id,
+    v_current_stage_id,
+    1,
+    1
+  );
+
+  if new.points_awarded_numerator * (v_current_max_points).denominator
+    > (v_current_max_points).numerator * new.points_awarded_denominator
+  then
+    raise check_violation using message = 'task_review_contract_mismatch';
+  end if;
+
+  v_expected_credit := case
+    when not new.review_completed
+      then row(0::numeric, 1::numeric)::private.rational_value
+    when (v_current_max_points).numerator = 0
+      then row(1::numeric, 1::numeric)::private.rational_value
+    else private.reduce_rational(
+      new.points_awarded_numerator * (v_current_max_points).denominator,
+      new.points_awarded_denominator * (v_current_max_points).numerator
+    )
+  end;
+
+  if new.credit_numerator <> (v_expected_credit).numerator
+    or new.credit_denominator <> (v_expected_credit).denominator
+  then
+    raise check_violation using message = 'task_review_contract_mismatch';
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."validate_task_score_event"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.validate_task_stage_publication()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'task-contract:' || new.task_definition_id::text, 0
+  ));
+  if exists (
+    select 1 from private.task_version_stages as stage
+    where stage.task_version_id = new.task_version_id
+      and stage.stage_key = new.stage_key
+  ) then
+    return new; -- Registration retries still validate all metadata in the RPC.
+  end if;
+  if exists (
+    select 1 from private.track_release_tasks
+    where task_version_id = new.task_version_id
+  ) then
+    raise sqlstate 'PT409' using message = 'task_version_published';
+  end if;
+  if exists (
+    select 1 from private.task_version_stages as stage
+    where stage.task_definition_id = new.task_definition_id
+      and stage.stage_key = new.stage_key
+      and (stage.stage_type is distinct from new.stage_type
+        or stage.scoring_mode is distinct from new.scoring_mode
+        or stage.normalizer is distinct from new.normalizer
+        or stage.verifier_kind is distinct from new.verifier_kind
+        or stage.allow_generated_answer_reuse is distinct from new.allow_generated_answer_reuse)
+  ) then
+    raise sqlstate 'PT409' using message = 'task_stage_identity_conflict';
+  end if;
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."validate_task_stage_publication"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.validate_task_submission_scoring_mode()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_scoring_mode private.task_scoring_mode;
+begin
+  select stage.scoring_mode
+  into v_scoring_mode
+  from private.task_version_stages as stage
+  where stage.id = new.stage_id
+    and stage.task_version_id = new.task_version_id
+    and stage.stage_key = new.stage_key;
+
+  if not found then
+    return new;
+  end if;
+
+  if (
+    v_scoring_mode = 'manual'
+    and new.verdict not in ('submitted_for_review', 'invalid_format')
+  ) or (
+    v_scoring_mode = 'automatic'
+    and new.verdict = 'submitted_for_review'
+  ) then
+    raise check_violation using message = 'task_submission_scoring_mode_mismatch';
+  end if;
+
+  return new;
+end
+$function$;
+
+ALTER FUNCTION "private"."validate_task_submission_scoring_mode"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.extend_category_deadline (
+  p_offering_route_key text,
+  p_category_key       text,
+  p_new_deadline       timestamp with time zone,
+  p_reason             text,
+  p_idempotency_key    text,
+  p_target_profile_id  uuid                     DEFAULT NULL::uuid
+)
+  RETURNS TABLE (
+    offering_key       text,
+    category_key       text,
+    target_profile_id  uuid,
+    effective_deadline timestamp with time zone,
+    event_id           bigint,
+    extended_at        timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid := private.current_profile_id();
+  v_category_key private.category_key;
+  v_idempotency_key private.task_idempotency_key;
+  v_offering_id uuid;
+  v_group_id uuid;
+  v_group_deadline timestamptz;
+  v_old_extension timestamptz;
+  v_previous_deadline timestamptz;
+  v_effective_deadline timestamptz;
+  v_event private.category_deadline_events%rowtype;
+  v_membership_role private.offering_membership_role;
+  v_membership_status private.offering_membership_status;
+  v_instance record;
+  v_cleanup_delay integer;
+begin
+  v_category_key := p_category_key::private.category_key;
+  v_idempotency_key := p_idempotency_key::private.task_idempotency_key;
+
+  if p_new_deadline is null or p_new_deadline <= clock_timestamp() then
+    raise sqlstate 'PT400' using message = 'deadline_must_be_in_the_future';
+  end if;
+
+  if p_reason is null
+    or p_reason <> btrim(p_reason)
+    or char_length(p_reason) not between 1 and 2000
+  then
+    raise sqlstate 'PT400' using message = 'invalid_deadline_extension_reason';
+  end if;
+
+  -- Lock in offering -> group order, matching membership and publication paths.
+  select offering.id,
+         group_row.id,
+         group_row.submission_deadline
+  into v_offering_id,
+       v_group_id,
+       v_group_deadline
+  from public.offerings as offering
+  join private.categories as group_row
+    on group_row.offering_id = offering.id
+   and group_row.category_key = v_category_key
+  where offering.route_key = p_offering_route_key
+  for no key update of offering, group_row;
+
+  if v_offering_id is null
+    or not private.has_offering_role(
+      v_offering_id,
+      array['owner', 'instructor']::private.offering_membership_role[]
+    )
+  then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  if p_target_profile_id is not null then
+    select membership.role, membership.status
+    into v_membership_role, v_membership_status
+    from public.offering_memberships as membership
+    where membership.offering_id = v_offering_id
+      and membership.profile_id = p_target_profile_id
+    for share;
+
+    if v_membership_role is distinct from 'participant'
+      or v_membership_status is distinct from 'active'
+    then
+      raise sqlstate 'PT404' using message = 'offering_not_found';
+    end if;
+
+    select extension_row.extended_until
+    into v_old_extension
+    from private.category_participant_extensions as extension_row
+    where extension_row.category_id = v_group_id
+      and extension_row.offering_id = v_offering_id
+      and extension_row.profile_id = p_target_profile_id
+    for update;
+  end if;
+
+  select event_row.*
+  into v_event
+  from private.category_deadline_events as event_row
+  where event_row.category_id = v_group_id
+    and event_row.offering_id = v_offering_id
+    and event_row.actor_profile_id = v_actor_profile_id
+    and event_row.idempotency_key = v_idempotency_key;
+
+  if v_event.id is not null then
+    if v_event.target_profile_id is distinct from p_target_profile_id
+      or v_event.new_deadline <> p_new_deadline
+      or v_event.reason <> p_reason
+    then
+      raise sqlstate 'PT409' using message = 'deadline_extension_idempotency_conflict';
+    end if;
+
+    return query
+    select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
+           v_category_key::text,
+           v_event.target_profile_id,
+           v_event.effective_deadline,
+           v_event.id,
+           v_event.created_at;
+    return;
+  end if;
+
+  if p_target_profile_id is null then
+    if v_group_deadline is not null and p_new_deadline <= v_group_deadline then
+      raise sqlstate 'PT400' using message = 'deadline_must_extend';
+    end if;
+
+    v_previous_deadline := v_group_deadline;
+    update private.categories as group_row
+    set submission_deadline = p_new_deadline
+    where group_row.id = v_group_id
+      and group_row.offering_id = v_offering_id;
+  else
+    v_previous_deadline := case
+      when v_group_deadline is null then v_old_extension
+      when v_old_extension is null then v_group_deadline
+      else greatest(v_group_deadline, v_old_extension)
+    end;
+
+    if v_old_extension is not null and p_new_deadline <= v_old_extension then
+      raise sqlstate 'PT400' using message = 'deadline_must_extend';
+    end if;
+
+    insert into private.category_participant_extensions (
+      category_id,
+      offering_id,
+      profile_id,
+      extended_until
+    )
+    values (
+      v_group_id,
+      v_offering_id,
+      p_target_profile_id,
+      p_new_deadline
+    )
+    on conflict (category_id, profile_id) do update
+    set extended_until = excluded.extended_until;
+  end if;
+
+  v_effective_deadline := private.effective_category_deadline(
+    v_group_id,
+    v_offering_id,
+    p_target_profile_id
+  );
+
+  insert into private.category_deadline_events (
+    category_id,
+    offering_id,
+    target_profile_id,
+    previous_deadline,
+    new_deadline,
+    effective_deadline,
+    actor_profile_id,
+    idempotency_key,
+    reason
+  )
+  values (
+    v_group_id,
+    v_offering_id,
+    p_target_profile_id,
+    v_previous_deadline,
+    p_new_deadline,
+    v_effective_deadline,
+    v_actor_profile_id,
+    v_idempotency_key,
+    p_reason
+  )
+  returning * into v_event;
+
+  -- Preserve one durable cleanup delivery per incarnation while moving its
+  -- visibility to the earlier of the hard instance lifetime and extended deadline.
+  for v_instance in
+    select instance.instance_id, instance.expires_at,
+      task.id as task_id, instance.profile_id
+    from private.task_instances as instance
+    join private.tasks as task
+      on task.id = instance.task_id
+     and task.offering_id = instance.offering_id
+    where task.category_id = v_group_id
+      and instance.offering_id = v_offering_id
+      and instance.state = 'ready'
+      and (p_target_profile_id is null or instance.profile_id = p_target_profile_id)
+  loop
+    v_cleanup_delay := greatest(1, ceil(extract(epoch from
+      least(
+        v_instance.expires_at,
+        private.effective_task_deadline(
+          v_instance.task_id, v_offering_id, v_instance.profile_id
+        )
+      ) - clock_timestamp()
+    ))::integer);
+    perform private.ensure_task_instance_cleanup(v_instance.instance_id, v_cleanup_delay);
+  end loop;
+
+  return query
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
+         v_category_key::text,
+         v_event.target_profile_id,
+         v_event.effective_deadline,
+         v_event.id,
+         v_event.created_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp WITH time zone, text, text, uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."extend_category_deadline"(text, text, timestamp WITH time zone, text, text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_ingress_connection_status()
+  RETURNS TABLE (
+    task_id                  uuid,
+    task_key                 text,
+    instance_state           private.task_instance_state,
+    connection_host          text,
+    connection_port          integer,
+    ingress_enabled          boolean,
+    max_concurrent_sessions  integer,
+    remaining_admissions     integer,
+    retry_at                 timestamp with time zone,
+    session_duration_seconds integer,
+    idle_timeout_seconds     integer,
+    max_input_bytes          bigint,
+    max_output_bytes         bigint,
+    last_outcome             text,
+    last_outcome_at          timestamp with time zone,
+    bucket_capacity          integer,
+    refill_tokens            integer,
+    refill_period_seconds    integer,
+    rolling_hour_limit       integer
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+  select
+    task.id,
+    task.task_key::text,
+    instance.state,
+    instance.connection_host,
+    instance.connection_port,
+    policy.enabled,
+    policy.max_concurrent_sessions::integer,
+    greatest(0, least(
+      policy.rolling_hour_limit::integer - coalesce(recent.admissions, 0)::integer,
+      floor(least(
+        policy.bucket_capacity::numeric,
+        coalesce(accounting.bucket_tokens, policy.bucket_capacity::numeric)
+          + greatest(0::numeric, extract(epoch from clock_timestamp() - coalesce(
+              accounting.bucket_updated_at, clock_timestamp()
+            )))
+            * policy.refill_tokens::numeric / policy.refill_period_seconds::numeric
+      ))::integer
+    )),
+    case
+      when accounting.restriction_until > clock_timestamp() then accounting.restriction_until
+      when coalesce(recent.admissions, 0) >= policy.rolling_hour_limit then recent.retry_at
+      else null
+    end,
+    policy.session_duration_seconds::integer,
+    policy.idle_timeout_seconds::integer,
+    policy.max_input_bytes,
+    policy.max_output_bytes,
+    latest.outcome,
+    latest.updated_at,
+    policy.bucket_capacity::integer,
+    policy.refill_tokens::integer,
+    policy.refill_period_seconds::integer,
+    policy.rolling_hour_limit::integer
+  from private.task_instances as instance
+  join private.tasks as task
+    on task.id = instance.task_id
+   and task.offering_id = instance.offering_id
+  join private.task_ingress_policies as policy
+    on policy.task_id = task.id
+   and policy.revision = task.ingress_policy_revision
+  join private.active_participants as membership
+    on membership.offering_id = instance.offering_id
+   and membership.profile_id = instance.profile_id
+  left join private.task_ingress_accounting as accounting
+    on accounting.profile_id = instance.profile_id
+   and accounting.task_id = instance.task_id
+  left join lateral (
+    select count(*) as admissions, min(session.admitted_at) + interval '1 hour' as retry_at
+    from private.ingress_sessions as session
+    where session.profile_id = instance.profile_id
+      and session.task_id = instance.task_id
+      and session.admitted_at > clock_timestamp() - interval '1 hour'
+  ) as recent on true
+  left join lateral (
+    select session.outcome, session.updated_at
+    from private.ingress_sessions as session
+    where session.profile_id = instance.profile_id
+      and session.task_id = instance.task_id
+      and session.outcome is not null
+    order by session.admitted_at desc, session.session_id
+    limit 1
+  ) as latest on true
+  where instance.profile_id = private.current_profile_id()
+    and instance.state in ('provisioning', 'ready', 'cleanup_pending')
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_ingress_connection_status"() FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_ingress_connection_status"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_ingress_ticket()
+  RETURNS TABLE (
+    ticket     text,
+    generation integer,
+    created_at timestamp with time zone,
+    rotated_at timestamp with time zone
+  )
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+  select ingress_ticket.token, ingress_ticket.generation::integer,
+    ingress_ticket.created_at, ingress_ticket.rotated_at
+  from private.ingress_tickets as ingress_ticket
+  where ingress_ticket.profile_id = private.current_profile_id()
+    and ingress_ticket.revoked_at is null
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_ingress_ticket"() FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_ingress_ticket"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_learning_workspace()
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_result jsonb;
+begin
+  with enrolled_offerings as (
+    select
+      offering.id,
+      offering.offering_key,
+      offering.track_key,
+      offering.track_release_id,
+      offering.starts_at,
+      offering.ends_at,
+      offering.status,
+      membership.role
+    from public.offerings as offering
+    join public.offering_memberships as membership
+      on membership.offering_id = offering.id
+     and membership.profile_id = v_profile_id
+     and membership.status = 'active'
+    where offering.status in ('published', 'archived')
+      or membership.role in ('owner', 'instructor')
+  ),
+  stage_scores as (
+    select offering.id as offering_id, score.*
+    from enrolled_offerings as offering
+    cross join lateral private.task_stage_scores(v_profile_id, offering.id) as score
+  ),
+  offering_progress as (
+    select
+      offering.id as offering_id,
+      count(*) filter (where score.is_required)::integer as required_total,
+      count(*) filter (where score.is_required and score.completed)::integer as required_completed,
+      private.rational_sum(
+        score.earned_points_numerator,
+        score.earned_points_denominator
+      ) as earned_points,
+      private.rational_sum(
+        score.available_points_numerator,
+        score.available_points_denominator
+      ) as available_points,
+      coalesce(bool_or(score.has_activity), false) as has_activity
+    from enrolled_offerings as offering
+    left join stage_scores as score on score.offering_id = offering.id
+    group by offering.id
+  ),
+  task_progress as (
+    select
+      score.task_id,
+      count(*) filter (where score.is_required)::integer as required_total,
+      count(*) filter (where score.is_required and score.completed)::integer as required_completed,
+      coalesce(bool_or(score.has_activity), false) as has_activity
+    from stage_scores as score
+    group by score.task_id
+  ),
+  available_tasks as (
+    select
+      task.id,
+      task.task_key,
+      offering.offering_key,
+      offering.track_key,
+      private.effective_task_deadline(
+        task.id,
+        offering.id,
+        v_profile_id
+      ) as effective_deadline,
+      private.task_progress_status(
+        coalesce(progress.required_total, 0),
+        coalesce(progress.required_completed, 0),
+        coalesce(progress.has_activity, false)
+      ) as progress_status
+    from enrolled_offerings as offering
+    join private.tasks as task on task.offering_id = offering.id
+    left join task_progress as progress on progress.task_id = task.id
+    where offering.status = 'published'
+      and offering.role = 'participant'
+      and task.availability = 'enabled'
+  ),
+  recent_activity as materialized (
+    select * from public.list_my_activity(null, 51)
+  )
+  select jsonb_build_object(
+    'as_of', current_timestamp,
+    'offerings', coalesce(
+      (
+        select jsonb_agg(
+          jsonb_build_object(
+            'offering_key', offering.offering_key,
+            'track_key', offering.track_key,
+            'track_release_id', offering.track_release_id,
+            'starts_at', offering.starts_at,
+            'ends_at', offering.ends_at,
+            'required_activities_completed', progress.required_completed,
+            'required_activities_total', progress.required_total,
+            'earned_points_numerator', (progress.earned_points).numerator::text,
+            'earned_points_denominator', (progress.earned_points).denominator::text,
+            'available_points_numerator', (progress.available_points).numerator::text,
+            'available_points_denominator', (progress.available_points).denominator::text,
+            'progress_percent', case
+              when progress.required_total = 0 then null
+              else (progress.required_completed::bigint * 100 / progress.required_total)::integer
+            end,
+            'progress_status', private.task_progress_status(
+              progress.required_total,
+              progress.required_completed,
+              progress.has_activity
+            )
+          )
+          order by offering.offering_key
+        )
+        from enrolled_offerings as offering
+        join offering_progress as progress on progress.offering_id = offering.id
+      ),
+      '[]'::jsonb
+    ),
+    'announcements', coalesce(
+      (
+        select jsonb_agg(
+          jsonb_build_object(
+            'id', announcement.id,
+            'offering_key', announcement.offering_key,
+            'track_key', announcement.track_key,
+            'title', announcement.title,
+            'published_at', announcement.published_at
+          )
+          order by announcement.published_at desc, announcement.id desc
+        )
+        from (
+          select
+            announcement.id,
+            offering.offering_key,
+            offering.track_key,
+            announcement.title,
+            announcement.published_at
+          from private.offering_announcements as announcement
+          join enrolled_offerings as offering on offering.id = announcement.offering_id
+          order by announcement.published_at desc, announcement.id desc
+          limit 20
+        ) as announcement
+      ),
+      '[]'::jsonb
+    ),
+    'tasks', coalesce(
+      (
+        select jsonb_agg(
+          jsonb_build_object(
+            'id', task.id,
+            'offering_key', task.offering_key,
+            'track_key', task.track_key,
+            'task_key', task.task_key,
+            'effective_deadline', task.effective_deadline,
+            'progress_status', task.progress_status
+          )
+          order by task.effective_deadline nulls last,
+            task.offering_key, task.task_key
+        )
+        from available_tasks as task
+      ),
+      '[]'::jsonb
+    ),
+    'activity', coalesce(
+      (
+        select jsonb_agg(to_jsonb(activity) order by activity.event_id desc)
+        from (select * from recent_activity order by event_id desc limit 50) as activity
+      ),
+      '[]'::jsonb
+    ),
+    'activity_has_more', (select count(*) > 50 from recent_activity)
+  )
+  into v_result;
+
+  return v_result;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.get_my_offering_progress (
+  p_offering_route_key text
+)
+  RETURNS TABLE (
+    offering_key                 text,
+    required_stages_completed    integer,
+    required_stages_total        integer,
+    earned_points_numerator      text,
+    earned_points_denominator    text,
+    available_points_numerator   text,
+    available_points_denominator text,
+    progress_percent             integer,
+    progress_status              private.task_progress_status,
+    locked_tasks                 integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_offering_id uuid;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  v_offering_id := private.require_offering(p_offering_route_key, '{participant}');
+
+  return query
+  with stage_rows as (
+    select * from private.task_stage_scores(v_actor_profile_id, v_offering_id)
+  ),
+  summary as (
+    select count(*) filter (where rows.is_required)::integer as required_total,
+           count(*) filter (where rows.is_required and rows.completed)::integer as required_completed,
+           private.rational_sum(
+             rows.earned_points_numerator,
+             rows.earned_points_denominator
+           ) as earned_total,
+           private.rational_sum(
+             rows.available_points_numerator,
+             rows.available_points_denominator
+           ) as available_total,
+           coalesce(bool_or(rows.has_activity), false) as has_activity,
+           count(distinct rows.task_id) filter (where rows.generation_locked)::integer as locked_count
+    from stage_rows as rows
+  )
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
+         summary.required_completed,
+         summary.required_total,
+         (summary.earned_total).numerator::text,
+         (summary.earned_total).denominator::text,
+         (summary.available_total).numerator::text,
+         (summary.available_total).denominator::text,
+         case
+           when summary.required_total = 0 then null
+           else summary.required_completed * 100 / summary.required_total
+         end,
+         private.task_progress_status(summary.required_total, summary.required_completed, summary.has_activity),
+         summary.locked_count
+  from summary;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_progress"(text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_offering_progress"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_task_download (
+  p_task_id   uuid,
+  p_output_id uuid
+)
+  RETURNS TABLE (
+    output_id     uuid,
+    output_key    text,
+    download_name text,
+    media_type    text,
+    object_ref    text,
+    object_digest text,
+    size_bytes    bigint
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  return query
+  select output.output_id,
+         output.output_key,
+         coalesce(output.download_name::text, output.output_key),
+         coalesce(output.media_type::text, 'application/octet-stream'),
+         output.object_ref,
+         output.object_digest::text,
+         output.size_bytes
+  from private.task_generation_outputs as output
+  join private.task_generations as generation
+    on generation.generation_id = output.generation_id
+  join private.task_generation_artifacts as artifact
+    on artifact.generation_id = output.generation_id
+  join private.tasks as task
+    on task.id = output.task_id
+   and task.task_version_id = generation.task_version_id
+   and task.availability = 'enabled'
+  join public.offerings as offering
+    on offering.id = output.offering_id
+   and offering.status = 'published'
+  join private.active_participants as membership
+    on membership.offering_id = output.offering_id
+   and membership.profile_id = v_profile_id
+  where output.output_id = p_output_id
+    and output.task_id = p_task_id
+    and output.output_kind = 'download'
+    and output.profile_id = v_profile_id
+    and generation.slot = 'current'
+    and generation.status = 'ready';
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_output_not_found';
+  end if;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_download"(uuid, uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_task_download"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_task_generation (
+  p_task_id uuid
+)
+  RETURNS TABLE (
+    task_id               uuid,
+    task_key              text,
+    current_generation_id uuid,
+    current_status        private.task_generation_status,
+    current_task_version  text,
+    current_backend       private.task_backend,
+    pending_generation_id uuid,
+    pending_status        private.task_generation_status,
+    pending_task_version  text,
+    pending_backend       private.task_backend,
+    generation_locked     boolean,
+    started_at            timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_offering_id uuid;
+  v_task_key private.task_key;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  select task.offering_id, task.task_key
+  into v_offering_id, v_task_key
+  from public.offerings as offering
+  join private.tasks as task
+    on task.offering_id = offering.id
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_actor_profile_id
+  where task.id = p_task_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  return query
+  select p_task_id,
+         v_task_key::text,
+         current_generation.generation_id,
+         current_generation.status,
+         current_version.task_version::text,
+         current_generation.backend,
+         pending_generation.generation_id,
+         pending_generation.status,
+         pending_version.task_version::text,
+         pending_generation.backend,
+         state.generation_locked_at is not null,
+         state.started_at
+  from (select 1) as anchor
+  left join private.task_participant_states as state
+    on state.profile_id = v_actor_profile_id
+   and state.task_id = p_task_id
+   and state.offering_id = v_offering_id
+  left join private.task_generations as current_generation
+    on current_generation.profile_id = v_actor_profile_id
+   and current_generation.task_id = p_task_id
+   and current_generation.slot = 'current'
+  left join private.task_versions as current_version
+    on current_version.id = current_generation.task_version_id
+   and current_version.task_definition_id = current_generation.task_definition_id
+  left join private.task_generations as pending_generation
+    on pending_generation.profile_id = v_actor_profile_id
+   and pending_generation.task_id = p_task_id
+   and pending_generation.slot = 'pending'
+  left join private.task_versions as pending_version
+    on pending_version.id = pending_generation.task_version_id
+   and pending_version.task_definition_id = pending_generation.task_definition_id;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_generation"(uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_task_generation"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_task_instance (
+  p_instance_id uuid
+)
+  RETURNS TABLE (
+    instance_id              uuid,
+    task_id                  uuid,
+    task_key                 text,
+    task_version             text,
+    state                    private.task_instance_state,
+    authorized_at            timestamp with time zone,
+    provisioning_deadline_at timestamp with time zone,
+    expires_at               timestamp with time zone,
+    ready_at                 timestamp with time zone,
+    stopped_at               timestamp with time zone,
+    connection_protocol      text,
+    connection_host          text,
+    connection_port          integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_profile_id uuid;
+begin
+  if p_instance_id is null then raise sqlstate 'PT400' using message = 'instance_id_required'; end if;
+  v_profile_id := private.current_profile_id();
+  return query
+  select instance.instance_id, instance.task_id, task.task_key::text,
+    version.task_version::text, instance.state, instance.authorized_at,
+    instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
+    instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
+  from private.task_instances as instance
+  join private.tasks as task on task.id = instance.task_id and task.offering_id = instance.offering_id
+  join private.task_versions as version on version.id = task.task_version_id
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
+    and membership.profile_id = instance.profile_id
+  where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id;
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_instance"(uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_task_instance"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_task_outputs (
+  p_task_id uuid
+)
+  RETURNS TABLE (
+    generation_id    uuid,
+    output_id        uuid,
+    output_key       text,
+    output_kind      private.task_generation_output_kind,
+    download_name    text,
+    media_type       text,
+    object_digest    text,
+    size_bytes       bigint,
+    instruction_data jsonb
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_profile_id uuid := private.current_profile_id();
+begin
+  if not exists (
+    select 1 from private.tasks as task
+    join private.active_participants as membership on membership.offering_id = task.offering_id
+      and membership.profile_id = v_profile_id
+    where task.id = p_task_id
+  ) then raise sqlstate 'PT404' using message = 'task_not_found'; end if;
+  return query
+  select output.generation_id, output.output_id, output.output_key, output.output_kind,
+    case when output.output_kind = 'download'
+      then coalesce(output.download_name::text, output.output_key)
+    end,
+    case when output.output_kind = 'download'
+      then coalesce(output.media_type::text, 'application/octet-stream')
+    end,
+    output.object_digest::text, output.size_bytes, output.instruction_data
+  from private.task_generation_outputs as output
+  join private.task_generations as generation on generation.generation_id = output.generation_id
+  join private.task_generation_artifacts as artifact on artifact.generation_id = output.generation_id
+  join private.tasks as task
+    on task.id = output.task_id
+   and task.task_version_id = generation.task_version_id
+   and task.availability = 'enabled'
+  join public.offerings as offering
+    on offering.id = output.offering_id
+   and offering.status = 'published'
+  where output.profile_id = v_profile_id and output.task_id = p_task_id
+    and generation.slot = 'current' and generation.status = 'ready'
+  order by output.output_key;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_outputs"(uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_task_outputs"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_task_progress (
+  p_offering_route_key text,
+  p_task_key           text
+)
+  RETURNS TABLE (
+    task_id                            uuid,
+    task_key                           text,
+    task_version                       text,
+    stage_key                          text,
+    stage_type                         private.task_stage_type,
+    required                           boolean,
+    weight                             integer,
+    available_points_numerator         text,
+    available_points_denominator       text,
+    earned_points_numerator            text,
+    earned_points_denominator          text,
+    completed                          boolean,
+    completion_source                  private.task_completion_source,
+    bookmarked                         boolean,
+    effective_deadline                 timestamp with time zone,
+    generation_locked                  boolean,
+    progress_status                    private.task_progress_status,
+    required_stages_completed          integer,
+    required_stages_total              integer,
+    earned_points_total_numerator      text,
+    earned_points_total_denominator    text,
+    available_points_total_numerator   text,
+    available_points_total_denominator text,
+    required_progress_percent          integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_offering_id uuid;
+  v_task_id uuid;
+  v_task_key private.task_key;
+  v_task_version private.task_semver;
+  v_effective_deadline timestamptz;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  select offering.id,
+         task.id,
+         task.task_key,
+         version.task_version
+  into v_offering_id,
+       v_task_id,
+       v_task_key,
+       v_task_version
+  from public.offerings as offering
+  join private.tasks as task
+    on task.offering_id = offering.id
+   and task.task_key = p_task_key
+  join private.task_versions as version
+    on version.id = task.task_version_id
+   and version.task_definition_id = task.task_definition_id
+   and version.task_key = task.task_key
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_actor_profile_id
+  where offering.route_key = p_offering_route_key;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  v_effective_deadline := private.effective_task_deadline(
+    v_task_id,
+    v_offering_id,
+    v_actor_profile_id
+  );
+
+  return query
+  with stage_rows as (
+    select * from private.task_stage_scores(v_actor_profile_id, v_offering_id, v_task_id)
+  ),
+  activity as (
+    select coalesce(state.started_at is not null, false)
+      or exists (
+        select 1
+        from private.task_stage_progress as progress
+        where progress.profile_id = v_actor_profile_id
+          and progress.task_id = v_task_id
+      )
+      or exists (
+        select 1
+        from private.task_bookmarks as bookmark
+        where bookmark.profile_id = v_actor_profile_id
+          and bookmark.task_id = v_task_id
+      ) as has_activity
+    from private.task_participant_states as state
+    where state.profile_id = v_actor_profile_id
+      and state.task_id = v_task_id
+      and state.offering_id = v_offering_id
+  ),
+  summary as (
+    select count(*) filter (where rows.is_required)::integer as required_total,
+           count(*) filter (where rows.is_required and rows.completed)::integer as required_completed,
+           private.rational_sum(
+             rows.earned_points_numerator,
+             rows.earned_points_denominator
+           ) as earned_total,
+           private.rational_sum(
+             rows.available_points_numerator,
+             rows.available_points_denominator
+           ) as available_total,
+           coalesce((select activity.has_activity from activity), false) as has_activity
+    from stage_rows as rows
+  )
+  select v_task_id,
+         v_task_key::text,
+         v_task_version::text,
+         rows.stage_key::text,
+         rows.stage_type,
+         rows.is_required,
+         rows.weight,
+         rows.available_points_numerator::text,
+         rows.available_points_denominator::text,
+         rows.earned_points_numerator::text,
+         rows.earned_points_denominator::text,
+         rows.completed,
+         rows.completion_source,
+         rows.bookmarked,
+         v_effective_deadline,
+         coalesce(state.generation_locked_at is not null, false),
+         private.task_progress_status(summary.required_total, summary.required_completed, summary.has_activity),
+         summary.required_completed,
+         summary.required_total,
+         (summary.earned_total).numerator::text,
+         (summary.earned_total).denominator::text,
+         (summary.available_total).numerator::text,
+         (summary.available_total).denominator::text,
+         case
+           when summary.required_total = 0 then null
+           else summary.required_completed * 100 / summary.required_total
+         end
+  from stage_rows as rows
+  cross join summary
+  left join private.task_participant_states as state
+    on state.profile_id = v_actor_profile_id
+   and state.task_id = v_task_id
+   and state.offering_id = v_offering_id;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_progress"(text, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_task_progress"(text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_task_submission (
+  p_submission_id uuid
+)
+  RETURNS TABLE (
+    submission_id                        uuid,
+    task_id                              uuid,
+    task_key                             text,
+    task_version                         text,
+    stage_key                            text,
+    scoring_mode                         private.task_scoring_mode,
+    verdict                              private.task_submission_verdict,
+    automatic_points_awarded_numerator   text,
+    automatic_points_awarded_denominator text,
+    attempt_number                       integer,
+    generation_id                        uuid,
+    submitted_answer                     text,
+    answer_available                     boolean,
+    submitted_at                         timestamp with time zone,
+    current_completed                    boolean,
+    current_points_awarded_numerator     text,
+    current_points_awarded_denominator   text,
+    completion_source                    private.task_completion_source,
+    review_event_id                      bigint,
+    review_completed                     boolean,
+    review_credit_numerator              text,
+    review_credit_denominator            text,
+    review_points_awarded_numerator      text,
+    review_points_awarded_denominator    text,
+    review_feedback                      text,
+    reviewer_role                        private.offering_membership_role,
+    reviewed_at                          timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  return query
+  select detail.submission_id,
+         detail.task_id,
+         detail.task_key::text,
+         detail.task_version::text,
+         detail.stage_key::text,
+         detail.scoring_mode,
+         detail.verdict,
+         detail.automatic_points_awarded_numerator::text,
+         detail.automatic_points_awarded_denominator::text,
+         detail.attempt_number,
+         detail.generation_id,
+         detail.submitted_answer,
+         detail.answer_available,
+         detail.submitted_at,
+         detail.current_completed,
+         detail.current_points_awarded_numerator::text,
+         detail.current_points_awarded_denominator::text,
+         detail.completion_source,
+         detail.review_event_id,
+         detail.review_completed,
+         detail.review_credit_numerator::text,
+         detail.review_credit_denominator::text,
+         detail.review_points_awarded_numerator::text,
+         detail.review_points_awarded_denominator::text,
+         detail.review_feedback,
+         detail.reviewer_role,
+         detail.reviewed_at
+  from private.task_submission_details as detail
+  join private.active_participants as membership
+    on membership.offering_id = detail.offering_id
+   and membership.profile_id = detail.profile_id
+  where detail.submission_id = p_submission_id
+    and detail.profile_id = v_actor_profile_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_submission_not_found';
+  end if;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_submission"(uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_task_submission"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_my_task_workspace_status (
+  p_task_id uuid
+)
+  RETURNS TABLE (
+    task_id           uuid,
+    task_key          text,
+    task_version      text,
+    has_instance      boolean,
+    workspace_state   public.task_workspace_state,
+    generation_id     uuid,
+    instance_id       uuid,
+    requested_at      timestamp with time zone,
+    failure_code      text,
+    support_reference text
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid := private.current_profile_id();
+  v_task record;
+  v_generation private.task_generations%rowtype;
+  v_instance private.task_instances%rowtype;
+  v_build_status private.task_generation_operation_status;
+  v_provision_status private.task_generation_operation_status;
+  v_workspace_state public.task_workspace_state;
+  v_failure_code text;
+begin
+  select task.id,
+         task.task_key,
+         task.task_version_id,
+         version.task_version,
+         version.backend
+  into v_task
+  from public.offerings as offering
+  join private.tasks as task
+    on task.offering_id = offering.id
+   and task.availability = 'enabled'
+  join private.task_versions as version
+    on version.id = task.task_version_id
+   and version.task_definition_id = task.task_definition_id
+   and version.task_key = task.task_key
+   and version.backend in ('artifact', 'instance')
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_actor_profile_id
+  where task.id = p_task_id
+    and offering.status = 'published';
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  -- A pending replacement is what the participant is waiting for. Otherwise the
+  -- current usable generation wins over historical terminal attempts.
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.profile_id = v_actor_profile_id
+    and generation.task_id = v_task.id
+    and generation.task_version_id = v_task.task_version_id
+    and generation.backend = v_task.backend
+  order by case generation.slot
+      when 'pending' then 0
+      when 'current' then 1
+      else 2
+    end,
+    generation.requested_at desc,
+    generation.generation_id desc
+  limit 1;
+
+  if not found then
+    return query select
+      v_task.id,
+      v_task.task_key::text,
+      v_task.task_version::text,
+      v_task.backend = 'instance',
+      'not_started'::public.task_workspace_state,
+      null::uuid,
+      null::uuid,
+      null::timestamptz,
+      null::text,
+      null::text;
+    return;
+  end if;
+
+  select operation.status
+  into v_build_status
+  from private.task_generation_operations as operation
+  where operation.generation_id = v_generation.generation_id
+    and operation.operation_kind = 'build_task_artifact';
+
+  if v_task.backend = 'artifact' then
+    if v_generation.status = 'ready' and v_generation.slot = 'current' then
+      v_workspace_state := 'ready';
+    elsif v_generation.status = 'failed' then
+      v_workspace_state := 'failed';
+      v_failure_code := 'artifact_build_failed';
+    elsif v_generation.status in ('cancelled', 'superseded') then
+      v_workspace_state := 'stopped';
+    else
+      v_workspace_state := 'building';
+    end if;
+  else
+    select instance.*
+    into v_instance
+    from private.task_instances as instance
+    where instance.generation_id = v_generation.generation_id;
+
+    select operation.status
+    into v_provision_status
+    from private.task_generation_operations as operation
+    where operation.generation_id = v_generation.generation_id
+      and operation.operation_kind = 'provision_instance';
+
+    if v_instance.state = 'ready' and v_instance.expires_at > statement_timestamp() then
+      v_workspace_state := 'ready';
+    elsif v_instance.state = 'cleanup_pending'
+      or (v_instance.state = 'ready' and v_instance.expires_at <= statement_timestamp())
+    then
+      v_workspace_state := 'stopping';
+    elsif v_instance.state = 'provisioning' or v_provision_status = 'claimed' then
+      v_workspace_state := 'provisioning';
+    elsif v_generation.status = 'failed' then
+      v_workspace_state := 'failed';
+      v_failure_code := case
+        when v_provision_status = 'failed' then 'instance_provision_failed'
+        when v_build_status = 'failed' then 'artifact_build_failed'
+        else 'workspace_failed'
+      end;
+    elsif v_generation.status in ('cancelled', 'superseded')
+      or v_instance.state = 'stopped'
+      or v_generation.status = 'ready'
+    then
+      v_workspace_state := 'stopped';
+    elsif v_provision_status = 'queued' or v_build_status = 'completed' then
+      v_workspace_state := 'waiting_for_capacity';
+    else
+      v_workspace_state := 'building';
+    end if;
+  end if;
+
+  return query select
+    v_task.id,
+    v_task.task_key::text,
+    v_task.task_version::text,
+    v_task.backend = 'instance',
+    v_workspace_state,
+    v_generation.generation_id,
+    v_instance.instance_id,
+    v_generation.requested_at,
+    v_failure_code,
+    case when v_workspace_state = 'failed'
+      then v_generation.generation_id::text
+      else null
+    end;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_workspace_status"(uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_my_task_workspace_status"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.get_offering_task_submission (
+  p_offering_route_key text,
+  p_submission_id      uuid
+)
+  RETURNS TABLE (
+    submission_id                        uuid,
+    profile_id                           uuid,
+    participant_display_name             text,
+    task_id                              uuid,
+    task_key                             text,
+    task_version                         text,
+    stage_key                            text,
+    scoring_mode                         private.task_scoring_mode,
+    verdict                              private.task_submission_verdict,
+    automatic_points_awarded_numerator   text,
+    automatic_points_awarded_denominator text,
+    attempt_number                       integer,
+    generation_id                        uuid,
+    submitted_answer                     text,
+    answer_available                     boolean,
+    submitted_at                         timestamp with time zone,
+    current_completed                    boolean,
+    current_points_awarded_numerator     text,
+    current_points_awarded_denominator   text,
+    completion_source                    private.task_completion_source,
+    review_event_id                      bigint,
+    review_completed                     boolean,
+    review_credit_numerator              text,
+    review_credit_denominator            text,
+    review_points_awarded_numerator      text,
+    review_points_awarded_denominator    text,
+    review_feedback                      text,
+    reviewer_profile_id                  uuid,
+    reviewer_display_name                text,
+    reviewer_role                        private.offering_membership_role,
+    reviewed_at                          timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  return query
+  select detail.submission_id,
+         detail.profile_id,
+         participant.display_name,
+         detail.task_id,
+         detail.task_key::text,
+         detail.task_version::text,
+         detail.stage_key::text,
+         detail.scoring_mode,
+         detail.verdict,
+         detail.automatic_points_awarded_numerator::text,
+         detail.automatic_points_awarded_denominator::text,
+         detail.attempt_number,
+         detail.generation_id,
+         detail.submitted_answer,
+         detail.answer_available,
+         detail.submitted_at,
+         detail.current_completed,
+         detail.current_points_awarded_numerator::text,
+         detail.current_points_awarded_denominator::text,
+         detail.completion_source,
+         detail.review_event_id,
+         detail.review_completed,
+         detail.review_credit_numerator::text,
+         detail.review_credit_denominator::text,
+         detail.review_points_awarded_numerator::text,
+         detail.review_points_awarded_denominator::text,
+         detail.review_feedback,
+         detail.reviewer_profile_id,
+         reviewer.display_name,
+         detail.reviewer_role,
+         detail.reviewed_at
+  from private.task_submission_details as detail
+  join public.profiles as participant on participant.id = detail.profile_id
+  left join public.profiles as reviewer on reviewer.id = detail.reviewer_profile_id
+  where detail.submission_id = p_submission_id
+    and detail.offering_id = v_offering_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_submission_not_found';
+  end if;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."get_offering_task_submission"(text, uuid) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."get_offering_task_submission"(text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_my_activity (
+  p_before_event_id bigint  DEFAULT NULL::bigint,
+  p_limit           integer DEFAULT 50
+)
+  RETURNS TABLE (
+    event_id      bigint,
+    offering_key  text,
+    track_key     text,
+    task_id       uuid,
+    task_key      text,
+    activity_kind private.participant_activity_kind,
+    occurred_at   timestamp with time zone,
+    is_cleared    boolean
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+begin
+  if p_limit is null or p_limit not between 1 and 100 then
+    raise sqlstate 'PT400' using message = 'invalid_activity_page_size';
+  end if;
+
+  if p_before_event_id is not null and p_before_event_id <= 0 then
+    raise sqlstate 'PT400' using message = 'invalid_activity_cursor';
+  end if;
+
+  return query
+  select
+    activity.event_id,
+    offering.offering_key::text,
+    offering.track_key::text,
+    activity.task_id,
+    task.task_key::text,
+    activity.event_kind,
+    activity.occurred_at,
+    activity.event_id <= coalesce(inbox.cleared_through_event_id, 0)
+  from private.participant_activity_events as activity
+  left join private.task_generations as generation
+    on generation.generation_id = activity.generation_id
+   and generation.profile_id = activity.profile_id
+   and generation.task_id = activity.task_id
+   and generation.offering_id = activity.offering_id
+  left join private.tasks as task
+    on task.id = activity.task_id
+   and task.offering_id = activity.offering_id
+  join public.offerings as offering
+    on offering.id = activity.offering_id
+  join private.active_participants as membership
+    on membership.offering_id = activity.offering_id
+   and membership.profile_id = activity.profile_id
+  left join private.participant_activity_inbox_states as inbox
+    on inbox.profile_id = activity.profile_id
+  where activity.profile_id = v_profile_id
+    and (p_before_event_id is null or activity.event_id < p_before_event_id)
+  order by activity.event_id desc
+  limit p_limit;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_my_activity"(bigint, integer) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_my_activity"(bigint, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_my_task_instances (
+  p_offering_route_key text,
+  p_task_key           text DEFAULT NULL::text
+)
+  RETURNS TABLE (
+    instance_id              uuid,
+    task_id                  uuid,
+    task_key                 text,
+    task_version             text,
+    state                    private.task_instance_state,
+    authorized_at            timestamp with time zone,
+    provisioning_deadline_at timestamp with time zone,
+    expires_at               timestamp with time zone,
+    ready_at                 timestamp with time zone,
+    stopped_at               timestamp with time zone,
+    connection_protocol      text,
+    connection_host          text,
+    connection_port          integer
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare v_profile_id uuid; v_offering_id uuid; v_task_key private.task_key;
+begin
+  if p_offering_route_key is null then raise sqlstate 'PT400' using message = 'offering_key_required'; end if;
+  v_profile_id := private.current_profile_id();
+  v_offering_id := private.require_offering(p_offering_route_key, '{participant}');
+  if p_task_key is not null then v_task_key := p_task_key::private.task_key; end if;
+  return query
+  select instance.instance_id, instance.task_id, task.task_key::text,
+    version.task_version::text, instance.state, instance.authorized_at,
+    instance.provisioning_deadline_at, instance.expires_at, instance.ready_at, instance.stopped_at,
+    instance.connection_protocol, instance.connection_host::text, instance.connection_port::integer
+  from private.task_instances as instance
+  join private.tasks as task on task.id = instance.task_id and task.offering_id = instance.offering_id
+  join private.task_versions as version on version.id = task.task_version_id
+  where instance.profile_id = v_profile_id and instance.offering_id = v_offering_id
+    and (v_task_key is null or task.task_key = v_task_key)
+  order by instance.created_at desc, instance.instance_id;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_my_task_instances"(text, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_my_task_instances"(text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_my_task_submissions (
+  p_offering_route_key   text,
+  p_task_key             text,
+  p_cursor_submitted_at  timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
+  p_cursor_submission_id uuid                     DEFAULT NULL::uuid,
+  p_limit                integer                  DEFAULT 50
+)
+  RETURNS TABLE (
+    submission_id                        uuid,
+    task_id                              uuid,
+    task_key                             text,
+    task_version                         text,
+    stage_key                            text,
+    scoring_mode                         private.task_scoring_mode,
+    verdict                              private.task_submission_verdict,
+    automatic_points_awarded_numerator   text,
+    automatic_points_awarded_denominator text,
+    attempt_number                       integer,
+    generation_id                        uuid,
+    submitted_at                         timestamp with time zone,
+    current_completed                    boolean,
+    current_points_awarded_numerator     text,
+    current_points_awarded_denominator   text,
+    completion_source                    private.task_completion_source,
+    review_event_id                      bigint,
+    review_completed                     boolean,
+    review_credit_numerator              text,
+    review_credit_denominator            text,
+    review_points_awarded_numerator      text,
+    review_points_awarded_denominator    text,
+    review_feedback                      text,
+    reviewer_role                        private.offering_membership_role,
+    reviewed_at                          timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_offering_id uuid;
+  v_task_id uuid;
+  v_limit integer;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  select offering.id, task.id
+  into v_offering_id, v_task_id
+  from public.offerings as offering
+  join private.tasks as task
+    on task.offering_id = offering.id
+   and task.task_key = p_task_key
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_actor_profile_id
+  where offering.route_key = p_offering_route_key;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  v_limit := coalesce(p_limit, 50);
+  if v_limit < 1 or v_limit > 100 then
+    raise sqlstate 'PT400' using message = 'invalid_page_limit';
+  end if;
+
+  return query
+  select detail.submission_id,
+         detail.task_id,
+         detail.task_key::text,
+         detail.task_version::text,
+         detail.stage_key::text,
+         detail.scoring_mode,
+         detail.verdict,
+         detail.automatic_points_awarded_numerator::text,
+         detail.automatic_points_awarded_denominator::text,
+         detail.attempt_number,
+         detail.generation_id,
+         detail.submitted_at,
+         detail.current_completed,
+         detail.current_points_awarded_numerator::text,
+         detail.current_points_awarded_denominator::text,
+         detail.completion_source,
+         detail.review_event_id,
+         detail.review_completed,
+         detail.review_credit_numerator::text,
+         detail.review_credit_denominator::text,
+         detail.review_points_awarded_numerator::text,
+         detail.review_points_awarded_denominator::text,
+         detail.review_feedback,
+         detail.reviewer_role,
+         detail.reviewed_at
+  from private.task_submission_details as detail
+  where detail.profile_id = v_actor_profile_id
+    and detail.offering_id = v_offering_id
+    and detail.task_id = v_task_id
+    and (
+      p_cursor_submitted_at is null
+      or detail.submitted_at < p_cursor_submitted_at
+      or (
+        detail.submitted_at = p_cursor_submitted_at
+        and p_cursor_submission_id is not null
+        and detail.submission_id < p_cursor_submission_id
+      )
+    )
+  order by detail.submitted_at desc, detail.submission_id desc
+  limit v_limit;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_task_scores (
+  p_offering_route_key text,
+  p_task_key           text    DEFAULT NULL::text,
+  p_cursor_event_id    bigint  DEFAULT NULL::bigint,
+  p_limit              integer DEFAULT 50
+)
+  RETURNS TABLE (
+    profile_id                   uuid,
+    participant_display_name     text,
+    task_id                      uuid,
+    task_key                     text,
+    task_version                 text,
+    stage_key                    text,
+    required                     boolean,
+    weight                       integer,
+    available_points_numerator   text,
+    available_points_denominator text,
+    earned_points_numerator      text,
+    earned_points_denominator    text,
+    credit_numerator             text,
+    credit_denominator           text,
+    completion_source            private.task_completion_source,
+    generation_id                uuid,
+    score_event_id               bigint,
+    attempt_number               integer,
+    completed_at                 timestamp with time zone,
+    effective_deadline           timestamp with time zone,
+    generation_locked            boolean
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_limit integer;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  v_limit := coalesce(p_limit, 50);
+  if v_limit < 1 or v_limit > 100 then
+    raise sqlstate 'PT400' using message = 'invalid_page_limit';
+  end if;
+
+  return query
+  select progress.profile_id,
+         profile.display_name,
+         progress.task_id,
+         task.task_key::text,
+         version.task_version::text,
+         progress.stage_key::text,
+         stage.is_required,
+         stage.weight::integer,
+         available_points.numerator::text,
+         available_points.denominator::text,
+         earned_points.numerator::text,
+         earned_points.denominator::text,
+         progress.credit_numerator::text,
+         progress.credit_denominator::text,
+         progress.source::text::private.task_completion_source,
+         progress.source_generation_id,
+         event_row.score_event_id,
+         event_row.attempt_number::integer,
+         progress.completed_at,
+         private.effective_task_deadline(
+           progress.task_id,
+           progress.offering_id,
+           progress.profile_id
+         ),
+         state.generation_locked_at is not null
+  from private.task_stage_progress as progress
+  join public.profiles as profile
+    on profile.id = progress.profile_id
+  join private.tasks as task
+    on task.id = progress.task_id
+   and task.offering_id = progress.offering_id
+  join private.task_versions as version
+    on version.id = task.task_version_id
+  join private.task_version_stages as stage
+    on stage.task_version_id = task.task_version_id
+   and stage.stage_key = progress.stage_key
+  cross join lateral private.task_version_stage_points(
+    task.task_version_id,
+    stage.id,
+    1,
+    1
+  ) as available_points
+  cross join lateral private.task_version_stage_points(
+    task.task_version_id,
+    stage.id,
+    progress.credit_numerator,
+    progress.credit_denominator
+  ) as earned_points
+  join private.task_score_events as event_row
+    on event_row.score_event_id = progress.source_score_event_id
+  left join private.task_participant_states as state
+    on state.profile_id = progress.profile_id
+   and state.task_id = progress.task_id
+   and state.offering_id = progress.offering_id
+  where progress.offering_id = v_offering_id
+    and (
+      p_task_key is null
+      or task.task_key::text = p_task_key
+    )
+    and (
+      p_cursor_event_id is null
+      or event_row.score_event_id < p_cursor_event_id
+    )
+  order by event_row.score_event_id desc
+  limit v_limit;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.list_offering_task_submissions (
+  p_offering_route_key   text,
+  p_task_key             text                     DEFAULT NULL::text,
+  p_cursor_submitted_at  timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
+  p_cursor_submission_id uuid                     DEFAULT NULL::uuid,
+  p_limit                integer                  DEFAULT 50
+)
+  RETURNS TABLE (
+    submission_id                        uuid,
+    profile_id                           uuid,
+    participant_display_name             text,
+    task_id                              uuid,
+    task_key                             text,
+    task_version                         text,
+    stage_key                            text,
+    scoring_mode                         private.task_scoring_mode,
+    verdict                              private.task_submission_verdict,
+    automatic_points_awarded_numerator   text,
+    automatic_points_awarded_denominator text,
+    attempt_number                       integer,
+    generation_id                        uuid,
+    submitted_at                         timestamp with time zone,
+    current_completed                    boolean,
+    current_points_awarded_numerator     text,
+    current_points_awarded_denominator   text,
+    completion_source                    private.task_completion_source,
+    review_event_id                      bigint,
+    review_completed                     boolean,
+    review_credit_numerator              text,
+    review_credit_denominator            text,
+    review_points_awarded_numerator      text,
+    review_points_awarded_denominator    text,
+    reviewed_at                          timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_offering_id uuid;
+  v_limit integer;
+begin
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+
+  v_limit := coalesce(p_limit, 50);
+  if v_limit < 1 or v_limit > 100 then
+    raise sqlstate 'PT400' using message = 'invalid_page_limit';
+  end if;
+
+  return query
+  select detail.submission_id,
+         detail.profile_id,
+         participant.display_name,
+         detail.task_id,
+         detail.task_key::text,
+         detail.task_version::text,
+         detail.stage_key::text,
+         detail.scoring_mode,
+         detail.verdict,
+         detail.automatic_points_awarded_numerator::text,
+         detail.automatic_points_awarded_denominator::text,
+         detail.attempt_number,
+         detail.generation_id,
+         detail.submitted_at,
+         detail.current_completed,
+         detail.current_points_awarded_numerator::text,
+         detail.current_points_awarded_denominator::text,
+         detail.completion_source,
+         detail.review_event_id,
+         detail.review_completed,
+         detail.review_credit_numerator::text,
+         detail.review_credit_denominator::text,
+         detail.review_points_awarded_numerator::text,
+         detail.review_points_awarded_denominator::text,
+         detail.reviewed_at
+  from private.task_submission_details as detail
+  join public.profiles as participant on participant.id = detail.profile_id
+  where detail.offering_id = v_offering_id
+    and (
+      p_task_key is null
+      or detail.task_key::text = p_task_key
+    )
+    and (
+      p_cursor_submitted_at is null
+      or detail.submitted_at < p_cursor_submitted_at
+      or (
+        detail.submitted_at = p_cursor_submitted_at
+        and p_cursor_submission_id is not null
+        and detail.submission_id < p_cursor_submission_id
+      )
+    )
+  order by detail.submitted_at desc, detail.submission_id desc
+  limit v_limit;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.request_task_generation (
+  p_task_id         uuid,
+  p_task_version    text,
+  p_idempotency_key text
+)
+  RETURNS TABLE (
+    task_id       uuid,
+    task_key      text,
+    task_version  text,
+    backend       private.task_backend,
+    generation_id uuid,
+    status        private.task_generation_status,
+    slot          private.task_generation_slot,
+    requested_at  timestamp with time zone,
+    ready_at      timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_requested_version private.task_semver;
+  v_idempotency_key private.task_idempotency_key;
+  v_task private.tasks%rowtype;
+  v_task_version private.task_semver;
+  v_backend private.task_backend;
+  v_state private.task_participant_states%rowtype;
+  v_existing_generation private.task_generations%rowtype;
+  v_current_generation private.task_generations%rowtype;
+  v_deadline timestamptz;
+  v_generation private.task_generations%rowtype;
+begin
+  v_actor_profile_id := private.current_profile_id();
+  perform private.lock_participant(task.offering_id, v_actor_profile_id)
+  from private.tasks as task where task.id = p_task_id;
+
+  -- Resolve membership before validating caller-supplied version/key domains.
+  -- An unauthorized task therefore has one stable outward error.
+  select task.*
+  into v_task
+  from private.tasks as task
+  join private.active_participants as membership
+    on membership.offering_id = task.offering_id
+   and membership.profile_id = v_actor_profile_id
+  where task.id = p_task_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  if p_task_version is null or p_idempotency_key is null then
+    raise sqlstate 'PT400' using message = 'generation_request_required';
+  end if;
+
+  v_requested_version := p_task_version::private.task_semver;
+  v_idempotency_key := p_idempotency_key::private.task_idempotency_key;
+
+  select version.task_version, version.backend
+  into v_task_version, v_backend
+  from private.task_versions as version
+  where version.id = v_task.task_version_id
+    and version.task_definition_id = v_task.task_definition_id
+    and version.task_key = v_task.task_key;
+
+  -- This row is the serialization point for current/pending replacement
+  -- requests and the future scoring/promotion transaction.
+  insert into private.task_participant_states (
+    profile_id,
+    task_id,
+    offering_id
+  )
+  values (
+    v_actor_profile_id,
+    v_task.id,
+    v_task.offering_id
+  )
+  on conflict on constraint task_participant_states_pkey do nothing;
+
+  select state.*
+  into v_state
+  from private.task_participant_states as state
+  where state.profile_id = v_actor_profile_id
+    and state.task_id = v_task.id
+  for update;
+
+  -- Matching retries are returned after current authorization, even when the
+  -- original generation is now superseded or the deadline has passed.
+  select generation.*
+  into v_existing_generation
+  from private.task_generations as generation
+  where generation.profile_id = v_actor_profile_id
+    and generation.task_id = v_task.id
+    and generation.request_idempotency_key = v_idempotency_key;
+
+  if found then
+    if not exists (
+      select 1
+      from private.task_versions as version
+      where version.id = v_existing_generation.task_version_id
+        and version.task_definition_id = v_existing_generation.task_definition_id
+        and version.task_version = v_requested_version
+    ) then
+      raise sqlstate 'PT409' using message = 'generation_idempotency_conflict';
+    end if;
+
+    return query
+    select v_existing_generation.task_id,
+           v_task.task_key::text,
+           version.task_version::text,
+           v_existing_generation.backend,
+           v_existing_generation.generation_id,
+           v_existing_generation.status,
+           v_existing_generation.slot,
+           v_existing_generation.requested_at,
+           v_existing_generation.ready_at
+    from private.task_versions as version
+    where version.id = v_existing_generation.task_version_id
+      and version.task_definition_id = v_existing_generation.task_definition_id;
+    return;
+  end if;
+
+  if v_state.generation_locked_at is not null then
+    raise sqlstate 'PT409' using message = 'task_generation_locked';
+  end if;
+
+  if v_task.availability <> 'enabled' then
+    raise sqlstate 'PT409' using message = 'task_unavailable';
+  end if;
+
+  if v_requested_version <> v_task_version then
+    raise sqlstate 'PT409' using message = 'task_version_mismatch';
+  end if;
+
+  v_deadline := private.effective_task_deadline(
+    v_task.id,
+    v_task.offering_id,
+    v_actor_profile_id
+  );
+
+  if v_deadline is not null and clock_timestamp() >= v_deadline then
+    raise sqlstate 'PT409' using message = 'task_deadline_closed';
+  end if;
+
+  if exists (
+    select 1
+    from private.task_generations as generation
+    where generation.profile_id = v_actor_profile_id
+      and generation.task_id = v_task.id
+      and generation.slot = 'pending'
+  ) then
+    raise sqlstate 'PT409' using message = 'generation_already_pending';
+  end if;
+
+  if v_backend = 'instance' then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended(
+        'pending-instance-generation:' || v_actor_profile_id::text,
+        0
+      )
+    );
+
+    if exists (
+      select 1
+      from private.task_generations as generation
+      where generation.profile_id = v_actor_profile_id
+        and generation.backend = 'instance'
+        and generation.slot = 'pending'
+    ) then
+      raise sqlstate 'PT409' using message = 'instance_generation_already_pending';
+    end if;
+  end if;
+
+  select generation.*
+  into v_current_generation
+  from private.task_generations as generation
+  where generation.profile_id = v_actor_profile_id
+    and generation.task_id = v_task.id
+    and generation.slot = 'current'
+  for update;
+
+  -- Downloadable tasks have one ready file set per published version.
+  -- A fresh request key must not let participants replace their files/answers.
+  -- Failed builds (no ready current generation) and newly published versions
+  -- can still be generated. Instance-backed labs retain their lifecycle.
+  if v_backend = 'artifact'
+     and v_current_generation.status = 'ready'
+     and v_current_generation.task_version_id = v_task.task_version_id then
+    return query
+    select v_current_generation.task_id,
+           v_task.task_key::text,
+           v_task_version::text,
+           v_current_generation.backend,
+           v_current_generation.generation_id,
+           v_current_generation.status,
+           v_current_generation.slot,
+           v_current_generation.requested_at,
+           v_current_generation.ready_at;
+    return;
+  end if;
+
+  perform private.consume_task_request_limit(v_actor_profile_id);
+
+  insert into private.task_generations (
+    profile_id,
+    task_id,
+    offering_id,
+    track_release_id,
+    task_definition_id,
+    task_version_id,
+    backend,
+    slot,
+    status,
+    request_idempotency_key
+  )
+  values (
+    v_actor_profile_id,
+    v_task.id,
+    v_task.offering_id,
+    v_task.track_release_id,
+    v_task.task_definition_id,
+    v_task.task_version_id,
+    v_backend,
+    'pending',
+    'pending',
+    v_idempotency_key
+  )
+  returning * into v_generation;
+
+  -- Static tasks have no external work, so their candidate is
+  -- completed and promoted within this same transaction. Artifact and instance
+  -- candidates remain pending until the orchestration stage completes them.
+  if v_backend = 'static' then
+    if v_current_generation.generation_id is not null then
+      update private.task_generations as generation
+      set slot = null,
+          status = 'superseded',
+          superseded_at = clock_timestamp()
+      where generation.generation_id = v_current_generation.generation_id;
+    end if;
+
+    update private.task_generations as generation
+    set slot = 'current',
+        status = 'ready',
+        ready_at = clock_timestamp()
+    where generation.generation_id = v_generation.generation_id
+    returning * into v_generation;
+  else
+    perform private.enqueue_task_generation_operation(v_generation.generation_id);
+  end if;
+
+  return query
+  select v_generation.task_id,
+         v_task.task_key::text,
+         v_task_version::text,
+         v_generation.backend,
+         v_generation.generation_id,
+         v_generation.status,
+         v_generation.slot,
+         v_generation.requested_at,
+         v_generation.ready_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."request_task_generation"(uuid, text, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."request_task_generation"(uuid, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.request_task_instance_restart (
+  p_instance_id     uuid,
+  p_idempotency_key text
+)
+  RETURNS TABLE (
+    control_operation_id        uuid,
+    instance_id                 uuid,
+    generation_id               uuid,
+    control_kind                private.task_instance_control_kind,
+    control_status              private.task_instance_control_status,
+    successor_generation_id     uuid,
+    successor_generation_status private.task_generation_status,
+    instance_state              private.task_instance_state,
+    requested_at                timestamp with time zone,
+    completed_at                timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid;
+  v_key private.task_idempotency_key;
+  v_instance private.task_instances%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_state private.task_participant_states%rowtype;
+  v_control private.task_instance_control_operations%rowtype;
+  v_existing private.task_instance_control_operations%rowtype;
+  v_version text;
+  v_successor_generation_id uuid;
+  v_successor_key private.task_idempotency_key;
+begin
+  perform private.lock_active_participant(target.offering_id, target.profile_id)
+  from private.task_instances as target where target.instance_id = p_instance_id;
+  if p_instance_id is null or p_idempotency_key is null then
+    raise sqlstate 'PT400' using message = 'instance_restart_request_required';
+  end if;
+  v_profile_id := private.current_profile_id();
+  v_key := p_idempotency_key::private.task_idempotency_key;
+  select instance.* into v_instance from private.task_instances as instance
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
+    and membership.profile_id = instance.profile_id
+  where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  select control.* into v_existing from private.task_instance_control_operations as control
+  where control.profile_id = v_profile_id and control.request_idempotency_key = v_key;
+  if found then
+    if v_existing.instance_id <> v_instance.instance_id or v_existing.control_kind <> 'restart' then
+      raise sqlstate 'PT409' using message = 'instance_control_idempotency_conflict';
+    end if;
+    return query select * from private.task_instance_control_result(v_existing.control_operation_id, v_profile_id);
+    return;
+  end if;
+  select generation.* into v_generation from private.task_generations as generation
+  where generation.generation_id = v_instance.generation_id for update;
+  if not found or v_generation.status <> 'ready' or v_generation.slot <> 'current' then
+    raise sqlstate 'PT409' using message = 'instance_instance_not_current';
+  end if;
+  select state.* into v_state from private.task_participant_states as state
+  where state.profile_id = v_profile_id and state.task_id = v_instance.task_id
+    and state.offering_id = v_instance.offering_id for update;
+  if not found or v_state.generation_locked_at is not null then
+    raise sqlstate 'PT409' using message = 'task_generation_locked';
+  end if;
+  if v_instance.state = 'cleanup_pending' then
+    raise sqlstate 'PT409' using message = 'instance_cleanup_pending';
+  end if;
+  if exists (select 1 from private.task_generations as generation
+    where generation.profile_id = v_profile_id and generation.backend = 'instance' and generation.slot = 'pending') then
+    raise sqlstate 'PT409' using message = 'instance_generation_already_pending';
+  end if;
+  select version.task_version::text into v_version from private.task_versions as version
+  where version.id = v_generation.task_version_id;
+  v_successor_key := ('restart-' || pg_catalog.md5(v_key::text || ':' || v_instance.instance_id::text))::private.task_idempotency_key;
+  select successor.generation_id into v_successor_generation_id
+  from public.request_task_generation(v_instance.task_id, v_version, v_successor_key::text) as successor;
+  if v_instance.state = 'stopped' then
+    insert into private.task_instance_control_operations (
+      generation_id, profile_id, task_id, offering_id, instance_id, instance_incarnation,
+      control_kind, status, successor_generation_id, request_idempotency_key, completed_at
+    ) values (
+      v_instance.generation_id, v_instance.profile_id, v_instance.task_id, v_instance.offering_id,
+      v_instance.instance_id, v_instance.instance_incarnation, 'restart', 'completed',
+      v_successor_generation_id, v_key, clock_timestamp()
+    ) returning * into v_control;
+  else
+    -- A ready lab's one cleanup is queued for its expiry. The restart takes it
+    -- over and makes it due now; the successor waits for it to finish.
+    update private.task_instances as instance set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id;
+    v_control.control_operation_id := private.ensure_task_instance_cleanup(v_instance.instance_id, 0);
+    update private.task_instance_control_operations as control
+    set control_kind = 'restart', successor_generation_id = v_successor_generation_id,
+        request_idempotency_key = v_key
+    where control.control_operation_id = v_control.control_operation_id;
+  end if;
+  return query select * from private.task_instance_control_result(v_control.control_operation_id, v_profile_id);
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."request_task_instance_restart"(uuid, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."request_task_instance_restart"(uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.request_task_instance_stop (
+  p_instance_id     uuid,
+  p_idempotency_key text
+)
+  RETURNS TABLE (
+    control_operation_id        uuid,
+    instance_id                 uuid,
+    generation_id               uuid,
+    control_kind                private.task_instance_control_kind,
+    control_status              private.task_instance_control_status,
+    successor_generation_id     uuid,
+    successor_generation_status private.task_generation_status,
+    instance_state              private.task_instance_state,
+    requested_at                timestamp with time zone,
+    completed_at                timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid;
+  v_key private.task_idempotency_key;
+  v_instance private.task_instances%rowtype;
+  v_control private.task_instance_control_operations%rowtype;
+  v_existing private.task_instance_control_operations%rowtype;
+  v_pending_generation_id uuid;
+begin
+  perform private.lock_participant(target.offering_id, target.profile_id)
+  from private.task_instances as target where target.instance_id = p_instance_id;
+  if p_instance_id is null or p_idempotency_key is null then
+    raise sqlstate 'PT400' using message = 'instance_stop_request_required';
+  end if;
+  v_profile_id := private.current_profile_id();
+  v_key := p_idempotency_key::private.task_idempotency_key;
+  select instance.* into v_instance from private.task_instances as instance
+  join private.active_participants as membership on membership.offering_id = instance.offering_id
+    and membership.profile_id = instance.profile_id
+  where instance.instance_id = p_instance_id and instance.profile_id = v_profile_id for update of instance;
+  if not found then raise sqlstate 'PT404' using message = 'instance_instance_not_found'; end if;
+  select control.* into v_existing from private.task_instance_control_operations as control
+  where control.profile_id = v_profile_id and control.request_idempotency_key = v_key;
+  if found then
+    if v_existing.instance_id <> v_instance.instance_id or v_existing.control_kind <> 'stop' then
+      raise sqlstate 'PT409' using message = 'instance_control_idempotency_conflict';
+    end if;
+    return query select * from private.task_instance_control_result(v_existing.control_operation_id, v_profile_id);
+    return;
+  end if;
+  for v_pending_generation_id in select generation.generation_id from private.task_generations as generation
+    where generation.profile_id = v_profile_id and generation.task_id = v_instance.task_id
+      and generation.offering_id = v_instance.offering_id and generation.backend = 'instance'
+      and generation.slot = 'pending' for update
+  loop perform private.cancel_task_instance_generation(v_pending_generation_id, 'stop requested'); end loop;
+  if v_instance.state = 'stopped' then
+    insert into private.task_instance_control_operations (
+      generation_id, profile_id, task_id, offering_id, instance_id, instance_incarnation,
+      control_kind, status, request_idempotency_key, completed_at
+    ) values (
+      v_instance.generation_id, v_instance.profile_id, v_instance.task_id, v_instance.offering_id,
+      v_instance.instance_id, v_instance.instance_incarnation, 'stop', 'completed', v_key, clock_timestamp()
+    ) returning * into v_control;
+  else
+    -- A stop joins the lab's one cleanup, due now, and never replaces it: a
+    -- worker that holds it finishes it. A restart in flight becomes a plain
+    -- stop, as its successor was cancelled above.
+    update private.task_instances as instance set state = 'cleanup_pending'
+    where instance.instance_id = v_instance.instance_id and instance.state <> 'cleanup_pending';
+    v_control.control_operation_id := private.ensure_task_instance_cleanup(v_instance.instance_id, 0);
+    update private.task_instance_control_operations as control
+    set control_kind = 'stop', successor_generation_id = null
+    where control.control_operation_id = v_control.control_operation_id and control.control_kind = 'restart';
+  end if;
+  return query select * from private.task_instance_control_result(v_control.control_operation_id, v_profile_id);
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."request_task_instance_stop"(uuid, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."request_task_instance_stop"(uuid, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.review_task_submission (
+  p_offering_route_key         text,
+  p_submission_id              uuid,
+  p_completed                  boolean,
+  p_points_awarded_numerator   integer,
+  p_points_awarded_denominator integer,
+  p_feedback                   text,
+  p_idempotency_key            text
+)
+  RETURNS TABLE (
+    score_event_id             bigint,
+    submission_id              uuid,
+    profile_id                 uuid,
+    task_id                    uuid,
+    stage_key                  text,
+    completed                  boolean,
+    points_awarded_numerator   text,
+    points_awarded_denominator text,
+    credit_numerator           text,
+    credit_denominator         text,
+    feedback                   text,
+    reviewer_profile_id        uuid,
+    reviewer_role              private.offering_membership_role,
+    reviewed_at                timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_offering_id uuid;
+  v_offering_status private.offering_status;
+  v_reviewer_role private.offering_membership_role;
+  v_idempotency_key private.task_idempotency_key;
+  v_feedback text;
+  v_submission private.task_submissions%rowtype;
+  v_current_task_version_id uuid;
+  v_current_stage_id uuid;
+  v_requested_points private.rational_value;
+  v_current_max_points private.rational_value;
+  v_credit private.rational_value;
+  v_existing_review private.task_score_events%rowtype;
+  v_review private.task_score_events%rowtype;
+begin
+  v_actor_profile_id := private.current_profile_id();
+
+  if p_completed is null
+    or p_points_awarded_numerator is null
+    or p_points_awarded_denominator is null
+    or p_idempotency_key is null
+  then
+    raise sqlstate 'PT400' using message = 'task_review_required';
+  end if;
+  if p_points_awarded_numerator < 0
+    or p_points_awarded_denominator <= 0
+    or (not p_completed and p_points_awarded_numerator <> 0)
+  then
+    raise sqlstate 'PT400' using message = 'invalid_task_review_points';
+  end if;
+
+  v_requested_points := private.reduce_rational(
+    p_points_awarded_numerator,
+    p_points_awarded_denominator
+  );
+
+  v_idempotency_key := p_idempotency_key::private.task_idempotency_key;
+  v_feedback := nullif(pg_catalog.btrim(p_feedback), '');
+  if v_feedback is not null and (
+    pg_catalog.char_length(v_feedback) > 10000
+    or pg_catalog.octet_length(v_feedback) > 65536
+  ) then
+    raise sqlstate 'PT400' using message = 'task_review_feedback_too_large';
+  end if;
+
+  select offering.id
+  into v_offering_id
+  from public.offerings as offering
+  where offering.route_key = p_offering_route_key;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  -- Reviews are offering-wide: they serialize with each other, so a retried
+  -- idempotency key replays, and with the reviewer's own membership changes.
+  perform 1 from public.offerings as offering where offering.id = v_offering_id for no key update;
+
+  select offering.status, membership.role
+  into v_offering_status, v_reviewer_role
+  from public.offerings as offering
+  join public.offering_memberships as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_actor_profile_id
+   and membership.status = 'active'
+   and membership.role in ('owner', 'instructor')
+  where offering.id = v_offering_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'offering_not_found';
+  end if;
+
+  -- Matching retries remain stable after archival, but no new review may
+  -- mutate the projection of an archived offering.
+  select event_row.*
+  into v_existing_review
+  from private.task_score_events as event_row
+  where event_row.event_kind = 'review'
+    and event_row.reviewer_profile_id = v_actor_profile_id
+    and event_row.offering_id = v_offering_id
+    and event_row.idempotency_key = v_idempotency_key;
+
+  if found then
+    if v_existing_review.source_submission_id <> p_submission_id
+      or v_existing_review.review_completed <> p_completed
+      or v_existing_review.points_awarded_numerator <> (v_requested_points).numerator
+      or v_existing_review.points_awarded_denominator <> (v_requested_points).denominator
+      or v_existing_review.feedback is distinct from v_feedback
+    then
+      raise sqlstate 'PT409' using message = 'task_review_idempotency_conflict';
+    end if;
+
+    return query
+    select v_existing_review.score_event_id,
+           v_existing_review.source_submission_id,
+           v_existing_review.profile_id,
+           v_existing_review.task_id,
+           v_existing_review.stage_key::text,
+           v_existing_review.review_completed,
+           v_existing_review.points_awarded_numerator::text,
+           v_existing_review.points_awarded_denominator::text,
+           v_existing_review.credit_numerator::text,
+           v_existing_review.credit_denominator::text,
+           v_existing_review.feedback,
+           v_existing_review.reviewer_profile_id,
+           v_existing_review.reviewer_role,
+           v_existing_review.created_at;
+    return;
+  end if;
+
+  if v_offering_status = 'archived' then
+    raise sqlstate 'PT409' using message = 'offering_archived_read_only';
+  end if;
+
+  select submission.*
+  into v_submission
+  from private.task_submissions as submission
+  where submission.submission_id = p_submission_id
+    and submission.offering_id = v_offering_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_submission_not_found';
+  end if;
+
+  select task.task_version_id,
+         current_stage.id
+  into v_current_task_version_id,
+       v_current_stage_id
+  from private.tasks as task
+  join private.task_version_stages as current_stage
+    on current_stage.task_version_id = task.task_version_id
+   and current_stage.task_definition_id = task.task_definition_id
+   and current_stage.task_key = task.task_key
+   and current_stage.stage_key = v_submission.stage_key
+  where task.id = v_submission.task_id
+    and task.offering_id = v_submission.offering_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_submission_not_found';
+  end if;
+
+  v_current_max_points := private.task_version_stage_points(
+    v_current_task_version_id,
+    v_current_stage_id,
+    1,
+    1
+  );
+
+  if (v_requested_points).numerator * (v_current_max_points).denominator
+    > (v_current_max_points).numerator * (v_requested_points).denominator
+  then
+    raise sqlstate 'PT400' using message = 'task_review_points_exceed_maximum';
+  end if;
+
+  v_credit := case
+    when not p_completed then row(0::numeric, 1::numeric)::private.rational_value
+    when (v_current_max_points).numerator = 0
+      then row(1::numeric, 1::numeric)::private.rational_value
+    else private.reduce_rational(
+      (v_requested_points).numerator * (v_current_max_points).denominator,
+      (v_requested_points).denominator * (v_current_max_points).numerator
+    )
+  end;
+
+  perform 1
+  from private.task_participant_states as state
+  where state.profile_id = v_submission.profile_id
+    and state.task_id = v_submission.task_id
+    and state.offering_id = v_submission.offering_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_participant_state_missing';
+  end if;
+
+  insert into private.task_score_events (
+    event_kind,
+    profile_id,
+    task_id,
+    offering_id,
+    task_version_id,
+    generation_id,
+    stage_id,
+    stage_key,
+    source_submission_id,
+    attempt_number,
+    credit_numerator,
+    credit_denominator,
+    points_awarded_numerator,
+    points_awarded_denominator,
+    reviewer_profile_id,
+    reviewer_role,
+    review_completed,
+    feedback,
+    idempotency_key
+  )
+  values (
+    'review',
+    v_submission.profile_id,
+    v_submission.task_id,
+    v_submission.offering_id,
+    v_submission.task_version_id,
+    v_submission.generation_id,
+    v_submission.stage_id,
+    v_submission.stage_key,
+    v_submission.submission_id,
+    v_submission.attempt_number,
+    (v_credit).numerator,
+    (v_credit).denominator,
+    (v_requested_points).numerator,
+    (v_requested_points).denominator,
+    v_actor_profile_id,
+    v_reviewer_role,
+    p_completed,
+    v_feedback,
+    v_idempotency_key
+  )
+  returning * into v_review;
+
+  if p_completed then
+    insert into private.task_stage_progress (
+      profile_id,
+      task_id,
+      offering_id,
+      task_version_id,
+      stage_id,
+      stage_key,
+      source,
+      source_generation_id,
+      source_score_event_id,
+      credit_numerator,
+      credit_denominator,
+      completed_at
+    )
+    values (
+      v_submission.profile_id,
+      v_submission.task_id,
+      v_submission.offering_id,
+      v_submission.task_version_id,
+      v_submission.stage_id,
+      v_submission.stage_key,
+      'review',
+      v_submission.generation_id,
+      v_review.score_event_id,
+      (v_credit).numerator,
+      (v_credit).denominator,
+      v_review.created_at
+    )
+    on conflict on constraint task_stage_progress_pkey do update
+    set offering_id = excluded.offering_id,
+        task_version_id = excluded.task_version_id,
+        stage_id = excluded.stage_id,
+        source = excluded.source,
+        source_generation_id = excluded.source_generation_id,
+        source_score_event_id = excluded.source_score_event_id,
+        credit_numerator = excluded.credit_numerator,
+        credit_denominator = excluded.credit_denominator,
+        completed_at = excluded.completed_at;
+  else
+    delete from private.task_stage_progress as progress
+    where progress.profile_id = v_submission.profile_id
+      and progress.task_id = v_submission.task_id
+      and progress.stage_key = v_submission.stage_key;
+  end if;
+
+  if private.task_required_answers_complete(
+    v_submission.task_id,
+    v_submission.profile_id
+  ) then
+    update private.task_participant_states as state
+    set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
+    where state.profile_id = v_submission.profile_id
+      and state.task_id = v_submission.task_id
+      and state.offering_id = v_submission.offering_id;
+
+    update private.task_generations as generation
+    set slot = null,
+        status = 'cancelled',
+        cancelled_at = clock_timestamp(),
+        terminal_reason = 'required_stages_reviewed'
+    where generation.profile_id = v_submission.profile_id
+      and generation.task_id = v_submission.task_id
+      and generation.slot = 'pending';
+  else
+    update private.task_participant_states as state
+    set generation_locked_at = null
+    where state.profile_id = v_submission.profile_id
+      and state.task_id = v_submission.task_id
+      and state.offering_id = v_submission.offering_id;
+  end if;
+
+  return query
+  select v_review.score_event_id,
+         v_review.source_submission_id,
+         v_review.profile_id,
+         v_review.task_id,
+         v_review.stage_key::text,
+         v_review.review_completed,
+         v_review.points_awarded_numerator::text,
+         v_review.points_awarded_denominator::text,
+         v_review.credit_numerator::text,
+         v_review.credit_denominator::text,
+         v_review.feedback,
+         v_review.reviewer_profile_id,
+         v_review.reviewer_role,
+         v_review.created_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.rotate_my_ingress_ticket (
+  p_expected_generation integer
+)
+  RETURNS TABLE (
+    ticket     text,
+    generation integer,
+    created_at timestamp with time zone,
+    rotated_at timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile_id uuid := private.current_profile_id();
+  v_ingress_ticket private.ingress_tickets%rowtype;
+  v_ticket record;
+  v_offering_id uuid;
+begin
+  if p_expected_generation is null or p_expected_generation < 1 then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_ticket_generation';
+  end if;
+  -- Rotation closes the profile's live sessions in every offering, so it locks
+  -- those participants first, in lock order (24_task_operations), and the
+  -- ticket after them, as admission does. An admission that then waits
+  -- for the ticket sees it rotated.
+  for v_offering_id in
+    select distinct session.offering_id
+    from private.ingress_sessions as session
+    where session.profile_id = v_profile_id
+      and session.state in ('reserved', 'active')
+    order by session.offering_id
+  loop
+    perform private.lock_participant(v_offering_id, v_profile_id);
+  end loop;
+  select ingress_ticket.* into v_ingress_ticket
+  from private.ingress_tickets as ingress_ticket
+  where ingress_ticket.profile_id = v_profile_id
+  for update;
+  if not found then
+    raise sqlstate 'PT404' using message = 'ingress_ticket_not_found';
+  end if;
+
+  if v_ingress_ticket.generation = p_expected_generation + 1 then
+    return query select v_ingress_ticket.token, v_ingress_ticket.generation::integer,
+      v_ingress_ticket.created_at, v_ingress_ticket.rotated_at;
+    return;
+  end if;
+  if v_ingress_ticket.generation <> p_expected_generation then
+    raise sqlstate 'PT409' using message = 'ingress_ticket_generation_conflict';
+  end if;
+
+  select generated.* into strict v_ticket
+  from private.new_ingress_ticket() as generated;
+  update private.ingress_tickets as ingress_ticket
+  set token = v_ticket.token,
+      token_digest = v_ticket.token_digest,
+      generation = ingress_ticket.generation + 1,
+      revoked_at = null,
+      rotated_at = clock_timestamp()
+  where ingress_ticket.profile_id = v_profile_id
+  returning ingress_ticket.* into v_ingress_ticket;
+
+  update private.ingress_sessions as session
+  set state = 'closing', outcome = 'ticket_rotated', close_reason = 'challenge ticket rotated'
+  where session.profile_id = v_profile_id
+    and session.state in ('reserved', 'active');
+
+  return query select v_ingress_ticket.token, v_ingress_ticket.generation::integer,
+    v_ingress_ticket.created_at, v_ingress_ticket.rotated_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."rotate_my_ingress_ticket"(integer) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."rotate_my_ingress_ticket"(integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.set_my_task_bookmark (
+  p_offering_route_key text,
+  p_task_key           text,
+  p_task_version       text,
+  p_stage_key          text,
+  p_completed          boolean
+)
+  RETURNS TABLE (
+    offering_key text,
+    task_key     text,
+    task_version text,
+    stage_key    text,
+    completed    boolean,
+    updated_at   timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_offering_id uuid;
+  v_task_id uuid;
+  v_track_release_id uuid;
+  v_task_definition_id uuid;
+  v_task_version_id uuid;
+  v_task_key private.task_key;
+  v_task_version private.task_semver;
+  v_stage_id uuid;
+  v_stage_key private.task_stage_key;
+  v_updated_at timestamptz;
+begin
+  v_actor_profile_id := private.current_profile_id();
+  perform private.lock_participant(offering.id, v_actor_profile_id)
+  from public.offerings as offering where offering.route_key = p_offering_route_key;
+
+  if p_completed is null then
+    raise sqlstate 'PT400' using message = 'bookmark_completion_required';
+  end if;
+
+  -- Task/version/stage resolution and participant membership are one
+  -- predicate, so staff, revoked participants, stale versions, and answer
+  -- stages receive the same not-found response.
+  select offering.id,
+         task.id,
+         task.track_release_id,
+         task.task_definition_id,
+         task.task_version_id,
+         task.task_key,
+         version.task_version,
+         stage.id,
+         stage.stage_key
+  into v_offering_id,
+       v_task_id,
+       v_track_release_id,
+       v_task_definition_id,
+       v_task_version_id,
+       v_task_key,
+       v_task_version,
+       v_stage_id,
+       v_stage_key
+  from public.offerings as offering
+  join private.tasks as task
+    on task.offering_id = offering.id
+   and task.task_key = p_task_key
+   and task.availability = 'enabled'
+  join private.task_versions as version
+    on version.id = task.task_version_id
+   and version.task_definition_id = task.task_definition_id
+   and version.task_key = task.task_key
+   and version.task_version = p_task_version
+  join private.task_version_stages as stage
+    on stage.task_version_id = version.id
+   and stage.task_definition_id = version.task_definition_id
+   and stage.task_key = version.task_key
+   and stage.stage_key = p_stage_key
+   and stage.stage_type = 'bookmark'
+  join private.active_participants as membership
+    on membership.offering_id = offering.id
+   and membership.profile_id = v_actor_profile_id
+  where offering.route_key = p_offering_route_key;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  insert into private.task_bookmarks (
+    profile_id,
+    task_id,
+    offering_id,
+    track_release_id,
+    task_definition_id,
+    task_version_id,
+    stage_id,
+    stage_key,
+    completed
+  )
+  values (
+    v_actor_profile_id,
+    v_task_id,
+    v_offering_id,
+    v_track_release_id,
+    v_task_definition_id,
+    v_task_version_id,
+    v_stage_id,
+    v_stage_key,
+    p_completed
+  )
+  on conflict on constraint task_bookmarks_pkey do update
+  set completed = excluded.completed
+  returning task_bookmarks.updated_at into v_updated_at;
+
+  return query
+  select (select offering.offering_key::text from public.offerings as offering where offering.id = v_offering_id),
+         v_task_key::text,
+         v_task_version::text,
+         v_stage_key::text,
+         p_completed,
+         v_updated_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION public.submit_task_answer (
+  p_task_id         uuid,
+  p_answer          text,
+  p_idempotency_key text,
+  p_stage_key       text DEFAULT NULL::text
+)
+  RETURNS TABLE (
+    submission_id              uuid,
+    task_id                    uuid,
+    stage_key                  text,
+    verdict                    private.task_submission_verdict,
+    points_awarded_numerator   text,
+    points_awarded_denominator text,
+    attempt_number             integer,
+    generation_id              uuid,
+    submitted_at               timestamp with time zone
+  )
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_actor_profile_id uuid;
+  v_requested_stage_key private.task_stage_key;
+  v_idempotency_key private.task_idempotency_key;
+  v_task private.tasks%rowtype;
+  v_generation private.task_generations%rowtype;
+  v_stage private.task_version_stages%rowtype;
+  v_existing_submission private.task_submissions%rowtype;
+  v_existing_answer private.task_submission_answers%rowtype;
+  v_verifier private.task_verifiers%rowtype;
+  v_fingerprint_pepper_key_id uuid;
+  v_submission_fingerprint bytea;
+  v_normalized_answer text;
+  v_computed_digest bytea;
+  v_submission_verdict private.task_submission_verdict;
+  v_submitted_verifier_id uuid;
+  v_credit_awarded_numerator integer := 0;
+  v_credit_awarded_denominator integer := 1;
+  v_points_awarded private.rational_value;
+  v_attempt_number integer;
+  v_answer_stage_count integer;
+  v_already_completed boolean := false;
+  v_has_staff_review boolean := false;
+  v_score_event_id bigint;
+  v_deadline timestamptz;
+  v_retention_until timestamptz;
+  v_submission private.task_submissions%rowtype;
+begin
+  v_actor_profile_id := private.current_profile_id();
+  perform private.lock_participant(task.offering_id, v_actor_profile_id)
+  from private.tasks as task where task.id = p_task_id;
+
+  -- Task and active participant membership are resolved before validating
+  -- any answer, idempotency, or stage input.
+  select task.*
+  into v_task
+  from private.tasks as task
+  join private.active_participants as membership
+    on membership.offering_id = task.offering_id
+   and membership.profile_id = v_actor_profile_id
+  where task.id = p_task_id;
+
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+
+  if p_answer is null or p_idempotency_key is null then
+    raise sqlstate 'PT400' using message = 'submission_required';
+  end if;
+
+  v_idempotency_key := p_idempotency_key::private.task_idempotency_key;
+  if p_stage_key is not null then
+    v_requested_stage_key := p_stage_key::private.task_stage_key;
+  end if;
+
+  -- All mutable scoring operations serialize on this row. A missing row means
+  -- the participant has not requested a generation, so no answer can be graded.
+  perform 1
+  from private.task_participant_states as state
+  where state.profile_id = v_actor_profile_id
+    and state.task_id = v_task.id
+    and state.offering_id = v_task.offering_id
+  for update;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_generation_required';
+  end if;
+
+  -- Matching retries are authorized first and returned before generation,
+  -- deadline, or verifier checks. This preserves the original outcome after
+  -- a supersession or a closed deadline.
+  select submission.*
+  into v_existing_submission
+  from private.task_submissions as submission
+  where submission.profile_id = v_actor_profile_id
+    and submission.task_id = v_task.id
+    and submission.idempotency_key = v_idempotency_key;
+
+  if found then
+    if v_requested_stage_key is not null
+      and v_existing_submission.stage_key <> v_requested_stage_key
+    then
+      raise sqlstate 'PT409' using message = 'submission_idempotency_conflict';
+    end if;
+
+    select answer.*
+    into v_existing_answer
+    from private.task_submission_answers as answer
+    where answer.submission_id = v_existing_submission.submission_id;
+
+    if found then
+      if v_existing_answer.submitted_answer is distinct from p_answer then
+        raise sqlstate 'PT409' using message = 'submission_idempotency_conflict';
+      end if;
+    elsif private.task_submission_fingerprint(
+      v_existing_submission.fingerprint_pepper_key_id,
+      v_existing_submission.task_id::text || ':' || v_existing_submission.stage_id::text,
+      p_answer
+    ) is distinct from v_existing_submission.submission_fingerprint then
+      raise sqlstate 'PT409' using message = 'submission_idempotency_conflict';
+    end if;
+
+    return query
+    select v_existing_submission.submission_id,
+         v_existing_submission.task_id,
+         v_existing_submission.stage_key::text,
+         v_existing_submission.verdict,
+         v_existing_submission.points_awarded_numerator::text,
+         v_existing_submission.points_awarded_denominator::text,
+         v_existing_submission.attempt_number::integer,
+           v_existing_submission.generation_id,
+           v_existing_submission.submitted_at;
+    return;
+  end if;
+
+  select generation.*
+  into v_generation
+  from private.task_generations as generation
+  where generation.profile_id = v_actor_profile_id
+    and generation.task_id = v_task.id
+    and generation.offering_id = v_task.offering_id
+    and generation.slot = 'current'
+    and generation.status = 'ready'
+  for update;
+
+  if not found then
+    raise sqlstate 'PT409' using message = 'task_generation_required';
+  end if;
+
+  if v_requested_stage_key is null then
+    select count(*)::integer
+    into v_answer_stage_count
+    from private.task_version_stages as stage
+    where stage.task_version_id = v_generation.task_version_id
+      and stage.task_definition_id = v_generation.task_definition_id
+      and stage.stage_type in ('generated_answer', 'shared_answer');
+
+    if v_answer_stage_count <> 1 then
+      raise sqlstate 'PT400' using message = 'answer_stage_required';
+    end if;
+
+    select stage.*
+    into v_stage
+    from private.task_version_stages as stage
+    where stage.task_version_id = v_generation.task_version_id
+      and stage.task_definition_id = v_generation.task_definition_id
+      and stage.stage_type in ('generated_answer', 'shared_answer');
+  else
+    select stage.*
+    into v_stage
+    from private.task_version_stages as stage
+    where stage.task_version_id = v_generation.task_version_id
+      and stage.task_definition_id = v_generation.task_definition_id
+      and stage.stage_key = v_requested_stage_key
+      and stage.stage_type in ('generated_answer', 'shared_answer');
+
+    if not found then
+      raise sqlstate 'PT404' using message = 'task_stage_not_found';
+    end if;
+  end if;
+
+  v_deadline := private.effective_task_deadline(
+    v_task.id,
+    v_task.offering_id,
+    v_actor_profile_id
+  );
+
+  if v_deadline is not null and clock_timestamp() >= v_deadline then
+    raise sqlstate 'PT409' using message = 'task_deadline_closed';
+  end if;
+
+  -- Reject every new answer while locked out, before checking correctness.
+  -- Otherwise correct-vs-429 responses would allow unlimited guesses at the
+  -- verifier even after the failed-attempt budget is exhausted.
+  perform private.consume_task_request_limit(
+    v_actor_profile_id, v_task.id, p_consume => false
+  );
+
+  if octet_length(p_answer) > 65536 then
+    raise sqlstate 'PT400' using message = 'answer_too_large';
+  end if;
+
+  select pepper.pepper_key_id
+  into v_fingerprint_pepper_key_id
+  from private.task_verifier_peppers as pepper
+  where pepper.status = 'active'
+  order by pepper.created_at desc, pepper.pepper_key_id desc
+  limit 1;
+
+  if not found then
+    raise sqlstate 'PT503' using message = 'submission_fingerprint_unavailable';
+  end if;
+
+  if octet_length(p_answer) > v_stage.max_answer_bytes then
+    v_submission_verdict := 'invalid_format';
+  elsif v_stage.scoring_mode = 'manual' then
+    v_submission_verdict := 'submitted_for_review';
+  else
+    v_normalized_answer := private.normalize_task_answer(
+      v_stage.normalizer,
+      p_answer
+    );
+
+    if octet_length(v_normalized_answer) > v_stage.max_answer_bytes then
+      v_submission_verdict := 'invalid_format';
+    elsif v_stage.verifier_kind = 'shared' then
+      select verifier.*
+      into v_verifier
+      from private.task_verifiers as verifier
+      where verifier.verifier_kind = 'shared'
+        and verifier.task_version_id = v_generation.task_version_id
+        and verifier.stage_id = v_stage.id
+        and verifier.stage_key = v_stage.stage_key
+        and verifier.generation_id is null;
+    else
+      select verifier.*
+      into v_verifier
+      from private.task_verifiers as verifier
+      where verifier.verifier_kind = 'generated'
+        and verifier.task_version_id = v_generation.task_version_id
+        and verifier.stage_id = v_stage.id
+        and verifier.stage_key = v_stage.stage_key
+        and verifier.generation_id = v_generation.generation_id
+        and verifier.profile_id = v_actor_profile_id
+        and verifier.task_id = v_task.id
+        and verifier.offering_id = v_task.offering_id;
+    end if;
+
+    if v_submission_verdict = 'invalid_format' then
+      null;
+    elsif not found then
+      v_submission_verdict := 'verifier_error';
+    else
+      v_computed_digest := private.task_hmac_digest(
+        v_verifier.pepper_key_id,
+        v_normalized_answer
+      );
+
+      if v_computed_digest is null then
+        v_submission_verdict := 'verifier_error';
+      elsif v_computed_digest = v_verifier.expected_digest then
+        v_submission_verdict := 'correct';
+        v_submitted_verifier_id := v_verifier.verifier_id;
+      else
+        v_submission_verdict := 'incorrect';
+        v_submitted_verifier_id := v_verifier.verifier_id;
+      end if;
+    end if;
+  end if;
+
+  -- Correct answers remain durable attempts but do not consume rate-limit
+  -- budget. The participant-state and limiter row locks cover both admission and
+  -- accounting, so concurrent submissions cannot overspend the window.
+  if v_submission_verdict is distinct from 'correct' then
+    perform private.consume_task_request_limit(v_actor_profile_id, v_task.id);
+  end if;
+
+  /*
+   * Manual review is authoritative once present. A later automatic retry may
+   * still record its immutable verdict, but it cannot silently replace the
+   * instructor's current projection.
+   */
+  select exists (
+    select 1
+    from private.task_score_events as event_row
+    where event_row.event_kind = 'review'
+      and event_row.profile_id = v_actor_profile_id
+      and event_row.task_id = v_task.id
+      and event_row.stage_key = v_stage.stage_key
+  )
+  into v_has_staff_review;
+
+  v_submission_fingerprint := private.task_submission_fingerprint(
+    v_fingerprint_pepper_key_id,
+    v_task.id::text || ':' || v_stage.id::text,
+    p_answer
+  );
+
+  if v_submission_fingerprint is null then
+    raise sqlstate 'PT503' using message = 'submission_fingerprint_unavailable';
+  end if;
+
+  select coalesce(max(submission.attempt_number), 0) + 1
+  into v_attempt_number
+  from private.task_submissions as submission
+  where submission.profile_id = v_actor_profile_id
+    and submission.task_id = v_task.id
+    and submission.stage_key = v_stage.stage_key;
+
+  select exists (
+    select 1
+    from private.task_stage_progress as progress
+    where progress.profile_id = v_actor_profile_id
+      and progress.task_id = v_task.id
+      and progress.stage_key = v_stage.stage_key
+  )
+  into v_already_completed;
+
+  if v_submission_verdict = 'correct'
+    and not v_already_completed
+    and not v_has_staff_review
+  then
+    v_credit_awarded_numerator := 1;
+  end if;
+
+  v_points_awarded := private.task_version_stage_points(
+    v_generation.task_version_id,
+    v_stage.id,
+    v_credit_awarded_numerator,
+    v_credit_awarded_denominator
+  );
+
+  v_retention_until := coalesce(v_deadline, clock_timestamp()) + interval '90 days';
+
+  insert into private.task_submissions (
+    profile_id,
+    task_id,
+    offering_id,
+    task_version_id,
+    generation_id,
+    stage_id,
+    stage_key,
+    idempotency_key,
+    fingerprint_pepper_key_id,
+    submission_fingerprint,
+    verdict,
+    verifier_id,
+    attempt_number,
+    credit_awarded_numerator,
+    credit_awarded_denominator,
+    points_awarded_numerator,
+    points_awarded_denominator,
+    answer_retention_until
+  )
+  values (
+    v_actor_profile_id,
+    v_task.id,
+    v_task.offering_id,
+    v_generation.task_version_id,
+    v_generation.generation_id,
+    v_stage.id,
+    v_stage.stage_key,
+    v_idempotency_key,
+    v_fingerprint_pepper_key_id,
+    v_submission_fingerprint,
+    v_submission_verdict,
+    case
+      when v_submission_verdict in ('correct', 'incorrect') then v_submitted_verifier_id
+      else null
+    end,
+    v_attempt_number,
+    v_credit_awarded_numerator,
+    v_credit_awarded_denominator,
+    (v_points_awarded).numerator,
+    (v_points_awarded).denominator,
+    v_retention_until
+  )
+  returning * into v_submission;
+
+  insert into private.task_submission_answers (
+    submission_id,
+    profile_id,
+    task_id,
+    offering_id,
+    submitted_answer,
+    normalized_answer
+  )
+  values (
+    v_submission.submission_id,
+    v_actor_profile_id,
+    v_task.id,
+    v_task.offering_id,
+    p_answer,
+    v_normalized_answer
+  );
+
+  if v_submission_verdict = 'correct'
+    and not v_already_completed
+    and not v_has_staff_review
+  then
+    v_score_event_id := null;
+
+    insert into private.task_score_events (
+      event_kind,
+      profile_id,
+      task_id,
+      offering_id,
+      task_version_id,
+      generation_id,
+      stage_id,
+      stage_key,
+      source_submission_id,
+      attempt_number,
+      credit_numerator,
+      credit_denominator,
+      points_awarded_numerator,
+      points_awarded_denominator
+    )
+    values (
+      'solve',
+      v_actor_profile_id,
+      v_task.id,
+      v_task.offering_id,
+      v_generation.task_version_id,
+      v_generation.generation_id,
+      v_stage.id,
+      v_stage.stage_key,
+      v_submission.submission_id,
+      v_attempt_number,
+      1,
+      1,
+      (v_points_awarded).numerator,
+      (v_points_awarded).denominator
+    )
+    on conflict do nothing
+    returning score_event_id into v_score_event_id;
+
+    if v_score_event_id is null then
+      select event_row.score_event_id
+      into strict v_score_event_id
+      from private.task_score_events as event_row
+      where event_row.event_kind = 'solve'
+        and event_row.profile_id = v_actor_profile_id
+        and event_row.task_id = v_task.id
+        and event_row.stage_key = v_stage.stage_key;
+    end if;
+
+    insert into private.task_stage_progress (
+      profile_id,
+      task_id,
+      offering_id,
+      task_version_id,
+      stage_id,
+      stage_key,
+      source_generation_id,
+      source_score_event_id,
+      credit_numerator,
+      credit_denominator
+    )
+    values (
+      v_actor_profile_id,
+      v_task.id,
+      v_task.offering_id,
+      v_generation.task_version_id,
+      v_stage.id,
+      v_stage.stage_key,
+      v_generation.generation_id,
+      v_score_event_id,
+      1,
+      1
+    )
+    on conflict on constraint task_stage_progress_pkey do nothing;
+
+    if private.task_required_answers_complete(v_task.id, v_actor_profile_id) then
+      update private.task_participant_states as state
+      set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
+      where state.profile_id = v_actor_profile_id
+        and state.task_id = v_task.id
+        and state.offering_id = v_task.offering_id;
+
+      update private.task_generations as generation
+      set slot = null,
+          status = 'cancelled',
+          cancelled_at = clock_timestamp(),
+          terminal_reason = 'required_stages_verified'
+      where generation.profile_id = v_actor_profile_id
+        and generation.task_id = v_task.id
+        and generation.slot = 'pending';
+    end if;
+  end if;
+
+  return query
+  select v_submission.submission_id,
+         v_submission.task_id,
+         v_submission.stage_key::text,
+         v_submission.verdict,
+         v_submission.points_awarded_numerator::text,
+         v_submission.points_awarded_denominator::text,
+         v_submission.attempt_number::integer,
+         v_submission.generation_id,
+         v_submission.submitted_at;
+end
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) FROM PUBLIC, "anon", "service_role";
+
+ALTER FUNCTION "public"."submit_task_answer"(uuid, text, text, text) OWNER TO "ainigma_function_owner";
+
+ALTER TABLE "private"."categories"
+  ADD CONSTRAINT "categories_offering_id_fkey" FOREIGN KEY (offering_id) REFERENCES public.offerings(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."categories"
+  ADD CONSTRAINT "categories_offering_key_unique" UNIQUE (offering_id, category_key);
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD CONSTRAINT "category_deadline_events_actor_profile_id_fkey" FOREIGN KEY (actor_profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD CONSTRAINT "category_deadline_events_group_fkey" FOREIGN KEY (category_id, offering_id) REFERENCES private.categories(id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."category_deadline_events"
+  ADD CONSTRAINT "category_deadline_events_target_membership_fkey" FOREIGN KEY (offering_id, target_profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."category_participant_extensions"
+  ADD CONSTRAINT "category_participant_extensions_group_fkey" FOREIGN KEY (category_id, offering_id) REFERENCES private.categories(id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."category_participant_extensions"
+  ADD CONSTRAINT "category_participant_extensions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_endpoint_fkey" FOREIGN KEY (worker_host_id, endpoint_generation) REFERENCES private.worker_ingress_endpoints(worker_host_id, endpoint_generation)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_endpoint_id_fkey" FOREIGN KEY (endpoint_id) REFERENCES private.worker_ingress_endpoints(endpoint_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_ingress_host_id_fkey" FOREIGN KEY (ingress_host_id) REFERENCES private.ingress_hosts(ingress_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_lifecycle_check"
+    CHECK
+    ((((state = 'reserved'::private.ingress_session_state) AND (activated_at IS NULL) AND (worker_process_generation IS NULL) AND (worker_lease_expires_at IS NULL) AND
+    (ingress_closed_at IS NULL) AND (worker_closed_at IS NULL) AND (closed_at IS NULL)) OR ((state = 'active'::private.ingress_session_state) AND (activated_at IS
+    NOT NULL) AND (worker_process_generation IS NOT NULL) AND (worker_lease_expires_at IS
+    NOT NULL) AND (ingress_closed_at IS NULL) AND (worker_closed_at IS NULL) AND (closed_at IS NULL)) OR
+    ((state = 'closing'::private.ingress_session_state) AND (closed_at IS NULL)) OR ((state = 'closed'::private.ingress_session_state) AND (closed_at IS NOT NULL))));
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_limits_check"
+    CHECK
+    (((max_input_bytes > 0) AND (max_output_bytes > 0) AND ((ingress_input_bytes >= 0) AND (ingress_input_bytes <= max_input_bytes)) AND ((ingress_output_bytes >= 0) AND
+    (ingress_output_bytes <= max_output_bytes)) AND ((worker_input_bytes >= 0) AND (worker_input_bytes <= max_input_bytes)) AND
+    ((worker_output_bytes >= 0) AND (worker_output_bytes <= max_output_bytes))));
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_reason_check"
+    CHECK
+    ((((outcome IS NULL) OR ((outcome = btrim(outcome)) AND ((char_length(outcome) >= 1) AND (char_length(outcome) <= 64)))) AND ((close_reason IS NULL) OR ((close_reason =
+    btrim(close_reason)) AND ((char_length(close_reason) >= 1) AND (char_length(close_reason) <= 255))))));
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_tickets"
+  ADD CONSTRAINT "ingress_tickets_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_target_check"
+    CHECK ((((event_kind = ANY (ARRAY['artifact_ready'::private.participant_activity_kind, 'instance_ready'::private.participant_activity_kind])) AND (task_id IS
+    NOT NULL) AND (generation_id IS
+    NOT NULL) AND (repository_profile_id IS NULL) AND (offering_membership_event_id IS NULL)) OR
+    ((event_kind = 'repository_ready'::private.participant_activity_kind) AND (task_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS
+    NOT NULL) AND (repository_profile_id = profile_id) AND (offering_membership_event_id IS NULL)) OR
+    ((event_kind = 'offering_access_granted'::private.participant_activity_kind) AND (task_id IS NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND
+    (offering_membership_event_id IS NOT NULL)) OR ((event_kind = 'task_completed'::private.participant_activity_kind) AND (task_id IS
+    NOT NULL) AND (generation_id IS NULL) AND (repository_profile_id IS NULL) AND (offering_membership_event_id IS NULL))));
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD CONSTRAINT "task_bookmarks_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD CONSTRAINT "task_bookmarks_pkey" PRIMARY KEY (profile_id, task_id, stage_key);
+
+ALTER TABLE "private"."task_definitions"
+  ADD CONSTRAINT "task_definitions_external_group_fkey" FOREIGN KEY (track_key) REFERENCES private.track_external_groups(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_definitions"
+  ADD CONSTRAINT "task_definitions_id_tuple_unique" UNIQUE (id, track_key, task_key);
+
+ALTER TABLE "private"."task_definitions"
+  ADD CONSTRAINT "task_definitions_key_unique" UNIQUE (track_key, task_key);
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD CONSTRAINT "task_generation_artifacts_operation_kind_check" CHECK ((operation_kind = 'build_task_artifact'::private.task_generation_operation_kind));
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD CONSTRAINT "task_generation_artifacts_ref_check"
+    CHECK (((artifact_ref = btrim(artifact_ref)) AND ((char_length(artifact_ref) >= 1) AND (char_length(artifact_ref) <= 2048)) AND (artifact_ref !~ '[[:cntrl:]]'::text)));
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD CONSTRAINT "task_generation_operations_generation_kind_unique" UNIQUE (generation_id, operation_kind);
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD CONSTRAINT "task_generation_operations_identity_unique" UNIQUE (operation_id, generation_id, profile_id, task_id, offering_id, operation_kind);
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD CONSTRAINT "task_generation_artifacts_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, task_id, offering_id, operation_kind)
+    REFERENCES private.task_generation_operations(operation_id, generation_id, profile_id, task_id, offering_id, operation_kind) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD CONSTRAINT "task_generation_operations_lifecycle_check"
+    CHECK
+    ((((status = 'queued'::private.task_generation_operation_status) AND (worker_host_id IS NULL) AND (process_generation IS NULL) AND (lease_token IS NULL) AND (lease_expires_at
+    IS NULL) AND (claimed_at IS NULL) AND (completed_at IS NULL) AND (failed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'claimed'::private.task_generation_operation_status) AND (worker_host_id IS NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS
+    NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS
+    NOT NULL) AND (completed_at IS NULL) AND (failed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'completed'::private.task_generation_operation_status) AND (worker_host_id IS NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS
+    NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS NOT NULL) AND (completed_at IS
+    NOT NULL) AND (failed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'failed'::private.task_generation_operation_status) AND (worker_host_id IS NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS
+    NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS NOT NULL) AND (completed_at IS NULL) AND (failed_at IS
+    NOT NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS
+    NOT NULL)) OR ((status = 'cancelled'::private.task_generation_operation_status) AND (completed_at IS NULL) AND (failed_at IS NULL) AND (cancelled_at IS
+    NOT NULL) AND (terminal_reason IS
+    NOT NULL) AND
+    (((worker_host_id IS NULL) AND (process_generation IS NULL) AND (lease_token IS NULL) AND (lease_expires_at IS NULL) AND (claimed_at IS NULL)) OR ((worker_host_id IS
+    NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS NOT NULL))))));
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD CONSTRAINT "task_generation_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD CONSTRAINT "task_generation_outputs_generation_id_output_key_key" UNIQUE (generation_id, output_key);
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD CONSTRAINT "task_generation_outputs_operation_id_generation_id_profile_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, task_id, offering_id, operation_kind)
+    REFERENCES private.task_generation_operations(operation_id, generation_id, profile_id, task_id, offering_id, operation_kind) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD CONSTRAINT "task_generation_outputs_operation_kind_check" CHECK ((operation_kind = 'build_task_artifact'::private.task_generation_operation_kind));
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD CONSTRAINT "task_generation_outputs_output_key_check" CHECK ((output_key ~ '^[a-z][a-z0-9_-]{0,63}$'::text));
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD CONSTRAINT "task_generation_artifacts_generation_fkey" FOREIGN KEY (generation_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generation_operations"
+  ADD CONSTRAINT "task_generation_operations_generation_fkey" FOREIGN KEY (generation_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_lifecycle_check"
+    CHECK
+    ((((status = 'pending'::private.task_generation_status) AND (slot = 'pending'::private.task_generation_slot) AND (ready_at IS NULL) AND (failed_at IS NULL) AND (cancelled_at IS
+    NULL) AND (superseded_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'ready'::private.task_generation_status) AND (slot = 'current'::private.task_generation_slot) AND (ready_at IS
+    NOT NULL) AND (failed_at IS NULL) AND (cancelled_at IS NULL) AND (superseded_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'failed'::private.task_generation_status) AND (slot IS NULL) AND (ready_at IS NULL) AND (failed_at IS
+    NOT NULL) AND (cancelled_at IS NULL) AND (superseded_at IS NULL) AND (terminal_reason IS
+    NOT NULL)) OR ((status = 'cancelled'::private.task_generation_status) AND (slot IS NULL) AND (ready_at IS NULL) AND (failed_at IS NULL) AND (cancelled_at IS
+    NOT NULL) AND (superseded_at IS NULL) AND (terminal_reason IS NOT NULL)) OR ((status = 'superseded'::private.task_generation_status) AND (slot IS NULL) AND (ready_at IS
+    NOT NULL) AND (failed_at IS NULL) AND (cancelled_at IS NULL) AND (superseded_at IS NOT NULL) AND (terminal_reason IS NULL))));
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_request_unique" UNIQUE (profile_id, task_id, request_idempotency_key);
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD CONSTRAINT "task_ingress_accounting_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_policy_fkey" FOREIGN KEY (task_id, policy_revision) REFERENCES private.task_ingress_policies(task_id, revision) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD CONSTRAINT "task_ingress_accounting_policy_fkey" FOREIGN KEY (task_id, applied_revision) REFERENCES private.task_ingress_policies(task_id, revision) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD CONSTRAINT "task_instance_control_lifecycle_check"
+    CHECK
+    ((((status = 'queued'::private.task_instance_control_status) AND (worker_host_id IS NULL) AND (process_generation IS NULL) AND (lease_token IS NULL) AND (lease_expires_at IS
+    NULL) AND (claimed_at IS NULL) AND (completed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'claimed'::private.task_instance_control_status) AND (worker_host_id IS NOT NULL) AND (process_generation IS NOT NULL) AND (lease_token IS
+    NOT NULL) AND (lease_expires_at IS NOT NULL) AND (claimed_at IS
+    NOT NULL) AND (completed_at IS NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR
+    ((status = 'completed'::private.task_instance_control_status) AND (completed_at IS
+    NOT NULL) AND (cancelled_at IS NULL) AND (terminal_reason IS NULL)) OR ((status = 'cancelled'::private.task_instance_control_status) AND (cancelled_at IS
+    NOT NULL) AND (completed_at IS NULL) AND (terminal_reason IS NOT NULL))));
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD CONSTRAINT "task_instance_control_operations_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD CONSTRAINT "task_instance_control_request_unique" UNIQUE (profile_id, request_idempotency_key);
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD CONSTRAINT "task_instance_control_successor_generation_fkey" FOREIGN KEY (successor_generation_id) REFERENCES private.task_generations(generation_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD CONSTRAINT "task_instance_control_successor_kind_check"
+    CHECK
+    ((((control_kind = 'stop'::private.task_instance_control_kind) AND (successor_generation_id IS NULL)) OR ((control_kind = 'restart'::private.task_instance_control_kind) AND
+    (successor_generation_id IS NOT NULL))));
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_connection_check"
+    CHECK
+    ((((connection_protocol IS NULL) AND (connection_host IS NULL) AND (connection_port IS NULL)) OR ((connection_protocol = btrim(connection_protocol)) AND
+    ((char_length(connection_protocol) >= 1) AND (char_length(connection_protocol) <= 32)) AND (connection_protocol ~ '^[A-Za-z][A-Za-z0-9+.-]*$'::text) AND (connection_host IS
+    NOT NULL) AND (connection_port IS NOT NULL))));
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_expiry_check" CHECK (((provisioning_deadline_at > authorized_at) AND (expires_at > authorized_at)));
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_failure_reason_check" CHECK (((failure_reason IS NULL) OR (state = 'cleanup_pending'::private.task_instance_state)));
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_generation_fkey" FOREIGN KEY (generation_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_identity_unique" UNIQUE (instance_id, instance_incarnation, generation_id, profile_id, task_id, offering_id);
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_instances(instance_id, instance_incarnation, generation_id, profile_id, task_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instance_control_operations"
+  ADD CONSTRAINT "task_instance_control_instance_fkey" FOREIGN KEY (instance_id, instance_incarnation, generation_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_instances(instance_id, instance_incarnation, generation_id, profile_id, task_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_lifecycle_check"
+    CHECK
+    ((((state = 'provisioning'::private.task_instance_state) AND (provider_instance_ref IS NULL) AND (connection_protocol IS NULL) AND (connection_host IS NULL) AND
+    (connection_port IS NULL) AND (ready_at IS NULL) AND (stopped_at IS NULL)) OR ((state = 'ready'::private.task_instance_state) AND (provider_instance_ref IS
+    NOT NULL) AND (ready_at IS
+    NOT NULL) AND (stopped_at IS NULL)) OR ((state = 'cleanup_pending'::private.task_instance_state) AND (stopped_at IS NULL)) OR
+    ((state = 'stopped'::private.task_instance_state) AND (stopped_at IS NOT NULL))));
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_operation_fkey" FOREIGN KEY (operation_id, generation_id, profile_id, task_id, offering_id, operation_kind)
+    REFERENCES private.task_generation_operations(operation_id, generation_id, profile_id, task_id, offering_id, operation_kind) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_operation_kind_check" CHECK ((operation_kind = 'provision_instance'::private.task_generation_operation_kind));
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_operation_unique" UNIQUE (operation_id, generation_id, profile_id, task_id, offering_id, operation_kind);
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_provider_ref_check"
+    CHECK
+    (((provider_instance_ref IS NULL) OR ((provider_instance_ref = btrim(provider_instance_ref)) AND ((char_length(provider_instance_ref) >= 1) AND
+    (char_length(provider_instance_ref) <= 255)) AND (provider_instance_ref !~ '[[:cntrl:]]'::text))));
+
+ALTER TABLE "private"."task_instances"
+  ADD CONSTRAINT "task_instances_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_participant_states"
+  ADD CONSTRAINT "task_participant_states_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_state_fkey" FOREIGN KEY (profile_id, task_id, offering_id) REFERENCES private.task_participant_states(profile_id, task_id, offering_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_request_limits"
+  ADD CONSTRAINT "task_request_limits_profile_id_fkey" FOREIGN KEY (profile_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_feedback_check"
+    CHECK (((feedback IS NULL) OR ((btrim(feedback) <> ''::text) AND (char_length(feedback) <= 10000) AND (octet_length(feedback) <= 65536))));
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_generation_fkey" FOREIGN KEY (generation_id, profile_id, task_id, offering_id, task_version_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id, task_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_review_shape_check" CHECK ((((event_kind = 'review'::private.task_score_event_kind) AND (source_submission_id IS
+    NOT NULL) AND (reviewer_profile_id IS
+    NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.offering_membership_role, 'instructor'::private.offering_membership_role])) AND (review_completed IS
+    NOT NULL) AND (idempotency_key IS
+    NOT NULL) AND (reason IS NULL)) OR
+    ((event_kind <> 'review'::private.task_score_event_kind) AND (reviewer_profile_id IS NULL) AND (reviewer_role IS NULL) AND (review_completed IS NULL) AND (feedback IS NULL) AND
+    (idempotency_key IS NULL))));
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_reviewer_membership_fkey" FOREIGN KEY (offering_id, reviewer_profile_id) REFERENCES public.offering_memberships(offering_id, profile_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD CONSTRAINT "task_stage_progress_generation_fkey" FOREIGN KEY (source_generation_id, profile_id, task_id, offering_id, task_version_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id, task_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD CONSTRAINT "task_stage_progress_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD CONSTRAINT "task_stage_progress_pkey" PRIMARY KEY (profile_id, task_id, stage_key);
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD CONSTRAINT "task_stage_progress_score_event_fkey" FOREIGN KEY (source_score_event_id) REFERENCES private.task_score_events(score_event_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_generation_fkey" FOREIGN KEY (generation_id, profile_id, task_id, offering_id, task_version_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id, task_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_submission_fkey" FOREIGN KEY (source_submission_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_submissions(submission_id, profile_id, task_id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_submission_answers"
+  ADD CONSTRAINT "task_submission_answers_submission_fkey" FOREIGN KEY (submission_id, profile_id, task_id, offering_id)
+    REFERENCES private.task_submissions(submission_id, profile_id, task_id, offering_id) ON DELETE CASCADE;
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_idempotency_unique" UNIQUE (profile_id, task_id, idempotency_key);
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_membership_fkey" FOREIGN KEY (offering_id, profile_id) REFERENCES public.offering_memberships(offering_id, profile_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_verdict_shape_check"
+    CHECK ((((verdict = ANY (ARRAY['correct'::private.task_submission_verdict, 'incorrect'::private.task_submission_verdict])) AND (verifier_id IS
+    NOT NULL)) OR
+    ((verdict = ANY (ARRAY['invalid_format'::private.task_submission_verdict, 'verifier_error'::private.task_submission_verdict,
+    'submitted_for_review'::private.task_submission_verdict])) AND (verifier_id IS NULL))));
+
+ALTER TABLE "private"."task_verifier_peppers"
+  ADD CONSTRAINT "task_verifier_peppers_lifecycle_check"
+    CHECK ((((status = 'active'::private.task_verifier_pepper_status) AND (retired_at IS NULL)) OR ((status = 'retired'::private.task_verifier_pepper_status) AND (retired_at IS
+    NOT NULL))));
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_fingerprint_pepper_fkey" FOREIGN KEY (fingerprint_pepper_key_id) REFERENCES private.task_verifier_peppers(pepper_key_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD CONSTRAINT "task_verifiers_generation_fkey" FOREIGN KEY (generation_id, profile_id, task_id, offering_id, task_version_id)
+    REFERENCES private.task_generations(generation_id, profile_id, task_id, offering_id, task_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD CONSTRAINT "task_verifiers_id_tuple_unique" UNIQUE (verifier_id, stage_id);
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_verifier_fkey" FOREIGN KEY (verifier_id, stage_id) REFERENCES private.task_verifiers(verifier_id, stage_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD CONSTRAINT "task_verifiers_pepper_fkey" FOREIGN KEY (pepper_key_id) REFERENCES private.task_verifier_peppers(pepper_key_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD CONSTRAINT "task_verifiers_scope_check"
+    CHECK
+    ((((verifier_kind = 'shared'::private.task_verifier_kind) AND (generation_id IS NULL) AND (profile_id IS NULL) AND (task_id IS NULL) AND (offering_id IS NULL)) OR
+    ((verifier_kind = 'generated'::private.task_verifier_kind) AND (generation_id IS NOT NULL) AND (profile_id IS NOT NULL) AND (task_id IS NOT NULL) AND (offering_id IS
+    NOT NULL))));
+
+ALTER TABLE "private"."task_version_stages"
+  ADD CONSTRAINT "task_version_stages_key_unique" UNIQUE (task_version_id, stage_key);
+
+ALTER TABLE "private"."task_version_stages"
+  ADD CONSTRAINT "task_version_stages_reuse_check"
+    CHECK
+    (((NOT allow_generated_answer_reuse) OR ((stage_type = 'generated_answer'::private.task_stage_type) AND (scoring_mode = 'automatic'::private.task_scoring_mode) AND
+    (verifier_kind = 'generated'::private.task_verifier_kind))));
+
+ALTER TABLE "private"."task_version_stages"
+  ADD CONSTRAINT "task_version_stages_version_key_unique" UNIQUE (id, task_version_id, stage_key);
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD CONSTRAINT "task_bookmarks_stage_fkey" FOREIGN KEY (stage_id, task_version_id, stage_key) REFERENCES private.task_version_stages(id, task_version_id, stage_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_stage_fkey" FOREIGN KEY (stage_id, task_version_id, stage_key) REFERENCES private.task_version_stages(id, task_version_id, stage_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD CONSTRAINT "task_stage_progress_stage_fkey" FOREIGN KEY (stage_id, task_version_id, stage_key) REFERENCES private.task_version_stages(id, task_version_id, stage_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_stage_fkey" FOREIGN KEY (stage_id, task_version_id, stage_key) REFERENCES private.task_version_stages(id, task_version_id, stage_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD CONSTRAINT "task_verifiers_stage_fkey" FOREIGN KEY (stage_id, task_version_id, stage_key) REFERENCES private.task_version_stages(id, task_version_id, stage_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_versions"
+  ADD CONSTRAINT "task_versions_definition_fkey" FOREIGN KEY (task_definition_id, track_key, task_key) REFERENCES private.task_definitions(id, track_key, task_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_version_fkey" FOREIGN KEY (task_version_id, task_definition_id) REFERENCES private.task_versions(id, task_definition_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_versions"
+  ADD CONSTRAINT "task_versions_id_tuple_unique" UNIQUE (id, task_definition_id, task_key);
+
+ALTER TABLE "private"."task_version_stages"
+  ADD CONSTRAINT "task_version_stages_version_fkey" FOREIGN KEY (task_version_id, task_definition_id, task_key) REFERENCES private.task_versions(id, task_definition_id, task_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_verifiers"
+  ADD CONSTRAINT "task_verifiers_version_fkey" FOREIGN KEY (task_version_id) REFERENCES private.task_versions(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_definition_fkey" FOREIGN KEY (task_definition_id, track_key, task_key) REFERENCES private.task_definitions(id, track_key, task_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD CONSTRAINT "task_bookmarks_task_fkey" FOREIGN KEY (task_id, offering_id, task_definition_id) REFERENCES private.tasks(id, offering_id, task_definition_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_task_fkey" FOREIGN KEY (task_id, offering_id, task_definition_id) REFERENCES private.tasks(id, offering_id, task_definition_id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_group_fkey" FOREIGN KEY (category_id, offering_id) REFERENCES private.categories(id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."ingress_sessions"
+  ADD CONSTRAINT "ingress_sessions_task_fkey" FOREIGN KEY (task_id, offering_id) REFERENCES private.tasks(id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."participant_activity_events"
+  ADD CONSTRAINT "participant_activity_events_task_fkey" FOREIGN KEY (task_id, offering_id) REFERENCES private.tasks(id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_participant_states"
+  ADD CONSTRAINT "task_participant_states_task_fkey" FOREIGN KEY (task_id, offering_id) REFERENCES private.tasks(id, offering_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_ingress_policy_fkey" FOREIGN KEY (id, ingress_policy_revision) REFERENCES private.task_ingress_policies(task_id, revision) DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_offering_fkey" FOREIGN KEY (offering_id, track_key) REFERENCES public.offerings(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_offering_key_unique" UNIQUE (offering_id, task_key);
+
+ALTER TABLE "private"."task_ingress_accounting"
+  ADD CONSTRAINT "task_ingress_accounting_task_id_fkey" FOREIGN KEY (task_id) REFERENCES private.tasks(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_ingress_policies"
+  ADD CONSTRAINT "task_ingress_policies_task_id_fkey" FOREIGN KEY (task_id) REFERENCES private.tasks(id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_version_fkey" FOREIGN KEY (task_version_id, task_definition_id, task_key) REFERENCES private.task_versions(id, task_definition_id, task_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD CONSTRAINT "track_release_tasks_definition_fkey" FOREIGN KEY (task_definition_id, track_key, task_key) REFERENCES private.task_definitions(id, track_key, task_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD CONSTRAINT "track_release_tasks_key_unique" UNIQUE (track_release_id, task_key);
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD CONSTRAINT "track_release_tasks_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD CONSTRAINT "track_release_tasks_tuple_unique" UNIQUE (track_release_id, track_key, task_definition_id, task_version_id, task_key);
+
+ALTER TABLE "private"."tasks"
+  ADD CONSTRAINT "tasks_release_mapping_fkey" FOREIGN KEY (track_release_id, track_key, task_definition_id, task_version_id, task_key)
+    REFERENCES private.track_release_tasks(track_release_id, track_key, task_definition_id, task_version_id, task_key) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD CONSTRAINT "track_release_tasks_version_fkey" FOREIGN KEY (task_version_id, task_definition_id, task_key) REFERENCES private.task_versions(id, task_definition_id, task_key)
+    ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_bookmarks"
+  ADD CONSTRAINT "task_bookmarks_release_mapping_fkey" FOREIGN KEY (track_release_id, task_definition_id, task_version_id)
+    REFERENCES private.track_release_tasks(track_release_id, task_definition_id, task_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."task_generations"
+  ADD CONSTRAINT "task_generations_release_mapping_fkey" FOREIGN KEY (track_release_id, task_definition_id, task_version_id)
+    REFERENCES private.track_release_tasks(track_release_id, task_definition_id, task_version_id) ON DELETE RESTRICT;
+
+ALTER TABLE "private"."worker_task_support"
+  ADD CONSTRAINT "worker_task_support_pkey" PRIMARY KEY (worker_host_id, task_backend);
+
+ALTER TABLE "private"."worker_task_support"
+  ADD CONSTRAINT "worker_task_support_worker_host_id_fkey" FOREIGN KEY (worker_host_id) REFERENCES private.worker_hosts(worker_host_id) ON DELETE RESTRICT;
+
+CREATE INDEX categories_offering_idx ON private.categories USING btree (offering_id, category_key);
+
+CREATE UNIQUE INDEX category_deadline_events_idempotency_uidx ON private.category_deadline_events USING btree (category_id, offering_id, actor_profile_id, idempotency_key);
+
+CREATE INDEX category_deadline_events_offering_idx ON private.category_deadline_events USING btree (offering_id, created_at DESC, id DESC);
+
+CREATE INDEX category_deadline_events_target_idx ON private.category_deadline_events USING btree (offering_id, target_profile_id, created_at DESC, id DESC);
+
+CREATE INDEX category_extensions_profile_idx ON private.category_participant_extensions USING btree (offering_id, profile_id, category_id);
+
+CREATE INDEX ingress_sessions_ingress_lease_idx ON private.ingress_sessions USING btree (ingress_host_id, state, ingress_lease_expires_at)
+  WHERE (state = ANY (ARRAY['reserved'::private.ingress_session_state, 'active'::private.ingress_session_state, 'closing'::private.ingress_session_state]));
+
+CREATE INDEX ingress_sessions_instance_state_idx ON private.ingress_sessions USING btree (instance_id, instance_incarnation, state);
+
+CREATE INDEX ingress_sessions_profile_task_admitted_idx ON private.ingress_sessions USING btree (profile_id, task_id, admitted_at DESC);
+
+CREATE INDEX ingress_sessions_worker_lease_idx ON private.ingress_sessions USING btree (worker_host_id, state, worker_lease_expires_at)
+  WHERE (state = ANY (ARRAY['active'::private.ingress_session_state, 'closing'::private.ingress_session_state]));
+
+CREATE UNIQUE INDEX participant_activity_events_task_completion_key ON private.participant_activity_events USING btree (profile_id, task_id)
+  WHERE (event_kind = 'task_completed'::private.participant_activity_kind);
+
+CREATE INDEX task_bookmarks_offering_profile_idx ON private.task_bookmarks USING btree (offering_id, profile_id, task_id, stage_key);
+
+CREATE INDEX task_generation_artifacts_offering_idx ON private.task_generation_artifacts USING btree (offering_id, task_id, committed_at DESC);
+
+CREATE INDEX task_generation_operations_claim_idx ON private.task_generation_operations USING btree (operation_kind, status, requested_at, operation_id);
+
+CREATE INDEX task_generation_operations_worker_idx ON private.task_generation_operations USING btree (worker_host_id, status, lease_expires_at);
+
+CREATE UNIQUE INDEX task_generation_outputs_download_object_ref_key ON private.task_generation_outputs USING btree (object_ref)
+  WHERE (output_kind = 'download'::private.task_generation_output_kind);
+
+CREATE UNIQUE INDEX task_generations_current_uidx ON private.task_generations USING btree (profile_id, task_id)
+  WHERE (slot = 'current'::private.task_generation_slot);
+
+CREATE INDEX task_generations_offering_profile_idx ON private.task_generations USING btree (offering_id, profile_id, created_at DESC);
+
+CREATE INDEX task_generations_pending_instance_profile_idx ON private.task_generations USING btree (profile_id, created_at DESC)
+  WHERE ((backend = 'instance'::private.task_backend) AND (slot = 'pending'::private.task_generation_slot));
+
+CREATE UNIQUE INDEX task_generations_pending_instance_profile_uidx ON private.task_generations USING btree (profile_id)
+  WHERE ((backend = 'instance'::private.task_backend) AND (slot = 'pending'::private.task_generation_slot));
+
+CREATE UNIQUE INDEX task_generations_pending_uidx ON private.task_generations USING btree (profile_id, task_id)
+  WHERE (slot = 'pending'::private.task_generation_slot);
+
+CREATE INDEX task_generations_task_profile_idx ON private.task_generations USING btree (task_id, profile_id, created_at DESC);
+
+CREATE INDEX task_instance_control_instance_idx ON private.task_instance_control_operations USING btree (instance_id, instance_incarnation, requested_at DESC);
+
+CREATE UNIQUE INDEX task_instance_control_open_instance_uidx ON private.task_instance_control_operations USING btree (instance_id, instance_incarnation)
+  WHERE (status = ANY (ARRAY['queued'::private.task_instance_control_status, 'claimed'::private.task_instance_control_status]));
+
+CREATE INDEX task_instance_control_worker_idx ON private.task_instance_control_operations USING btree (worker_host_id, status, lease_expires_at);
+
+CREATE INDEX task_instances_generation_idx ON private.task_instances USING btree (generation_id, created_at DESC);
+
+CREATE UNIQUE INDEX task_instances_open_profile_uidx ON private.task_instances USING btree (profile_id)
+  WHERE (state = ANY (ARRAY['provisioning'::private.task_instance_state, 'ready'::private.task_instance_state, 'cleanup_pending'::private.task_instance_state]));
+
+CREATE UNIQUE INDEX task_instances_provider_ref_uidx ON private.task_instances USING btree (provider_instance_ref)
+  WHERE (provider_instance_ref IS NOT NULL);
+
+CREATE INDEX task_instances_worker_state_idx ON private.task_instances USING btree (worker_host_id, state, expires_at);
+
+CREATE INDEX task_participant_states_offering_profile_idx ON private.task_participant_states USING btree (offering_id, profile_id, task_id);
+
+CREATE INDEX task_score_events_offering_created_idx ON private.task_score_events USING btree (offering_id, created_at DESC, score_event_id DESC);
+
+CREATE INDEX task_score_events_participant_task_idx ON private.task_score_events USING btree (profile_id, task_id, stage_id, score_event_id);
+
+CREATE UNIQUE INDEX task_score_events_review_idempotency_uidx ON private.task_score_events USING btree (reviewer_profile_id, offering_id, idempotency_key)
+  WHERE (event_kind = 'review'::private.task_score_event_kind);
+
+CREATE INDEX task_score_events_reviewer_membership_idx ON private.task_score_events USING btree (offering_id, reviewer_profile_id)
+  WHERE (reviewer_profile_id IS NOT NULL);
+
+CREATE UNIQUE INDEX task_score_events_solve_uidx ON private.task_score_events USING btree (profile_id, task_id, stage_key)
+  WHERE (event_kind = 'solve'::private.task_score_event_kind);
+
+CREATE INDEX task_score_events_stage_review_idx ON private.task_score_events USING btree (profile_id, task_id, stage_key, score_event_id DESC)
+  WHERE (event_kind = 'review'::private.task_score_event_kind);
+
+CREATE INDEX task_score_events_submission_review_idx ON private.task_score_events USING btree (source_submission_id, score_event_id DESC)
+  WHERE (event_kind = 'review'::private.task_score_event_kind);
+
+CREATE INDEX task_stage_progress_offering_profile_idx ON private.task_stage_progress USING btree (offering_id, profile_id, task_id, stage_key);
+
+CREATE INDEX task_submission_answers_retention_idx ON private.task_submission_answers USING btree (created_at, submission_id);
+
+CREATE INDEX task_submissions_answer_retention_idx ON private.task_submissions USING btree (answer_retention_until, submission_id);
+
+CREATE INDEX task_submissions_offering_created_idx ON private.task_submissions USING btree (offering_id, submitted_at DESC, submission_id DESC);
+
+CREATE INDEX task_submissions_participant_task_idx ON private.task_submissions USING btree (profile_id, task_id, stage_key, attempt_number DESC);
+
+CREATE INDEX task_verifier_peppers_active_idx ON private.task_verifier_peppers USING btree (status, created_at DESC);
+
+CREATE UNIQUE INDEX task_verifiers_generated_uidx ON private.task_verifiers USING btree (generation_id, stage_id)
+  WHERE (verifier_kind = 'generated'::private.task_verifier_kind);
+
+CREATE INDEX task_verifiers_history_idx ON private.task_verifiers USING btree (profile_id, task_id, stage_key)
+  WHERE (verifier_kind = 'generated'::private.task_verifier_kind);
+
+CREATE UNIQUE INDEX task_verifiers_shared_uidx ON private.task_verifiers USING btree (task_version_id, stage_id)
+  WHERE (verifier_kind = 'shared'::private.task_verifier_kind);
+
+CREATE INDEX task_verifiers_stage_idx ON private.task_verifiers USING btree (task_version_id, stage_key);
+
+CREATE INDEX tasks_definition_idx ON private.tasks USING btree (task_definition_id, offering_id);
+
+CREATE INDEX tasks_offering_group_idx ON private.tasks USING btree (offering_id, category_id, task_key);
+
+CREATE INDEX tasks_release_idx ON private.tasks USING btree (track_release_id, offering_id, task_key);
+
+CREATE INDEX track_release_tasks_definition_idx ON private.track_release_tasks USING btree (task_definition_id, track_release_id);
+
+CREATE TRIGGER categories_require_instance_deadline
+  AFTER INSERT OR UPDATE ON private.categories
+  FOR EACH ROW
+  EXECUTE FUNCTION private.assert_instance_task_deadline();
+
+CREATE TRIGGER categories_set_updated_at
+  BEFORE UPDATE ON private.categories
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER category_deadline_events_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.category_deadline_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER category_participant_extensions_set_updated_at
+  BEFORE UPDATE ON private.category_participant_extensions
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER ingress_sessions_set_updated_at
+  BEFORE UPDATE ON private.ingress_sessions
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER ingress_tickets_set_updated_at
+  BEFORE UPDATE ON private.ingress_tickets
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER task_bookmarks_record_completed_activity
+  AFTER INSERT OR UPDATE ON private.task_bookmarks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.record_completed_task_activity();
+
+CREATE TRIGGER task_bookmarks_set_updated_at
+  BEFORE UPDATE ON private.task_bookmarks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER task_bookmarks_validate_stage
+  BEFORE INSERT OR UPDATE ON private.task_bookmarks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.validate_task_bookmark_stage();
+
+CREATE TRIGGER task_definitions_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.task_definitions
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER task_operations_sync_delivery
+  AFTER UPDATE OF status, lease_expires_at ON private.task_generation_operations
+  FOR EACH ROW
+  EXECUTE FUNCTION private.sync_task_queue_delivery();
+
+CREATE TRIGGER task_generation_outputs_immutable
+  BEFORE DELETE OR UPDATE ON private.task_generation_outputs
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER task_generations_record_ready_activity
+  AFTER UPDATE OF status ON private.task_generations
+  FOR EACH ROW
+  WHEN
+    (((old.status = 'pending'::private.task_generation_status) AND (new.status = 'ready'::private.task_generation_status) AND (new.backend = ANY
+    (ARRAY['artifact'::private.task_backend, 'instance'::private.task_backend]))))
+  EXECUTE FUNCTION private.record_ready_task_activity();
+
+CREATE TRIGGER task_ingress_policies_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.task_ingress_policies
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER task_controls_sync_delivery
+  AFTER UPDATE OF status, lease_expires_at ON private.task_instance_control_operations
+  FOR EACH ROW
+  EXECUTE FUNCTION private.sync_task_queue_delivery();
+
+CREATE TRIGGER task_instance_control_operations_set_updated_at
+  BEFORE UPDATE ON private.task_instance_control_operations
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER task_instances_schedule_cleanup
+  AFTER UPDATE OF state ON private.task_instances
+  FOR EACH ROW
+  EXECUTE FUNCTION private.schedule_task_instance_cleanup();
+
+CREATE TRIGGER task_instances_set_updated_at
+  BEFORE UPDATE ON private.task_instances
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER task_participant_states_close_completed_execution
+  AFTER UPDATE OF generation_locked_at ON private.task_participant_states
+  FOR EACH ROW
+  EXECUTE FUNCTION private.close_completed_task_execution();
+
+CREATE TRIGGER task_participant_states_set_updated_at
+  BEFORE UPDATE ON private.task_participant_states
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER task_score_events_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.task_score_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER task_score_events_validate
+  BEFORE INSERT ON private.task_score_events
+  FOR EACH ROW
+  EXECUTE FUNCTION private.validate_task_score_event();
+
+CREATE TRIGGER task_stage_progress_record_completed_activity
+  AFTER INSERT OR UPDATE ON private.task_stage_progress
+  FOR EACH ROW
+  EXECUTE FUNCTION private.record_completed_task_activity();
+
+CREATE TRIGGER task_stage_progress_set_updated_at
+  BEFORE UPDATE ON private.task_stage_progress
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER task_submissions_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.task_submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER task_submissions_validate_scoring_mode
+  BEFORE INSERT ON private.task_submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION private.validate_task_submission_scoring_mode();
+
+CREATE TRIGGER task_stages_validate_publication
+  BEFORE INSERT ON private.task_version_stages
+  FOR EACH ROW
+  EXECUTE FUNCTION private.validate_task_stage_publication();
+
+CREATE TRIGGER task_version_stages_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.task_version_stages
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER task_versions_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.task_versions
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER tasks_initialize_ingress_policy
+  AFTER INSERT ON private.tasks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.initialize_task_ingress_policy();
+
+CREATE TRIGGER tasks_refresh_generation_locks
+  AFTER UPDATE OF task_version_id ON private.tasks
+  FOR EACH ROW
+  WHEN ((old.task_version_id IS DISTINCT FROM new.task_version_id))
+  EXECUTE FUNCTION private.refresh_task_generation_locks();
+
+CREATE TRIGGER tasks_require_instance_deadline
+  AFTER INSERT OR UPDATE ON private.tasks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.assert_instance_task_deadline();
+
+CREATE TRIGGER tasks_set_updated_at
+  BEFORE UPDATE ON private.tasks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.set_updated_at();
+
+CREATE TRIGGER task_releases_validate_publication
+  BEFORE INSERT ON private.track_release_tasks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.validate_task_release_publication();
+
+CREATE TRIGGER track_release_tasks_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.track_release_tasks
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
+CREATE TRIGGER offering_memberships_close_ingress_sessions
+  AFTER UPDATE OF ROLE, status ON public.offering_memberships
+  FOR EACH ROW
+  EXECUTE FUNCTION private.close_membership_ingress_sessions();
+
+CREATE TRIGGER offering_memberships_ensure_ingress_ticket
+  AFTER INSERT OR UPDATE OF ROLE, status ON public.offering_memberships
+  FOR EACH ROW
+  EXECUTE FUNCTION private.ensure_membership_ingress_ticket();
+
+CREATE TRIGGER offering_memberships_revoke_task_execution
+  AFTER UPDATE OF ROLE, status ON public.offering_memberships
+  FOR EACH ROW
+  EXECUTE FUNCTION private.revoke_task_execution();
+
+CREATE TRIGGER offerings_advance_task_contracts
+  AFTER UPDATE OF track_release_id ON public.offerings
+  FOR EACH ROW
+  EXECUTE FUNCTION private.advance_offering_task_contracts();
+
+CREATE TRIGGER offerings_close_archived_task_execution
+  AFTER UPDATE OF status ON public.offerings
+  FOR EACH ROW
+  EXECUTE FUNCTION private.close_archived_offering_execution();
+
+CREATE POLICY "categories_function_access" ON "private"."categories"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "category_deadline_events_function_access" ON "private"."category_deadline_events"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "category_participant_extensions_function_access" ON "private"."category_participant_extensions"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "ingress_sessions_function_access" ON "private"."ingress_sessions"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "ingress_tickets_function_access" ON "private"."ingress_tickets"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_bookmarks_function_access" ON "private"."task_bookmarks"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_definitions_function_access" ON "private"."task_definitions"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_generation_artifacts_function_access" ON "private"."task_generation_artifacts"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_generation_operations_function_access" ON "private"."task_generation_operations"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_generation_outputs_function_access" ON "private"."task_generation_outputs"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_generations_function_access" ON "private"."task_generations"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_ingress_accounting_function_access" ON "private"."task_ingress_accounting"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_ingress_policies_function_access" ON "private"."task_ingress_policies"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_instance_capacity_function_access" ON "private"."task_instance_capacity"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_instance_control_operations_function_access" ON "private"."task_instance_control_operations"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_instances_function_access" ON "private"."task_instances"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_participant_states_function_access" ON "private"."task_participant_states"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_request_limits_function_access" ON "private"."task_request_limits"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_score_events_function_access" ON "private"."task_score_events"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_stage_progress_function_access" ON "private"."task_stage_progress"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_submission_answers_function_access" ON "private"."task_submission_answers"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_submissions_function_access" ON "private"."task_submissions"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_verifier_peppers_function_access" ON "private"."task_verifier_peppers"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_verifiers_function_access" ON "private"."task_verifiers"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_version_stages_function_access" ON "private"."task_version_stages"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_versions_function_access" ON "private"."task_versions"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "tasks_function_access" ON "private"."tasks"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_release_tasks_function_access" ON "private"."track_release_tasks"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "worker_task_support_function_access" ON "private"."worker_task_support"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "task_downloads_participant_download" ON "storage"."objects"
+  FOR SELECT
+  TO "authenticated"
+  USING
+    (((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text,
+    'object.sign'::text]) AND private.can_download_task_object(bucket_id, name)));
+
+CREATE POLICY "task_downloads_worker_upload" ON "storage"."objects"
+  FOR INSERT
+  TO "ainigma_artifact_storage_uploader"
+  WITH CHECK (((bucket_id = 'assignment-downloads'::text) AND private.can_upload_task_download_object(bucket_id, name)));
+
+COMMENT ON COLUMN "private"."track_external_groups"."repository_template_name" IS 'Provider repository name of the public template used for participant repositories.';
+
+COMMENT ON COLUMN "public"."offerings"."track_release_id" IS 'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by track_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Task publication and scoring require a non-null value.';
+
+COMMENT ON FUNCTION "private"."claim_task_artifact_build"(uuid, uuid, integer) IS 'Claim a queued artifact build using the session-bound builder host and process lease.';
+
+COMMENT ON FUNCTION "private"."claim_task_instance_cleanup"(uuid, uuid, integer) IS 'Claim one cleanup event on the worker that owns the resource.';
+
+COMMENT ON FUNCTION "private"."claim_task_instance_provision"(uuid, uuid, integer) IS 'Claim or recover one fenced, idempotent instance provision operation.';
+
+COMMENT ON FUNCTION "private"."complete_task_artifact_build"(uuid, uuid, text, text) IS 'Commit build provenance and promote only complete download-only generations; instance candidates remain pending.';
+
+COMMENT ON FUNCTION "private"."complete_task_instance_cleanup"(uuid, uuid, uuid, uuid) IS 'Commit idempotent instance destruction; an already-missing instance is a worker success.';
+
+COMMENT ON FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) IS 'Commit one verified instance readiness event and a non-secret connection descriptor.';
+
+COMMENT ON FUNCTION "private"."configure_github_track"(text, text, text, text, text, text) IS 'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral track target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
+
+COMMENT ON FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) IS 'Set bounded instance fleet capacity, provisioning timeout, and execution lifetime.';
+
+COMMENT ON FUNCTION "private"."emit_task_instance_cleanup"(uuid, integer) IS 'Create or release exactly one PGMQ cleanup delivery for one control operation.';
+
+COMMENT ON FUNCTION "private"."enqueue_task_generation_operation"(uuid) IS 'Create one durable artifact-build operation and enqueue a versioned PGMQ envelope for a pending non-static generation.';
+
+COMMENT ON FUNCTION "private"."enqueue_task_operation"(uuid, private.task_generation_operation_kind) IS 'Create one durable generation operation and enqueue its derived capability-specific PGMQ envelope.';
+
+COMMENT ON FUNCTION "private"."ensure_task_instance_cleanup"(uuid, integer) IS 'Persist one idempotent automatic cleanup control and its delayed PGMQ delivery.';
+
+COMMENT ON FUNCTION "private"."fail_task_artifact_build"(uuid, uuid, text) IS 'Fence and fail one claimed artifact build while preserving any current generation.';
+
+COMMENT ON FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid, uuid, text) IS 'Record a terminal provisioning failure; a later event trigger queues cleanup.';
+
+COMMENT ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp with time zone, timestamp
+  with time zone, text, private.offering_membership_verification, private.offering_status) IS 'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and task publication remains release-backed.';
+
+COMMENT ON FUNCTION "private"."publish_offering_tasks"(text, jsonb) IS 'Publisher-only idempotent publication of release tasks into one offering.';
+
+COMMENT ON FUNCTION "private"."publish_task_release"(text, uuid, jsonb, uuid) IS 'Publisher-only atomic task release. The expected release is a compare-and-swap fence and may be NULL only for an offering awaiting its first release.';
+
+COMMENT ON FUNCTION "private"."purge_task_submission_answers"(integer) IS 'Bounded answer purge that retains unreviewed manual work and extends retention after the latest review; immutable evidence survives.';
+
+COMMENT ON FUNCTION "private"."register_generated_task_verifier"(uuid, uuid, text, text, uuid) IS 'Store only a Vault-backed HMAC digest for one claimed generated-answer stage.';
+
+COMMENT ON FUNCTION "private"."register_shared_task_verifier"(uuid, text, text, uuid) IS 'Publisher-only shared verifier registration with Vault-backed HMAC self-test.';
+
+COMMENT ON FUNCTION "private"."register_task_verifier_pepper"(uuid) IS 'Register an opaque Vault secret reference without exposing Vault access to callers.';
+
+COMMENT ON FUNCTION "private"."renew_task_artifact_build"(uuid, uuid, integer) IS 'Renew an active artifact-build lease without accepting a caller-supplied host identity.';
+
+COMMENT ON FUNCTION "private"."renew_task_instance_cleanup"(uuid, uuid, integer) IS 'Renew a running cleanup operation lease; this is not instance health reporting.';
+
+COMMENT ON FUNCTION "private"."renew_task_instance_provision"(uuid, uuid, integer) IS 'Renew an active provisioning lease; this is not instance health reporting.';
+
+COMMENT ON FUNCTION "private"."schedule_task_instance_cleanup"() IS 'Schedule expiry cleanup or immediately release cleanup after an explicit event.';
+
+COMMENT ON FUNCTION "private"."task_generation_instance_prerequisites_complete"(uuid) IS 'Check that a pending instance generation has committed artifact provenance and every verifier.';
+
+COMMENT ON FUNCTION "private"."validate_task_bookmark_stage"() IS 'Defensive trigger validation preventing answer stages from being stored as bookmarks.';
+
+COMMENT ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp with time zone, text, text, uuid) IS 'Owner/instructor-only audited deadline extension; caller identity is derived from Auth.';
+
+COMMENT ON FUNCTION "public"."get_my_offering_progress"(text) IS 'Return current offering totals, repricing stable completed stages using published points without rewriting award history.';
+
+COMMENT ON FUNCTION "public"."get_my_task_download"(uuid, uuid) IS 'Authorize one participant-owned download from the current ready generation and return its private storage locator to the delivery layer.';
+
+COMMENT ON FUNCTION "public"."get_my_task_generation"(uuid) IS 'Return only the authenticated participant current/pending generation summary.';
+
+COMMENT ON FUNCTION "public"."get_my_task_instance"(uuid) IS 'Return one authorized instance record and a non-secret connection descriptor.';
+
+COMMENT ON FUNCTION "public"."get_my_task_progress"(text, text) IS 'Return the task identity, current participant stage completion, points, bookmark state, deadline, and generation-lock summary.';
+
+COMMENT ON FUNCTION "public"."get_my_task_submission"(uuid) IS 'Return one active participant own retained answer payload and latest review outcome.';
+
+COMMENT ON FUNCTION "public"."get_my_task_workspace_status"(uuid) IS 'Return the authenticated participant lifecycle for generated files and an optional remote instance without exposing worker errors.';
+
+COMMENT ON FUNCTION "public"."get_offering_task_submission"(text, uuid) IS 'Return one retained answer and latest review to an active owner/instructor of the same offering.';
+
+COMMENT ON FUNCTION "public"."list_my_activity"(bigint, integer) IS 'Return one bounded keyset page of the authenticated participant activity history.';
+
+COMMENT ON FUNCTION "public"."list_my_task_instances"(text, text) IS 'List participant-owned instance records and their non-secret connection descriptors.';
+
+COMMENT ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'List the active participant own submission outcomes and latest review metadata without returning answer payloads.';
+
+COMMENT ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) IS 'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
+
+COMMENT ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
+
+COMMENT ON FUNCTION "public"."request_task_generation"(uuid, text, text) IS 'Participant-owned generation request with exact-version, deadline, lock, and idempotency enforcement.';
+
+COMMENT ON FUNCTION "public"."request_task_instance_restart"(uuid, text) IS 'Persist a replacement generation and an immediate cleanup event.';
+
+COMMENT ON FUNCTION "public"."request_task_instance_stop"(uuid, text) IS 'Persist an immediate stop event and release any scheduled cleanup delivery.';
+
+COMMENT ON FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) IS 'Append one offering-scoped owner/instructor review and atomically replace the current score/completion projection.';
+
+COMMENT ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) IS 'Set one authenticated participant bookmark without affecting scoring or generation locks.';
+
+COMMENT ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) IS 'Participant-only current-generation submission with manual-review routing or Vault-backed HMAC verification, durable attempts, and atomic automatic awards.';
+
+COMMENT ON TABLE "private"."categories" IS 'Offering-specific categories and their shared submission deadlines.';
+
+COMMENT ON TABLE "private"."category_deadline_events" IS 'Append-only audit evidence for global and participant-specific deadline extensions.';
+
+COMMENT ON TABLE "private"."category_participant_extensions" IS 'Current participant-specific deadline extensions constrained to the same offering membership.';
+
+COMMENT ON TABLE "private"."ingress_sessions" IS 'Durable idempotent admission reservations and independently leased relay observations.';
+
+COMMENT ON TABLE "private"."ingress_tickets" IS 'One reusable opaque account ticket; plaintext is available only through owner-scoped HTTPS RPCs.';
+
+COMMENT ON TABLE "private"."task_bookmarks" IS 'Participant-controlled completion projection restricted to bookmark stages; it does not affect grades or generation locks.';
+
+COMMENT ON TABLE "private"."task_definitions" IS 'Stable authored task identities within a reusable track.';
+
+COMMENT ON TABLE "private"."task_generation_artifacts" IS 'Private artifact provenance committed before artifact generations are promoted or instance provisioning is admitted.';
+
+COMMENT ON TABLE "private"."task_generation_operations" IS 'Fenced generation work operations; PGMQ delivery does not grant authority by itself.';
+
+COMMENT ON TABLE "private"."task_generations" IS 'Durable participant generation history pinned to one exact offering release and task version.';
+
+COMMENT ON TABLE "private"."task_ingress_accounting" IS 'Durable teaching admission state keyed only by participant profile and task.';
+
+COMMENT ON TABLE "private"."task_ingress_policies" IS 'Immutable resolved ingress policy revisions for offering tasks.';
+
+COMMENT ON TABLE "private"."task_instance_capacity" IS 'Operator-managed instance capacity, provisioning timeout, and bounded lifetime.';
+
+COMMENT ON TABLE "private"."task_instance_control_operations" IS 'Durable stop/restart requests and fenced cleanup outcomes.';
+
+COMMENT ON TABLE "private"."task_instances" IS 'Fenced instance reservations; ready means verified during provisioning only.';
+
+COMMENT ON TABLE "private"."task_participant_states" IS 'One serialized participant-task state row; generation requests, promotion, and scoring lock this row.';
+
+COMMENT ON TABLE "private"."task_score_events" IS 'Append-only solve and staff review evidence; it contains no submitted or expected answer.';
+
+COMMENT ON TABLE "private"."task_stage_progress" IS 'Current completion and score projection; append-only scoring evidence remains authoritative history.';
+
+COMMENT ON TABLE "private"."task_submission_answers" IS 'Separately retained raw/normalized answer payloads subject to bounded cleanup.';
+
+COMMENT ON TABLE "private"."task_submissions" IS 'Immutable non-answer verdict and context evidence with durable idempotency and keyed fingerprint.';
+
+COMMENT ON TABLE "private"."task_verifier_peppers" IS 'Opaque references to Vault secrets; plaintext pepper values never enter the application schema.';
+
+COMMENT ON TABLE "private"."task_verifiers" IS 'HMAC verifier material scoped to one shared version/stage or one generated participant generation.';
+
+COMMENT ON TABLE "private"."task_version_stages" IS 'Immutable version-scoped interaction and scoring contracts.';
+
+COMMENT ON TABLE "private"."task_versions" IS 'Immutable exact-SemVer task contracts. A version is not a content digest.';
+
+COMMENT ON TABLE "private"."tasks" IS 'Stable offering task identities with current release/version pointers; evidence is independently pinned. A rolling offering with a NULL track release cannot publish tasks until its first release is published.';
+
+COMMENT ON TABLE "private"."track_release_tasks" IS 'Exact task-version mappings included in one compiler release.';
+
+COMMENT ON TABLE "public"."offerings" IS 'Operational offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Task publication still requires a concrete release.';
+
+REVOKE ALL ON FUNCTION "private"."admit_ingress_connection"(bytea, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."admit_ingress_connection"(bytea, uuid, uuid) TO "ainigma_ingress";
+
+REVOKE ALL ON FUNCTION "private"."advance_offering_task_contracts"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."assert_instance_task_deadline"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."backfill_ingress_tickets"(uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."backfill_ingress_tickets"(uuid, integer) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."backfill_task_ingress_policies"(uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."backfill_task_ingress_policies"(uuid, integer) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."can_download_task_object"(text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."can_download_task_object"(text, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "private"."can_upload_task_download_object"(text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."can_upload_task_download_object"(text, text) TO "ainigma_artifact_storage_uploader";
+
+REVOKE ALL ON FUNCTION "private"."cancel_task_instance_generation"(uuid, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."claim_next_task_work"(uuid, text, integer, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_next_task_work"(uuid, text, integer, jsonb) TO "ainigma_artifact_builder", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."claim_task_artifact_build"(uuid, uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_task_artifact_build"(uuid, uuid, integer) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."claim_task_instance_cleanup"(uuid, uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_task_instance_cleanup"(uuid, uuid, integer) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."claim_task_instance_provision"(uuid, uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_task_instance_provision"(uuid, uuid, integer) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."claim_worker_ingress_session"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."claim_worker_ingress_session"(uuid, uuid) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."close_completed_task_execution"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."close_ingress_sessions"(uuid, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."close_ingress_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."close_membership_ingress_sessions"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."complete_task_artifact_build"(uuid, uuid, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."complete_task_artifact_build"(uuid, uuid, text, text) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."complete_task_instance_cleanup"(uuid, uuid, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."complete_task_instance_cleanup"(uuid, uuid, uuid, uuid) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."complete_task_instance_provision"(uuid, uuid, uuid, uuid, text, text, text, integer) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."configure_task_instance_capacity"(integer, integer, integer, integer, integer) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."consume_task_request_limit"(uuid, uuid, boolean) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."current_ingress_relay_side"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."effective_category_deadline"(uuid, uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."effective_task_deadline"(uuid, uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."emit_task_instance_cleanup"(uuid, integer) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."end_task_execution"(uuid, uuid, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."enqueue_task_generation_operation"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."enqueue_task_operation"(uuid, private.task_generation_operation_kind) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."ensure_ingress_ticket"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."ensure_membership_ingress_ticket"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."ensure_task_instance_cleanup"(uuid, integer) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."fail_task_artifact_build"(uuid, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."fail_task_artifact_build"(uuid, uuid, text) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid, uuid, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid, uuid, text) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."get_task_work_input"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."get_task_work_input"(uuid, uuid) TO "ainigma_artifact_builder", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.task_generation_operations, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."holds_worker_lease"(private.worker_hosts, private.task_instance_control_operations, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."initialize_task_ingress_policy"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."lock_task_operation"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."new_ingress_ticket"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."normalize_task_answer"(private.task_normalizer, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."parse_task_stage_input"(jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."publish_offering_tasks"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."publish_offering_tasks"(text, jsonb) TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."publish_task_ingress_policy"(uuid, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."publish_task_ingress_policy"(uuid, jsonb) TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."publish_task_release"(text, uuid, jsonb, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."publish_task_release"(text, uuid, jsonb, uuid) TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."publish_track_release_tasks"(uuid, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."publish_track_release_tasks"(uuid, jsonb) TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."purge_task_submission_answers"(integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."purge_task_submission_answers"(integer) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."reap_ingress_sessions"(uuid, uuid, timestamp WITH time zone) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."record_completed_task_activity"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."record_ready_task_activity"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."refresh_task_generation_locks"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."register_generated_task_verifier"(uuid, uuid, text, text, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_generated_task_verifier"(uuid, uuid, text, text, uuid) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."register_shared_task_verifier"(uuid, text, text, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_shared_task_verifier"(uuid, text, text, uuid) TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."register_task_definition"(text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_task_definition"(text, text) TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."register_task_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_task_generation_output"(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."register_task_verifier_pepper"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_task_verifier_pepper"(uuid) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."register_task_version"(uuid, text, private.task_backend, integer, integer, private.task_capability[], jsonb, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_task_version"(uuid, text, private.task_backend, integer, integer, private.task_capability[], jsonb, text) TO "ainigma_publisher";
+
+REVOKE ALL
+  ON FUNCTION
+    "private"."register_task_version_stage"(uuid, text, private.task_stage_type, integer, boolean, private.task_normalizer, private.task_verifier_kind, integer,
+    private.task_scoring_mode, boolean)
+  FROM PUBLIC;
+
+GRANT EXECUTE
+  ON FUNCTION
+    "private"."register_task_version_stage"(uuid, text, private.task_stage_type, integer, boolean, private.task_normalizer, private.task_verifier_kind, integer,
+    private.task_scoring_mode, boolean)
+  TO "ainigma_publisher";
+
+REVOKE ALL ON FUNCTION "private"."register_worker_task_support"(uuid, private.task_backend, private.task_capability[], jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_worker_task_support"(uuid, private.task_backend, private.task_capability[], jsonb) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."renew_ingress_sessions"(uuid, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."renew_ingress_sessions"(uuid, jsonb) TO "ainigma_ingress", "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."renew_task_artifact_build"(uuid, uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."renew_task_artifact_build"(uuid, uuid, integer) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."renew_task_instance_cleanup"(uuid, uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."renew_task_instance_cleanup"(uuid, uuid, integer) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."renew_task_instance_provision"(uuid, uuid, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."renew_task_instance_provision"(uuid, uuid, integer) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."report_task_instance_lost"(uuid, uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."report_task_instance_lost"(uuid, uuid, uuid) TO "ainigma_instance_worker";
+
+REVOKE ALL ON FUNCTION "private"."revoke_task_execution"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."schedule_task_instance_cleanup"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."sync_task_queue_delivery"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_download_object_name"(uuid, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."task_download_object_name"(uuid, text, text) TO "ainigma_artifact_builder";
+
+REVOKE ALL ON FUNCTION "private"."task_execution_eligible"(uuid, uuid, uuid, timestamp WITH time zone) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_generation_instance_prerequisites_complete"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_hmac_digest"(uuid, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_instance_control_result"(uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_progress_status"(integer, integer, boolean) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_queue_delivery"(text, uuid, text, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."task_queue_delivery"(text, uuid, text, integer) TO "ainigma_function_owner";
+
+REVOKE ALL ON FUNCTION "private"."task_required_answers_complete"(uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_stage_scores"(uuid, uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_submission_fingerprint"(uuid, text, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."task_version_stage_points"(uuid, uuid, numeric, numeric) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_ingress_relay_reports"(jsonb, jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_task_buildable"(jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_task_capabilities"(private.task_capability[]) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_task_labels"(jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_task_semver"(text) FROM PUBLIC;
+
+REVOKE ALL
+  ON FUNCTION "private"."valid_task_stage_contract"(private.task_stage_type, integer, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode)
+  FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."validate_task_bookmark_stage"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."validate_task_release_publication"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."validate_task_score_event"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."validate_task_stage_publication"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."validate_task_submission_scoring_mode"() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp WITH time zone, text, text, uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp WITH time zone, text, text, uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp WITH time zone, text, text, uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_ingress_connection_status"() FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_ingress_connection_status"() TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_ingress_connection_status"() TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_ingress_ticket"() FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_ingress_ticket"() TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_ingress_ticket"() TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_offering_progress"(text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_progress"(text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_offering_progress"(text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_download"(uuid, uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_download"(uuid, uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_download"(uuid, uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_generation"(uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_generation"(uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_generation"(uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_instance"(uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_instance"(uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_instance"(uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_outputs"(uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_outputs"(uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_outputs"(uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_progress"(text, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_progress"(text, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_progress"(text, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_submission"(uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_submission"(uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_submission"(uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_my_task_workspace_status"(uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_workspace_status"(uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_my_task_workspace_status"(uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."get_offering_task_submission"(text, uuid) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_offering_task_submission"(text, uuid) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."get_offering_task_submission"(text, uuid) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_my_activity"(bigint, integer) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_activity"(bigint, integer) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_activity"(bigint, integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_my_task_instances"(text, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_task_instances"(text, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_task_instances"(text, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp WITH time zone, uuid, integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."request_task_generation"(uuid, text, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_task_generation"(uuid, text, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_task_generation"(uuid, text, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."request_task_instance_restart"(uuid, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_task_instance_restart"(uuid, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_task_instance_restart"(uuid, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."request_task_instance_stop"(uuid, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_task_instance_stop"(uuid, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."request_task_instance_stop"(uuid, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."rotate_my_ingress_ticket"(integer) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."rotate_my_ingress_ticket"(integer) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."rotate_my_ingress_ticket"(integer) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) TO "authenticated";
+
+REVOKE ALL ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) FROM "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) TO "ainigma_function_owner";
+
+GRANT EXECUTE ON FUNCTION "public"."submit_task_answer"(uuid, text, text, text) TO "authenticated";
+
+GRANT SELECT, USAGE ON SEQUENCE "private"."category_deadline_events_id_seq" TO "ainigma_function_owner";
+
+GRANT SELECT, USAGE ON SEQUENCE "private"."task_score_events_score_event_id_seq" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."categories" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."category_deadline_events" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."category_participant_extensions" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."ingress_sessions" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."ingress_tickets" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_bookmarks" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_definitions" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_generation_artifacts" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_generation_operations" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_generation_outputs" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_generations" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_ingress_accounting" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_ingress_policies" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_instance_capacity" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_instance_control_operations" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_instances" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_participant_states" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_request_limits" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_score_events" TO "ainigma_function_owner";
+
+GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."task_stage_progress" TO "ainigma_function_owner";
+
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."task_submission_answers" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_submissions" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_verifier_peppers" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_verifiers" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_version_stages" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."task_versions" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."tasks" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."track_release_tasks" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT, UPDATE ON TABLE "private"."worker_task_support" TO "ainigma_function_owner";
+
+ALTER TABLE "private"."task_generation_artifacts"
+  ADD COLUMN "artifact_digest" private.sha256_hex NOT NULL;
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD COLUMN "object_digest" private.sha256_hex;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "content_digest" private.sha256_hex;
+
+CREATE DOMAIN "private"."task_capability_set" AS private.task_capability[] CONSTRAINT "task_capability_set_check"
+  CHECK (private.valid_task_capabilities(VALUE));
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "required_capabilities" private.task_capability_set NOT NULL DEFAULT '{}'::private.task_capability[];
+
+ALTER TABLE "private"."worker_task_support"
+  ADD COLUMN "capabilities" private.task_capability_set NOT NULL DEFAULT '{}'::private.task_capability[];
+
+CREATE DOMAIN "private"."task_label_map" AS jsonb CONSTRAINT "task_label_map_check"
+  CHECK (private.valid_task_labels(VALUE));
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "required_labels" private.task_label_map NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE "private"."worker_task_support"
+  ADD COLUMN "labels" private.task_label_map NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE OR REPLACE FUNCTION private.worker_supports_task_version (
+  p_worker_host_id uuid,
+  p_version_id     uuid
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (EXISTS ( SELECT 1
+            FROM (private.task_versions VERSION
+              JOIN private.worker_task_support SUPPORT
+                ON
+                (((support.worker_host_id = worker_supports_task_version.p_worker_host_id) AND (support.task_backend = version.backend) AND
+                ((support.capabilities)::private.task_capability[] @> (version.required_capabilities)::private.task_capability[]) AND
+                ((support.labels)::jsonb @> (version.required_labels)::jsonb))))
+           WHERE (version.id = worker_supports_task_version.p_version_id)))
+  AS "exists";
+END;
+
+ALTER FUNCTION "private"."worker_supports_task_version"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+REVOKE ALL ON FUNCTION "private"."worker_supports_task_version"(uuid, uuid) FROM PUBLIC;
+
+CREATE DOMAIN "private"."task_semver" AS text CONSTRAINT "task_semver_check"
+  CHECK (((VALUE IS NULL) OR private.valid_task_semver(VALUE)));
+
+CREATE OR REPLACE FUNCTION private.task_version_compatible (
+  p_version  private.task_semver,
+  p_declared private.task_semver
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+   (((split_part((p_version)::text, '.'::text, 1))::numeric = (split_part((p_declared)::text, '.'::text, 1))::numeric) AND ((string_to_array((p_version)::text,
+   '.'::text))::numeric[] <= (string_to_array((p_declared)::text, '.'::text))::numeric[]));
+END;
+
+ALTER FUNCTION "private"."task_version_compatible"(private.task_semver, private.task_semver) OWNER TO "ainigma_function_owner";
+
+COMMENT ON FUNCTION "private"."task_version_compatible"(private.task_semver, private.task_semver) IS 'True when a build declared at the second version serves the first: same major, not newer.';
+
+REVOKE ALL ON FUNCTION "private"."task_version_compatible"(private.task_semver, private.task_semver) FROM PUBLIC;
+
+ALTER TABLE "private"."task_versions"
+  ADD COLUMN "task_version" private.task_semver NOT NULL;
+
+CREATE OR REPLACE FUNCTION private.task_version_buildable (
+  p_version_id uuid,
+  p_buildable  jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (EXISTS ( SELECT 1
+            FROM (private.task_versions VERSION
+              CROSS JOIN LATERAL jsonb_to_recordset(task_version_buildable.p_buildable) declared(track_key text, task_key text, VERSION text))
+           WHERE
+             ((version.id = task_version_buildable.p_version_id) AND (declared.track_key = (version.track_key)::text) AND (declared.task_key = (version.task_key)::text) AND
+             private.task_version_compatible(version.task_version, (declared.version)::private.task_semver))))
+  AS "exists";
+END;
+
+ALTER FUNCTION "private"."task_version_buildable"(uuid, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE VIEW "private"."task_submission_details" WITH (security_invoker=true) AS  SELECT submission.submission_id,
+    submission.profile_id,
+    submission.task_id,
+    submission.offering_id,
+    task.task_key,
+    version.task_version,
+    submission.stage_key,
+    submitted_stage.scoring_mode,
+    submission.verdict,
+    submission.points_awarded_numerator AS automatic_points_awarded_numerator,
+    submission.points_awarded_denominator AS automatic_points_awarded_denominator,
+    (submission.attempt_number)::integer AS attempt_number,
+    submission.generation_id,
+    answer.submitted_answer,
+    (answer.submission_id IS NOT NULL) AS answer_available,
+    submission.submitted_at,
+    (progress.profile_id IS NOT NULL) AS current_completed,
+    COALESCE(current_points.numerator, (0)::numeric) AS current_points_awarded_numerator,
+    COALESCE(current_points.denominator, (1)::numeric) AS current_points_awarded_denominator,
+    ((progress.source)::text)::private.task_completion_source AS completion_source,
+    review.score_event_id AS review_event_id,
+    review.review_completed,
+    review.credit_numerator AS review_credit_numerator,
+    review.credit_denominator AS review_credit_denominator,
+    review.points_awarded_numerator AS review_points_awarded_numerator,
+    review.points_awarded_denominator AS review_points_awarded_denominator,
+    review.feedback AS review_feedback,
+    review.reviewer_profile_id,
+    review.reviewer_role,
+    review.created_at AS reviewed_at
+   FROM ((((((((private.task_submissions submission
+     JOIN private.task_versions version ON ((version.id = submission.task_version_id)))
+     JOIN private.task_version_stages submitted_stage ON (((submitted_stage.id = submission.stage_id) AND (submitted_stage.task_version_id = submission.task_version_id) AND ((submitted_stage.stage_key)::text = (submission.stage_key)::text))))
+     JOIN private.tasks task ON (((task.id = submission.task_id) AND (task.offering_id = submission.offering_id))))
+     LEFT JOIN private.task_version_stages current_stage ON (((current_stage.task_version_id = task.task_version_id) AND (current_stage.task_definition_id = task.task_definition_id) AND ((current_stage.task_key)::text = (task.task_key)::text) AND ((current_stage.stage_key)::text = (submission.stage_key)::text))))
+     LEFT JOIN private.task_submission_answers answer ON (((answer.submission_id = submission.submission_id) AND (answer.profile_id = submission.profile_id) AND (answer.task_id = submission.task_id) AND (answer.offering_id = submission.offering_id))))
+     LEFT JOIN private.task_stage_progress progress ON (((progress.profile_id = submission.profile_id) AND (progress.task_id = submission.task_id) AND (progress.offering_id = submission.offering_id) AND ((progress.stage_key)::text = (submission.stage_key)::text))))
+     LEFT JOIN LATERAL private.task_version_stage_points(task.task_version_id, current_stage.id, COALESCE(progress.credit_numerator, (0)::numeric), COALESCE(progress.credit_denominator, (1)::numeric)) current_points(numerator, denominator) ON (true))
+     LEFT JOIN LATERAL ( SELECT event_row.score_event_id,
+            event_row.event_kind,
+            event_row.profile_id,
+            event_row.task_id,
+            event_row.offering_id,
+            event_row.task_version_id,
+            event_row.generation_id,
+            event_row.stage_id,
+            event_row.stage_key,
+            event_row.source_submission_id,
+            event_row.attempt_number,
+            event_row.credit_numerator,
+            event_row.credit_denominator,
+            event_row.points_awarded_numerator,
+            event_row.points_awarded_denominator,
+            event_row.reviewer_profile_id,
+            event_row.reviewer_role,
+            event_row.review_completed,
+            event_row.feedback,
+            event_row.idempotency_key,
+            event_row.reason,
+            event_row.created_at
+           FROM private.task_score_events event_row
+          WHERE ((event_row.event_kind = 'review'::private.task_score_event_kind) AND (event_row.source_submission_id = submission.submission_id))
+          ORDER BY event_row.score_event_id DESC
+         LIMIT 1) review ON (true));
+
+REVOKE ALL ON FUNCTION "private"."task_version_buildable"(uuid, jsonb) FROM PUBLIC;
+
+GRANT SELECT ON TABLE "private"."task_submission_details" TO "ainigma_function_owner";
+
+ALTER TABLE "private"."task_generation_outputs"
+  ADD CONSTRAINT "task_generation_outputs_check" CHECK ((((output_kind = 'download'::private.task_generation_output_kind) AND (object_ref IS
+    NOT NULL) AND (object_ref = btrim(object_ref)) AND ((char_length(object_ref) >= 1) AND (char_length(object_ref) <= 2048)) AND (object_ref !~ '[[:cntrl:]]'::text) AND
+    (object_ref = private.task_download_object_name(generation_id, output_key, (object_digest)::text)) AND (object_digest IS
+    NOT NULL) AND ((size_bytes >= 0) AND (size_bytes <= 52428800)) AND (((download_name IS NULL) AND (media_type IS NULL)) OR ((download_name IS NOT NULL) AND (media_type IS
+    NOT NULL))) AND (instruction_data IS NULL)) OR
+    ((output_kind = 'instruction_data'::private.task_generation_output_kind) AND (object_ref IS NULL) AND (object_digest IS NULL) AND (size_bytes IS NULL) AND (download_name IS
+    NULL) AND (media_type IS NULL) AND (instruction_data IS NOT NULL) AND (jsonb_typeof(instruction_data) = 'object'::text) AND (octet_length((instruction_data)::text) <= 65536))));
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_credit_check"
+    CHECK
+    ((private.valid_credit_rational(credit_numerator, credit_denominator) AND ((event_kind <> 'solve'::private.task_score_event_kind) OR ((credit_numerator = (1)::numeric) AND
+    (credit_denominator = (1)::numeric))) AND ((event_kind <> 'review'::private.task_score_event_kind) OR review_completed OR (credit_numerator = (0)::numeric))));
+
+ALTER TABLE "private"."task_score_events"
+  ADD CONSTRAINT "task_score_events_points_check"
+    CHECK
+    ((private.valid_reduced_rational(points_awarded_numerator, points_awarded_denominator) AND ((event_kind <> 'review'::private.task_score_event_kind) OR review_completed OR
+    (points_awarded_numerator = (0)::numeric))));
+
+ALTER TABLE "private"."task_stage_progress"
+  ADD CONSTRAINT "task_stage_progress_credit_check"
+    CHECK
+    ((private.valid_credit_rational(credit_numerator, credit_denominator) AND ((source = 'review'::private.task_progress_source) OR ((credit_numerator = (1)::numeric) AND
+    (credit_denominator = (1)::numeric)))));
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_credit_check"
+    CHECK
+    ((private.valid_credit_rational(credit_awarded_numerator, credit_awarded_denominator) AND ((verdict = 'correct'::private.task_submission_verdict) OR (credit_awarded_numerator =
+    (0)::numeric))));
+
+ALTER TABLE "private"."task_submissions"
+  ADD CONSTRAINT "task_submissions_points_check"
+    CHECK
+    ((private.valid_reduced_rational(points_awarded_numerator, points_awarded_denominator) AND ((verdict = 'correct'::private.task_submission_verdict) OR (points_awarded_numerator
+    = (0)::numeric))));
+
+ALTER TABLE "private"."task_version_stages"
+  ADD CONSTRAINT "task_version_stages_contract_check"
+    CHECK (private.valid_task_stage_contract(stage_type, (weight)::integer, normalizer, verifier_kind, (max_answer_bytes)::integer, scoring_mode));
+
+ALTER TABLE "private"."task_versions"
+  ADD CONSTRAINT "task_versions_definition_version_unique" UNIQUE (task_definition_id, task_version);
+
+ALTER TABLE "private"."task_versions"
+  ADD CONSTRAINT "task_versions_points_check" CHECK (private.valid_reduced_fraction((points_numerator)::integer, (points_denominator)::integer));

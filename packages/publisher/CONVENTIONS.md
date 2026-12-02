@@ -19,7 +19,7 @@ type-check against a `.ts` file without being loadable when running sources dire
 
 Require type-aware linting as a separate CI check. Use
 [`strictTypeChecked`](https://typescript-eslint.io/users/configs/) or equivalent rules covering
-explicit `any`, unsafe assignments/calls/returns, floating or misused promises, and non-null
+explicit `any`, unsafe tasks/calls/returns, floating or misused promises, and non-null
 assertions. Enable `switch-exhaustiveness-check` explicitly. Pin compatible compiler and lint
 versions, and run runtime tests on the supported Node version.
 
@@ -43,7 +43,7 @@ at runtime.
 
 ```ts
 const COMMANDS = {
-  course: "Validate, build, diff, test, and publish course releases",
+  track: "Validate, build, diff, test, and publish track releases",
   deps: "Inspect and update repository dependency versions",
   inspect: "Diagnose published releases, workers, and queues",
 } as const satisfies Record<string, string>;
@@ -56,7 +56,7 @@ entry point parses `argv` into a validated domain command before calling its app
 
 ```ts
 const CLI_ENTRIES = {
-  course: runCourse,
+  track: runTrack,
   deps: runDeps,
   inspect: runInspect,
 } as const satisfies Record<CommandName, (argv: readonly string[]) => Promise<number>>;
@@ -78,8 +78,8 @@ data readonly.
 
 ```ts
 type ParsedCommand =
-  | { readonly kind: "course.check"; readonly target?: string }
-  | { readonly kind: "course.build"; readonly outputDir: string }
+  | { readonly kind: "track.check"; readonly target?: string }
+  | { readonly kind: "track.build"; readonly outputDir: string }
   | { readonly kind: "deps.update"; readonly projects: readonly string[] };
 
 function assertNever(value: never): never {
@@ -88,9 +88,9 @@ function assertNever(value: never): never {
 
 function describeCommand(command: ParsedCommand): string {
   switch (command.kind) {
-    case "course.check":
+    case "track.check":
       return `Check ${command.target ?? "all courses"}`;
-    case "course.build":
+    case "track.build":
       return `Build into ${command.outputDir}`;
     case "deps.update":
       return `Update ${command.projects.join(", ")}`;
@@ -112,17 +112,14 @@ is invalid for a variant, prohibit it with `field?: never`, as in `Result` below
 Use brands where structural typing is too permissive: identifiers, digests, paths, and numeric
 units that must not be interchanged. Export the canonical schema or validating constructor and its
 domain type together. The following example assumes the schema owns the brand; supply the canonical
-format check as `isCourseDefinitionKey`.
+format check as `isTrackKey`.
 
 ```ts
 import { z } from "zod";
 
-const courseDefinitionKeySchema = z
-  .string()
-  .refine(isCourseDefinitionKey)
-  .brand<"CourseDefinitionKey">();
+const trackKeySchema = z.string().refine(isTrackKey).brand<"TrackKey">();
 
-type CourseDefinitionKey = z.output<typeof courseDefinitionKeySchema>;
+type TrackKey = z.output<typeof trackKeySchema>;
 ```
 
 In Zod 4, `.refine()` does not narrow the output type, even with an explicitly typed predicate;
@@ -151,7 +148,7 @@ anti-pattern. Follow [the CLI design](./CLI_DESIGN.md) to return validated comma
 const frontmatterSchema = z
   .strictObject({
     title: z.string().min(1),
-    courseDefinitionKey: courseDefinitionKeySchema,
+    trackKey: trackKeySchema,
   })
   .readonly();
 

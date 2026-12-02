@@ -2,7 +2,7 @@
 name = "ainigma-artifact-builder"
 version = "0.1.0"
 edition = "2024"
-description = "Reusable durable assignment artifact-builder engine and output contract"
+description = "Reusable durable task artifact-builder engine and output contract"
 
 [dependencies]
 hmac = "0.13"

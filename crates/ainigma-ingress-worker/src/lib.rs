@@ -1,4 +1,4 @@
-//! Challenge-ingress protocol parsing, database contracts, and bounded relay.
+//! Ingress-ingress protocol parsing, database contracts, and bounded relay.
 //!
 //! PostgreSQL remains authoritative for identity, budgets, routing, and
 //! leases. This crate deliberately keeps ticket material out of diagnostics

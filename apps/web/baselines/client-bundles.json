@@ -22,7 +22,7 @@
       "maxInitialGzipBytes": 271360,
       "maxDeferredGzipBytes": 151552
     },
-    "assignmentPage": {
+    "taskPage": {
       "route": "/courses/test-course-a-test-course-a-local/week-01/packet-traces/ (authenticated)",
       "maxInitialGzipBytes": 271360,
       "maxDeferredGzipBytes": 189440

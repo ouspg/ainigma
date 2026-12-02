@@ -347,7 +347,7 @@ pub(crate) trait ExternalPlatform {
         unresolved_invitation_ids: &'a HashSet<&'a str>,
     ) -> Result<OrganizationSnapshot, ProviderError>;
 
-    /// Idempotently ensure the student repository exists and return it.
+    /// Idempotently ensure the participant repository exists and return it.
     ///
     /// If an existing private repository already grants the user identified by
     /// `maintainer_user_id`

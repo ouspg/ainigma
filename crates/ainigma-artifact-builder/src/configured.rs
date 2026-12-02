@@ -1,13 +1,12 @@
-//! A reusable assignment builder driven only by the validated TOML contract.
-//! Entrypoints are trusted track files; no per-assignment Rust dispatch exists.
+//! A reusable task builder driven only by the validated TOML contract.
+//! Entrypoints are trusted track files; no per-task Rust dispatch exists.
 
 use crate::contract::{
-    AnswerSource, AssignmentBackend, AssignmentBuildContract, AssignmentContract, Builder,
-    OutputContract,
+    AnswerSource, Builder, OutputContract, TaskBackend, TaskBuildContract, TaskContract,
 };
 use crate::{
-    AssignmentBuild, BuildOutput, BuildableVersion, DownloadOutput, InstructionOutput, Job,
-    MAX_DOWNLOAD_SIZE_BYTES, MAX_TOTAL_DOWNLOAD_SIZE_BYTES, Verifier, WorkerConfig,
+    BuildOutput, BuildableVersion, DownloadOutput, InstructionOutput, Job, MAX_DOWNLOAD_SIZE_BYTES,
+    MAX_TOTAL_DOWNLOAD_SIZE_BYTES, TaskBuild, Verifier, WorkerConfig,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::{self, MapAccess, Visitor};
@@ -28,7 +27,7 @@ use std::time::Duration;
 
 use crate::MAX_INSTRUCTION_OUTPUT_BYTES;
 
-/// Assignment entrypoints are trusted track files, but a failed build is only
+/// Task entrypoints are trusted track files, but a failed build is only
 /// diagnosable through what the task printed. Standard error is therefore
 /// captured, bounded, and cleared of every derived flag before it can reach the
 /// worker journal or the recorded terminal reason. Successful builds log
@@ -77,7 +76,7 @@ impl<'de> Deserialize<'de> for GeneratedAnswers {
             type Value = GeneratedAnswers;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a JSON object of subpart answers")
+                formatter.write_str("a JSON object of stage answers")
             }
 
             fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
@@ -95,15 +94,15 @@ impl<'de> Deserialize<'de> for GeneratedAnswers {
     }
 }
 
-pub struct ConfiguredAssignmentBuild {
-    contract: AssignmentBuildContract,
+pub struct ConfiguredTaskBuild {
+    contract: TaskBuildContract,
     secret: Vec<u8>,
     project_root: PathBuf,
 }
 
-impl ConfiguredAssignmentBuild {
+impl ConfiguredTaskBuild {
     pub fn new(
-        contract: AssignmentBuildContract,
+        contract: TaskBuildContract,
         secret: Vec<u8>,
         project_root: PathBuf,
     ) -> Result<Self, String> {
@@ -123,15 +122,10 @@ impl ConfiguredAssignmentBuild {
         })
     }
 
-    fn assignment(&self, job: &Job) -> Result<&AssignmentContract, String> {
+    fn task(&self, job: &Job) -> Result<&TaskContract, String> {
         self.contract
-            .assignment(&job.assignment_key)
-            .ok_or_else(|| {
-                format!(
-                    "assignment '{}' is not in the worker contract",
-                    job.assignment_key
-                )
-            })
+            .task(&job.task_key)
+            .ok_or_else(|| format!("task '{}' is not in the worker contract", job.task_key))
     }
 
     fn validate_work_input(
@@ -144,15 +138,13 @@ impl ConfiguredAssignmentBuild {
         if track_key != self.contract.track_key() {
             return Err("claimed track differs from worker contract".to_owned());
         }
-        if key != job.assignment_key {
-            return Err("claimed assignment differs from work input".to_owned());
+        if key != job.task_key {
+            return Err("claimed task differs from work input".to_owned());
         }
-        let assignment = self.assignment(job)?;
-        if assignment.backend() == AssignmentBackend::Static
-            || backend != assignment.backend().as_str()
-        {
+        let task = self.task(job)?;
+        if task.backend() == TaskBackend::Static || backend != task.backend().as_str() {
             return Err(format!(
-                "assignment '{}' does not match the published backend",
+                "task '{}' does not match the published backend",
                 key
             ));
         }
@@ -162,7 +154,7 @@ impl ConfiguredAssignmentBuild {
     fn scratch(&self, workdir: &Path, job: &Job) -> PathBuf {
         let scratch_id = hex(&derive_bytes(
             &self.secret,
-            b"assignment-scratch-id-v1",
+            b"task-scratch-id-v1",
             &[job.generation_id.as_bytes(), job.lease_token.as_bytes()],
         ));
         workdir
@@ -184,9 +176,9 @@ impl ConfiguredAssignmentBuild {
         scratch.canonicalize().map_err(|error| error.to_string())
     }
 
-    /// Runs one assignment's entrypoint in a fresh scratch directory under
+    /// Runs one task's entrypoint in a fresh scratch directory under
     /// `workdir` and collects its declared outputs. The scratch directory is
-    /// left in place; the worker removes it in [`AssignmentBuild::cleanup`].
+    /// left in place; the worker removes it in [`TaskBuild::cleanup`].
     pub fn build_in(
         &self,
         workdir: &Path,
@@ -194,10 +186,8 @@ impl ConfiguredAssignmentBuild {
         abort: &AtomicBool,
         stderr: EntrypointStderr,
     ) -> Result<BuildOutput, String> {
-        let assignment = self.assignment(job)?;
-        let build = assignment
-            .build()
-            .ok_or("static assignments have no build job")?;
+        let task = self.task(job)?;
+        let build = task.build().ok_or("static tasks have no build job")?;
         if abort.load(Ordering::Relaxed) {
             return Err("build lease was lost".to_owned());
         }
@@ -209,28 +199,28 @@ impl ConfiguredAssignmentBuild {
         fs::create_dir(&flags_dir).map_err(|error| error.to_string())?;
         let seed = hex(&derive_bytes(
             &self.secret,
-            b"assignment-build-seed-v1",
-            &[job.generation_id.as_bytes(), assignment.key().as_bytes()],
+            b"task-build-seed-v1",
+            &[job.generation_id.as_bytes(), task.key().as_bytes()],
         ));
         let seed_file = scratch.join("seed");
         write_private_file(&seed_file, seed.as_bytes())?;
 
-        let has_builder_answers = assignment
+        let has_builder_answers = task
             .stages()
             .iter()
             .any(|stage| stage.source() == AnswerSource::Builder);
         let mut derived_flags = BTreeMap::new();
-        let mut redactions = Vec::with_capacity(assignment.stages().len());
-        for stage in assignment.stages() {
+        let mut redactions = Vec::with_capacity(task.stages().len());
+        for stage in task.stages() {
             if stage.source() == AnswerSource::PureRandom {
                 let flag = format!(
                     "flag{{{}}}",
                     &hex(&derive_bytes(
                         &self.secret,
-                        b"assignment-flag-v1",
+                        b"task-flag-v1",
                         &[
                             job.generation_id.as_bytes(),
-                            assignment.key().as_bytes(),
+                            task.key().as_bytes(),
                             stage.key().as_bytes(),
                         ]
                     ))[..32]
@@ -245,19 +235,17 @@ impl ConfiguredAssignmentBuild {
             .project_root
             .join(build.directory())
             .canonicalize()
-            .map_err(|error| format!("cannot resolve assignment build directory: {error}"))?;
+            .map_err(|error| format!("cannot resolve task build directory: {error}"))?;
         if !directory.is_dir() {
-            return Err("assignment build directory is not a directory".to_owned());
+            return Err("task build directory is not a directory".to_owned());
         }
         let Builder::Shell(shell) = build.builder();
         let entrypoint = directory
             .join(shell.entrypoint())
             .canonicalize()
-            .map_err(|error| format!("cannot resolve assignment entrypoint: {error}"))?;
+            .map_err(|error| format!("cannot resolve task entrypoint: {error}"))?;
         if !entrypoint.starts_with(&directory) || !entrypoint.is_file() {
-            return Err(
-                "assignment entrypoint must be a file inside its build directory".to_owned(),
-            );
+            return Err("task entrypoint must be a file inside its build directory".to_owned());
         }
         run_entrypoint(
             &directory,
@@ -286,7 +274,7 @@ impl ConfiguredAssignmentBuild {
             let GeneratedAnswers(answers) = serde_json::from_slice(&bytes).map_err(|_| {
                 "generated answers must be a JSON object of string values".to_owned()
             })?;
-            let expected = assignment
+            let expected = task
                 .stages()
                 .iter()
                 .filter(|stage| stage.source() == AnswerSource::Builder)
@@ -298,17 +286,17 @@ impl ConfiguredAssignmentBuild {
                     .values()
                     .any(|answer| answer.is_empty() || answer.len() > MAX_GENERATED_ANSWER_BYTES)
             {
-                return Err("generated answers do not match the declared subparts".to_owned());
+                return Err("generated answers do not match the declared stages".to_owned());
             }
             answers
         } else {
             BTreeMap::new()
         };
-        let verifiers = assignment
+        let verifiers = task
             .stages()
             .iter()
             .map(|stage| Verifier {
-                subpart_key: stage.key().to_owned(),
+                stage_key: stage.key().to_owned(),
                 expected_answer: match stage.source() {
                     AnswerSource::PureRandom => derived_flags[stage.key()].clone(),
                     AnswerSource::Builder => generated_answers[stage.key()].clone(),
@@ -388,14 +376,14 @@ impl ConfiguredAssignmentBuild {
                 OutputContract::Internal { .. } => {}
             }
         }
-        let (artifact_ref, digest) = match assignment.backend() {
-            AssignmentBackend::Artifact => {
-                let digest = manifest_digest(assignment, &downloads, &instructions)?;
-                (format!("generated://{}/{digest}", assignment.key()), digest)
+        let (artifact_ref, digest) = match task.backend() {
+            TaskBackend::Artifact => {
+                let digest = manifest_digest(task, &downloads, &instructions)?;
+                (format!("generated://{}/{digest}", task.key()), digest)
             }
-            AssignmentBackend::Instance => image.ok_or("instance build produced no image ID")?,
-            AssignmentBackend::Static => {
-                return Err("static assignment was queued for building".to_owned());
+            TaskBackend::Instance => image.ok_or("instance build produced no image ID")?,
+            TaskBackend::Static => {
+                return Err("static task was queued for building".to_owned());
             }
         };
         Ok(BuildOutput {
@@ -408,31 +396,35 @@ impl ConfiguredAssignmentBuild {
     }
 }
 
-impl AssignmentBuild for ConfiguredAssignmentBuild {
+impl TaskBuild for ConfiguredTaskBuild {
     /// The database matches published versions to this list when it hands out
     /// a job, so the gate below never compares versions itself.
     fn buildable(&self) -> Vec<BuildableVersion> {
         self.contract
-            .assignments()
+            .tasks()
             .iter()
-            .filter(|assignment| assignment.backend() != AssignmentBackend::Static)
-            .map(|assignment| BuildableVersion {
+            .filter(|task| task.backend() != TaskBackend::Static)
+            .map(|task| BuildableVersion {
                 track_key: self.contract.track_key().to_owned(),
-                assignment_key: assignment.key().to_owned(),
-                version: assignment.version().to_owned(),
+                task_key: task.key().to_owned(),
+                version: task.version().to_owned(),
             })
             .collect()
     }
 
     async fn gate(&self, pool: &PgPool, job: &Job) -> Result<(), String> {
-        let row = sqlx::query("select track_key, assignment_key, backend from private.get_assignment_work_input($1, $2)")
-            .bind(job.operation_id).bind(job.lease_token).fetch_one(pool).await.map_err(|error| error.to_string())?;
+        let row = sqlx::query(
+            "select track_key, task_key, backend from private.get_task_work_input($1, $2)",
+        )
+        .bind(job.operation_id)
+        .bind(job.lease_token)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| error.to_string())?;
         let track_key: String = row
             .try_get("track_key")
             .map_err(|error| error.to_string())?;
-        let key: String = row
-            .try_get("assignment_key")
-            .map_err(|error| error.to_string())?;
+        let key: String = row.try_get("task_key").map_err(|error| error.to_string())?;
         let backend: String = row.try_get("backend").map_err(|error| error.to_string())?;
         self.validate_work_input(job, &track_key, &key, &backend)
     }
@@ -483,7 +475,7 @@ fn run_entrypoint(
         .env("AINIGMA_FLAGS_DIR", scratch.join("flags"))
         .env("AINIGMA_SEED_FILE", scratch.join("seed"))
         .env("AINIGMA_GENERATION_ID", job.generation_id.to_string())
-        .env("AINIGMA_ASSIGNMENT_KEY", &job.assignment_key)
+        .env("AINIGMA_ASSIGNMENT_KEY", &job.task_key)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         // Generator-produced answers are not known until the entrypoint exits,
@@ -525,7 +517,7 @@ fn run_entrypoint(
     command.process_group(0);
     let mut child = command
         .spawn()
-        .map_err(|error| format!("cannot start assignment entrypoint: {error}"))?;
+        .map_err(|error| format!("cannot start task entrypoint: {error}"))?;
     let output = child.stderr.take().map(|mut pipe| {
         thread::spawn(move || {
             let mut captured = Vec::new();
@@ -549,7 +541,7 @@ fn run_entrypoint(
         }
         match child
             .try_wait()
-            .map_err(|error| format!("cannot inspect assignment entrypoint: {error}"))?
+            .map_err(|error| format!("cannot inspect task entrypoint: {error}"))?
         {
             Some(status) if status.success() => {
                 let _ = captured_output(output, redactions);
@@ -561,7 +553,7 @@ fn run_entrypoint(
                     tracing::error!(
                         %status,
                         output = %output_excerpt(&tail, ENTRYPOINT_JOURNAL_LINES, false),
-                        "assignment entrypoint failed"
+                        "task entrypoint failed"
                     );
                 }
                 return Err(entrypoint_failure_message(status, &tail));
@@ -597,7 +589,7 @@ fn captured_output(reader: Option<thread::JoinHandle<Vec<u8>>>, redactions: &[St
 /// per-instruction progress lines removed: they hide the error and name build
 /// internals such as the derived buffer size.
 fn entrypoint_failure_message(status: ExitStatus, output: &str) -> String {
-    let summary = format!("assignment entrypoint exited with {status}");
+    let summary = format!("task entrypoint exited with {status}");
     let excerpt = output_excerpt(output, ENTRYPOINT_REASON_LINES, true);
     if excerpt.is_empty() {
         return summary;
@@ -646,7 +638,7 @@ fn stop_process_group(child: &mut std::process::Child) -> Result<(), String> {
     kill_process_group(child.id())?;
     child
         .wait()
-        .map_err(|error| format!("cannot reap assignment entrypoint: {error}"))?;
+        .map_err(|error| format!("cannot reap task entrypoint: {error}"))?;
     Ok(())
 }
 
@@ -658,7 +650,7 @@ fn kill_process_group(child_id: u32) -> Result<(), String> {
     if result != 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
-            return Err(format!("cannot stop assignment process group: {error}"));
+            return Err(format!("cannot stop task process group: {error}"));
         }
     }
     Ok(())
@@ -742,14 +734,14 @@ fn sha256_file(path: &Path, abort: &AtomicBool) -> Result<String, String> {
 }
 
 fn manifest_digest(
-    assignment: &AssignmentContract,
+    task: &TaskContract,
     downloads: &[DownloadOutput],
     instructions: &[InstructionOutput],
 ) -> Result<String, String> {
     let mut hasher = Sha256::new();
     hasher.update(b"ainigma-generated-output-manifest-v2\0");
-    hash_field(&mut hasher, assignment.key().as_bytes());
-    hash_field(&mut hasher, assignment.version().as_bytes());
+    hash_field(&mut hasher, task.key().as_bytes());
+    hash_field(&mut hasher, task.version().as_bytes());
     for output in downloads {
         hash_field(&mut hasher, output.output_key().as_bytes());
         hash_field(&mut hasher, output.download_name().as_bytes());
@@ -786,18 +778,13 @@ mod tests {
     fn fixture(
         source: &str,
         script: &str,
-    ) -> (
-        tempfile::TempDir,
-        ConfiguredAssignmentBuild,
-        WorkerConfig,
-        Job,
-    ) {
+    ) -> (tempfile::TempDir, ConfiguredTaskBuild, WorkerConfig, Job) {
         let root = tempfile::tempdir().unwrap();
         let task = root.path().join("task");
         fs::create_dir(&task).unwrap();
         fs::write(task.join("build.sh"), script).unwrap();
-        let contract = AssignmentBuildContract::parse(source).unwrap();
-        let builder = ConfiguredAssignmentBuild::new(
+        let contract = TaskBuildContract::parse(source).unwrap();
+        let builder = ConfiguredTaskBuild::new(
             contract,
             b"a persistent secret with at least thirty two bytes".to_vec(),
             root.path().to_path_buf(),
@@ -812,62 +799,62 @@ mod tests {
             operation_id: Uuid::new_v4(),
             lease_token: Uuid::new_v4(),
             generation_id: Uuid::new_v4(),
-            assignment_key: "new-assignment".to_owned(),
+            task_key: "new-task".to_owned(),
         };
         (root, builder, config, job)
     }
 
     const ARTIFACT: &str = r#"
-schema_version = 2
+schema_version = 3
 track_key = "test-course"
 name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1
-name = "New assignments"
-[[categories.assignments]]
-id = "new-assignment"
-name = "New assignment"
+name = "New tasks"
+[[categories.tasks]]
+id = "new-task"
+name = "New task"
 backend = "artifact"
 stages = [
   { id = "first", flag = { kind = "pure_random" } },
   { id = "second", flag = { kind = "pure_random" } },
 ]
-[categories.assignments.build]
+[categories.tasks.build]
 directory = "task"
 builder = { shell = { entrypoint = "build.sh" } }
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 key = "first-flag"
 kind = { resource = "first.txt" }
 media_type = "text/plain"
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 key = "instructions"
 kind = { readme = "readme.txt" }
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 key = "parameters"
 kind = { meta = "meta.json" }
 "#;
 
     const BUILDER_ARTIFACT: &str = r#"
-schema_version = 2
+schema_version = 3
 track_key = "test-course"
 name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1
-name = "New assignments"
-[[categories.assignments]]
-id = "new-assignment"
-name = "New assignment"
+name = "New tasks"
+[[categories.tasks]]
+id = "new-task"
+name = "New task"
 backend = "artifact"
 stages = [
   { id = "indicator", answer = { kind = "builder" }, allow_generated_answer_reuse = true },
   { id = "flag", flag = { kind = "pure_random" } },
 ]
-[categories.assignments.build]
+[categories.tasks.build]
 directory = "task"
 builder = { shell = { entrypoint = "build.sh" } }
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 key = "starter"
 kind = { resource = "starter.txt" }
 "#;
@@ -877,31 +864,31 @@ kind = { resource = "starter.txt" }
         let (_root, builder, _cfg, job) = fixture(ARTIFACT, "exit 0\n");
         assert!(
             builder
-                .validate_work_input(&job, "test-course", "new-assignment", "artifact")
+                .validate_work_input(&job, "test-course", "new-task", "artifact")
                 .is_ok()
         );
         assert_eq!(
             builder
-                .validate_work_input(&job, "other-course", "new-assignment", "artifact")
+                .validate_work_input(&job, "other-course", "new-task", "artifact")
                 .unwrap_err(),
             "claimed track differs from worker contract"
         );
     }
 
     #[test]
-    fn repository_contract_declares_every_built_assignment_version() {
+    fn repository_contract_declares_every_built_task_version() {
         let (root, _fixture_builder, _cfg, _job) = fixture(ARTIFACT, "exit 0\n");
         let contract = crate::contract::tests::repository_track_contract();
         let expected: Vec<BuildableVersion> = contract
-            .assignments()
+            .tasks()
             .iter()
-            .map(|assignment| BuildableVersion {
+            .map(|task| BuildableVersion {
                 track_key: contract.track_key().to_owned(),
-                assignment_key: assignment.key().to_owned(),
-                version: assignment.version().to_owned(),
+                task_key: task.key().to_owned(),
+                version: task.version().to_owned(),
             })
             .collect();
-        let builder = ConfiguredAssignmentBuild::new(
+        let builder = ConfiguredTaskBuild::new(
             contract,
             b"a persistent secret with at least thirty two bytes".to_vec(),
             root.path().to_path_buf(),
@@ -916,14 +903,14 @@ kind = { resource = "starter.txt" }
         let generation = uuid::Uuid::new_v4();
         let first = derive_bytes(
             secret,
-            b"assignment-flag-v1",
+            b"task-flag-v1",
             &[generation.as_bytes(), b"task", b"a"],
         );
         assert_eq!(
             first,
             derive_bytes(
                 secret,
-                b"assignment-flag-v1",
+                b"task-flag-v1",
                 &[generation.as_bytes(), b"task", b"a"]
             )
         );
@@ -931,14 +918,14 @@ kind = { resource = "starter.txt" }
             first,
             derive_bytes(
                 secret,
-                b"assignment-flag-v1",
+                b"task-flag-v1",
                 &[generation.as_bytes(), b"task", b"b"]
             )
         );
     }
 
     #[test]
-    fn new_shell_assignment_receives_flags_and_publishes_declared_outputs() {
+    fn new_shell_task_receives_flags_and_publishes_declared_outputs() {
         let (_root, builder, cfg, job) = fixture(
             ARTIFACT,
             r#"
@@ -974,16 +961,12 @@ printf '{"port":1337}' > "$AINIGMA_OUTPUT_DIR/meta.json"
             result.instructions[1].data(),
             &serde_json::json!({"port":1337})
         );
-        assert!(
-            result
-                .artifact_ref
-                .starts_with("generated://new-assignment/")
-        );
+        assert!(result.artifact_ref.starts_with("generated://new-task/"));
         assert_eq!(result.digest.len(), 64);
     }
 
     #[test]
-    fn seed_generated_answers_register_each_declared_subpart_without_publishing_the_key() {
+    fn seed_generated_answers_register_each_declared_stage_without_publishing_the_key() {
         let (root, builder, cfg, job) = fixture(
             BUILDER_ARTIFACT,
             r#"
@@ -995,9 +978,9 @@ printf 'student download' > "$AINIGMA_OUTPUT_DIR/starter.txt"
         );
         let first = builder.build(&cfg, &job, &AtomicBool::new(false)).unwrap();
         assert_eq!(first.verifiers.len(), 2);
-        assert_eq!(first.verifiers[0].subpart_key, "indicator");
+        assert_eq!(first.verifiers[0].stage_key, "indicator");
         assert_eq!(first.verifiers[0].expected_answer.len(), 64);
-        assert_eq!(first.verifiers[1].subpart_key, "flag");
+        assert_eq!(first.verifiers[1].stage_key, "flag");
         assert!(first.verifiers[1].expected_answer.starts_with("flag{"));
         assert_eq!(first.downloads.len(), 1);
         assert!(
@@ -1035,7 +1018,7 @@ printf 'student download' > "$AINIGMA_OUTPUT_DIR/starter.txt"
                 EntrypointStderr::Inherit,
             )
             .unwrap();
-        assert_eq!(output.verifiers[0].subpart_key, "indicator");
+        assert_eq!(output.verifiers[0].stage_key, "indicator");
         assert_eq!(output.verifiers[0].expected_answer, "local");
         assert!(output.verifiers[1].expected_answer.starts_with("flag{"));
         assert_eq!(output.downloads.len(), 1);
@@ -1084,23 +1067,23 @@ printf 'student download' > "$AINIGMA_OUTPUT_DIR/starter.txt"
     }
 
     #[test]
-    fn instance_assignment_can_have_no_downloads() {
+    fn instance_task_can_have_no_downloads() {
         let source = r#"
-schema_version = 2
+schema_version = 3
 track_key = "test-course"
 name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1
 name = "Instances"
-[[categories.assignments]]
-id = "new-assignment"
+[[categories.tasks]]
+id = "new-task"
 name = "New instance"
 backend = "instance"
-[categories.assignments.build]
+[categories.tasks.build]
 directory = "task"
 builder = { shell = { entrypoint = "build.sh" } }
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 kind = { instance = "image.txt" }
 "#;
         let (_root, builder, cfg, job) = fixture(
@@ -1114,25 +1097,25 @@ kind = { instance = "image.txt" }
     }
 
     #[test]
-    fn instance_assignment_can_publish_downloads_with_its_image() {
+    fn instance_task_can_publish_downloads_with_its_image() {
         let source = r#"
-schema_version = 2
+schema_version = 3
 track_key = "test-course"
 name = "Test track"
 version = "1.0.0"
 [[categories]]
 number = 1
 name = "Instances"
-[[categories.assignments]]
-id = "new-assignment"
+[[categories.tasks]]
+id = "new-task"
 name = "New instance"
 backend = "instance"
-[categories.assignments.build]
+[categories.tasks.build]
 directory = "task"
 builder = { shell = { entrypoint = "build.sh" } }
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 kind = { instance = "image.txt" }
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 key = "starter"
 kind = { resource = "starter.txt" }
 "#;
@@ -1188,7 +1171,7 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
             .build(&cfg, &job, &AtomicBool::new(false))
             .err()
             .unwrap();
-        assert!(error.contains("assignment entrypoint exited with"));
+        assert!(error.contains("task entrypoint exited with"));
         assert!(error.contains("flag{redacted}"), "{error}");
         assert_eq!(
             error.matches("flag{").count(),

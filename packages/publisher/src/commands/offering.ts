@@ -4,11 +4,7 @@ import { map, optional } from "@optique/core/modifiers";
 import { option } from "@optique/core/primitives";
 import { zod } from "@optique/zod";
 
-import {
-  authUserIdSchema,
-  courseDefinitionKeySchema,
-  courseOfferingKeySchema,
-} from "../domain/course-identifiers.ts";
+import { authUserIdSchema, trackKeySchema, offeringKeySchema } from "../domain/identifiers.ts";
 import {
   externalGroupHandleSchema,
   githubExternalGroupIdSchema,
@@ -31,21 +27,21 @@ export const offeringCreateCommandParser = map(
   object({
     offeringKey: option(
       "--offering",
-      zod(courseOfferingKeySchema, { metavar: "KEY", placeholder: "security-fundamentals-2026" }),
+      zod(offeringKeySchema, { metavar: "KEY", placeholder: "security-fundamentals-2026" }),
       {
-        description: message`Definition-prefixed offering key for the new operational course space.`,
+        description: message`Definition-prefixed offering key for the new operational track space.`,
       },
     ),
-    courseDefinitionKey: option(
+    trackKey: option(
       "--definition",
-      zod(courseDefinitionKeySchema, {
+      zod(trackKeySchema, {
         metavar: "KEY",
         placeholder: "security-fundamentals",
       }),
-      { description: message`Admitted course definition the offering renders.` },
+      { description: message`Admitted track the offering renders.` },
     ),
     code: option("--code", zod(offeringCodeSchema, { metavar: "CODE", placeholder: "IC00AJ74" }), {
-      description: message`Short offering code shown in course listings.`,
+      description: message`Short offering code shown in track listings.`,
     }),
     ownerAuthUserId: option(
       "--owner",
@@ -101,9 +97,9 @@ export const offeringCreateCommandParser = map(
         "--external-url",
         zod(offeringExternalUrlSchema, {
           metavar: "URL",
-          placeholder: "https://example.test/course",
+          placeholder: "https://example.test/track",
         }),
-        { description: message`External course page linked from the offering.` },
+        { description: message`External track page linked from the offering.` },
       ),
     ),
     githubOrganizationId: optional(
@@ -111,7 +107,7 @@ export const offeringCreateCommandParser = map(
         "--github-organization-id",
         zod(githubExternalGroupIdSchema, { metavar: "ID", placeholder: "320458245" }),
         {
-          description: message`Stable numeric id of the GitHub organization used for course access.`,
+          description: message`Stable numeric id of the GitHub organization used for track access.`,
         },
       ),
     ),
@@ -119,7 +115,7 @@ export const offeringCreateCommandParser = map(
       option(
         "--github-organization",
         zod(externalGroupHandleSchema, { metavar: "LOGIN", placeholder: "ainigma-test" }),
-        { description: message`GitHub organization login used for course access.` },
+        { description: message`GitHub organization login used for track access.` },
       ),
     ),
     githubTemplateOwner: optional(
@@ -153,7 +149,7 @@ export const offeringCreateCommandParser = map(
     // Optique's Standard Schema adapter currently preserves the runtime check
     // but widens branded string outputs. Reparse once before the value enters
     // the domain so invalid branches retain the canonical offering-key brand.
-    const offeringKey = courseOfferingKeySchema.parse(values.offeringKey);
+    const offeringKey = offeringKeySchema.parse(values.offeringKey);
     const githubRequiredValues = [
       values.githubOrganizationId,
       values.githubOrganizationHandle,
@@ -177,7 +173,7 @@ export const offeringCreateCommandParser = map(
     }
     const request = offeringCreateRequestSchema.safeParse({
       offeringKey,
-      courseDefinitionKey: values.courseDefinitionKey,
+      trackKey: values.trackKey,
       code: values.code,
       ownerAuthUserId: values.ownerAuthUserId,
       startsAt: values.startsAt ?? null,
@@ -185,7 +181,7 @@ export const offeringCreateCommandParser = map(
       externalUrl: values.externalUrl ?? null,
       membershipVerification: values.membershipVerification ?? "approval_only",
       status: values.status ?? "published",
-      githubCourseDefinitionConfiguration:
+      githubTrackConfiguration:
         githubRequiredCount === 0
           ? null
           : {

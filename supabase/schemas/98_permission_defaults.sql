@@ -18,28 +18,28 @@ alter table private.track_external_email_domains enable row level security, forc
 create policy track_external_email_domains_function_access on private.track_external_email_domains for all to ainigma_function_owner using (true) with check (true);
 alter table private.track_releases enable row level security, force row level security;
 create policy track_releases_function_access on private.track_releases for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_definitions enable row level security, force row level security;
-create policy assignment_definitions_function_access on private.assignment_definitions for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_versions enable row level security, force row level security;
-create policy assignment_versions_function_access on private.assignment_versions for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_version_subparts enable row level security, force row level security;
-create policy assignment_version_subparts_function_access on private.assignment_version_subparts for all to ainigma_function_owner using (true) with check (true);
-alter table private.track_release_assignments enable row level security, force row level security;
-create policy track_release_assignments_function_access on private.track_release_assignments for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_definitions enable row level security, force row level security;
+create policy task_definitions_function_access on private.task_definitions for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_versions enable row level security, force row level security;
+create policy task_versions_function_access on private.task_versions for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_version_stages enable row level security, force row level security;
+create policy task_version_stages_function_access on private.task_version_stages for all to ainigma_function_owner using (true) with check (true);
+alter table private.track_release_tasks enable row level security, force row level security;
+create policy track_release_tasks_function_access on private.track_release_tasks for all to ainigma_function_owner using (true) with check (true);
 alter table private.worker_hosts enable row level security, force row level security;
 create policy worker_hosts_function_access on private.worker_hosts for all to ainigma_function_owner using (true) with check (true);
-alter table private.worker_assignment_support enable row level security, force row level security;
-create policy worker_assignment_support_function_access on private.worker_assignment_support for all to ainigma_function_owner using (true) with check (true);
+alter table private.worker_task_support enable row level security, force row level security;
+create policy worker_task_support_function_access on private.worker_task_support for all to ainigma_function_owner using (true) with check (true);
 alter table public.offerings enable row level security, force row level security;
 create policy offerings_function_access on public.offerings for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_groups enable row level security, force row level security;
-create policy assignment_groups_function_access on private.assignment_groups for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_group_participant_extensions enable row level security, force row level security;
-create policy assignment_group_participant_extensions_function_access on private.assignment_group_participant_extensions for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_group_deadline_events enable row level security, force row level security;
-create policy assignment_group_deadline_events_function_access on private.assignment_group_deadline_events for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignments enable row level security, force row level security;
-create policy assignments_function_access on private.assignments for all to ainigma_function_owner using (true) with check (true);
+alter table private.categories enable row level security, force row level security;
+create policy categories_function_access on private.categories for all to ainigma_function_owner using (true) with check (true);
+alter table private.category_participant_extensions enable row level security, force row level security;
+create policy category_participant_extensions_function_access on private.category_participant_extensions for all to ainigma_function_owner using (true) with check (true);
+alter table private.category_deadline_events enable row level security, force row level security;
+create policy category_deadline_events_function_access on private.category_deadline_events for all to ainigma_function_owner using (true) with check (true);
+alter table private.tasks enable row level security, force row level security;
+create policy tasks_function_access on private.tasks for all to ainigma_function_owner using (true) with check (true);
 alter table public.offering_memberships enable row level security, force row level security;
 create policy offering_memberships_function_access on public.offering_memberships for all to ainigma_function_owner using (true) with check (true);
 alter table private.offering_membership_events enable row level security, force row level security;
@@ -50,58 +50,58 @@ alter table private.offering_roster_allowlist enable row level security, force r
 create policy offering_roster_allowlist_function_access on private.offering_roster_allowlist for all to ainigma_function_owner using (true) with check (true);
 alter table private.external_offering_access enable row level security, force row level security;
 create policy external_offering_access_function_access on private.external_offering_access for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_participant_states enable row level security, force row level security;
-create policy assignment_participant_states_function_access on private.assignment_participant_states for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_generations enable row level security, force row level security;
-create policy assignment_generations_function_access on private.assignment_generations for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_bookmarks enable row level security, force row level security;
-create policy assignment_bookmarks_function_access on private.assignment_bookmarks for all to ainigma_function_owner using (true) with check (true);
 alter table private.offering_repository_provisioning enable row level security, force row level security;
 create policy offering_repository_provisioning_function_access on private.offering_repository_provisioning for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_generation_operations enable row level security, force row level security;
-create policy assignment_generation_operations_function_access on private.assignment_generation_operations for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_generation_artifacts enable row level security, force row level security;
-create policy assignment_generation_artifacts_function_access on private.assignment_generation_artifacts for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_participant_states enable row level security, force row level security;
+create policy task_participant_states_function_access on private.task_participant_states for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_generations enable row level security, force row level security;
+create policy task_generations_function_access on private.task_generations for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_bookmarks enable row level security, force row level security;
+create policy task_bookmarks_function_access on private.task_bookmarks for all to ainigma_function_owner using (true) with check (true);
 alter table private.offering_announcements enable row level security, force row level security;
 create policy offering_announcements_function_access on private.offering_announcements for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_generation_operations enable row level security, force row level security;
+create policy task_generation_operations_function_access on private.task_generation_operations for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_generation_artifacts enable row level security, force row level security;
+create policy task_generation_artifacts_function_access on private.task_generation_artifacts for all to ainigma_function_owner using (true) with check (true);
 alter table private.external_platform_webhook_events enable row level security, force row level security;
 create policy external_platform_webhook_events_function_access on private.external_platform_webhook_events for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_request_limits enable row level security, force row level security;
-create policy assignment_request_limits_function_access on private.assignment_request_limits for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_verifier_peppers enable row level security, force row level security;
-create policy assignment_verifier_peppers_function_access on private.assignment_verifier_peppers for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_verifiers enable row level security, force row level security;
-create policy assignment_verifiers_function_access on private.assignment_verifiers for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_submissions enable row level security, force row level security;
-create policy assignment_submissions_function_access on private.assignment_submissions for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_submission_answers enable row level security, force row level security;
-create policy assignment_submission_answers_function_access on private.assignment_submission_answers for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_score_events enable row level security, force row level security;
-create policy assignment_score_events_function_access on private.assignment_score_events for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_subpart_progress enable row level security, force row level security;
-create policy assignment_subpart_progress_function_access on private.assignment_subpart_progress for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_instance_capacity enable row level security, force row level security;
-create policy assignment_instance_capacity_function_access on private.assignment_instance_capacity for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_instances enable row level security, force row level security;
-create policy assignment_instances_function_access on private.assignment_instances for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_instance_control_operations enable row level security, force row level security;
-create policy assignment_instance_control_operations_function_access on private.assignment_instance_control_operations for all to ainigma_function_owner using (true) with check (true);
-alter table private.challenge_tickets enable row level security, force row level security;
-create policy challenge_tickets_function_access on private.challenge_tickets for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_ingress_policies enable row level security, force row level security;
-create policy assignment_ingress_policies_function_access on private.assignment_ingress_policies for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_ingress_accounting enable row level security, force row level security;
-create policy assignment_ingress_accounting_function_access on private.assignment_ingress_accounting for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_request_limits enable row level security, force row level security;
+create policy task_request_limits_function_access on private.task_request_limits for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_verifier_peppers enable row level security, force row level security;
+create policy task_verifier_peppers_function_access on private.task_verifier_peppers for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_verifiers enable row level security, force row level security;
+create policy task_verifiers_function_access on private.task_verifiers for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_submissions enable row level security, force row level security;
+create policy task_submissions_function_access on private.task_submissions for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_submission_answers enable row level security, force row level security;
+create policy task_submission_answers_function_access on private.task_submission_answers for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_score_events enable row level security, force row level security;
+create policy task_score_events_function_access on private.task_score_events for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_stage_progress enable row level security, force row level security;
+create policy task_stage_progress_function_access on private.task_stage_progress for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_instance_capacity enable row level security, force row level security;
+create policy task_instance_capacity_function_access on private.task_instance_capacity for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_instances enable row level security, force row level security;
+create policy task_instances_function_access on private.task_instances for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_instance_control_operations enable row level security, force row level security;
+create policy task_instance_control_operations_function_access on private.task_instance_control_operations for all to ainigma_function_owner using (true) with check (true);
+alter table private.ingress_tickets enable row level security, force row level security;
+create policy ingress_tickets_function_access on private.ingress_tickets for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_ingress_policies enable row level security, force row level security;
+create policy task_ingress_policies_function_access on private.task_ingress_policies for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_ingress_accounting enable row level security, force row level security;
+create policy task_ingress_accounting_function_access on private.task_ingress_accounting for all to ainigma_function_owner using (true) with check (true);
 alter table private.ingress_hosts enable row level security, force row level security;
 create policy ingress_hosts_function_access on private.ingress_hosts for all to ainigma_function_owner using (true) with check (true);
 alter table private.worker_ingress_endpoints enable row level security, force row level security;
 create policy worker_ingress_endpoints_function_access on private.worker_ingress_endpoints for all to ainigma_function_owner using (true) with check (true);
 alter table private.ingress_allowed_worker_endpoints enable row level security, force row level security;
 create policy ingress_allowed_worker_endpoints_function_access on private.ingress_allowed_worker_endpoints for all to ainigma_function_owner using (true) with check (true);
-alter table private.challenge_ingress_sessions enable row level security, force row level security;
-create policy challenge_ingress_sessions_function_access on private.challenge_ingress_sessions for all to ainigma_function_owner using (true) with check (true);
-alter table private.assignment_generation_outputs enable row level security, force row level security;
-create policy assignment_generation_outputs_function_access on private.assignment_generation_outputs for all to ainigma_function_owner using (true) with check (true);
+alter table private.ingress_sessions enable row level security, force row level security;
+create policy ingress_sessions_function_access on private.ingress_sessions for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_generation_outputs enable row level security, force row level security;
+create policy task_generation_outputs_function_access on private.task_generation_outputs for all to ainigma_function_owner using (true) with check (true);
 alter table private.participant_activity_events enable row level security, force row level security;
 create policy participant_activity_events_function_access on private.participant_activity_events for all to ainigma_function_owner using (true) with check (true);
 alter table private.participant_activity_inbox_states enable row level security, force row level security;
@@ -114,54 +114,54 @@ revoke all on
   private.track_external_groups,
   private.track_external_email_domains,
   private.track_releases,
-  private.assignment_definitions,
-  private.assignment_versions,
-  private.assignment_version_subparts,
-  private.track_release_assignments,
+  private.task_definitions,
+  private.task_versions,
+  private.task_version_stages,
+  private.track_release_tasks,
   private.worker_hosts,
-  private.worker_assignment_support,
+  private.worker_task_support,
   public.offerings,
-  private.assignment_groups,
-  private.assignment_group_participant_extensions,
-  private.assignment_group_deadline_events,
-  private.assignments,
+  private.categories,
+  private.category_participant_extensions,
+  private.category_deadline_events,
+  private.tasks,
   public.offering_memberships,
   private.offering_membership_events,
   private.offering_access_requests,
   private.offering_roster_allowlist,
   private.external_offering_access,
-  private.assignment_participant_states,
-  private.assignment_generations,
-  private.assignment_bookmarks,
   private.offering_repository_provisioning,
-  private.assignment_generation_operations,
-  private.assignment_generation_artifacts,
+  private.task_participant_states,
+  private.task_generations,
+  private.task_bookmarks,
   private.offering_announcements,
+  private.task_generation_operations,
+  private.task_generation_artifacts,
   private.external_platform_webhook_events,
-  private.assignment_request_limits,
-  private.assignment_verifier_peppers,
-  private.assignment_verifiers,
-  private.assignment_submissions,
-  private.assignment_submission_answers,
-  private.assignment_score_events,
-  private.assignment_subpart_progress,
-  private.assignment_instance_capacity,
-  private.assignment_instances,
-  private.assignment_instance_control_operations,
-  private.challenge_tickets,
-  private.assignment_ingress_policies,
-  private.assignment_ingress_accounting,
+  private.task_request_limits,
+  private.task_verifier_peppers,
+  private.task_verifiers,
+  private.task_submissions,
+  private.task_submission_answers,
+  private.task_score_events,
+  private.task_stage_progress,
+  private.task_instance_capacity,
+  private.task_instances,
+  private.task_instance_control_operations,
+  private.ingress_tickets,
+  private.task_ingress_policies,
+  private.task_ingress_accounting,
   private.ingress_hosts,
   private.worker_ingress_endpoints,
   private.ingress_allowed_worker_endpoints,
-  private.challenge_ingress_sessions,
-  private.assignment_generation_outputs,
+  private.ingress_sessions,
+  private.task_generation_outputs,
   private.participant_activity_events,
   private.participant_activity_inbox_states,
   private.auth_users,
   private.auth_identities,
   private.active_participants,
-  private.assignment_submission_details
+  private.task_submission_details
 from public, anon, authenticated, service_role;
 
 -- Function ownership. The installer keeps only the functions marked `@owner postgres`.
@@ -179,7 +179,7 @@ alter function private.current_profile_id() owner to ainigma_function_owner;
 alter function public.get_my_profile() owner to ainigma_function_owner;
 alter function public.update_my_profile(text) owner to ainigma_function_owner;
 alter function private.handle_auth_identity_changed() owner to ainigma_function_owner;
-alter function private.valid_assignment_semver(text) owner to ainigma_function_owner;
+alter function private.valid_task_semver(text) owner to ainigma_function_owner;
 alter function private.valid_sha256_hex(text) owner to ainigma_function_owner;
 alter function private.jsonb_matches_object_shape(jsonb, jsonb, jsonb) owner to ainigma_function_owner;
 alter function private.jsonb_is_nonnegative_integer(jsonb) owner to ainigma_function_owner;
@@ -192,28 +192,28 @@ alter function private.weighted_points(numeric, numeric, numeric, numeric, numer
 alter function private.add_rational(private.rational_value, numeric, numeric) owner to ainigma_function_owner;
 alter aggregate private.rational_sum(numeric, numeric) owner to ainigma_function_owner;
 alter function private.parse_exact_fraction_input(jsonb) owner to ainigma_function_owner;
-alter function private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode) owner to ainigma_function_owner;
-alter function private.parse_assignment_subpart_input(jsonb) owner to ainigma_function_owner;
-alter function private.assignment_progress_status(integer, integer, boolean) owner to ainigma_function_owner;
-alter function private.valid_assignment_capabilities(private.assignment_capability[]) owner to ainigma_function_owner;
-alter function private.valid_assignment_labels(jsonb) owner to ainigma_function_owner;
-alter function private.register_assignment_definition(text, text) owner to ainigma_function_owner;
-alter function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) owner to ainigma_function_owner;
-alter function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean) owner to ainigma_function_owner;
-alter function private.publish_track_release_assignments(uuid, jsonb) owner to ainigma_function_owner;
-alter function private.validate_assignment_subpart_publication() owner to ainigma_function_owner;
-alter function private.validate_assignment_release_publication() owner to ainigma_function_owner;
+alter function private.valid_task_stage_contract(private.task_stage_type, integer, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode) owner to ainigma_function_owner;
+alter function private.parse_task_stage_input(jsonb) owner to ainigma_function_owner;
+alter function private.task_progress_status(integer, integer, boolean) owner to ainigma_function_owner;
+alter function private.valid_task_capabilities(private.task_capability[]) owner to ainigma_function_owner;
+alter function private.valid_task_labels(jsonb) owner to ainigma_function_owner;
+alter function private.register_task_definition(text, text) owner to ainigma_function_owner;
+alter function private.register_task_version(uuid, text, private.task_backend, integer, integer, private.task_capability[], jsonb, text) owner to ainigma_function_owner;
+alter function private.register_task_version_stage(uuid, text, private.task_stage_type, integer, boolean, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode, boolean) owner to ainigma_function_owner;
+alter function private.publish_track_release_tasks(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.validate_task_stage_publication() owner to ainigma_function_owner;
+alter function private.validate_task_release_publication() owner to ainigma_function_owner;
 alter function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) owner to ainigma_function_owner;
 alter function private.bind_instance_worker_offering(uuid, uuid) owner to ainigma_function_owner;
-alter function private.register_worker_assignment_support(uuid, private.assignment_backend, private.assignment_capability[], jsonb) owner to ainigma_function_owner;
+alter function private.register_worker_task_support(uuid, private.task_backend, private.task_capability[], jsonb) owner to ainigma_function_owner;
 alter function private.current_worker_host_id() owner to ainigma_function_owner;
 alter function private.require_worker_host(private.worker_kind, uuid) owner to ainigma_function_owner;
 alter function private.start_worker_process(uuid) owner to ainigma_function_owner;
-alter function private.effective_assignment_group_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.effective_assignment_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.publish_offering_assignments(text, jsonb) owner to ainigma_function_owner;
-alter function private.assert_instance_assignment_deadline() owner to ainigma_function_owner;
-alter function private.advance_offering_assignment_contracts() owner to ainigma_function_owner;
+alter function private.effective_category_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.effective_task_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.publish_offering_tasks(text, jsonb) owner to ainigma_function_owner;
+alter function private.assert_instance_task_deadline() owner to ainigma_function_owner;
+alter function private.advance_offering_task_contracts() owner to ainigma_function_owner;
 alter function private.reject_mutation() owner to ainigma_function_owner;
 alter function private.record_offering_membership_event(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role, private.offering_membership_status, uuid, text) owner to ainigma_function_owner;
 alter function private.has_offering_role(uuid, private.offering_membership_role[]) owner to ainigma_function_owner;
@@ -232,7 +232,6 @@ alter function private.record_external_offering_access_status(uuid, uuid, privat
 alter function private.record_external_offering_access_check_failure(uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.record_external_offering_access_membership_absence(uuid, uuid) owner to ainigma_function_owner;
 alter function private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text) owner to ainigma_function_owner;
-alter function private.validate_assignment_bookmark_subpart() owner to ainigma_function_owner;
 alter function private.schedule_offering_repository() owner to ainigma_function_owner;
 alter function private.enqueue_offering_repository_provisioning(uuid, uuid) owner to ainigma_function_owner;
 alter function private.build_offering_repository_name(text, text) owner to ainigma_function_owner;
@@ -240,19 +239,20 @@ alter function private.claim_offering_repository_provisioning(integer, uuid, uui
 alter function private.repository_provisioning_identity(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.complete_offering_repository_provisioning(uuid, uuid, uuid, text, text, text) owner to ainigma_function_owner;
 alter function private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) owner to ainigma_function_owner;
-alter function private.lock_participant(uuid, uuid) owner to ainigma_function_owner;
-alter function private.lock_active_participant(uuid, uuid) owner to ainigma_function_owner;
-alter function private.try_lock_participant(uuid, uuid) owner to ainigma_function_owner;
-alter function private.assignment_version_compatible(private.assignment_semver, private.assignment_semver) owner to ainigma_function_owner;
-alter function private.enqueue_assignment_generation_operation(uuid) owner to ainigma_function_owner;
-alter function private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid) owner to ainigma_function_owner;
-alter function private.lock_assignment_operation(uuid) owner to ainigma_function_owner;
-alter function private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind) owner to ainigma_function_owner;
+alter function private.validate_task_bookmark_stage() owner to ainigma_function_owner;
 alter function private.register_track_release(text, text, text, text) owner to ainigma_function_owner;
 alter function private.advance_open_offerings_to_release(uuid) owner to ainigma_function_owner;
 alter function private.configure_github_track(text, text, text, text, text, text) owner to ainigma_function_owner;
 alter function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) owner to ainigma_function_owner;
 alter function private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification) owner to ainigma_function_owner;
+alter function private.lock_participant(uuid, uuid) owner to ainigma_function_owner;
+alter function private.lock_active_participant(uuid, uuid) owner to ainigma_function_owner;
+alter function private.try_lock_participant(uuid, uuid) owner to ainigma_function_owner;
+alter function private.task_version_compatible(private.task_semver, private.task_semver) owner to ainigma_function_owner;
+alter function private.enqueue_task_generation_operation(uuid) owner to ainigma_function_owner;
+alter function private.holds_worker_lease(private.worker_hosts, private.task_generation_operations, uuid) owner to ainigma_function_owner;
+alter function private.lock_task_operation(uuid) owner to ainigma_function_owner;
+alter function private.enqueue_task_operation(uuid, private.task_generation_operation_kind) owner to ainigma_function_owner;
 alter function public.list_available_offerings() owner to ainigma_function_owner;
 alter function public.list_my_offerings() owner to ainigma_function_owner;
 alter function public.get_my_offering_membership(text) owner to ainigma_function_owner;
@@ -271,107 +271,107 @@ alter function public.reject_offering_access_requests(text, uuid[], text) owner 
 alter function public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb) owner to ainigma_function_owner;
 alter function private.claim_external_platform_webhook(private.external_provider_kind) owner to ainigma_function_owner;
 alter function private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid) owner to ainigma_function_owner;
-alter function private.consume_assignment_request_limit(uuid, uuid, boolean) owner to ainigma_function_owner;
-alter function public.extend_assignment_group_deadline(text, text, timestamptz, text, text, uuid) owner to ainigma_function_owner;
-alter function public.request_assignment_generation(uuid, text, text) owner to ainigma_function_owner;
-alter function public.get_my_assignment_generation(uuid) owner to ainigma_function_owner;
-alter function public.set_my_assignment_bookmark(text, text, text, text, boolean) owner to ainigma_function_owner;
+alter function private.consume_task_request_limit(uuid, uuid, boolean) owner to ainigma_function_owner;
+alter function public.extend_category_deadline(text, text, timestamptz, text, text, uuid) owner to ainigma_function_owner;
+alter function public.request_task_generation(uuid, text, text) owner to ainigma_function_owner;
+alter function public.get_my_task_generation(uuid) owner to ainigma_function_owner;
+alter function public.set_my_task_bookmark(text, text, text, text, boolean) owner to ainigma_function_owner;
 alter function private.purge_external_platform_webhook_events(interval) owner to ainigma_function_owner;
-alter function private.register_assignment_verifier_pepper(uuid) owner to ainigma_function_owner;
-alter function private.normalize_assignment_answer(private.assignment_normalizer, text) owner to ainigma_function_owner;
-alter function private.assignment_hmac_digest(uuid, text) owner to ainigma_function_owner;
-alter function private.assignment_submission_fingerprint(uuid, text, text) owner to ainigma_function_owner;
-alter function private.register_shared_assignment_verifier(uuid, text, text, uuid) owner to ainigma_function_owner;
-alter function private.validate_assignment_submission_scoring_mode() owner to ainigma_function_owner;
-alter function private.validate_assignment_score_event() owner to ainigma_function_owner;
-alter function private.assignment_version_subpart_points(uuid, uuid, numeric, numeric) owner to ainigma_function_owner;
-alter function private.assignment_subpart_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.assignment_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
-alter function public.submit_assignment_answer(uuid, text, text, text) owner to ainigma_function_owner;
-alter function public.get_my_assignment_progress(text, text) owner to ainigma_function_owner;
+alter function private.register_task_verifier_pepper(uuid) owner to ainigma_function_owner;
+alter function private.normalize_task_answer(private.task_normalizer, text) owner to ainigma_function_owner;
+alter function private.task_hmac_digest(uuid, text) owner to ainigma_function_owner;
+alter function private.task_submission_fingerprint(uuid, text, text) owner to ainigma_function_owner;
+alter function private.register_shared_task_verifier(uuid, text, text, uuid) owner to ainigma_function_owner;
+alter function private.validate_task_submission_scoring_mode() owner to ainigma_function_owner;
+alter function private.validate_task_score_event() owner to ainigma_function_owner;
+alter function private.task_version_stage_points(uuid, uuid, numeric, numeric) owner to ainigma_function_owner;
+alter function private.task_stage_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.task_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
+alter function public.submit_task_answer(uuid, text, text, text) owner to ainigma_function_owner;
+alter function public.get_my_task_progress(text, text) owner to ainigma_function_owner;
 alter function public.get_my_offering_progress(text) owner to ainigma_function_owner;
-alter function public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
-alter function public.get_my_assignment_submission(uuid) owner to ainigma_function_owner;
-alter function private.refresh_assignment_generation_locks() owner to ainigma_function_owner;
-alter function public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text) owner to ainigma_function_owner;
-alter function public.list_offering_assignment_scores(text, text, bigint, integer) owner to ainigma_function_owner;
-alter function public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
-alter function public.get_offering_assignment_submission(text, uuid) owner to ainigma_function_owner;
-alter function private.purge_assignment_submission_answers(integer) owner to ainigma_function_owner;
-alter function private.claim_assignment_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.renew_assignment_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid) owner to ainigma_function_owner;
-alter function private.complete_assignment_artifact_build(uuid, uuid, text, text) owner to ainigma_function_owner;
-alter function private.fail_assignment_artifact_build(uuid, uuid, text) owner to ainigma_function_owner;
-alter function private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer) owner to ainigma_function_owner;
-alter function private.assignment_generation_instance_prerequisites_complete(uuid) owner to ainigma_function_owner;
-alter function private.renew_assignment_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.claim_assignment_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer) owner to ainigma_function_owner;
-alter function private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text) owner to ainigma_function_owner;
-alter function private.holds_worker_lease(private.worker_hosts, private.assignment_instance_control_operations, uuid) owner to ainigma_function_owner;
-alter function private.cancel_assignment_instance_generation(uuid, text) owner to ainigma_function_owner;
-alter function private.assignment_instance_control_result(uuid, uuid) owner to ainigma_function_owner;
-alter function private.emit_assignment_instance_cleanup(uuid, integer) owner to ainigma_function_owner;
-alter function private.ensure_assignment_instance_cleanup(uuid, integer) owner to ainigma_function_owner;
-alter function private.schedule_assignment_instance_cleanup() owner to ainigma_function_owner;
-alter function public.get_my_assignment_instance(uuid) owner to ainigma_function_owner;
-alter function public.list_my_assignment_instances(text, text) owner to ainigma_function_owner;
-alter function public.request_assignment_instance_stop(uuid, text) owner to ainigma_function_owner;
-alter function public.request_assignment_instance_restart(uuid, text) owner to ainigma_function_owner;
-alter function private.renew_assignment_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.claim_assignment_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
-alter function private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.report_assignment_instance_lost(uuid, uuid, uuid) owner to ainigma_function_owner;
-alter function private.revoke_assignment_execution() owner to ainigma_function_owner;
-alter function private.new_challenge_ticket() owner to ainigma_function_owner;
-alter function private.ensure_challenge_ticket(uuid) owner to ainigma_function_owner;
-alter function private.ensure_membership_challenge_ticket() owner to ainigma_function_owner;
-alter function private.backfill_challenge_tickets(uuid, integer) owner to ainigma_function_owner;
-alter function public.get_my_challenge_ticket() owner to ainigma_function_owner;
-alter function public.rotate_my_challenge_ticket(integer) owner to ainigma_function_owner;
-alter function private.publish_assignment_ingress_policy(uuid, jsonb) owner to ainigma_function_owner;
-alter function private.initialize_assignment_ingress_policy() owner to ainigma_function_owner;
-alter function private.backfill_assignment_ingress_policies(uuid, integer) owner to ainigma_function_owner;
+alter function public.list_my_task_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
+alter function public.get_my_task_submission(uuid) owner to ainigma_function_owner;
+alter function private.refresh_task_generation_locks() owner to ainigma_function_owner;
+alter function public.review_task_submission(text, uuid, boolean, integer, integer, text, text) owner to ainigma_function_owner;
+alter function public.list_offering_task_scores(text, text, bigint, integer) owner to ainigma_function_owner;
+alter function public.list_offering_task_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
+alter function public.get_offering_task_submission(text, uuid) owner to ainigma_function_owner;
+alter function private.purge_task_submission_answers(integer) owner to ainigma_function_owner;
+alter function private.claim_task_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.renew_task_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.register_generated_task_verifier(uuid, uuid, text, text, uuid) owner to ainigma_function_owner;
+alter function private.complete_task_artifact_build(uuid, uuid, text, text) owner to ainigma_function_owner;
+alter function private.fail_task_artifact_build(uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.configure_task_instance_capacity(integer, integer, integer, integer, integer) owner to ainigma_function_owner;
+alter function private.task_generation_instance_prerequisites_complete(uuid) owner to ainigma_function_owner;
+alter function private.renew_task_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.claim_task_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.complete_task_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer) owner to ainigma_function_owner;
+alter function private.fail_task_instance_provision(uuid, uuid, uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.holds_worker_lease(private.worker_hosts, private.task_instance_control_operations, uuid) owner to ainigma_function_owner;
+alter function private.cancel_task_instance_generation(uuid, text) owner to ainigma_function_owner;
+alter function private.task_instance_control_result(uuid, uuid) owner to ainigma_function_owner;
+alter function private.emit_task_instance_cleanup(uuid, integer) owner to ainigma_function_owner;
+alter function private.ensure_task_instance_cleanup(uuid, integer) owner to ainigma_function_owner;
+alter function private.schedule_task_instance_cleanup() owner to ainigma_function_owner;
+alter function public.get_my_task_instance(uuid) owner to ainigma_function_owner;
+alter function public.list_my_task_instances(text, text) owner to ainigma_function_owner;
+alter function public.request_task_instance_stop(uuid, text) owner to ainigma_function_owner;
+alter function public.request_task_instance_restart(uuid, text) owner to ainigma_function_owner;
+alter function private.renew_task_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.claim_task_instance_cleanup(uuid, uuid, integer) owner to ainigma_function_owner;
+alter function private.complete_task_instance_cleanup(uuid, uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.report_task_instance_lost(uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.revoke_task_execution() owner to ainigma_function_owner;
+alter function private.new_ingress_ticket() owner to ainigma_function_owner;
+alter function private.ensure_ingress_ticket(uuid) owner to ainigma_function_owner;
+alter function private.ensure_membership_ingress_ticket() owner to ainigma_function_owner;
+alter function private.backfill_ingress_tickets(uuid, integer) owner to ainigma_function_owner;
+alter function public.get_my_ingress_ticket() owner to ainigma_function_owner;
+alter function public.rotate_my_ingress_ticket(integer) owner to ainigma_function_owner;
+alter function private.publish_task_ingress_policy(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.initialize_task_ingress_policy() owner to ainigma_function_owner;
+alter function private.backfill_task_ingress_policies(uuid, integer) owner to ainigma_function_owner;
 alter function private.register_ingress_host(uuid, name, text, bigint) owner to ainigma_function_owner;
 alter function private.current_ingress_host_id() owner to ainigma_function_owner;
 alter function private.start_ingress_process(uuid) owner to ainigma_function_owner;
 alter function private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean) owner to ainigma_function_owner;
 alter function private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean) owner to ainigma_function_owner;
 alter function private.bind_ingress_worker_endpoint(uuid, uuid) owner to ainigma_function_owner;
-alter function private.challenge_execution_eligible(uuid, uuid, uuid, timestamptz) owner to ainigma_function_owner;
-alter function private.reap_challenge_ingress_sessions(uuid, uuid, timestamptz) owner to ainigma_function_owner;
-alter function public.get_my_challenge_connection_status() owner to ainigma_function_owner;
-alter function private.end_challenge_assignment_execution(uuid, uuid, text) owner to ainigma_function_owner;
-alter function private.close_membership_challenge_sessions() owner to ainigma_function_owner;
-alter function private.close_completed_challenge_execution() owner to ainigma_function_owner;
+alter function private.task_execution_eligible(uuid, uuid, uuid, timestamptz) owner to ainigma_function_owner;
+alter function private.reap_ingress_sessions(uuid, uuid, timestamptz) owner to ainigma_function_owner;
+alter function public.get_my_ingress_connection_status() owner to ainigma_function_owner;
+alter function private.end_task_execution(uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.close_membership_ingress_sessions() owner to ainigma_function_owner;
+alter function private.close_completed_task_execution() owner to ainigma_function_owner;
 alter function private.close_archived_offering_execution() owner to ainigma_function_owner;
-alter function private.current_challenge_relay_side() owner to ainigma_function_owner;
-alter function private.valid_challenge_relay_reports(jsonb, jsonb) owner to ainigma_function_owner;
-alter function private.renew_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
-alter function private.close_challenge_sessions(uuid, jsonb) owner to ainigma_function_owner;
-alter function private.admit_challenge_connection(bytea, uuid, uuid) owner to ainigma_function_owner;
-alter function private.claim_worker_challenge_session(uuid, uuid) owner to ainigma_function_owner;
-alter function private.sync_assignment_queue_delivery() owner to ainigma_function_owner;
-alter function private.worker_supports_assignment_version(uuid, uuid) owner to ainigma_function_owner;
-alter function private.valid_assignment_buildable(jsonb) owner to ainigma_function_owner;
-alter function private.assignment_version_buildable(uuid, jsonb) owner to ainigma_function_owner;
-alter function private.claim_next_assignment_work(uuid, text, integer, jsonb) owner to ainigma_function_owner;
-alter function private.get_assignment_work_input(uuid, uuid) owner to ainigma_function_owner;
-alter function private.assignment_download_object_name(uuid, text, text) owner to ainigma_function_owner;
-alter function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
-alter function public.get_my_assignment_outputs(uuid) owner to ainigma_function_owner;
-alter function public.get_my_assignment_download(uuid, uuid) owner to ainigma_function_owner;
-alter function private.can_upload_assignment_download_object(text, text) owner to ainigma_function_owner;
-alter function private.can_download_assignment_object(text, text) owner to ainigma_function_owner;
-alter function private.record_ready_assignment_activity() owner to ainigma_function_owner;
-alter function private.record_completed_assignment_activity() owner to ainigma_function_owner;
+alter function private.current_ingress_relay_side() owner to ainigma_function_owner;
+alter function private.valid_ingress_relay_reports(jsonb, jsonb) owner to ainigma_function_owner;
+alter function private.renew_ingress_sessions(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.close_ingress_sessions(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.admit_ingress_connection(bytea, uuid, uuid) owner to ainigma_function_owner;
+alter function private.claim_worker_ingress_session(uuid, uuid) owner to ainigma_function_owner;
+alter function private.sync_task_queue_delivery() owner to ainigma_function_owner;
+alter function private.worker_supports_task_version(uuid, uuid) owner to ainigma_function_owner;
+alter function private.valid_task_buildable(jsonb) owner to ainigma_function_owner;
+alter function private.task_version_buildable(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.claim_next_task_work(uuid, text, integer, jsonb) owner to ainigma_function_owner;
+alter function private.get_task_work_input(uuid, uuid) owner to ainigma_function_owner;
+alter function private.task_download_object_name(uuid, text, text) owner to ainigma_function_owner;
+alter function private.register_task_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
+alter function public.get_my_task_outputs(uuid) owner to ainigma_function_owner;
+alter function public.get_my_task_download(uuid, uuid) owner to ainigma_function_owner;
+alter function private.can_upload_task_download_object(text, text) owner to ainigma_function_owner;
+alter function private.can_download_task_object(text, text) owner to ainigma_function_owner;
+alter function private.record_ready_task_activity() owner to ainigma_function_owner;
+alter function private.record_completed_task_activity() owner to ainigma_function_owner;
 alter function private.record_ready_repository_activity() owner to ainigma_function_owner;
 alter function private.record_offering_access_granted_activity() owner to ainigma_function_owner;
 alter function public.list_my_activity(bigint, integer) owner to ainigma_function_owner;
 alter function public.clear_my_activity(bigint) owner to ainigma_function_owner;
-alter function private.publish_assignment_release(text, uuid, jsonb, uuid) owner to ainigma_function_owner;
-alter function public.get_my_assignment_workspace_status(uuid) owner to ainigma_function_owner;
+alter function private.publish_task_release(text, uuid, jsonb, uuid) owner to ainigma_function_owner;
+alter function public.get_my_task_workspace_status(uuid) owner to ainigma_function_owner;
 alter function public.get_my_learning_workspace() owner to ainigma_function_owner;
 
 revoke all on function
@@ -389,13 +389,13 @@ revoke all on function
   public.get_my_profile(),
   public.update_my_profile(text),
   private.handle_auth_identity_changed(),
-  private.valid_assignment_semver(text),
+  private.valid_task_semver(text),
   private.valid_sha256_hex(text),
   private.send_work(text, jsonb, integer),
   private.read_work(text, jsonb),
   private.lock_work(text, bigint, integer),
   private.finish_work(text, bigint, integer, integer),
-  private.assignment_queue_delivery(text, uuid, text, integer),
+  private.task_queue_delivery(text, uuid, text, integer),
   private.jsonb_matches_object_shape(jsonb, jsonb, jsonb),
   private.jsonb_is_nonnegative_integer(jsonb),
   private.valid_worker_lease_seconds(integer),
@@ -407,28 +407,28 @@ revoke all on function
   private.add_rational(private.rational_value, numeric, numeric),
   private.rational_sum(numeric, numeric),
   private.parse_exact_fraction_input(jsonb),
-  private.valid_assignment_subpart_contract(private.assignment_subpart_type, integer, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode),
-  private.parse_assignment_subpart_input(jsonb),
-  private.assignment_progress_status(integer, integer, boolean),
-  private.valid_assignment_capabilities(private.assignment_capability[]),
-  private.valid_assignment_labels(jsonb),
-  private.register_assignment_definition(text, text),
-  private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text),
-  private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean),
-  private.publish_track_release_assignments(uuid, jsonb),
-  private.validate_assignment_subpart_publication(),
-  private.validate_assignment_release_publication(),
+  private.valid_task_stage_contract(private.task_stage_type, integer, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode),
+  private.parse_task_stage_input(jsonb),
+  private.task_progress_status(integer, integer, boolean),
+  private.valid_task_capabilities(private.task_capability[]),
+  private.valid_task_labels(jsonb),
+  private.register_task_definition(text, text),
+  private.register_task_version(uuid, text, private.task_backend, integer, integer, private.task_capability[], jsonb, text),
+  private.register_task_version_stage(uuid, text, private.task_stage_type, integer, boolean, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode, boolean),
+  private.publish_track_release_tasks(uuid, jsonb),
+  private.validate_task_stage_publication(),
+  private.validate_task_release_publication(),
   private.register_worker_host(uuid, name, private.worker_kind, text, uuid),
   private.bind_instance_worker_offering(uuid, uuid),
-  private.register_worker_assignment_support(uuid, private.assignment_backend, private.assignment_capability[], jsonb),
+  private.register_worker_task_support(uuid, private.task_backend, private.task_capability[], jsonb),
   private.current_worker_host_id(),
   private.require_worker_host(private.worker_kind, uuid),
   private.start_worker_process(uuid),
-  private.effective_assignment_group_deadline(uuid, uuid, uuid),
-  private.effective_assignment_deadline(uuid, uuid, uuid),
-  private.publish_offering_assignments(text, jsonb),
-  private.assert_instance_assignment_deadline(),
-  private.advance_offering_assignment_contracts(),
+  private.effective_category_deadline(uuid, uuid, uuid),
+  private.effective_task_deadline(uuid, uuid, uuid),
+  private.publish_offering_tasks(text, jsonb),
+  private.assert_instance_task_deadline(),
+  private.advance_offering_task_contracts(),
   private.reject_mutation(),
   private.record_offering_membership_event(uuid, uuid, private.offering_membership_role, private.offering_membership_status, private.offering_membership_role, private.offering_membership_status, uuid, text),
   private.has_offering_role(uuid, private.offering_membership_role[]),
@@ -447,7 +447,6 @@ revoke all on function
   private.record_external_offering_access_check_failure(uuid, uuid, text),
   private.record_external_offering_access_membership_absence(uuid, uuid),
   private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text),
-  private.validate_assignment_bookmark_subpart(),
   private.schedule_offering_repository(),
   private.enqueue_offering_repository_provisioning(uuid, uuid),
   private.build_offering_repository_name(text, text),
@@ -455,19 +454,20 @@ revoke all on function
   private.repository_provisioning_identity(uuid, uuid, uuid),
   private.complete_offering_repository_provisioning(uuid, uuid, uuid, text, text, text),
   private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean),
-  private.lock_participant(uuid, uuid),
-  private.lock_active_participant(uuid, uuid),
-  private.try_lock_participant(uuid, uuid),
-  private.assignment_version_compatible(private.assignment_semver, private.assignment_semver),
-  private.enqueue_assignment_generation_operation(uuid),
-  private.holds_worker_lease(private.worker_hosts, private.assignment_generation_operations, uuid),
-  private.lock_assignment_operation(uuid),
-  private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind),
+  private.validate_task_bookmark_stage(),
   private.register_track_release(text, text, text, text),
   private.advance_open_offerings_to_release(uuid),
   private.configure_github_track(text, text, text, text, text, text),
   private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status),
   private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification),
+  private.lock_participant(uuid, uuid),
+  private.lock_active_participant(uuid, uuid),
+  private.try_lock_participant(uuid, uuid),
+  private.task_version_compatible(private.task_semver, private.task_semver),
+  private.enqueue_task_generation_operation(uuid),
+  private.holds_worker_lease(private.worker_hosts, private.task_generation_operations, uuid),
+  private.lock_task_operation(uuid),
+  private.enqueue_task_operation(uuid, private.task_generation_operation_kind),
   public.list_available_offerings(),
   public.list_my_offerings(),
   public.get_my_offering_membership(text),
@@ -486,107 +486,107 @@ revoke all on function
   public.receive_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, private.external_webhook_event_name, private.external_webhook_action, jsonb),
   private.claim_external_platform_webhook(private.external_provider_kind),
   private.complete_external_platform_webhook(private.external_provider_kind, private.external_webhook_delivery_id, uuid),
-  private.consume_assignment_request_limit(uuid, uuid, boolean),
-  public.extend_assignment_group_deadline(text, text, timestamptz, text, text, uuid),
-  public.request_assignment_generation(uuid, text, text),
-  public.get_my_assignment_generation(uuid),
-  public.set_my_assignment_bookmark(text, text, text, text, boolean),
+  private.consume_task_request_limit(uuid, uuid, boolean),
+  public.extend_category_deadline(text, text, timestamptz, text, text, uuid),
+  public.request_task_generation(uuid, text, text),
+  public.get_my_task_generation(uuid),
+  public.set_my_task_bookmark(text, text, text, text, boolean),
   private.purge_external_platform_webhook_events(interval),
-  private.register_assignment_verifier_pepper(uuid),
-  private.normalize_assignment_answer(private.assignment_normalizer, text),
-  private.assignment_hmac_digest(uuid, text),
-  private.assignment_submission_fingerprint(uuid, text, text),
-  private.register_shared_assignment_verifier(uuid, text, text, uuid),
-  private.validate_assignment_submission_scoring_mode(),
-  private.validate_assignment_score_event(),
-  private.assignment_version_subpart_points(uuid, uuid, numeric, numeric),
-  private.assignment_subpart_scores(uuid, uuid, uuid),
-  private.assignment_required_answers_complete(uuid, uuid),
-  public.submit_assignment_answer(uuid, text, text, text),
-  public.get_my_assignment_progress(text, text),
+  private.register_task_verifier_pepper(uuid),
+  private.normalize_task_answer(private.task_normalizer, text),
+  private.task_hmac_digest(uuid, text),
+  private.task_submission_fingerprint(uuid, text, text),
+  private.register_shared_task_verifier(uuid, text, text, uuid),
+  private.validate_task_submission_scoring_mode(),
+  private.validate_task_score_event(),
+  private.task_version_stage_points(uuid, uuid, numeric, numeric),
+  private.task_stage_scores(uuid, uuid, uuid),
+  private.task_required_answers_complete(uuid, uuid),
+  public.submit_task_answer(uuid, text, text, text),
+  public.get_my_task_progress(text, text),
   public.get_my_offering_progress(text),
-  public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer),
-  public.get_my_assignment_submission(uuid),
-  private.refresh_assignment_generation_locks(),
-  public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
-  public.list_offering_assignment_scores(text, text, bigint, integer),
-  public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer),
-  public.get_offering_assignment_submission(text, uuid),
-  private.purge_assignment_submission_answers(integer),
-  private.claim_assignment_artifact_build(uuid, uuid, integer),
-  private.renew_assignment_artifact_build(uuid, uuid, integer),
-  private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid),
-  private.complete_assignment_artifact_build(uuid, uuid, text, text),
-  private.fail_assignment_artifact_build(uuid, uuid, text),
-  private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer),
-  private.assignment_generation_instance_prerequisites_complete(uuid),
-  private.renew_assignment_instance_provision(uuid, uuid, integer),
-  private.claim_assignment_instance_provision(uuid, uuid, integer),
-  private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
-  private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text),
-  private.holds_worker_lease(private.worker_hosts, private.assignment_instance_control_operations, uuid),
-  private.cancel_assignment_instance_generation(uuid, text),
-  private.assignment_instance_control_result(uuid, uuid),
-  private.emit_assignment_instance_cleanup(uuid, integer),
-  private.ensure_assignment_instance_cleanup(uuid, integer),
-  private.schedule_assignment_instance_cleanup(),
-  public.get_my_assignment_instance(uuid),
-  public.list_my_assignment_instances(text, text),
-  public.request_assignment_instance_stop(uuid, text),
-  public.request_assignment_instance_restart(uuid, text),
-  private.renew_assignment_instance_cleanup(uuid, uuid, integer),
-  private.claim_assignment_instance_cleanup(uuid, uuid, integer),
-  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
-  private.report_assignment_instance_lost(uuid, uuid, uuid),
-  private.revoke_assignment_execution(),
-  private.new_challenge_ticket(),
-  private.ensure_challenge_ticket(uuid),
-  private.ensure_membership_challenge_ticket(),
-  private.backfill_challenge_tickets(uuid, integer),
-  public.get_my_challenge_ticket(),
-  public.rotate_my_challenge_ticket(integer),
-  private.publish_assignment_ingress_policy(uuid, jsonb),
-  private.initialize_assignment_ingress_policy(),
-  private.backfill_assignment_ingress_policies(uuid, integer),
+  public.list_my_task_submissions(text, text, timestamptz, uuid, integer),
+  public.get_my_task_submission(uuid),
+  private.refresh_task_generation_locks(),
+  public.review_task_submission(text, uuid, boolean, integer, integer, text, text),
+  public.list_offering_task_scores(text, text, bigint, integer),
+  public.list_offering_task_submissions(text, text, timestamptz, uuid, integer),
+  public.get_offering_task_submission(text, uuid),
+  private.purge_task_submission_answers(integer),
+  private.claim_task_artifact_build(uuid, uuid, integer),
+  private.renew_task_artifact_build(uuid, uuid, integer),
+  private.register_generated_task_verifier(uuid, uuid, text, text, uuid),
+  private.complete_task_artifact_build(uuid, uuid, text, text),
+  private.fail_task_artifact_build(uuid, uuid, text),
+  private.configure_task_instance_capacity(integer, integer, integer, integer, integer),
+  private.task_generation_instance_prerequisites_complete(uuid),
+  private.renew_task_instance_provision(uuid, uuid, integer),
+  private.claim_task_instance_provision(uuid, uuid, integer),
+  private.complete_task_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
+  private.fail_task_instance_provision(uuid, uuid, uuid, uuid, text),
+  private.holds_worker_lease(private.worker_hosts, private.task_instance_control_operations, uuid),
+  private.cancel_task_instance_generation(uuid, text),
+  private.task_instance_control_result(uuid, uuid),
+  private.emit_task_instance_cleanup(uuid, integer),
+  private.ensure_task_instance_cleanup(uuid, integer),
+  private.schedule_task_instance_cleanup(),
+  public.get_my_task_instance(uuid),
+  public.list_my_task_instances(text, text),
+  public.request_task_instance_stop(uuid, text),
+  public.request_task_instance_restart(uuid, text),
+  private.renew_task_instance_cleanup(uuid, uuid, integer),
+  private.claim_task_instance_cleanup(uuid, uuid, integer),
+  private.complete_task_instance_cleanup(uuid, uuid, uuid, uuid),
+  private.report_task_instance_lost(uuid, uuid, uuid),
+  private.revoke_task_execution(),
+  private.new_ingress_ticket(),
+  private.ensure_ingress_ticket(uuid),
+  private.ensure_membership_ingress_ticket(),
+  private.backfill_ingress_tickets(uuid, integer),
+  public.get_my_ingress_ticket(),
+  public.rotate_my_ingress_ticket(integer),
+  private.publish_task_ingress_policy(uuid, jsonb),
+  private.initialize_task_ingress_policy(),
+  private.backfill_task_ingress_policies(uuid, integer),
   private.register_ingress_host(uuid, name, text, bigint),
   private.current_ingress_host_id(),
   private.start_ingress_process(uuid),
   private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean),
   private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean),
   private.bind_ingress_worker_endpoint(uuid, uuid),
-  private.challenge_execution_eligible(uuid, uuid, uuid, timestamptz),
-  private.reap_challenge_ingress_sessions(uuid, uuid, timestamptz),
-  public.get_my_challenge_connection_status(),
-  private.end_challenge_assignment_execution(uuid, uuid, text),
-  private.close_membership_challenge_sessions(),
-  private.close_completed_challenge_execution(),
+  private.task_execution_eligible(uuid, uuid, uuid, timestamptz),
+  private.reap_ingress_sessions(uuid, uuid, timestamptz),
+  public.get_my_ingress_connection_status(),
+  private.end_task_execution(uuid, uuid, text),
+  private.close_membership_ingress_sessions(),
+  private.close_completed_task_execution(),
   private.close_archived_offering_execution(),
-  private.current_challenge_relay_side(),
-  private.valid_challenge_relay_reports(jsonb, jsonb),
-  private.renew_challenge_sessions(uuid, jsonb),
-  private.close_challenge_sessions(uuid, jsonb),
-  private.admit_challenge_connection(bytea, uuid, uuid),
-  private.claim_worker_challenge_session(uuid, uuid),
-  private.sync_assignment_queue_delivery(),
-  private.worker_supports_assignment_version(uuid, uuid),
-  private.valid_assignment_buildable(jsonb),
-  private.assignment_version_buildable(uuid, jsonb),
-  private.claim_next_assignment_work(uuid, text, integer, jsonb),
-  private.get_assignment_work_input(uuid, uuid),
-  private.assignment_download_object_name(uuid, text, text),
-  private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb),
-  public.get_my_assignment_outputs(uuid),
-  public.get_my_assignment_download(uuid, uuid),
-  private.can_upload_assignment_download_object(text, text),
-  private.can_download_assignment_object(text, text),
+  private.current_ingress_relay_side(),
+  private.valid_ingress_relay_reports(jsonb, jsonb),
+  private.renew_ingress_sessions(uuid, jsonb),
+  private.close_ingress_sessions(uuid, jsonb),
+  private.admit_ingress_connection(bytea, uuid, uuid),
+  private.claim_worker_ingress_session(uuid, uuid),
+  private.sync_task_queue_delivery(),
+  private.worker_supports_task_version(uuid, uuid),
+  private.valid_task_buildable(jsonb),
+  private.task_version_buildable(uuid, jsonb),
+  private.claim_next_task_work(uuid, text, integer, jsonb),
+  private.get_task_work_input(uuid, uuid),
+  private.task_download_object_name(uuid, text, text),
+  private.register_task_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb),
+  public.get_my_task_outputs(uuid),
+  public.get_my_task_download(uuid, uuid),
+  private.can_upload_task_download_object(text, text),
+  private.can_download_task_object(text, text),
   private.send_participant_activity_broadcast(uuid, bigint),
-  private.record_ready_assignment_activity(),
-  private.record_completed_assignment_activity(),
+  private.record_ready_task_activity(),
+  private.record_completed_task_activity(),
   private.record_ready_repository_activity(),
   private.record_offering_access_granted_activity(),
   public.list_my_activity(bigint, integer),
   public.clear_my_activity(bigint),
-  private.publish_assignment_release(text, uuid, jsonb, uuid),
-  public.get_my_assignment_workspace_status(uuid),
+  private.publish_task_release(text, uuid, jsonb, uuid),
+  public.get_my_task_workspace_status(uuid),
   public.get_my_learning_workspace()
 from public, anon, authenticated, service_role;

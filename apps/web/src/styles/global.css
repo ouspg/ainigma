@@ -483,7 +483,7 @@ a {
   min-height: var(--size-element-lg);
 }
 
-.assignment-list,
+.task-list,
 .course-list,
 .course-updates-list {
   border-block-start: var(--border-width) solid var(--color-border);
@@ -503,7 +503,7 @@ a {
   background: var(--color-background-muted);
 }
 
-.assignment-icon {
+.task-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -516,13 +516,13 @@ a {
   color: var(--color-icon-orange);
 }
 
-.assignment-icon.is-completed {
+.task-icon.is-completed {
   background: var(--color-background-teal);
   border-color: var(--color-border-teal);
   color: var(--color-icon-teal);
 }
 
-.assignment-end {
+.task-end {
   max-width: 15rem;
   justify-content: flex-end;
   text-align: end;
@@ -654,19 +654,19 @@ a {
   letter-spacing: -0.02em;
 }
 
-.assignment-stats {
+.task-stats {
   width: fit-content;
   margin-block-start: var(--spacing-1);
 }
 
-.assignment-stat {
+.task-stat {
   min-width: 0;
   flex: 0 0 auto;
   border: var(--border-width) solid var(--color-border-emphasized);
   border-radius: var(--radius-element);
 }
 
-.assignment-stat-icon {
+.task-stat-icon {
   flex: 0 0 auto;
   color: var(--color-text-secondary);
 }
@@ -756,16 +756,16 @@ a {
   scrollbar-gutter: stable;
 }
 
-.assignment-files {
+.task-files {
   min-width: 0;
 }
 
-.assignment-files-mobile {
+.task-files-mobile {
   display: none;
   margin-block-start: var(--spacing-8);
 }
 
-.assignment-files-title {
+.task-files-title {
   margin: 0 0 var(--spacing-2);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
@@ -773,7 +773,7 @@ a {
   letter-spacing: 0.02em;
 }
 
-.assignment-files-list {
+.task-files-list {
   display: grid;
   gap: 0;
   margin: 0;
@@ -784,7 +784,7 @@ a {
   border-radius: var(--radius-element);
 }
 
-.assignment-file-row {
+.task-file-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -794,16 +794,16 @@ a {
   border-block-end: var(--border-width) solid var(--color-border);
 }
 
-.assignment-file-row:last-child {
+.task-file-row:last-child {
   border-block-end: 0;
 }
 
-.assignment-file-row:hover,
-.assignment-file-row:focus-within {
+.task-file-row:hover,
+.task-file-row:focus-within {
   background: var(--color-background-muted);
 }
 
-.assignment-file-details {
+.task-file-details {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--color-text-primary);
@@ -813,7 +813,7 @@ a {
   text-align: start;
 }
 
-.assignment-file-action {
+.task-file-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -828,36 +828,36 @@ a {
   text-decoration: none;
 }
 
-.assignment-file-preview-trigger {
+.task-file-preview-trigger {
   cursor: pointer;
 }
 
-.assignment-file-action:hover {
+.task-file-action:hover {
   border-color: var(--color-border-emphasized);
   background: var(--color-background-card);
   color: var(--color-text-primary);
 }
 
-.assignment-file-preview-trigger:focus-visible,
-.assignment-file-download:focus-visible,
-.assignment-file-dialog-close:focus-visible,
-.assignment-file-dialog-download:focus-visible {
+.task-file-preview-trigger:focus-visible,
+.task-file-download:focus-visible,
+.task-file-dialog-close:focus-visible,
+.task-file-dialog-download:focus-visible {
   outline: var(--spacing-0-5) solid var(--color-accent);
   outline-offset: var(--spacing-0-5);
 }
 
-.assignment-file-name {
+.task-file-name {
   display: block;
 }
 
-.assignment-file-language {
+.task-file-language {
   display: block;
   color: var(--color-text-secondary);
   font-family: var(--font-family-body);
   font-size: var(--font-size-xs);
 }
 
-.assignment-file-dialog {
+.task-file-dialog {
   width: min(56rem, calc(100vw - 2 * var(--spacing-6)));
   max-width: none;
   max-height: calc(100dvh - 2 * var(--spacing-6));
@@ -868,11 +868,11 @@ a {
   color: var(--color-text-primary);
 }
 
-.assignment-file-dialog::backdrop {
+.task-file-dialog::backdrop {
   background: var(--color-overlay);
 }
 
-.assignment-file-dialog-header {
+.task-file-dialog-header {
   display: flex;
   align-items: start;
   justify-content: space-between;
@@ -880,7 +880,7 @@ a {
   margin-block-end: var(--spacing-4);
 }
 
-.assignment-file-dialog-title {
+.task-file-dialog-title {
   margin: 0;
   overflow-wrap: anywhere;
   font-family: var(--font-family-code);
@@ -888,7 +888,7 @@ a {
   line-height: var(--line-height-tight);
 }
 
-.assignment-file-dialog-close {
+.task-file-dialog-close {
   padding: var(--spacing-1) var(--spacing-2);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-element);
@@ -897,18 +897,18 @@ a {
   cursor: pointer;
 }
 
-.assignment-file-dialog-close:hover {
+.task-file-dialog-close:hover {
   background: var(--color-background-muted);
 }
 
-.assignment-file-dialog-actions {
+.task-file-dialog-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--spacing-3);
 }
 
-.assignment-file-preview {
+.task-file-preview {
   max-height: min(70dvh, 42rem);
   margin: 0 0 var(--spacing-4);
   overflow: auto;
@@ -917,14 +917,14 @@ a {
   background: var(--color-background-card);
 }
 
-.assignment-file-preview-status {
+.task-file-preview-status {
   margin: 0;
   padding: var(--spacing-4);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }
 
-.assignment-file-preview > .shiki {
+.task-file-preview > .shiki {
   min-width: max-content;
   margin: 0;
   padding: var(--spacing-4);
@@ -1114,7 +1114,7 @@ a {
 
 .course-prose pre.astro-code,
 .reading-prose pre.astro-code,
-.assignment-file-preview > .shiki {
+.task-file-preview > .shiki {
   --code-gutter-width: 2ch;
   --code-gutter-before-divider: var(--spacing-3);
   --code-gutter-after-divider: var(--spacing-4);
@@ -1127,36 +1127,34 @@ a {
 
 .course-prose pre.astro-code,
 .reading-prose pre.astro-code,
-.assignment-file-preview > .shiki,
+.task-file-preview > .shiki,
 .course-prose pre.astro-code span,
 .reading-prose pre.astro-code span,
-.assignment-file-preview > .shiki span {
+.task-file-preview > .shiki span {
   color: var(--shiki-academic-light);
 }
 
 html[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
 html[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
-html[data-astryx-theme="ainigma-terminal"] .assignment-file-preview > .shiki,
+html[data-astryx-theme="ainigma-terminal"] .task-file-preview > .shiki,
 html[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code span,
 html[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code span,
-html[data-astryx-theme="ainigma-terminal"] .assignment-file-preview > .shiki span {
+html[data-astryx-theme="ainigma-terminal"] .task-file-preview > .shiki span {
   color: var(--shiki-terminal-light);
 }
 
 html[data-color-mode="dark"] .course-prose pre.astro-code,
 html[data-color-mode="dark"] .reading-prose pre.astro-code,
-html[data-color-mode="dark"] .assignment-file-preview > .shiki,
+html[data-color-mode="dark"] .task-file-preview > .shiki,
 html[data-color-mode="dark"] .course-prose pre.astro-code span,
 html[data-color-mode="dark"] .reading-prose pre.astro-code span,
-html[data-color-mode="dark"] .assignment-file-preview > .shiki span {
+html[data-color-mode="dark"] .task-file-preview > .shiki span {
   color: var(--shiki-academic-dark);
 }
 
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
-html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
-  .assignment-file-preview
-  > .shiki,
+html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"] .task-file-preview > .shiki,
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   .course-prose
   pre.astro-code
@@ -1166,7 +1164,7 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   pre.astro-code
   span,
 html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
-  .assignment-file-preview
+  .task-file-preview
   > .shiki
   span {
   color: var(--shiki-terminal-dark);
@@ -1175,18 +1173,16 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 @media (prefers-color-scheme: dark) {
   html:not([data-color-mode]) .course-prose pre.astro-code,
   html:not([data-color-mode]) .reading-prose pre.astro-code,
-  html:not([data-color-mode]) .assignment-file-preview > .shiki,
+  html:not([data-color-mode]) .task-file-preview > .shiki,
   html:not([data-color-mode]) .course-prose pre.astro-code span,
   html:not([data-color-mode]) .reading-prose pre.astro-code span,
-  html:not([data-color-mode]) .assignment-file-preview > .shiki span {
+  html:not([data-color-mode]) .task-file-preview > .shiki span {
     color: var(--shiki-academic-dark);
   }
 
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"] .course-prose pre.astro-code,
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"] .reading-prose pre.astro-code,
-  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
-    .assignment-file-preview
-    > .shiki,
+  html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"] .task-file-preview > .shiki,
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
     .course-prose
     pre.astro-code
@@ -1196,7 +1192,7 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
     pre.astro-code
     span,
   html:not([data-color-mode])[data-astryx-theme="ainigma-terminal"]
-    .assignment-file-preview
+    .task-file-preview
     > .shiki
     span {
     color: var(--shiki-terminal-dark);
@@ -1207,7 +1203,7 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
  * on every highlighted line. */
 .course-prose pre.astro-code::after,
 .reading-prose pre.astro-code::after,
-.assignment-file-preview > .shiki::after {
+.task-file-preview > .shiki::after {
   display: none;
   position: absolute;
   inset-block: 0;
@@ -1221,19 +1217,19 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 
 .course-prose pre.astro-code[data-line-numbers="on"]::after,
 .reading-prose pre.astro-code[data-line-numbers="on"]::after,
-.assignment-file-preview > .shiki[data-line-numbers="on"]::after {
+.task-file-preview > .shiki[data-line-numbers="on"]::after {
   display: block;
 }
 
 .course-prose pre.astro-code .line,
 .reading-prose pre.astro-code .line,
-.assignment-file-preview > .shiki .line {
+.task-file-preview > .shiki .line {
   counter-increment: code-line;
 }
 
 .course-prose pre.astro-code .line::before,
 .reading-prose pre.astro-code .line::before,
-.assignment-file-preview > .shiki .line::before {
+.task-file-preview > .shiki .line::before {
   display: none;
   width: var(--code-gutter-width);
   margin-inline-end: calc(
@@ -1247,7 +1243,7 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
 
 .course-prose pre.astro-code[data-line-numbers="on"] .line::before,
 .reading-prose pre.astro-code[data-line-numbers="on"] .line::before,
-.assignment-file-preview > .shiki[data-line-numbers="on"] .line::before {
+.task-file-preview > .shiki[data-line-numbers="on"] .line::before {
   display: inline-block;
 }
 
@@ -1304,7 +1300,7 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   padding-inline-start: var(--spacing-5);
 }
 
-.assignment-nav-card {
+.task-nav-card {
   display: block;
   margin-block: var(--spacing-2);
   padding: var(--spacing-2);
@@ -1316,111 +1312,111 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   text-decoration: none;
 }
 
-.assignment-nav-card .assignment-page-status-nav {
+.task-nav-card .task-page-status-nav {
   margin-block-start: var(--spacing-2);
   color: var(--color-text-secondary);
 }
 
-.assignment-nav-card[data-status="completed"] .assignment-page-status-nav {
+.task-nav-card[data-status="completed"] .task-page-status-nav {
   color: var(--color-success);
 }
 
-.assignment-nav-card:hover {
+.task-nav-card:hover {
   text-decoration: underline;
 }
 
-.assignment-nav-card:focus-visible {
+.task-nav-card:focus-visible {
   outline: var(--spacing-0-5) solid var(--color-accent);
   outline-offset: var(--spacing-0-5);
 }
 
-.assignment-island-anchor {
+.task-island-anchor {
   scroll-margin-block-start: var(--spacing-12);
 }
 
-.assignment-island {
+.task-island {
   margin-block: var(--spacing-6);
   font-family: var(--font-family-body);
 }
 
-.assignment-island .astryx-heading {
+.task-island .astryx-heading {
   margin-block: 0;
 }
 
-.assignment-workspace-status {
+.task-workspace-status {
   flex-shrink: 0;
   white-space: nowrap;
 }
 
-.assignment-worksheet-progress {
+.task-worksheet-progress {
   padding-block-end: var(--spacing-5);
 }
 
-.assignment-worksheet-section + .assignment-worksheet-section {
+.task-worksheet-section + .task-worksheet-section {
   margin-block-start: var(--spacing-8);
 }
 
-.assignment-worksheet-section-header {
+.task-worksheet-section-header {
   border-block-start: var(--spacing-0-5) solid var(--color-border-emphasized);
   background: var(--color-background-muted);
 }
 
-.assignment-worksheet-section-title {
+.task-worksheet-section-title {
   font-size: var(--text-heading-3-size);
   line-height: var(--text-heading-3-leading);
 }
 
-.assignment-worksheet-section-count {
+.task-worksheet-section-count {
   flex-shrink: 0;
   padding: var(--spacing-1) var(--spacing-2);
   border-radius: var(--radius-element);
   background: var(--color-background-card);
 }
 
-.assignment-worksheet-question {
+.task-worksheet-question {
   min-width: 0;
   padding-block: var(--spacing-5);
 }
 
-.assignment-worksheet-question + .assignment-worksheet-question {
+.task-worksheet-question + .task-worksheet-question {
   border-block-start: var(--border-width) solid var(--color-border);
 }
 
-.assignment-worksheet-question-number {
+.task-worksheet-question-number {
   min-width: var(--spacing-5);
   padding-block-start: var(--spacing-0-5);
   color: var(--color-text-secondary);
 }
 
-.assignment-worksheet-question[data-completed="true"] .assignment-worksheet-question-number,
-.assignment-answer-accepted {
+.task-worksheet-question[data-completed="true"] .task-worksheet-question-number,
+.task-answer-accepted {
   color: var(--color-success);
 }
 
-.assignment-answer-input {
+.task-answer-input {
   flex: 1;
   min-width: 0;
 }
 
-.assignment-answer-input input,
-.assignment-answer-value {
+.task-answer-input input,
+.task-answer-value {
   font-family: var(--font-family-code);
 }
 
-.assignment-answer-accepted {
+.task-answer-accepted {
   min-height: var(--spacing-10);
   padding: var(--spacing-2) var(--spacing-3);
   border-inline-start: var(--border-width) solid var(--color-success);
   background: color-mix(in srgb, var(--color-success-muted) 40%, transparent);
 }
 
-.assignment-answer-value {
+.task-answer-value {
   color: var(--color-text-primary);
   overflow-wrap: anywhere;
 }
 
-.challenge-ticket-value,
-.challenge-connection-command {
+.ingress-ticket-value,
+.ingress-connection-command {
   overflow-x: auto;
   max-width: 100%;
   padding: var(--spacing-3);
@@ -1432,14 +1428,14 @@ html[data-color-mode="dark"][data-astryx-theme="ainigma-terminal"]
   white-space: pre-wrap;
 }
 
-.challenge-connection-command {
+.ingress-connection-command {
   margin: 0;
 }
 
 /* Design-system tables bleed to the container padding box and add the same
    padding back on the first cell, so the token lands flush on the content
    edge. Force that inset explicitly and add a hair of optical room. */
-.challenge-connection-errors .astryx-table-cell:first-child {
+.ingress-connection-errors .astryx-table-cell:first-child {
   padding-inline-start: calc(var(--container-padding-inline-start, 0px) + var(--spacing-1));
 }
 
@@ -1546,7 +1542,7 @@ html[data-appearance-theme="terminal"] .login-title {
     display: flex !important;
   }
 
-  .assignment-files-mobile {
+  .task-files-mobile {
     display: block;
   }
 }
@@ -1630,7 +1626,7 @@ html[data-appearance-theme="terminal"] .login-title {
     width: 8rem;
   }
 
-  .assignment-end {
+  .task-end {
     min-width: 0;
     max-width: 9rem;
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { CliIo } from "../cli-library.ts";
-import { courseOfferingIdSchema } from "../domain/course-identifiers.ts";
+import { offeringIdSchema } from "../domain/identifiers.ts";
 import {
   offeringCreateRequestSchema,
   type OfferingCreateRequest,
@@ -27,7 +27,7 @@ function recordingIo() {
 
 const request: OfferingCreateRequest = offeringCreateRequestSchema.parse({
   offeringKey: "test-course-a-live",
-  courseDefinitionKey: "test-course-a",
+  trackKey: "test-course-a",
   code: "TEST-A-LIVE",
   ownerAuthUserId: "50000000-0000-0000-0000-000000000001",
   startsAt: null,
@@ -35,12 +35,12 @@ const request: OfferingCreateRequest = offeringCreateRequestSchema.parse({
   externalUrl: null,
   membershipVerification: "approval_only",
   status: "published",
-  githubCourseDefinitionConfiguration: null,
+  githubTrackConfiguration: null,
 });
 
 const accepted = { kind: "offering.create", request } as const;
 
-const courseId = courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001");
+const offeringId = offeringIdSchema.parse("70000000-0000-0000-0000-000000000001");
 
 function databaseReturning(
   outcome: Result<OfferingBootstrapOutcome, OfferingBootstrapFailure>,
@@ -64,7 +64,7 @@ describe("offering create command", () => {
       runOfferingCommand(accepted, {
         io: captured.io,
         environment: {},
-        database: databaseReturning(ok({ courseId }), seen),
+        database: databaseReturning(ok({ offeringId }), seen),
       }),
     ).resolves.toBe(0);
     expect(seen).toEqual([request]);
@@ -75,13 +75,13 @@ describe("offering create command", () => {
     await runOfferingCommand(accepted, {
       io: captured.io,
       environment: {},
-      database: databaseReturning(ok({ courseId })),
+      database: databaseReturning(ok({ offeringId })),
     });
     const report: Record<string, unknown> = JSON.parse(captured.out());
     expect(report).toEqual({
       offering_key: "test-course-a-live",
       track_key: "test-course-a",
-      offering_id: courseId,
+      offering_id: offeringId,
     });
   });
 
@@ -90,12 +90,12 @@ describe("offering create command", () => {
     await runOfferingCommand(accepted, {
       io: captured.io,
       environment: {},
-      database: databaseReturning(ok({ courseId })),
+      database: databaseReturning(ok({ offeringId })),
     });
     expect(captured.out()).not.toContain("approval_required");
     expect(captured.err()).toContain("approval_required");
     expect(captured.err()).toContain(
-      "ainigma-course-admin mode set --definition test-course-a --offering test-course-a-live",
+      "ainigma-offering-admin mode set --definition test-course-a --offering test-course-a-live",
     );
   });
 
@@ -114,7 +114,7 @@ describe("offering create command", () => {
           environment: {},
           database: async () => {
             called = true;
-            return ok({ courseId });
+            return ok({ offeringId });
           },
         },
       ),
@@ -175,7 +175,7 @@ describe("offering database configuration", () => {
     const statements: string[] = [];
     const configuredRequest = offeringCreateRequestSchema.parse({
       ...request,
-      githubCourseDefinitionConfiguration: {
+      githubTrackConfiguration: {
         externalGroupId: "320458245",
         externalGroupHandle: "ainigma-test",
         repositoryTemplateOwner: "ouspg",
@@ -188,14 +188,14 @@ describe("offering database configuration", () => {
       async query<Row>(statement: string) {
         statements.push(statement);
         const rows = statement.includes("provision_live_offering")
-          ? [{ offering_id: courseId }]
+          ? [{ offering_id: offeringId }]
           : [];
         return { rows: rows as Row[] };
       },
       async end() {},
     }));
 
-    await expect(database(configuredRequest)).resolves.toEqual(ok({ courseId }));
+    await expect(database(configuredRequest)).resolves.toEqual(ok({ offeringId }));
     expect(statements).toHaveLength(4);
     expect(statements[0]).toBe("begin");
     expect(statements[1]).toContain("configure_github_track");
@@ -207,7 +207,7 @@ describe("offering database configuration", () => {
     const statements: string[] = [];
     const configuredRequest = offeringCreateRequestSchema.parse({
       ...request,
-      githubCourseDefinitionConfiguration: {
+      githubTrackConfiguration: {
         externalGroupId: "320458245",
         externalGroupHandle: "ainigma-test",
         repositoryTemplateOwner: "ouspg",
@@ -241,11 +241,11 @@ describe("offering database configuration", () => {
 });
 
 describe("offering bootstrap report", () => {
-  it("carries the branded course id through to the report", () => {
-    expect(offeringBootstrapReport({ courseId }, accepted)).toEqual({
+  it("carries the branded track id through to the report", () => {
+    expect(offeringBootstrapReport({ offeringId }, accepted)).toEqual({
       offering_key: "test-course-a-live",
       track_key: "test-course-a",
-      offering_id: courseId,
+      offering_id: offeringId,
     });
   });
 });

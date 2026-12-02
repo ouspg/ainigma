@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { courseEntrySchema } from "./course-frontmatter";
 
-const assignment = {
-  kind: "assignment",
+const task = {
+  kind: "task",
   order: 1,
   title: "Buffer overflow",
   summary: "Complete the challenge",
@@ -33,14 +33,14 @@ describe("reading file frontmatter", () => {
 describe("assignment workspace frontmatter", () => {
   it("accepts a declarative workspace and defaults its answer kind", () => {
     const result = courseEntrySchema.parse({
-      ...assignment,
-      workspaces: [{ assignmentKey: "shellcoding-lab3-task-1" }],
+      ...task,
+      workspaces: [{ taskKey: "shellcoding-lab3-task-1" }],
     });
-    expect(result.kind).toBe("assignment");
-    if (result.kind === "assignment") {
+    expect(result.kind).toBe("task");
+    if (result.kind === "task") {
       expect(result.workspaces).toEqual([
         {
-          assignmentKey: "shellcoding-lab3-task-1",
+          taskKey: "shellcoding-lab3-task-1",
           answerKind: "answer",
           placement: "after-content",
         },
@@ -50,30 +50,30 @@ describe("assignment workspace frontmatter", () => {
 
   it("allows footnoted pages to place the workspace inside authored content", () => {
     const result = courseEntrySchema.parse({
-      ...assignment,
-      workspaces: [{ assignmentKey: "shellcoding-lab3-task-1", placement: "inline" }],
+      ...task,
+      workspaces: [{ taskKey: "shellcoding-lab3-task-1", placement: "inline" }],
     });
-    expect(result.kind).toBe("assignment");
-    if (result.kind === "assignment") expect(result.workspaces?.[0]?.placement).toBe("inline");
+    expect(result.kind).toBe("task");
+    if (result.kind === "task") expect(result.workspaces?.[0]?.placement).toBe("inline");
   });
 
   it("rejects invalid workspace identities and unsupported options", () => {
     expect(
       courseEntrySchema.safeParse({
-        ...assignment,
-        workspaces: [{ assignmentKey: "../other" }],
+        ...task,
+        workspaces: [{ taskKey: "../other" }],
       }).success,
     ).toBe(false);
     expect(
       courseEntrySchema.safeParse({
-        ...assignment,
-        workspaces: [{ assignmentKey: "shellcoding-lab3-task-1", answerKind: "essay" }],
+        ...task,
+        workspaces: [{ taskKey: "shellcoding-lab3-task-1", answerKind: "essay" }],
       }).success,
     ).toBe(false);
     expect(
       courseEntrySchema.safeParse({
-        ...assignment,
-        workspaces: [{ assignmentKey: "shellcoding-lab3-task-1", backend: "instance" }],
+        ...task,
+        workspaces: [{ taskKey: "shellcoding-lab3-task-1", backend: "instance" }],
       }).success,
     ).toBe(false);
   });

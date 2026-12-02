@@ -3,7 +3,7 @@ import type { Locale } from "../i18n";
 import type { LearningActivitySnapshot } from "./repository";
 import type { ActivityKind, CourseInfo, ParticipantActivity } from "./types";
 
-function assignmentActivityKind(
+function taskActivityKind(
   kind: Exclude<LearningActivitySnapshot["kind"], "repository_ready" | "offering_access_granted">,
 ): Exclude<ActivityKind, "repository" | "course-access"> {
   switch (kind) {
@@ -11,7 +11,7 @@ function assignmentActivityKind(
       return "artifact";
     case "instance_ready":
       return "instance";
-    case "assignment_completed":
+    case "task_completed":
       return "completed";
   }
 }
@@ -45,8 +45,8 @@ export function buildParticipantActivity(
         occurredAt: snapshot.occurredAt,
         href: course.href,
         isCleared: snapshot.isCleared,
-        assignmentId: null,
-        assignmentKey: null,
+        taskId: null,
+        taskKey: null,
         kind: "course-access",
       };
     }
@@ -73,17 +73,17 @@ export function buildParticipantActivity(
     if (snapshot.kind === "repository_ready") {
       return {
         ...base,
-        assignmentId: null,
-        assignmentKey: null,
+        taskId: null,
+        taskKey: null,
         kind: "repository",
       };
     }
 
     return {
       ...base,
-      assignmentId: snapshot.assignmentId,
-      assignmentKey: snapshot.assignmentKey,
-      kind: assignmentActivityKind(snapshot.kind),
+      taskId: snapshot.taskId,
+      taskKey: snapshot.taskKey,
+      kind: taskActivityKind(snapshot.kind),
     };
   });
 }
@@ -101,7 +101,7 @@ export function formatActivityDescription(
     case "artifact":
     case "instance":
     case "completed":
-      return description.replace("{assignment}", activity.assignmentKey);
+      return description.replace("{task}", activity.taskKey);
   }
 }
 

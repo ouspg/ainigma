@@ -1,8 +1,8 @@
 import { VStack } from "@astryxdesign/core/Stack";
 import { Table, TableBody, TableCell, TableRow } from "@astryxdesign/core/Table";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { challengeConnectionExamples } from "../../../lib/assignment-workspace/examples";
-import type { WorkspaceCopy } from "../../../lib/assignment-workspace/display";
+import { ingressConnectionExamples } from "../../../lib/task-workspace/examples";
+import type { WorkspaceCopy } from "../../../lib/task-workspace/display";
 
 interface Props {
   host: string;
@@ -19,12 +19,12 @@ export default function ConnectionExamples({ host, port, copy }: Props) {
       <Text type="supporting" color="secondary">
         {copy.connectionExamplesIntro}
       </Text>
-      {challengeConnectionExamples(host, port).map((example) => (
+      {ingressConnectionExamples(host, port).map((example) => (
         <VStack gap={2} key={example.label}>
           <Text type="body" weight="medium">
             {example.label}
           </Text>
-          <pre className="challenge-connection-command">
+          <pre className="ingress-connection-command">
             <code>{example.command}</code>
           </pre>
           <Text type="supporting" color="secondary">
@@ -34,7 +34,7 @@ export default function ConnectionExamples({ host, port, copy }: Props) {
       ))}
       <VStack gap={2}>
         <Heading level={5}>{copy.connectionErrorsHeading}</Heading>
-        <Table className="challenge-connection-errors" density="compact" dividers="rows">
+        <Table className="ingress-connection-errors" density="compact" dividers="rows">
           <TableBody>
             {[
               connectionErrors.unauthorized,

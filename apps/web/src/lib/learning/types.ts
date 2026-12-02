@@ -31,18 +31,18 @@ interface WeekContentDefinition {
   estimatedMinutes: number;
 }
 
-interface AssignmentDefinition extends WeekContentDefinition {
+interface TaskDefinition extends WeekContentDefinition {
   points: number;
-  assignmentLinks?: readonly AssignmentLinkDefinition[];
+  taskLinks?: readonly TaskLinkDefinition[];
 }
 
-interface AssignmentLinkDefinition {
-  assignmentKey: string;
+interface TaskLinkDefinition {
+  taskKey: string;
   navLabel?: string;
   anchor?: string;
 }
 
-export interface AssignmentInfo extends AssignmentDefinition {
+export interface TaskInfo extends TaskDefinition {
   href: AppPath;
 }
 
@@ -56,7 +56,7 @@ interface WeekPageDefinition {
 }
 
 type WeekNavigationDefinition =
-  | { kind: "assignment"; slug: string; title: string }
+  | { kind: "task"; slug: string; title: string }
   | { kind: "page"; slug: string; title: string };
 
 export type WeekNavigationInfo = WeekNavigationDefinition & { href: AppPath };
@@ -70,7 +70,7 @@ interface WeekDefinition {
   number: number;
   title: string;
   summary: string;
-  assignments: readonly AssignmentDefinition[];
+  tasks: readonly TaskDefinition[];
   readings: readonly WeekContentDefinition[];
   pages?: readonly WeekPageDefinition[];
   navigation?: readonly WeekNavigationDefinition[];
@@ -91,15 +91,15 @@ export interface CourseDefinition extends CourseOverviewFields {
   draft: boolean;
   weeks: readonly WeekDefinition[];
   pages: readonly PageDefinition[];
-  assignmentCount: number;
+  taskCount: number;
 }
 
 export interface WeekInfo extends Omit<
   WeekDefinition,
-  "assignments" | "readings" | "pages" | "navigation"
+  "tasks" | "readings" | "pages" | "navigation"
 > {
   href: AppPath;
-  assignments: readonly AssignmentInfo[];
+  tasks: readonly TaskInfo[];
   readings: readonly ReadingInfo[];
   pages: readonly WeekPageInfo[];
   navigation: readonly WeekNavigationInfo[];
@@ -139,18 +139,18 @@ export interface CourseInfo extends CourseOverviewFields {
   courseDefinitionSlug: CourseDefinitionSlug;
   courseDefinitionKey: CourseDefinitionKey;
   // A rolling offering awaiting its first compiler release follows the deployed
-  // web definition by key; assignments still require a concrete release.
+  // web definition by key; tasks still require a concrete release.
   courseDefinitionReleaseId: CourseDefinitionReleaseId | null;
   navMark: string;
   href: AppPath;
   catalogUrl?: ExternalUrl;
   weeks: readonly WeekInfo[];
   pages: readonly CoursePageInfo[];
-  assignmentCount: number;
+  taskCount: number;
   participant?: CourseParticipantState;
 }
 
-export interface DashboardAssignment {
+export interface DashboardTask {
   id: string;
   offeringKey: CourseOfferingKey;
   courseDefinitionKey: CourseDefinitionKey;
@@ -183,13 +183,13 @@ interface ParticipantActivityBase {
 export type ParticipantActivity = ParticipantActivityBase &
   (
     | {
-        assignmentId: string;
-        assignmentKey: string;
+        taskId: string;
+        taskKey: string;
         kind: "artifact" | "instance" | "completed";
       }
     | {
-        assignmentId: null;
-        assignmentKey: null;
+        taskId: null;
+        taskKey: null;
         kind: "repository" | "course-access";
       }
   );
@@ -209,7 +209,7 @@ export interface LearningWorkspace {
   profile: StudentProfile;
   term: AcademicTerm;
   courses: CourseInfo[];
-  assignments: DashboardAssignment[];
+  tasks: DashboardTask[];
   announcements: Announcement[];
   activity: ParticipantActivity[];
 }

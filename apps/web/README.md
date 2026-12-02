@@ -44,12 +44,12 @@ vp run check
 - Offering dates live in operational learner/offering data, not in MDX frontmatter, and are shown in
   the learning desk's Course progress list.
 - Authenticated learner state comes from the narrowly granted `get_my_learning_workspace` Supabase
-  RPC. It derives progress from durable assignment records and reads offering schedules and course
+  RPC. It derives progress from durable task records and reads offering schedules and course
   announcements from Postgres. Local examples belong in `supabase/seed.template.sql`; the web app
   has no fallback learner-state fixture.
 - Challenge rendering receives presentation-only definitions from
   `lib/challenges/repository.ts`. Expected answers are published separately to Postgres and are never
-  part of the web metadata or production bundle; the assignment RPC is the authoritative evaluator.
+  part of the web metadata or production bundle; the task RPC is the authoritative evaluator.
 
 ## Main routes
 
@@ -59,7 +59,7 @@ vp run check
 - `/activity/` — persistent learner history for announcements, generated artifacts, and lab events
 - `/courses/[offering-key]/` — one offering's progress and course map
 - `/courses/[offering-key]/[week]/` — week overview for that offering
-- `/courses/[offering-key]/[week]/[assignment]/` — assignment workspace
+- `/courses/[offering-key]/[week]/[task]/` — task workspace
 - `/courses/[offering-key]/[week]/readings/[reading]/` — week reading material
 - `/courses/[offering-key]/announcements/` and `/materials/` — offering resources
 - `/login/` — Supabase GitHub OAuth entry point
@@ -109,10 +109,10 @@ without rewriting the file. The manifest is derived output and must not be edite
 The generator rejects missing or nested course/week overviews, orphaned week content, readings
 outside a week's `readings/` folder, mismatched course-page filenames, duplicate definition keys,
 week numbers, pages, and entry IDs. Catalogs use `catalogOrder`; weeks use `weekNumber`; page,
-assignment, and reading `order` fields independently control their local navigation order.
+task, and reading `order` fields independently control their local navigation order.
 
-Assignment files are authored next to their week under
-`courses/<course>/<week>/assets/`. Frontmatter paths are relative to that directory, for example
+Task files are authored next to their week under
+`tracks/<track>/<week>/assets/`. Frontmatter paths are relative to that directory, for example
 `assets/src/example.c`. The manifest generator validates the file, rejects traversal and escaping
 symlinks, renders only explicitly marked small text files for previews, and compiles the exact
 allowlisted download URLs into the server manifest. The Astro `/course-assets/[...path]` endpoint
@@ -128,15 +128,15 @@ override is removed. The Astro Node process is still loopback-only in deployment
 
 ## Question worksheets in MDX
 
-`AssignmentWorkspace` accepts an optional `worksheet` for assignments with several short answers.
+`TaskWorkspace` accepts an optional `worksheet` for tasks with several short answers.
 Keep its frontmatter workspace at `placement: inline`, then place the component where the questions
 belong in the lesson:
 
 ```mdx
-import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
+import TaskWorkspace from "@course-components/TaskWorkspace.astro";
 
-<AssignmentWorkspace
-  assignmentKey="document-analysis"
+<TaskWorkspace
+  taskKey="document-analysis"
   worksheet={{
     title: "Document investigation",
     description: "Download your files and record the evidence you find.",
@@ -146,7 +146,7 @@ import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
         description: "Follow the action from its trigger to its target.",
         questions: [
           {
-            subpartKey: "suspicious_file",
+            stageKey: "suspicious_file",
             question: "Which file is suspicious?",
             description: "Compare the documents in your generated set.",
             placeholder: "PDF filename",
@@ -160,7 +160,7 @@ import AssignmentWorkspace from "@course-components/AssignmentWorkspace.astro";
 ```
 
 Titles and questions are required. Section descriptions and question descriptions, placeholders,
-and hints are optional plain text. Each `subpartKey` must appear once and match an existing server
+and hints are optional plain text. Each `stageKey` must appear once and match an existing server
 answer; the worksheet must cover the complete set. A mismatch disables submission and shows an
 explanation. Do not put expected answers or evaluation rules in MDX.
 
@@ -169,7 +169,7 @@ Questions stay visible after acceptance, with section counts and overall progres
 value remains visible only in the current page's memory; revisiting restores the saved acceptance
 status without retrieving or storing answer text. Visitors can read the questions before signing
 in, while file preparation, downloads, and submissions retain the normal course access checks.
-Assignments without a worksheet keep the standard submission form.
+Tasks without a worksheet keep the standard submission form.
 
 ## Routes and access policy
 
@@ -228,7 +228,7 @@ do not edit the generated files by hand. JSON-returning RPCs are additionally va
 because their generated return type is necessarily the broad `Json` type.
 
 The activity view reads an immutable database event log; the web adapter does not invent fallback
-activity. Each event kind has a constrained relational target, currently an assignment generation
+activity. Each event kind has a constrained relational target, currently a task generation
 or a course repository, while the per-learner clear cursor remains separate from the event log. A
 future “ready for review” action should first have an authoritative relational record, then add its
 own typed activity target and event kind instead of placing polymorphic identifiers in JSON. The
@@ -238,7 +238,7 @@ The shell supports light and dark modes, a resizable desktop course rail, a mobi
 and a reading outline that disappears when space is constrained.
 
 Production builds verify the checked-in raw and gzip client-JavaScript snapshot for representative
-public, authenticated, and assignment routes. `vp run bundle:baseline` reruns that check.
+public, authenticated, and task routes. `vp run bundle:baseline` reruns that check.
 `vp run bundle:baseline:update` only tightens budgets to the measured size plus 10 %; to raise one
 after inspecting an intentional bundle change, run
 `node scripts/client-bundle-baseline.mjs --write --allow-growth`.
@@ -259,7 +259,7 @@ test-only handling can be removed once the local stack includes the upstream fix
 
 After a fresh build, `vp run bench:auth` benchmarks 17 real request scenarios against that same
 local stack. It requires the `multiCourseParticipant` persona to have a published, authored course and
-assignment; it does not publish content or start assignment instances. The report includes local
+task; it does not publish content or start task instances. The report includes local
 latency, an additional 100 ms per RPC to expose serial dependencies, four concurrent desk requests,
 and separate counters for middleware passes, client construction and claims verification. Responses
 are fully consumed, while cookies, tokens and response contents are excluded from the report.

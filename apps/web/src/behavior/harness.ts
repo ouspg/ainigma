@@ -8,15 +8,15 @@ const dependencies = vi.hoisted(() => ({
   getServerSupabaseClient: vi.fn(),
   loadCourseAccessState: vi.fn(),
   loadCourseMembership: vi.fn(),
-  loadAssignmentProgress: vi.fn(),
-  loadAssignmentWorkspaceStatus: vi.fn(),
-  loadChallengeConnectionStatus: vi.fn(),
+  loadTaskProgress: vi.fn(),
+  loadTaskWorkspaceStatus: vi.fn(),
+  loadIngressConnectionStatus: vi.fn(),
   loadCourseCatalogForRequest: vi.fn(),
   loadLearningSnapshot: vi.fn(),
   loadStudentProfile: vi.fn(),
-  requestAssignmentWorkspace: vi.fn(),
-  resolveAssignmentDownload: vi.fn(),
-  submitAssignmentAnswer: vi.fn(),
+  requestTaskWorkspace: vi.fn(),
+  resolveTaskDownload: vi.fn(),
+  submitTaskAnswer: vi.fn(),
 }));
 
 vi.mock("../lib/supabase/server", () => ({
@@ -39,14 +39,14 @@ vi.mock("../lib/learning/profile", () => ({
   loadStudentProfile: dependencies.loadStudentProfile,
 }));
 
-vi.mock("../lib/assignment-workspace/repository", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../lib/assignment-workspace/repository")>();
+vi.mock("../lib/task-workspace/repository", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../lib/task-workspace/repository")>();
   return {
     ...original,
-    loadAssignmentWorkspaceStatus: dependencies.loadAssignmentWorkspaceStatus,
-    loadChallengeConnectionStatus: dependencies.loadChallengeConnectionStatus,
-    requestAssignmentWorkspace: dependencies.requestAssignmentWorkspace,
-    resolveAssignmentDownload: dependencies.resolveAssignmentDownload,
+    loadTaskWorkspaceStatus: dependencies.loadTaskWorkspaceStatus,
+    loadIngressConnectionStatus: dependencies.loadIngressConnectionStatus,
+    requestTaskWorkspace: dependencies.requestTaskWorkspace,
+    resolveTaskDownload: dependencies.resolveTaskDownload,
   };
 });
 
@@ -66,12 +66,12 @@ vi.mock("../lib/learning/repository", async (importOriginal) => {
   };
 });
 
-vi.mock("../lib/progress/assignment-progress", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../lib/progress/assignment-progress")>();
+vi.mock("../lib/progress/task-progress", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../lib/progress/task-progress")>();
   return {
     ...original,
-    loadAssignmentProgress: dependencies.loadAssignmentProgress,
-    submitAssignmentAnswer: dependencies.submitAssignmentAnswer,
+    loadTaskProgress: dependencies.loadTaskProgress,
+    submitTaskAnswer: dependencies.submitTaskAnswer,
   };
 });
 
@@ -126,16 +126,16 @@ export const learning = {
       totalActivities: 1,
     },
   ],
-  assignments: [],
+  tasks: [],
   announcements: [],
   activity: [],
 } satisfies LearningSnapshot;
-export const assignmentProgress = {
-  assignmentId: "90000000-0000-0000-0000-000000000001",
-  assignmentKey: "investigation-flag",
-  assignmentVersion: "v1",
+export const taskProgress = {
+  taskId: "90000000-0000-0000-0000-000000000001",
+  taskKey: "investigation-flag",
+  taskVersion: "v1",
   completedSteps: [],
-  answerSubparts: ["answer"],
+  answerStages: ["answer"],
   effectiveDeadline: null,
   generationLocked: false,
   status: "in-progress" as const,
@@ -295,11 +295,11 @@ export function useBehaviorHarness(): void {
     });
     dependencies.loadCourseAccessState.mockResolvedValue("active");
     dependencies.loadCourseMembership.mockResolvedValue(membership);
-    dependencies.loadAssignmentProgress.mockResolvedValue(assignmentProgress);
-    dependencies.loadAssignmentWorkspaceStatus.mockResolvedValue({
-      assignmentId: assignmentProgress.assignmentId,
-      assignmentKey: assignmentProgress.assignmentKey,
-      assignmentVersion: assignmentProgress.assignmentVersion,
+    dependencies.loadTaskProgress.mockResolvedValue(taskProgress);
+    dependencies.loadTaskWorkspaceStatus.mockResolvedValue({
+      taskId: taskProgress.taskId,
+      taskKey: taskProgress.taskKey,
+      taskVersion: taskProgress.taskVersion,
       hasInstance: true,
       state: "stopped",
       generationId: "90000000-0000-4000-8000-000000000004",
@@ -308,11 +308,11 @@ export function useBehaviorHarness(): void {
       failureCode: null,
       supportReference: null,
     });
-    dependencies.loadChallengeConnectionStatus.mockResolvedValue(null);
+    dependencies.loadIngressConnectionStatus.mockResolvedValue(null);
     dependencies.loadCourseCatalogForRequest.mockResolvedValue([offering]);
     dependencies.loadLearningSnapshot.mockResolvedValue(learning);
     dependencies.loadStudentProfile.mockResolvedValue(profile);
-    dependencies.resolveAssignmentDownload.mockResolvedValue({
+    dependencies.resolveTaskDownload.mockResolvedValue({
       outputId: "90000000-0000-4000-8000-000000000002",
       outputKey: "starter",
       downloadName: "starter-files.zip",
@@ -327,9 +327,9 @@ export function useBehaviorHarness(): void {
       },
       error: null,
     });
-    dependencies.submitAssignmentAnswer.mockResolvedValue({
-      assignmentId: assignmentProgress.assignmentId,
-      subpartKey: "answer",
+    dependencies.submitTaskAnswer.mockResolvedValue({
+      taskId: taskProgress.taskId,
+      stageKey: "answer",
       generationId: "90000000-0000-4000-8000-000000000004",
       verdict: "correct",
     });

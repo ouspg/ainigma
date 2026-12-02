@@ -3,15 +3,14 @@ import { z } from "zod";
 
 import {
   authUserIdSchema,
-  courseDefinitionKeySchema,
-  courseOfferingKeySchema,
-  type CourseOfferingKey,
-} from "./course-identifiers.ts";
+  trackKeySchema,
+  offeringKeySchema,
+  type OfferingKey,
+} from "./identifiers.ts";
 import { err, ok, type Result } from "./result.ts";
 
-type ProvisionLiveCourseOffering =
-  PrivateDatabase["private"]["Functions"]["provision_live_offering"];
-type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
+type ProvisionLiveOffering = PrivateDatabase["private"]["Functions"]["provision_live_offering"];
+type ProvisionLiveOfferingArgs = ProvisionLiveOffering["Args"];
 
 /**
  * The database remains the authority for every constraint below; these schemas
@@ -20,7 +19,7 @@ type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
 
 /** Mirrors public.offerings_code_check. */
 export const offeringCodeSchema = z.string().trim().min(1).max(32) satisfies z.ZodType<
-  ProvisionLiveCourseOfferingArgs["p_code"]
+  ProvisionLiveOfferingArgs["p_code"]
 >;
 
 export type OfferingCode = z.output<typeof offeringCodeSchema>;
@@ -30,14 +29,14 @@ export const offeringExternalUrlSchema = z
   .string()
   .max(2048)
   .regex(/^https?:\/\//) satisfies z.ZodType<
-  NonNullable<ProvisionLiveCourseOfferingArgs["p_external_url"]>
+  NonNullable<ProvisionLiveOfferingArgs["p_external_url"]>
 >;
 
 export type OfferingExternalUrl = z.output<typeof offeringExternalUrlSchema>;
 
 /** Mirrors the timestamp form accepted by public.offerings_time_window_check. */
 export const offeringTimestampSchema = z.iso.datetime({ offset: true }) satisfies z.ZodType<
-  NonNullable<ProvisionLiveCourseOfferingArgs["p_starts_at"]>
+  NonNullable<ProvisionLiveOfferingArgs["p_starts_at"]>
 >;
 
 export type OfferingTimestamp = z.output<typeof offeringTimestampSchema>;
@@ -47,7 +46,7 @@ export type OfferingTimestamp = z.output<typeof offeringTimestampSchema>;
  * `archived` is reachable through the lifecycle, never through creation.
  */
 type OfferingCreateStatusContract = Extract<
-  NonNullable<ProvisionLiveCourseOfferingArgs["p_status"]>,
+  NonNullable<ProvisionLiveOfferingArgs["p_status"]>,
   "draft" | "published"
 >;
 
@@ -62,7 +61,7 @@ export type OfferingCreateStatus = z.output<typeof offeringCreateStatusSchema>;
 export const membershipVerificationSchema = z.enum([
   "external_membership",
   "approval_only",
-]) satisfies z.ZodType<NonNullable<ProvisionLiveCourseOfferingArgs["p_membership_verification"]>>;
+]) satisfies z.ZodType<NonNullable<ProvisionLiveOfferingArgs["p_membership_verification"]>>;
 
 export type MembershipVerification = z.output<typeof membershipVerificationSchema>;
 
@@ -93,7 +92,7 @@ export const invitationEmailDomainSchema = z
     message: "Invitation email domain is invalid.",
   });
 
-export const githubCourseDefinitionConfigurationSchema = z
+export const githubTrackConfigurationSchema = z
   .strictObject({
     externalGroupId: githubExternalGroupIdSchema,
     externalGroupHandle: externalGroupHandleSchema,
@@ -103,9 +102,7 @@ export const githubCourseDefinitionConfigurationSchema = z
   })
   .readonly();
 
-export type GithubCourseDefinitionConfiguration = z.output<
-  typeof githubCourseDefinitionConfigurationSchema
->;
+export type GithubTrackConfiguration = z.output<typeof githubTrackConfigurationSchema>;
 
 /**
  * The closed request contract. Unknown fields are errors because every field
@@ -114,8 +111,8 @@ export type GithubCourseDefinitionConfiguration = z.output<
  */
 export const offeringCreateRequestSchema = z
   .strictObject({
-    offeringKey: courseOfferingKeySchema,
-    courseDefinitionKey: courseDefinitionKeySchema,
+    offeringKey: offeringKeySchema,
+    trackKey: trackKeySchema,
     code: offeringCodeSchema,
     ownerAuthUserId: authUserIdSchema,
     startsAt: offeringTimestampSchema.nullable(),
@@ -123,7 +120,7 @@ export const offeringCreateRequestSchema = z
     externalUrl: offeringExternalUrlSchema.nullable(),
     membershipVerification: membershipVerificationSchema,
     status: offeringCreateStatusSchema,
-    githubCourseDefinitionConfiguration: githubCourseDefinitionConfigurationSchema.nullable(),
+    githubTrackConfiguration: githubTrackConfigurationSchema.nullable(),
   })
   .readonly();
 
@@ -162,6 +159,6 @@ export type OfferingCreateCommand =
   | { readonly kind: "offering.create"; readonly request: OfferingCreateRequest }
   | {
       readonly kind: "offering.create.invalid";
-      readonly offeringKey: CourseOfferingKey;
+      readonly offeringKey: OfferingKey;
       readonly failure: OfferingCreateFailure;
     };

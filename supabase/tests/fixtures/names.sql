@@ -142,29 +142,29 @@ begin
 end;
 $function$;
 
-create function t.assignment_id(p_assignment_key text, p_offering text default 'a')
+create function t.task_id(p_task_key text, p_offering text default 'a')
 returns uuid language plpgsql stable security definer set search_path = ''
 as $function$
 declare
-  v_assignment_id uuid;
+  v_task_id uuid;
 begin
-  select assignment.id into strict v_assignment_id
-  from private.assignments as assignment
-  where assignment.offering_id = t.offering_id(p_offering)
-    and assignment.assignment_key = p_assignment_key;
-  return v_assignment_id;
+  select task.id into strict v_task_id
+  from private.tasks as task
+  where task.offering_id = t.offering_id(p_offering)
+    and task.task_key = p_task_key;
+  return v_task_id;
 end;
 $function$;
 
-create function t.assignment_version(p_assignment_key text)
+create function t.task_version(p_task_key text)
 returns text language plpgsql stable security definer set search_path = ''
 as $function$
 declare
   v_version text;
 begin
-  select fixture.assignment_version::text into strict v_version
-  from t.assignment_fixtures as fixture
-  where fixture.assignment_key = p_assignment_key;
+  select fixture.task_version::text into strict v_version
+  from t.task_fixtures as fixture
+  where fixture.task_key = p_task_key;
   return v_version;
 end;
 $function$;

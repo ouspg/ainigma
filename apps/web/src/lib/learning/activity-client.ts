@@ -1,15 +1,11 @@
 import { requestJson, type RequestOutcome } from "../http/json-request";
 import { routes } from "../routes";
-import { isAssignmentKey, isCourseDefinitionKey, isCourseOfferingKey } from "./identifiers";
+import { isTaskKey, isCourseDefinitionKey, isCourseOfferingKey } from "./identifiers";
 import type { LearningActivitySnapshot } from "./repository";
 
 // ActivityCenter hydrates on every participant page, so these guards are hand-written
 // rather than zod schemas: zod would add about 25 KB gzip to each of those pages.
-const assignmentActivityKinds = new Set([
-  "artifact_ready",
-  "instance_ready",
-  "assignment_completed",
-]);
+const taskActivityKinds = new Set(["artifact_ready", "instance_ready", "task_completed"]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const userTopicPattern = /^user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -36,8 +32,8 @@ function isPositiveSafeInteger(value: unknown): value is number {
 function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
   if (!isRecord(value)) return invalid();
   const {
-    assignmentId,
-    assignmentKey,
+    taskId,
+    taskKey,
     eventId,
     isCleared,
     kind,
@@ -61,23 +57,23 @@ function parseActivitySnapshot(value: unknown): LearningActivitySnapshot {
   const base = { eventId, offeringKey, courseDefinitionKey, occurredAt, isCleared };
 
   if (kind === "repository_ready" || kind === "offering_access_granted") {
-    if (assignmentId !== null || assignmentKey !== null) return invalid();
-    return { ...base, assignmentId: null, assignmentKey: null, kind };
+    if (taskId !== null || taskKey !== null) return invalid();
+    return { ...base, taskId: null, taskKey: null, kind };
   }
   if (
-    !assignmentActivityKinds.has(kind) ||
-    typeof assignmentId !== "string" ||
-    !uuidPattern.test(assignmentId) ||
-    typeof assignmentKey !== "string" ||
-    !isAssignmentKey(assignmentKey)
+    !taskActivityKinds.has(kind) ||
+    typeof taskId !== "string" ||
+    !uuidPattern.test(taskId) ||
+    typeof taskKey !== "string" ||
+    !isTaskKey(taskKey)
   ) {
     return invalid();
   }
   return {
     ...base,
-    assignmentId,
-    assignmentKey,
-    kind: kind as "artifact_ready" | "instance_ready" | "assignment_completed",
+    taskId,
+    taskKey,
+    kind: kind as "artifact_ready" | "instance_ready" | "task_completed",
   };
 }
 

@@ -19,4 +19,4 @@ plans
 notes
 backups
 # Private course build repositories, one clone per course.
-/course-builds/
+/track-builds/

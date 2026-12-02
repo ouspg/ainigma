@@ -148,11 +148,11 @@ export async function benchmarkAuthRequests({
     );
     assert(course, "The seeded multi-course participant must have an authored, published course.");
     const courseKey = `${course.track_key}-${course.offering_key}`;
-    const assignment = workspace.assignments.find(
+    const task = workspace.tasks.find(
       (item) => item.offering_key === course.offering_key && item.track_key === course.track_key,
     );
     assert(
-      assignment,
+      task,
       "The course must have a published assignment for the read-only endpoint benchmark.",
     );
     const cursor = workspace.activity[0]?.event_id ?? 1;
@@ -187,13 +187,13 @@ export async function benchmarkAuthRequests({
         },
       },
       {
-        name: "assignment_workspace",
-        path: `/api/courses/${courseKey}/assignment-workspace?assignmentKey=${encodeURIComponent(assignment.assignment_key)}`,
+        name: "task_workspace",
+        path: `/api/courses/${courseKey}/assignment-workspace?taskKey=${encodeURIComponent(task.task_key)}`,
         status: 200,
       },
       {
         name: "course_member_denied",
-        path: `/api/courses/test-course-a-missing/assignment-workspace?assignmentKey=${encodeURIComponent(assignment.assignment_key)}`,
+        path: `/api/courses/test-course-a-missing/assignment-workspace?taskKey=${encodeURIComponent(task.task_key)}`,
         status: 403,
       },
     ];
@@ -265,7 +265,7 @@ export async function benchmarkAuthRequests({
       "desk",
       "activity",
       "course_overview",
-      "assignment_workspace",
+      "task_workspace",
     ]) {
       const scenario = cases.find((item) => item.name === name);
       const samples = [];

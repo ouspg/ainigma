@@ -76,7 +76,7 @@ select pg_temp.dev_login(:'ingress_login', :'ingress_password', 'ainigma_ingress
 select private.register_worker_host(
   :'worker_host_id', :'worker_login', 'instance_worker', 'dev-sandbox-worker', :'offering_id'
 );
-select private.register_worker_assignment_support(:'worker_host_id', 'instance');
+select private.register_worker_task_support(:'worker_host_id', 'instance');
 select private.register_ingress_host(:'ingress_host_id', :'ingress_login', 'dev-ingress', :ingress_uid);
 select private.register_worker_ingress_endpoint(
   :'endpoint_id', :'worker_host_id', :'endpoint_generation', 'local_unix',

@@ -404,7 +404,7 @@ async fn confirm_absent_member<P: ExternalPlatform>(
     }
 }
 
-/// Confirm an access record without an invitation. A student can already be an
+/// Confirm an access record without an invitation. A participant can already be an
 /// organization member.
 async fn reconcile_existing_member(
     database: &PgPool,

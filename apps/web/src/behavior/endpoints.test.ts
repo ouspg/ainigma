@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 // The harness registers the module doubles, so it is imported before application code.
 import {
-  assignmentProgress,
+  taskProgress,
   authenticate,
   courseRouteKey,
   dependencies,
@@ -17,10 +17,10 @@ import { PublicRpcError } from "../lib/supabase/rpc";
 import { routes } from "../lib/routes";
 import { POST as requestCourseAccess } from "../pages/api/courses/[offering]/access-request";
 import { POST as requestCourseRepository } from "../pages/api/courses/[offering]/repository";
-import { GET as getAssignmentDownload } from "../pages/api/courses/[offering]/assignment-downloads/[output]";
+import { GET as getTaskDownload } from "../pages/api/courses/[offering]/assignment-downloads/[output]";
 import {
-  GET as getAssignmentWorkspace,
-  POST as mutateAssignmentWorkspace,
+  GET as getTaskWorkspace,
+  POST as mutateTaskWorkspace,
 } from "../pages/api/courses/[offering]/assignment-workspace";
 import { POST as signOut } from "../pages/auth/sign-out";
 import { POST as startAuthentication } from "../pages/auth/start";
@@ -40,8 +40,8 @@ describe("endpoint behavior baseline", () => {
       ),
     );
     const workspaceResponse = await runEndpoint(
-      mutateAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      mutateTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
         `/api/courses/${courseRouteKey}/assignment-workspace`,
         {
@@ -49,8 +49,8 @@ describe("endpoint behavior baseline", () => {
           headers: { ...crossOrigin, "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "submit_answer",
-            assignmentKey: "investigation-flag",
-            subpartKey: "answer",
+            taskKey: "investigation-flag",
+            stageKey: "answer",
             value: "answer",
             idempotencyKey: "answer-request-0001",
           }),
@@ -101,8 +101,8 @@ describe("endpoint behavior baseline", () => {
 
   it("rejects a JSON mutation without the JSON media type", async () => {
     const response = await runEndpoint(
-      mutateAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      mutateTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
         `/api/courses/${courseRouteKey}/assignment-workspace`,
         {
@@ -208,10 +208,10 @@ describe("endpoint behavior baseline", () => {
   it("loads assignment progress only after authentication and membership", async () => {
     authenticate();
     const response = await runEndpoint(
-      getAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      getTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
-        `/api/courses/${courseRouteKey}/assignment-workspace?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-workspace?taskKey=investigation-flag`,
         { method: "GET" },
         { offering: courseRouteKey },
       ),
@@ -220,7 +220,7 @@ describe("endpoint behavior baseline", () => {
     expect(response.status).toBe(200);
     expectPrivate(response);
     expect(dependencies.loadCourseMembership).toHaveBeenCalledOnce();
-    expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
+    expect(dependencies.loadTaskProgress).toHaveBeenCalledWith(
       supabase,
       courseRouteKey,
       "investigation-flag",
@@ -232,10 +232,10 @@ describe("endpoint behavior baseline", () => {
     dependencies.loadCourseMembership.mockResolvedValue(null);
 
     const response = await runEndpoint(
-      getAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      getTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
-        `/api/courses/${courseRouteKey}/assignment-workspace?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-workspace?taskKey=investigation-flag`,
         { method: "GET" },
         { offering: courseRouteKey },
       ),
@@ -243,7 +243,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(403);
     expectPrivate(response);
-    expect(dependencies.loadAssignmentProgress).not.toHaveBeenCalled();
+    expect(dependencies.loadTaskProgress).not.toHaveBeenCalled();
   });
 
   it("binds a private assignment download to the authorized route before signing it", async () => {
@@ -260,10 +260,10 @@ describe("endpoint behavior baseline", () => {
     authenticate();
     const outputId = "90000000-0000-4000-8000-000000000002";
     const response = await runEndpoint(
-      getAssignmentDownload,
-      routes.courseAssignmentDownload.pattern,
+      getTaskDownload,
+      routes.courseTaskDownload.pattern,
       endpointContext(
-        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?taskKey=investigation-flag`,
         { method: "GET" },
         { offering: courseRouteKey, output: outputId },
       ),
@@ -274,14 +274,14 @@ describe("endpoint behavior baseline", () => {
       "http://127.0.0.1:8000/storage/v1/object/sign/assignment-downloads/signed?token=signed-token&download=starter-files.zip",
     );
     expectPrivate(response);
-    expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
+    expect(dependencies.loadTaskProgress).toHaveBeenCalledWith(
       supabase,
       courseRouteKey,
       "investigation-flag",
     );
-    expect(dependencies.resolveAssignmentDownload).toHaveBeenCalledWith(
+    expect(dependencies.resolveTaskDownload).toHaveBeenCalledWith(
       supabase,
-      assignmentProgress.assignmentId,
+      taskProgress.taskId,
       outputId,
     );
     expect(supabase.storage.from).toHaveBeenCalledWith("assignment-downloads");
@@ -306,10 +306,10 @@ describe("endpoint behavior baseline", () => {
     authenticate();
     const outputId = "90000000-0000-4000-8000-000000000002";
     const response = await runEndpoint(
-      getAssignmentDownload,
-      routes.courseAssignmentDownload.pattern,
+      getTaskDownload,
+      routes.courseTaskDownload.pattern,
       endpointContext(
-        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?taskKey=investigation-flag`,
         { method: "GET" },
         { offering: courseRouteKey, output: outputId },
       ),
@@ -335,10 +335,10 @@ describe("endpoint behavior baseline", () => {
     authenticate();
     const outputId = "90000000-0000-4000-8000-000000000002";
     const response = await runEndpoint(
-      getAssignmentDownload,
-      routes.courseAssignmentDownload.pattern,
+      getTaskDownload,
+      routes.courseTaskDownload.pattern,
       endpointContext(
-        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-downloads/${outputId}?taskKey=investigation-flag`,
         { method: "GET" },
         { offering: courseRouteKey, output: outputId },
       ),
@@ -352,8 +352,8 @@ describe("endpoint behavior baseline", () => {
   it("binds a workspace flag to the authenticated course assignment and published subpart", async () => {
     authenticate();
     const response = await runEndpoint(
-      mutateAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      mutateTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
         `/api/courses/${courseRouteKey}/assignment-workspace`,
         {
@@ -361,8 +361,8 @@ describe("endpoint behavior baseline", () => {
           headers: { Origin: origin, "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "submit_answer",
-            assignmentKey: "investigation-flag",
-            subpartKey: "answer",
+            taskKey: "investigation-flag",
+            stageKey: "answer",
             value: "flag{candidate}",
             idempotencyKey: "answer-request-0001",
           }),
@@ -374,18 +374,18 @@ describe("endpoint behavior baseline", () => {
     expect(response.status).toBe(200);
     expectPrivate(response);
     await expect(response.json()).resolves.toEqual({
-      subpartKey: "answer",
+      stageKey: "answer",
       generationId: "90000000-0000-4000-8000-000000000004",
       verdict: "correct",
     });
-    expect(dependencies.loadAssignmentProgress).toHaveBeenCalledWith(
+    expect(dependencies.loadTaskProgress).toHaveBeenCalledWith(
       supabase,
       courseRouteKey,
       "investigation-flag",
     );
-    expect(dependencies.submitAssignmentAnswer).toHaveBeenCalledWith(supabase, {
-      assignmentId: assignmentProgress.assignmentId,
-      subpartKey: "answer",
+    expect(dependencies.submitTaskAnswer).toHaveBeenCalledWith(supabase, {
+      taskId: taskProgress.taskId,
+      stageKey: "answer",
       answer: "flag{candidate}",
       idempotencyKey: "answer-request-0001",
     });
@@ -393,17 +393,17 @@ describe("endpoint behavior baseline", () => {
 
   it("returns overall completion even after the instance stops", async () => {
     authenticate();
-    dependencies.loadAssignmentProgress.mockResolvedValueOnce({
-      ...assignmentProgress,
+    dependencies.loadTaskProgress.mockResolvedValueOnce({
+      ...taskProgress,
       completedSteps: ["answer"],
       generationLocked: true,
       status: "completed",
     });
     const response = await runEndpoint(
-      getAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      getTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
-        `/api/courses/${courseRouteKey}/assignment-workspace?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-workspace?taskKey=investigation-flag`,
         { method: "GET" },
         { offering: courseRouteKey },
       ),
@@ -414,38 +414,38 @@ describe("endpoint behavior baseline", () => {
     await expect(response.json()).resolves.toMatchObject({
       workspace: { state: "stopped" },
       progress: { status: "completed", generationLocked: true },
-      answers: [{ subpartKey: "answer", completed: true }],
+      answers: [{ stageKey: "answer", completed: true }],
     });
   });
 
   it("rejects a workspace from a different assignment version", async () => {
     authenticate();
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    dependencies.loadAssignmentWorkspaceStatus.mockResolvedValueOnce({
-      assignmentId: assignmentProgress.assignmentId,
-      assignmentKey: assignmentProgress.assignmentKey,
-      assignmentVersion: "other-version",
+    dependencies.loadTaskWorkspaceStatus.mockResolvedValueOnce({
+      taskId: taskProgress.taskId,
+      taskKey: taskProgress.taskKey,
+      taskVersion: "other-version",
     });
     const response = await runEndpoint(
-      getAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      getTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
-        `/api/courses/${courseRouteKey}/assignment-workspace?assignmentKey=investigation-flag`,
+        `/api/courses/${courseRouteKey}/assignment-workspace?taskKey=investigation-flag`,
         { method: "GET" },
         { offering: courseRouteKey },
       ),
     );
 
     expect(response.status).toBe(503);
-    expect(dependencies.loadChallengeConnectionStatus).not.toHaveBeenCalled();
+    expect(dependencies.loadIngressConnectionStatus).not.toHaveBeenCalled();
     expect(logged).toHaveBeenCalledOnce();
   });
 
   it("rejects a workspace subpart not published for the assignment", async () => {
     authenticate();
     const response = await runEndpoint(
-      mutateAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      mutateTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
         `/api/courses/${courseRouteKey}/assignment-workspace`,
         {
@@ -453,8 +453,8 @@ describe("endpoint behavior baseline", () => {
           headers: { Origin: origin, "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "submit_answer",
-            assignmentKey: "investigation-flag",
-            subpartKey: "other-stage",
+            taskKey: "investigation-flag",
+            stageKey: "other-stage",
             value: "flag{candidate}",
             idempotencyKey: "answer-request-0002",
           }),
@@ -464,21 +464,21 @@ describe("endpoint behavior baseline", () => {
     );
 
     expect(response.status).toBe(404);
-    expect(dependencies.submitAssignmentAnswer).not.toHaveBeenCalled();
+    expect(dependencies.submitTaskAnswer).not.toHaveBeenCalled();
   });
 
   it("fails closed if grading returns a different assignment identity", async () => {
     authenticate();
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    dependencies.submitAssignmentAnswer.mockResolvedValueOnce({
-      assignmentId: "90000000-0000-0000-0000-000000000099",
-      subpartKey: "answer",
+    dependencies.submitTaskAnswer.mockResolvedValueOnce({
+      taskId: "90000000-0000-0000-0000-000000000099",
+      stageKey: "answer",
       generationId: "90000000-0000-4000-8000-000000000004",
       verdict: "correct",
     });
     const response = await runEndpoint(
-      mutateAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      mutateTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
         `/api/courses/${courseRouteKey}/assignment-workspace`,
         {
@@ -486,8 +486,8 @@ describe("endpoint behavior baseline", () => {
           headers: { Origin: origin, "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "submit_answer",
-            assignmentKey: "investigation-flag",
-            subpartKey: "answer",
+            taskKey: "investigation-flag",
+            stageKey: "answer",
             value: "flag{candidate}",
             idempotencyKey: "answer-request-0001",
           }),
@@ -506,17 +506,17 @@ describe("endpoint behavior baseline", () => {
   it("reports a database rate limit as a wait instead of an unavailable workspace", async () => {
     authenticate();
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    dependencies.requestAssignmentWorkspace.mockRejectedValueOnce(
+    dependencies.requestTaskWorkspace.mockRejectedValueOnce(
       new PublicRpcError(
         "The assignment service is unavailable.",
         "PT429",
-        "assignment_request_rate_limited",
-        { code: "PT429", message: "assignment_request_rate_limited" },
+        "task_request_rate_limited",
+        { code: "PT429", message: "task_request_rate_limited" },
       ),
     );
     const response = await runEndpoint(
-      mutateAssignmentWorkspace,
-      routes.courseAssignmentWorkspace.pattern,
+      mutateTaskWorkspace,
+      routes.courseTaskWorkspace.pattern,
       endpointContext(
         `/api/courses/${courseRouteKey}/assignment-workspace`,
         {
@@ -524,7 +524,7 @@ describe("endpoint behavior baseline", () => {
           headers: { Origin: origin, "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "start",
-            assignmentKey: "investigation-flag",
+            taskKey: "investigation-flag",
             idempotencyKey: "lab-request-0001",
           }),
         },
@@ -534,7 +534,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(429);
     await expect(response.json()).resolves.toEqual({
-      error: "assignment_request_rate_limited",
+      error: "task_request_rate_limited",
     });
     expect(warned).toHaveBeenCalledWith(
       "[ainigma]",

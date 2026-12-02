@@ -1,13 +1,13 @@
 import type { APIRoute } from "astro";
 import { z } from "astro/zod";
-import { resolveAssignmentDownload } from "../../../../../lib/assignment-workspace/repository";
-import { assignmentKeySchema } from "../../../../../lib/learning/identifier-schemas";
+import { resolveTaskDownload } from "../../../../../lib/task-workspace/repository";
+import { taskKeySchema } from "../../../../../lib/learning/identifier-schemas";
 import {
   jsonResponse,
   mapRpcError,
   requireEndpointRequest,
 } from "../../../../../lib/http/endpoint";
-import { loadAssignmentProgress } from "../../../../../lib/progress/assignment-progress";
+import { loadTaskProgress } from "../../../../../lib/progress/task-progress";
 import {
   getSupabasePublicConfig,
   getSupabaseServerConfig,
@@ -17,28 +17,18 @@ const outputIdSchema = z.uuid();
 const SIGNED_DOWNLOAD_TTL_SECONDS = 60;
 
 export const GET: APIRoute = async (context) => {
-  const authorized = requireEndpointRequest(context, "courseAssignmentDownload");
+  const authorized = requireEndpointRequest(context, "courseTaskDownload");
   const { courseRouteKey } = authorized.params;
 
-  const assignmentKey = assignmentKeySchema.safeParse(
-    context.url.searchParams.get("assignmentKey"),
-  );
+  const taskKey = taskKeySchema.safeParse(context.url.searchParams.get("taskKey"));
   const outputId = outputIdSchema.safeParse(context.params.output);
-  if (!assignmentKey.success || !outputId.success) {
-    return jsonResponse({ error: "invalid_assignment_download_request" }, 400);
+  if (!taskKey.success || !outputId.success) {
+    return jsonResponse({ error: "invalid_task_download_request" }, 400);
   }
 
   try {
-    const progress = await loadAssignmentProgress(
-      authorized.supabase,
-      courseRouteKey,
-      assignmentKey.data,
-    );
-    const download = await resolveAssignmentDownload(
-      authorized.supabase,
-      progress.assignmentId,
-      outputId.data,
-    );
+    const progress = await loadTaskProgress(authorized.supabase, courseRouteKey, taskKey.data);
+    const download = await resolveTaskDownload(authorized.supabase, progress.taskId, outputId.data);
     const { data, error } = await authorized.supabase.storage
       .from("assignment-downloads")
       .createSignedUrl(download.objectRef, SIGNED_DOWNLOAD_TTL_SECONDS, {

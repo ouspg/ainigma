@@ -1,0 +1,50 @@
+---
+import TaskWorkspaceIsland from "../islands/TaskWorkspaceIsland";
+import TaskIsland from "../islands/TaskIsland";
+import TaskWorksheet from "../islands/TaskWorksheet";
+import {
+  taskWorksheetSchema,
+  type TaskWorksheetDefinition,
+} from "../../lib/task-workspace/worksheet";
+import CourseInteraction from "./CourseInteraction.astro";
+import type { AnswerKind } from "../../lib/task-workspace/display";
+import { buildCourseRouteKey } from "../../lib/learning/identifiers";
+import { taskWorkspaceAnchor } from "../../lib/task-workspace/anchors";
+import { getLocale } from "../../lib/i18n";
+import { requireRouteContext } from "../../lib/middleware/request-state";
+
+interface Props {
+  taskKey: string;
+  answerKind?: AnswerKind;
+  worksheet?: TaskWorksheetDefinition;
+}
+
+const { taskKey, answerKind = "answer" } = Astro.props;
+const worksheet = Astro.props.worksheet === undefined
+  ? undefined
+  : taskWorksheetSchema.parse(Astro.props.worksheet);
+// The page navigation and the dashboard link to the same derived anchor, so the
+// section identity is never authored per workspace.
+const anchor = taskWorkspaceAnchor(taskKey);
+const { offering, accessState } = requireRouteContext(Astro.locals.routeContext, "course");
+const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
+const locale = getLocale(Astro.currentLocale);
+---
+
+<section id={anchor} class="task-island-anchor" data-task-key={taskKey}>
+  <CourseInteraction courseRouteKey={courseRouteKey}>
+    <TaskWorkspaceIsland
+      client:idle
+      {taskKey}
+      {answerKind}
+      {locale}
+      courseRouteKey={courseRouteKey}
+      {...(worksheet ? { worksheet } : {})}
+    />
+  </CourseInteraction>
+  {worksheet && accessState !== "active" && (
+    <TaskIsland title={worksheet.title} description={worksheet.description} status={null}>
+      <TaskWorksheet {worksheet} {locale} />
+    </TaskIsland>
+  )}
+</section>

@@ -1,10 +1,10 @@
 ---
 import LearningLayout from "./LearningLayout.astro";
 import ReadingWorkspace from "../pages/ReadingWorkspace.astro";
-import type { AssignmentPageDeadline } from "../../lib/learning/assignment-page-deadline";
+import type { TaskPageDeadline } from "../../lib/learning/task-page-deadline";
 import type { CoursePageData, OutlineSection } from "../../lib/learning/catalog";
 import type { CourseFile } from "../../lib/learning/course-files";
-import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
+import type { TaskWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
 import { buildCourseRouteKey } from "../../lib/learning/identifiers";
 import type {
   ReadingHeaderMeta,
@@ -15,7 +15,7 @@ import type { AppPath } from "../../lib/routes";
 
 interface Props {
   currentPath: AppPath;
-  deadline?: AssignmentPageDeadline;
+  deadline?: TaskPageDeadline;
   eyebrow: string;
   files: readonly CourseFile[];
   locale: Locale;
@@ -26,7 +26,7 @@ interface Props {
   previous?: ReadingPageLink;
   summary: string;
   title: string;
-  workspaces?: readonly AssignmentWorkspaceDefinition[];
+  workspaces?: readonly TaskWorkspaceDefinition[];
 }
 
 const {

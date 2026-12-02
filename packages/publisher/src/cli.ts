@@ -2,12 +2,9 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { runDependencyCommand } from "./deps/command.ts";
-import { runBootstrapAssignmentCommand } from "./course/command.ts";
-import type { BootstrapAssignmentDatabase } from "./course/bootstrap-assignment.ts";
-import {
-  runPublishAssignmentsCommand,
-  type PublishAssignmentsDatabase,
-} from "./course/publish-assignments.ts";
+import { runBootstrapTaskCommand } from "./track/command.ts";
+import type { BootstrapTaskDatabase } from "./track/bootstrap-task.ts";
+import { runPublishTasksCommand, type PublishTasksDatabase } from "./track/publish-tasks.ts";
 import { processExecutor } from "./deps/process.ts";
 import type { AinigmaCommand } from "./domain/command.ts";
 import {
@@ -39,17 +36,15 @@ export type CliRuntime = {
   readonly confirmMajorUpdate?: MajorUpdateConfirmer;
   /** Injected publisher database boundary; resolved from the environment when absent. */
   readonly database?: OfferingDatabase;
-  /** Injected temporary assignment-publication boundary; resolved from the environment when absent. */
-  readonly assignmentDatabase?: BootstrapAssignmentDatabase;
-  /** Injected TOML assignment-release publication boundary. */
-  readonly publishAssignmentsDatabase?: PublishAssignmentsDatabase;
+  /** Injected temporary task-publication boundary; resolved from the environment when absent. */
+  readonly taskDatabase?: BootstrapTaskDatabase;
+  /** Injected TOML task-release publication boundary. */
+  readonly publishTasksDatabase?: PublishTasksDatabase;
 };
-type Runtime = Required<
-  Omit<CliRuntime, "database" | "assignmentDatabase" | "publishAssignmentsDatabase">
-> & {
+type Runtime = Required<Omit<CliRuntime, "database" | "taskDatabase" | "publishTasksDatabase">> & {
   readonly database: OfferingDatabase | undefined;
-  readonly assignmentDatabase: BootstrapAssignmentDatabase | undefined;
-  readonly publishAssignmentsDatabase: PublishAssignmentsDatabase | undefined;
+  readonly taskDatabase: BootstrapTaskDatabase | undefined;
+  readonly publishTasksDatabase: PublishTasksDatabase | undefined;
 };
 
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -105,8 +100,8 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
       logger: runtime.logger ?? silentLogger,
       confirmMajorUpdate: runtime.confirmMajorUpdate ?? confirmMajorUpdate,
       database: runtime.database,
-      assignmentDatabase: runtime.assignmentDatabase,
-      publishAssignmentsDatabase: runtime.publishAssignmentsDatabase,
+      taskDatabase: runtime.taskDatabase,
+      publishTasksDatabase: runtime.publishTasksDatabase,
     };
   }
   const level =
@@ -124,8 +119,8 @@ function runtimeFor(command: AinigmaCommand, runtime: CliRuntime | undefined, io
     logger,
     confirmMajorUpdate,
     database: undefined,
-    assignmentDatabase: undefined,
-    publishAssignmentsDatabase: undefined,
+    taskDatabase: undefined,
+    publishTasksDatabase: undefined,
   };
 }
 
@@ -158,29 +153,29 @@ async function execute(
       database: runtime.database,
     });
   }
-  if (command.kind === "course.publish-bootstrap-assignment") {
-    return runBootstrapAssignmentCommand(command, {
+  if (command.kind === "track.publish-bootstrap-task") {
+    return runBootstrapTaskCommand(command, {
       io,
       environment: process.env,
-      database: runtime.assignmentDatabase,
+      database: runtime.taskDatabase,
     });
   }
-  if (command.kind === "course.publish-assignments") {
-    return runPublishAssignmentsCommand(command, {
+  if (command.kind === "track.publish-tasks") {
+    return runPublishTasksCommand(command, {
       io,
       environment: process.env,
-      database: runtime.publishAssignmentsDatabase,
+      database: runtime.publishTasksDatabase,
     });
   }
   switch (command.kind) {
     case "check": {
       const source = command.input.kind === "file" ? command.input.path : "stdin";
-      renderLine(io.err, `ainigma course check (${source}): not implemented yet`);
+      renderLine(io.err, `ainigma track check (${source}): not implemented yet`);
       return exitCode.failure;
     }
-    case "course.build":
-    case "course.diff":
-    case "course.test":
+    case "track.build":
+    case "track.diff":
+    case "track.test":
     case "inspect":
       renderLine(io.err, `ainigma ${command.kind}: not implemented yet`);
       return exitCode.failure;

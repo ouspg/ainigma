@@ -32,9 +32,9 @@ function week(courseSlug: string, weekSlug: string, weekNumber: number) {
   });
 }
 
-function assignment(courseSlug: string, weekSlug: string, slug: string, order = 0) {
+function task(courseSlug: string, weekSlug: string, slug: string, order = 0) {
   return record(`${courseSlug}/${weekSlug}/${slug}.mdx`, {
-    kind: "assignment",
+    kind: "task",
     order,
     title: `Assignment ${slug}`,
     summary: "Assignment summary",
@@ -43,14 +43,14 @@ function assignment(courseSlug: string, weekSlug: string, slug: string, order = 
   });
 }
 
-function assignmentWithFiles(
+function taskWithFiles(
   courseSlug: string,
   weekSlug: string,
   slug: string,
   files: readonly Record<string, unknown>[],
 ) {
   return record(`${courseSlug}/${weekSlug}/${slug}.mdx`, {
-    kind: "assignment",
+    kind: "task",
     order: 0,
     title: `Assignment ${slug}`,
     summary: "Assignment summary",
@@ -90,11 +90,11 @@ describe("course manifest", () => {
   it("is deterministic when filesystem input order changes", () => {
     const records = [
       course("course-b", "definition-b", 2),
-      assignment("course-a", "week-01", "zeta", 1),
+      task("course-a", "week-01", "zeta", 1),
       reading("course-a", "week-01", "last", 2),
       week("course-a", "week-02", 2),
       course("course-a", "definition-a", 1),
-      assignment("course-a", "week-01", "alpha", 1),
+      task("course-a", "week-01", "alpha", 1),
       reading("course-a", "week-01", "first", 1),
       week("course-a", "week-01", 1),
     ];
@@ -106,10 +106,7 @@ describe("course manifest", () => {
       "definition-b",
     ]);
     expect(definitions[0]?.weeks.map((entry) => entry.slug)).toEqual(["week-01", "week-02"]);
-    expect(definitions[0]?.weeks[0]?.assignments.map((entry) => entry.slug)).toEqual([
-      "alpha",
-      "zeta",
-    ]);
+    expect(definitions[0]?.weeks[0]?.tasks.map((entry) => entry.slug)).toEqual(["alpha", "zeta"]);
     expect(definitions[0]?.weeks[0]?.readings.map((entry) => entry.slug)).toEqual([
       "first",
       "last",
@@ -120,7 +117,7 @@ describe("course manifest", () => {
     const definition = buildCourseDefinitions([
       course("course-a"),
       week("course-a", "week-01", 1),
-      assignment("course-a", "week-01", "task-one", 1),
+      task("course-a", "week-01", "task-one", 1),
       record("course-a/week-01/grading.md", {
         kind: "course-page",
         page: "grading",
@@ -132,7 +129,7 @@ describe("course manifest", () => {
 
     expect(definition?.weeks[0]?.navigation).toEqual([
       { kind: "page", slug: "grading", title: "Grading" },
-      { kind: "assignment", slug: "task-one", title: "Assignment task-one" },
+      { kind: "task", slug: "task-one", title: "Assignment task-one" },
     ]);
   });
 
@@ -140,7 +137,7 @@ describe("course manifest", () => {
     const definition = buildCourseDefinitions([
       course("course-a"),
       week("course-a", "week-01", 1),
-      assignment("course-a", "week-01", "task-one", 1),
+      task("course-a", "week-01", "task-one", 1),
       record("course-a/week-01/grading.md", {
         kind: "course-page",
         page: "grading",
@@ -162,14 +159,14 @@ describe("course manifest", () => {
     expect(definition?.pages).toEqual([]);
     expect(definition?.weeks[0]?.pages).toEqual([]);
     expect(definition?.weeks[0]?.navigation).toEqual([
-      { kind: "assignment", slug: "task-one", title: "Assignment task-one" },
+      { kind: "task", slug: "task-one", title: "Assignment task-one" },
     ]);
-    expect(definition?.assignmentCount).toBe(1);
+    expect(definition?.taskCount).toBe(1);
   });
 
   it("builds highlighted text previews while keeping binary files as downloads", async () => {
     const records = [
-      assignmentWithFiles("software-hardware-security", "week-03", "task-1-buffer-overflows", [
+      taskWithFiles("software-hardware-security", "week-03", "task-1-buffer-overflows", [
         {
           id: "source",
           path: "assets/src/vuln_progs/overflow.c",
@@ -228,10 +225,8 @@ describe("course manifest", () => {
   it("shares a preview without enabling it for a download-only reference", async () => {
     const file = { id: "source", path: "assets/src/vuln_progs/overflow.c", language: "C" };
     const records = [
-      assignmentWithFiles("software-hardware-security", "week-03", "first", [
-        { ...file, preview: true },
-      ]),
-      assignmentWithFiles("software-hardware-security", "week-03", "second", [
+      taskWithFiles("software-hardware-security", "week-03", "first", [{ ...file, preview: true }]),
+      taskWithFiles("software-hardware-security", "week-03", "second", [
         { ...file, preview: true },
       ]),
       reading("software-hardware-security", "week-03", "download", 0, [file]),
@@ -252,10 +247,10 @@ describe("course manifest", () => {
     const file = { id: "source", path: "assets/src/vuln_progs/overflow.c", preview: true };
     await expect(
       buildCourseFileManifest([
-        assignmentWithFiles("software-hardware-security", "week-03", "first", [
+        taskWithFiles("software-hardware-security", "week-03", "first", [
           { ...file, language: "C" },
         ]),
-        assignmentWithFiles("software-hardware-security", "week-03", "second", [
+        taskWithFiles("software-hardware-security", "week-03", "second", [
           { ...file, language: "Python" },
         ]),
       ]),
@@ -316,7 +311,7 @@ describe("course manifest", () => {
   ])("rejects $name", async ({ files, message }) => {
     await expect(
       buildCourseFileManifest([
-        assignmentWithFiles("software-hardware-security", "week-03", "files", files),
+        taskWithFiles("software-hardware-security", "week-03", "files", files),
       ]),
     ).rejects.toThrow(message);
   });
@@ -324,7 +319,7 @@ describe("course manifest", () => {
   it.each([
     {
       name: "an assignment without a week overview",
-      records: [course("course-a"), assignment("course-a", "week-01", "orphan")],
+      records: [course("course-a"), task("course-a", "week-01", "orphan")],
       message: "has no containing week",
     },
     {
@@ -376,15 +371,15 @@ describe("course manifest", () => {
         course("course-a"),
         week("course-a", "week-01", 1),
         record("course-a/week-01/readings/not-a-reading.mdx", {
-          kind: "assignment",
+          kind: "task",
           order: 0,
-          title: "Assignment",
+          title: "Task",
           summary: "Assignment summary",
           estimatedMinutes: 10,
           points: 1,
         }),
       ],
-      message: "expected course-a/<week>/<assignment>.mdx",
+      message: "expected course-a/<week>/<task>.mdx",
     },
   ])("rejects $name", ({ records, message }) => {
     expect(() => buildCourseDefinitions(records)).toThrow(message);

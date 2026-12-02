@@ -1,15 +1,11 @@
 import { Button } from "@astryxdesign/core/Button";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import type { AssignmentDownload } from "../../../lib/assignment-workspace/contract";
-import {
-  formatBytes,
-  formatCopy,
-  type WorkspaceCopy,
-} from "../../../lib/assignment-workspace/display";
+import type { TaskDownload } from "../../../lib/task-workspace/contract";
+import { formatBytes, formatCopy, type WorkspaceCopy } from "../../../lib/task-workspace/display";
 
 interface Props {
-  downloads: readonly AssignmentDownload[];
+  downloads: readonly TaskDownload[];
   copy: WorkspaceCopy;
 }
 

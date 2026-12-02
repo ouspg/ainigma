@@ -1,7 +1,7 @@
 //! Generic durable artifact-builder worker engine.
 //!
-//! Claims `build_assignment_artifact` jobs from PostgreSQL as a dedicated
-//! worker login and drives each through a pluggable [`AssignmentBuild`]:
+//! Claims `build_task_artifact` jobs from PostgreSQL as a dedicated
+//! worker login and drives each through a pluggable [`TaskBuild`]:
 //! a fail-closed gate, a lease-renewed blocking build, verifier
 //! registration, and a digest-pinned commit — or a best-effort fail.
 //!
@@ -11,8 +11,8 @@
 //! idempotency (same input → same output; idempotent RPCs for identical
 //! input) is the strategy's contract, not the engine's.
 //!
-//! [`configured::ConfiguredAssignmentBuild`] executes validated TOML
-//! assignments through one shell-entrypoint protocol. The worker binary loads
+//! [`configured::ConfiguredTaskBuild`] executes validated TOML
+//! tasks through one shell-entrypoint protocol. The worker binary loads
 //! that TOML at startup; no track is compiled into it.
 
 pub mod configured;
@@ -182,27 +182,27 @@ impl StorageConfig {
     }
 }
 
-/// One claimed job: the operation, its lease token, the assignment
+/// One claimed job: the operation, its lease token, the task
 /// generation.
 #[derive(Clone)]
 pub struct Job {
     pub operation_id: Uuid,
     pub lease_token: Uuid,
     pub generation_id: Uuid,
-    /// Assignment contract selected by the immutable generation input.
-    pub assignment_key: String,
+    /// Task contract selected by the immutable generation input.
+    pub task_key: String,
 }
 
-/// One generated verifier: subpart key and expected answer (never log the
+/// One generated verifier: stage key and expected answer (never log the
 /// answer).
 #[derive(Clone)]
 pub struct Verifier {
-    pub subpart_key: String,
+    pub stage_key: String,
     pub expected_answer: String,
 }
 
 /// An immutable JSON object exposed by the participant output API. Its shape is
-/// assignment-specific; the database enforces the same 64 KiB object limit.
+/// task-specific; the database enforces the same 64 KiB object limit.
 #[derive(Clone, Debug)]
 pub struct InstructionOutput {
     output_key: String,
@@ -261,19 +261,19 @@ pub struct BuildOutput {
     pub instructions: Vec<InstructionOutput>,
 }
 
-/// One assignment version a deployed contract builds. The worker declares the
+/// One task version a deployed contract builds. The worker declares the
 /// list on every claim; the database hands it only published versions with the
-/// same major that are not newer (`private.assignment_version_compatible`).
+/// same major that are not newer (`private.task_version_compatible`).
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct BuildableVersion {
     pub track_key: String,
-    pub assignment_key: String,
+    pub task_key: String,
     pub version: String,
 }
 
 /// A build strategy for the engine.
-pub trait AssignmentBuild: Send + Sync {
-    /// The assignment versions declared on every claim.
+pub trait TaskBuild: Send + Sync {
+    /// The task versions declared on every claim.
     fn buildable(&self) -> Vec<BuildableVersion>;
     /// Fail-closed gate: `Err(reason)` fails the job without building.
     fn gate<'a>(
@@ -296,7 +296,7 @@ pub trait AssignmentBuild: Send + Sync {
 /// The worker loop: start the process generation (fencing the predecessor),
 /// then claim and process jobs until the process is killed (the DB
 /// recovers what it leaves).
-pub async fn run_worker<B: AssignmentBuild + 'static>(
+pub async fn run_worker<B: TaskBuild + 'static>(
     cfg: WorkerConfig,
     build: Arc<B>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -326,7 +326,7 @@ pub async fn run_worker<B: AssignmentBuild + 'static>(
 /// Start one fenced worker process, claim at most one job, and return whether
 /// work was claimed. Useful for supervised one-shot deployments and end-to-end
 /// tests; it uses the same claim/build/upload/commit path as [`run_worker`].
-pub async fn run_worker_once<B: AssignmentBuild + 'static>(
+pub async fn run_worker_once<B: TaskBuild + 'static>(
     cfg: WorkerConfig,
     build: Arc<B>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
@@ -346,7 +346,7 @@ pub async fn run_worker_once<B: AssignmentBuild + 'static>(
     Ok(true)
 }
 
-async fn process<B: AssignmentBuild + 'static>(
+async fn process<B: TaskBuild + 'static>(
     pool: &PgPool,
     cfg: &WorkerConfig,
     build: &Arc<B>,
@@ -409,7 +409,7 @@ async fn process<B: AssignmentBuild + 'static>(
                 if let Err(e) = register_verifier(
                     pool,
                     &job,
-                    &verifier.subpart_key,
+                    &verifier.stage_key,
                     &verifier.expected_answer,
                     cfg.pepper,
                 )
@@ -627,7 +627,7 @@ async fn claim_next(
     buildable: &[BuildableVersion],
 ) -> Result<Option<Job>, String> {
     let row = sqlx::query(
-        "select operation_id, claim from private.claim_next_assignment_work($1, 'build_assignment_artifact', $2, $3)",
+        "select operation_id, claim from private.claim_next_task_work($1, 'build_task_artifact', $2, $3)",
     )
     .bind(process)
     .bind(LEASE_SECONDS)
@@ -642,21 +642,18 @@ async fn claim_next(
     let claim: serde_json::Value = row.try_get("claim").map_err(|e| e.to_string())?;
     let lease_token = parse_claim_uuid(&claim, "lease_token")?;
     let generation_id = parse_claim_uuid(&claim, "generation_id")?;
-    let assignment =
-        sqlx::query("select assignment_key from private.get_assignment_work_input($1, $2)")
-            .bind(operation_id)
-            .bind(lease_token)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-    let assignment_key: String = assignment
-        .try_get("assignment_key")
+    let task = sqlx::query("select task_key from private.get_task_work_input($1, $2)")
+        .bind(operation_id)
+        .bind(lease_token)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
+    let task_key: String = task.try_get("task_key").map_err(|e| e.to_string())?;
     Ok(Some(Job {
         operation_id,
         lease_token,
         generation_id,
-        assignment_key,
+        task_key,
     }))
 }
 
@@ -671,7 +668,7 @@ fn parse_claim_uuid(claim: &serde_json::Value, key: &str) -> Result<Uuid, String
 }
 
 async fn renew(pool: &PgPool, job: &Job) -> Result<(), String> {
-    sqlx::query("select 1 from private.renew_assignment_artifact_build($1, $2, $3)")
+    sqlx::query("select 1 from private.renew_task_artifact_build($1, $2, $3)")
         .bind(job.operation_id)
         .bind(job.lease_token)
         .bind(LEASE_SECONDS)
@@ -684,14 +681,14 @@ async fn renew(pool: &PgPool, job: &Job) -> Result<(), String> {
 async fn register_verifier(
     pool: &PgPool,
     job: &Job,
-    subpart_key: &str,
+    stage_key: &str,
     expected_answer: &str,
     pepper: Uuid,
 ) -> Result<(), String> {
-    sqlx::query("select 1 from private.register_generated_assignment_verifier($1, $2, $3, $4, $5)")
+    sqlx::query("select 1 from private.register_generated_task_verifier($1, $2, $3, $4, $5)")
         .bind(job.operation_id)
         .bind(job.lease_token)
-        .bind(subpart_key)
+        .bind(stage_key)
         .bind(expected_answer)
         .bind(pepper)
         .execute(pool)
@@ -708,7 +705,7 @@ async fn register_download_output(
     let size_bytes = i64::try_from(download.size_bytes)
         .map_err(|_| format!("download '{}' is too large", download.output_key))?;
     sqlx::query(
-        "select private.register_assignment_generation_output(
+        "select private.register_task_generation_output(
             $1, $2, $3, 'download', $4, $5, $6, $7, $8, null::jsonb
         )",
     )
@@ -732,7 +729,7 @@ async fn register_instruction_output(
     instruction: &InstructionOutput,
 ) -> Result<(), String> {
     sqlx::query(
-        "select private.register_assignment_generation_output(
+        "select private.register_task_generation_output(
             $1, $2, $3, 'instruction_data', null, null, null, null, null, $4
         )",
     )
@@ -752,7 +749,7 @@ async fn complete(
     artifact_ref: &str,
     digest: &str,
 ) -> Result<(), String> {
-    sqlx::query("select 1 from private.complete_assignment_artifact_build($1, $2, $3, $4)")
+    sqlx::query("select 1 from private.complete_task_artifact_build($1, $2, $3, $4)")
         .bind(job.operation_id)
         .bind(job.lease_token)
         .bind(artifact_ref)
@@ -766,14 +763,14 @@ async fn complete(
 /// Best-effort: an expired lease already leaves the job to redelivery.
 async fn fail(pool: &PgPool, job: &Job, reason: &str) {
     let reason: String = reason.chars().take(2000).collect();
-    if let Err(e) = sqlx::query("select 1 from private.fail_assignment_artifact_build($1, $2, $3)")
+    if let Err(e) = sqlx::query("select 1 from private.fail_task_artifact_build($1, $2, $3)")
         .bind(job.operation_id)
         .bind(job.lease_token)
         .bind(&reason)
         .execute(pool)
         .await
     {
-        tracing::error!(%e, "fail_assignment_artifact_build failed; the DB will redeliver");
+        tracing::error!(%e, "fail_task_artifact_build failed; the DB will redeliver");
     }
 }
 
@@ -837,7 +834,7 @@ mod tests {
             operation_id: Uuid::nil(),
             lease_token: Uuid::nil(),
             generation_id: Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap(),
-            assignment_key: "assignment".to_owned(),
+            task_key: "task".to_owned(),
         };
         let output = DownloadOutput::new(
             "starter-files",
@@ -900,7 +897,7 @@ mod tests {
     async fn upload_retries_transient_failure_and_sends_scoped_headers() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let expected_body = b"immutable assignment artifact".to_vec();
+        let expected_body = b"immutable task artifact".to_vec();
         let server_body = expected_body.clone();
         let server = tokio::spawn(async move {
             for attempt in 0..2 {
@@ -956,14 +953,14 @@ mod tests {
             operation_id: Uuid::nil(),
             lease_token: Uuid::nil(),
             generation_id: Uuid::new_v4(),
-            assignment_key: "assignment".to_owned(),
+            task_key: "task".to_owned(),
         };
         let result = upload_downloads(
             &cfg,
             &job,
             &[DownloadOutput::new(
                 "archive",
-                "assignment-files.zip",
+                "task-files.zip",
                 "application/zip",
                 path.clone(),
                 digest.clone(),

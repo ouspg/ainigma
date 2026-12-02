@@ -32,9 +32,9 @@ points = 1 # Required: exact task points; fractions use strings such as "1/3"
 # - Task has multiple parts (a, b, c...)
 # Each stage needs unique ID containing the task ID as prefix
 stages = [
-  { id = "task001A", name = "Subpart A", description = "Task A", weight = 1, flag = { kind = "user_derived" } },
-  { id = "task001B", name = "Subpart B", description = "Task B", weight = 1, flag = { kind = "pure_random" } },
-  { id = "task001C", name = "Subpart C", description = "Task C", weight = 1, flag = { kind = "rng_seed" } },
+  { id = "task001A", name = "Stage A", description = "Task A", weight = 1, flag = { kind = "user_derived" } },
+  { id = "task001B", name = "Stage B", description = "Task B", weight = 1, flag = { kind = "pure_random" } },
+  { id = "task001C", name = "Stage C", description = "Task C", weight = 1, flag = { kind = "rng_seed" } },
 ]
 
 [categories.tasks.build]
@@ -78,7 +78,7 @@ kind = { internal = "vulnerable_server.py" }
 
 
 [[categories.tasks.build.output]]
-# Instruction for the assignment, should be used as it is
+# Instruction for the task, should be used as it is
 kind = { readme = "readme.txt" }
 
 

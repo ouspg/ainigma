@@ -72,7 +72,7 @@ command before the definition changes from untracked to managed.
 `ainigma` is the planned compiler and developer/operator tool. Its initial command areas are:
 
 ```text
-ainigma course …          # course validation and release
+ainigma track …           # track validation and release
 ainigma deps …            # repository dependency maintenance
 ```
 
@@ -133,7 +133,7 @@ failed inspection, not "up to date"; an outdated-result exit status is not itsel
 | Project                           | Files                                 | Current manager | First command boundary                               |
 | --------------------------------- | ------------------------------------- | --------------- | ---------------------------------------------------- |
 | repository JavaScript workspace   | `package.json`, `package-lock.json`   | npm             | root workspace-aware commands                        |
-| learner web app                   | `apps/web/package.json`               | npm workspace   | selected workspace or root command                   |
+| participant web app               | `apps/web/package.json`               | npm workspace   | selected workspace or root command                   |
 | documentation site                | `docs/package.json`                   | npm workspace   | selected workspace or root command                   |
 | infrastructure app                | `infra/pulumi/package.json`           | npm workspace   | selected workspace or root command                   |
 | design tokens package             | `packages/design-tokens/package.json` | npm workspace   | selected workspace or root command                   |

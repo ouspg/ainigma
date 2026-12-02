@@ -42,7 +42,7 @@ using (
 -- FUNCTION OWNER RELATION ACCESS
 -- This NOLOGIN role receives only the relation privileges required by the SECURITY DEFINER functions it owns.
 grant select on private.auth_users, private.auth_identities to ainigma_function_owner;
-grant select on private.assignment_submission_details to ainigma_function_owner;
+grant select on private.task_submission_details to ainigma_function_owner;
 grant select on private.active_participants to ainigma_function_owner;
 grant select, insert, update on public.profiles to ainigma_function_owner;
 grant select, insert on private.auth_user_links to ainigma_function_owner;
@@ -61,35 +61,35 @@ grant select, insert, update on private.offering_repository_provisioning to aini
 grant select on private.offering_announcements to ainigma_function_owner;
 grant select, insert, update, delete on private.external_platform_webhook_events to ainigma_function_owner;
 grant select, insert, update on private.external_platform_webhook_events to ainigma_maintenance;
-grant select, insert on private.assignment_definitions to ainigma_function_owner;
-grant select, insert on private.assignment_versions to ainigma_function_owner;
-grant select, insert on private.assignment_version_subparts to ainigma_function_owner;
-grant select, insert on private.track_release_assignments to ainigma_function_owner;
-grant select, insert, update on private.assignment_groups to ainigma_function_owner;
-grant select, insert, update on private.assignment_group_participant_extensions to ainigma_function_owner;
-grant select, insert on private.assignment_group_deadline_events to ainigma_function_owner;
-grant select, insert, update on private.assignments to ainigma_function_owner;
+grant select, insert on private.task_definitions to ainigma_function_owner;
+grant select, insert on private.task_versions to ainigma_function_owner;
+grant select, insert on private.task_version_stages to ainigma_function_owner;
+grant select, insert on private.track_release_tasks to ainigma_function_owner;
+grant select, insert, update on private.categories to ainigma_function_owner;
+grant select, insert, update on private.category_participant_extensions to ainigma_function_owner;
+grant select, insert on private.category_deadline_events to ainigma_function_owner;
+grant select, insert, update on private.tasks to ainigma_function_owner;
 grant select, insert, update on private.worker_hosts to ainigma_function_owner;
-grant select, insert, update on private.worker_assignment_support to ainigma_function_owner;
-grant select, insert, update on private.assignment_participant_states to ainigma_function_owner;
-grant select, insert, update on private.assignment_generations to ainigma_function_owner;
-grant select, insert, update on private.assignment_generation_operations to ainigma_function_owner;
-grant select, insert on private.assignment_generation_artifacts to ainigma_function_owner;
+grant select, insert, update on private.worker_task_support to ainigma_function_owner;
+grant select, insert, update on private.task_participant_states to ainigma_function_owner;
+grant select, insert, update on private.task_generations to ainigma_function_owner;
+grant select, insert, update on private.task_generation_operations to ainigma_function_owner;
+grant select, insert on private.task_generation_artifacts to ainigma_function_owner;
 grant select, insert on private.participant_activity_events to ainigma_function_owner;
 grant select, insert, update on private.participant_activity_inbox_states to ainigma_function_owner;
-grant select, insert, update on private.assignment_instance_capacity to ainigma_function_owner;
-grant select, insert, update on private.assignment_instances to ainigma_function_owner;
-grant select, insert, update on private.assignment_instance_control_operations to ainigma_function_owner;
-grant select, insert, update on private.assignment_bookmarks to ainigma_function_owner;
-grant select, insert on private.assignment_verifier_peppers to ainigma_function_owner;
-grant select, insert on private.assignment_verifiers to ainigma_function_owner;
-grant select, insert on private.assignment_submissions to ainigma_function_owner;
-grant select, insert on private.assignment_submission_answers to ainigma_function_owner;
-grant delete on private.assignment_submission_answers to ainigma_function_owner;
-grant select, insert on private.assignment_score_events to ainigma_function_owner;
-grant select, insert, update, delete on private.assignment_subpart_progress to ainigma_function_owner;
-grant usage, select on sequence private.assignment_group_deadline_events_id_seq to ainigma_function_owner;
-grant usage, select on sequence private.assignment_score_events_score_event_id_seq to ainigma_function_owner;
+grant select, insert, update on private.task_instance_capacity to ainigma_function_owner;
+grant select, insert, update on private.task_instances to ainigma_function_owner;
+grant select, insert, update on private.task_instance_control_operations to ainigma_function_owner;
+grant select, insert, update on private.task_bookmarks to ainigma_function_owner;
+grant select, insert on private.task_verifier_peppers to ainigma_function_owner;
+grant select, insert on private.task_verifiers to ainigma_function_owner;
+grant select, insert on private.task_submissions to ainigma_function_owner;
+grant select, insert on private.task_submission_answers to ainigma_function_owner;
+grant delete on private.task_submission_answers to ainigma_function_owner;
+grant select, insert on private.task_score_events to ainigma_function_owner;
+grant select, insert, update, delete on private.task_stage_progress to ainigma_function_owner;
+grant usage, select on sequence private.category_deadline_events_id_seq to ainigma_function_owner;
+grant usage, select on sequence private.task_score_events_score_event_id_seq to ainigma_function_owner;
 grant usage, select on sequence private.participant_activity_events_event_id_seq to ainigma_function_owner;
 
 -- Vault ACLs are applied outside the declarative schema, which pg-delta does not
@@ -103,61 +103,61 @@ grant execute on function private.claim_external_invitation(text, uuid, uuid),
   private.complete_external_invitation(uuid, uuid, bigint, integer, text, text, text, boolean)
   to ainigma_external_provisioning_worker;
 grant execute on function private.repository_provisioning_identity(uuid, uuid, uuid) to ainigma_external_provisioning_worker;
-grant execute on function private.claim_next_assignment_work(uuid, text, integer, jsonb), private.get_assignment_work_input(uuid, uuid)
+grant execute on function private.claim_next_task_work(uuid, text, integer, jsonb), private.get_task_work_input(uuid, uuid)
   to ainigma_artifact_builder, ainigma_instance_worker;
-grant execute on function private.register_assignment_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb)
+grant execute on function private.register_task_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb)
   to ainigma_artifact_builder;
-grant execute on function private.assignment_download_object_name(uuid, text, text)
+grant execute on function private.task_download_object_name(uuid, text, text)
   to ainigma_artifact_builder;
 grant usage on schema private to ainigma_artifact_storage_uploader;
-grant execute on function private.can_upload_assignment_download_object(text, text)
+grant execute on function private.can_upload_task_download_object(text, text)
   to ainigma_artifact_storage_uploader;
-grant execute on function private.can_download_assignment_object(text, text)
+grant execute on function private.can_download_task_object(text, text)
   to authenticated;
-grant execute on function public.get_my_assignment_outputs(uuid),
-  public.get_my_assignment_download(uuid, uuid),
-  public.get_my_assignment_workspace_status(uuid)
+grant execute on function public.get_my_task_outputs(uuid),
+  public.get_my_task_download(uuid, uuid),
+  public.get_my_task_workspace_status(uuid)
   to authenticated;
-grant select, insert on private.assignment_generation_outputs to ainigma_function_owner;
-grant select, insert, update on private.assignment_request_limits to ainigma_function_owner;
-grant select, insert, update on private.challenge_tickets,
-  private.assignment_ingress_accounting, private.ingress_hosts,
+grant select, insert on private.task_generation_outputs to ainigma_function_owner;
+grant select, insert, update on private.task_request_limits to ainigma_function_owner;
+grant select, insert, update on private.ingress_tickets,
+  private.task_ingress_accounting, private.ingress_hosts,
   private.worker_ingress_endpoints, private.ingress_allowed_worker_endpoints,
-  private.challenge_ingress_sessions to ainigma_function_owner;
+  private.ingress_sessions to ainigma_function_owner;
 grant delete on private.ingress_allowed_worker_endpoints to ainigma_function_owner;
-grant select, insert on private.assignment_ingress_policies to ainigma_function_owner;
-grant execute on function private.publish_assignment_release(text, uuid, jsonb, uuid) to ainigma_publisher;
+grant select, insert on private.task_ingress_policies to ainigma_function_owner;
+grant execute on function private.publish_task_release(text, uuid, jsonb, uuid) to ainigma_publisher;
 
 grant execute on function
-  public.get_my_challenge_ticket(),
-  public.rotate_my_challenge_ticket(integer),
-  public.get_my_challenge_connection_status()
+  public.get_my_ingress_ticket(),
+  public.rotate_my_ingress_ticket(integer),
+  public.get_my_ingress_connection_status()
 to authenticated;
 
 grant usage on schema private to ainigma_ingress;
 grant execute on function
   private.start_ingress_process(uuid),
-  private.admit_challenge_connection(bytea, uuid, uuid),
-  private.renew_challenge_sessions(uuid, jsonb),
-  private.close_challenge_sessions(uuid, jsonb)
+  private.admit_ingress_connection(bytea, uuid, uuid),
+  private.renew_ingress_sessions(uuid, jsonb),
+  private.close_ingress_sessions(uuid, jsonb)
 to ainigma_ingress;
 
 grant execute on function
-  private.claim_worker_challenge_session(uuid, uuid),
-  private.renew_challenge_sessions(uuid, jsonb),
-  private.close_challenge_sessions(uuid, jsonb)
+  private.claim_worker_ingress_session(uuid, uuid),
+  private.renew_ingress_sessions(uuid, jsonb),
+  private.close_ingress_sessions(uuid, jsonb)
 to ainigma_instance_worker;
 
 grant execute on function
-  private.backfill_challenge_tickets(uuid, integer),
-  private.backfill_assignment_ingress_policies(uuid, integer),
+  private.backfill_ingress_tickets(uuid, integer),
+  private.backfill_task_ingress_policies(uuid, integer),
   private.register_ingress_host(uuid, name, text, bigint),
   private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean),
   private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean),
   private.bind_ingress_worker_endpoint(uuid, uuid)
 to ainigma_maintenance;
 
-grant execute on function private.publish_assignment_ingress_policy(uuid, jsonb)
+grant execute on function private.publish_task_ingress_policy(uuid, jsonb)
 to ainigma_publisher;
 
 -- ============================================================================
@@ -192,70 +192,70 @@ grant execute on function private.claim_offering_repository_provisioning(integer
 grant execute on function private.complete_offering_repository_provisioning(uuid, uuid, uuid, text, text, text) to ainigma_maintenance;
 grant execute on function private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_maintenance;
 grant execute on function private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text) to ainigma_maintenance;
-grant execute on function private.register_assignment_verifier_pepper(uuid) to ainigma_maintenance;
-grant execute on function private.purge_assignment_submission_answers(integer) to ainigma_maintenance;
-grant execute on function private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
+grant execute on function private.register_task_verifier_pepper(uuid) to ainigma_maintenance;
+grant execute on function private.purge_task_submission_answers(integer) to ainigma_maintenance;
+grant execute on function private.configure_task_instance_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
 grant usage on schema private to ainigma_publisher;
 grant execute on function private.configure_github_track(text, text, text, text, text, text) to ainigma_publisher;
 grant execute on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) to ainigma_publisher;
 grant execute on function private.register_track_release(text, text, text, text) to ainigma_publisher;
-grant execute on function private.register_assignment_definition(text, text) to ainigma_publisher;
-grant execute on function private.register_assignment_version(uuid, text, private.assignment_backend, integer, integer, private.assignment_capability[], jsonb, text) to ainigma_publisher;
-grant execute on function private.register_assignment_version_subpart(uuid, text, private.assignment_subpart_type, integer, boolean, private.assignment_normalizer, private.assignment_verifier_kind, integer, private.assignment_scoring_mode, boolean) to ainigma_publisher;
-grant execute on function private.publish_track_release_assignments(uuid, jsonb) to ainigma_publisher;
-grant execute on function private.publish_offering_assignments(text, jsonb) to ainigma_publisher;
-grant execute on function private.register_shared_assignment_verifier(uuid, text, text, uuid) to ainigma_publisher;
+grant execute on function private.register_task_definition(text, text) to ainigma_publisher;
+grant execute on function private.register_task_version(uuid, text, private.task_backend, integer, integer, private.task_capability[], jsonb, text) to ainigma_publisher;
+grant execute on function private.register_task_version_stage(uuid, text, private.task_stage_type, integer, boolean, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode, boolean) to ainigma_publisher;
+grant execute on function private.publish_track_release_tasks(uuid, jsonb) to ainigma_publisher;
+grant execute on function private.publish_offering_tasks(text, jsonb) to ainigma_publisher;
+grant execute on function private.register_shared_task_verifier(uuid, text, text, uuid) to ainigma_publisher;
 
 grant execute on function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) to ainigma_maintenance;
 grant execute on function private.bind_instance_worker_offering(uuid, uuid) to ainigma_maintenance;
-grant execute on function private.register_worker_assignment_support(uuid, private.assignment_backend, private.assignment_capability[], jsonb) to ainigma_maintenance;
+grant execute on function private.register_worker_task_support(uuid, private.task_backend, private.task_capability[], jsonb) to ainigma_maintenance;
 grant usage on schema private to ainigma_artifact_builder, ainigma_instance_worker;
 grant execute on function private.start_worker_process(uuid) to ainigma_artifact_builder, ainigma_instance_worker;
-grant execute on function private.validate_assignment_bookmark_subpart() to ainigma_function_owner;
-grant execute on function private.normalize_assignment_answer(private.assignment_normalizer, text),
-  private.assignment_hmac_digest(uuid, text),
-  private.assignment_submission_fingerprint(uuid, text, text),
-  private.assignment_version_compatible(private.assignment_semver, private.assignment_semver),
-  private.enqueue_assignment_generation_operation(uuid),
-  private.enqueue_assignment_operation(uuid, private.assignment_generation_operation_kind),
-  private.configure_assignment_instance_capacity(integer, integer, integer, integer, integer),
-  private.assignment_generation_instance_prerequisites_complete(uuid),
-  private.renew_assignment_instance_provision(uuid, uuid, integer),
-  private.claim_assignment_instance_provision(uuid, uuid, integer),
-  private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
-  private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text),
-  private.cancel_assignment_instance_generation(uuid, text),
-  private.assignment_instance_control_result(uuid, uuid),
-  private.emit_assignment_instance_cleanup(uuid, integer),
-  private.ensure_assignment_instance_cleanup(uuid, integer),
-  private.schedule_assignment_instance_cleanup(),
-  private.renew_assignment_instance_cleanup(uuid, uuid, integer),
-  private.claim_assignment_instance_cleanup(uuid, uuid, integer),
-  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
-  private.report_assignment_instance_lost(uuid, uuid, uuid),
-  public.get_my_assignment_instance(uuid),
-  public.list_my_assignment_instances(text, text),
-  public.request_assignment_instance_stop(uuid, text),
-  public.request_assignment_instance_restart(uuid, text)
+grant execute on function private.validate_task_bookmark_stage() to ainigma_function_owner;
+grant execute on function private.normalize_task_answer(private.task_normalizer, text),
+  private.task_hmac_digest(uuid, text),
+  private.task_submission_fingerprint(uuid, text, text),
+  private.task_version_compatible(private.task_semver, private.task_semver),
+  private.enqueue_task_generation_operation(uuid),
+  private.enqueue_task_operation(uuid, private.task_generation_operation_kind),
+  private.configure_task_instance_capacity(integer, integer, integer, integer, integer),
+  private.task_generation_instance_prerequisites_complete(uuid),
+  private.renew_task_instance_provision(uuid, uuid, integer),
+  private.claim_task_instance_provision(uuid, uuid, integer),
+  private.complete_task_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
+  private.fail_task_instance_provision(uuid, uuid, uuid, uuid, text),
+  private.cancel_task_instance_generation(uuid, text),
+  private.task_instance_control_result(uuid, uuid),
+  private.emit_task_instance_cleanup(uuid, integer),
+  private.ensure_task_instance_cleanup(uuid, integer),
+  private.schedule_task_instance_cleanup(),
+  private.renew_task_instance_cleanup(uuid, uuid, integer),
+  private.claim_task_instance_cleanup(uuid, uuid, integer),
+  private.complete_task_instance_cleanup(uuid, uuid, uuid, uuid),
+  private.report_task_instance_lost(uuid, uuid, uuid),
+  public.get_my_task_instance(uuid),
+  public.list_my_task_instances(text, text),
+  public.request_task_instance_stop(uuid, text),
+  public.request_task_instance_restart(uuid, text)
 to ainigma_function_owner;
 
 grant execute on function
-  private.claim_assignment_artifact_build(uuid, uuid, integer),
-  private.renew_assignment_artifact_build(uuid, uuid, integer),
-  private.register_generated_assignment_verifier(uuid, uuid, text, text, uuid),
-  private.complete_assignment_artifact_build(uuid, uuid, text, text),
-  private.fail_assignment_artifact_build(uuid, uuid, text)
+  private.claim_task_artifact_build(uuid, uuid, integer),
+  private.renew_task_artifact_build(uuid, uuid, integer),
+  private.register_generated_task_verifier(uuid, uuid, text, text, uuid),
+  private.complete_task_artifact_build(uuid, uuid, text, text),
+  private.fail_task_artifact_build(uuid, uuid, text)
 to ainigma_artifact_builder;
 
 grant execute on function
-  private.renew_assignment_instance_provision(uuid, uuid, integer),
-  private.claim_assignment_instance_provision(uuid, uuid, integer),
-  private.complete_assignment_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
-  private.fail_assignment_instance_provision(uuid, uuid, uuid, uuid, text),
-  private.renew_assignment_instance_cleanup(uuid, uuid, integer),
-  private.claim_assignment_instance_cleanup(uuid, uuid, integer),
-  private.complete_assignment_instance_cleanup(uuid, uuid, uuid, uuid),
-  private.report_assignment_instance_lost(uuid, uuid, uuid)
+  private.renew_task_instance_provision(uuid, uuid, integer),
+  private.claim_task_instance_provision(uuid, uuid, integer),
+  private.complete_task_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
+  private.fail_task_instance_provision(uuid, uuid, uuid, uuid, text),
+  private.renew_task_instance_cleanup(uuid, uuid, integer),
+  private.claim_task_instance_cleanup(uuid, uuid, integer),
+  private.complete_task_instance_cleanup(uuid, uuid, uuid, uuid),
+  private.report_task_instance_lost(uuid, uuid, uuid)
 to ainigma_instance_worker;
 
 -- ============================================================================
@@ -311,26 +311,26 @@ grant execute on function
   public.request_my_offering_repository(text),
   public.list_my_offering_access_requests()
 to authenticated;
-grant execute on function public.extend_assignment_group_deadline(text, text, timestamptz, text, text, uuid) to authenticated;
+grant execute on function public.extend_category_deadline(text, text, timestamptz, text, text, uuid) to authenticated;
 grant execute on function
-  public.request_assignment_generation(uuid, text, text),
-  public.get_my_assignment_generation(uuid),
-  public.set_my_assignment_bookmark(text, text, text, text, boolean),
-  public.get_my_assignment_instance(uuid),
-  public.list_my_assignment_instances(text, text),
-  public.request_assignment_instance_stop(uuid, text),
-  public.request_assignment_instance_restart(uuid, text)
+  public.request_task_generation(uuid, text, text),
+  public.get_my_task_generation(uuid),
+  public.set_my_task_bookmark(text, text, text, text, boolean),
+  public.get_my_task_instance(uuid),
+  public.list_my_task_instances(text, text),
+  public.request_task_instance_stop(uuid, text),
+  public.request_task_instance_restart(uuid, text)
 to authenticated;
 grant execute on function
-  public.submit_assignment_answer(uuid, text, text, text),
-  public.get_my_assignment_progress(text, text),
+  public.submit_task_answer(uuid, text, text, text),
+  public.get_my_task_progress(text, text),
   public.get_my_offering_progress(text),
-  public.list_my_assignment_submissions(text, text, timestamptz, uuid, integer),
-  public.get_my_assignment_submission(uuid),
-  public.review_assignment_submission(text, uuid, boolean, integer, integer, text, text),
-  public.list_offering_assignment_scores(text, text, bigint, integer),
-  public.list_offering_assignment_submissions(text, text, timestamptz, uuid, integer),
-  public.get_offering_assignment_submission(text, uuid)
+  public.list_my_task_submissions(text, text, timestamptz, uuid, integer),
+  public.get_my_task_submission(uuid),
+  public.review_task_submission(text, uuid, boolean, integer, integer, text, text),
+  public.list_offering_task_scores(text, text, bigint, integer),
+  public.list_offering_task_submissions(text, text, timestamptz, uuid, integer),
+  public.get_offering_task_submission(text, uuid)
 to authenticated;
 grant execute on function public.list_available_offerings() to anon;
 grant execute on function
@@ -372,9 +372,9 @@ grant usage on type public.offering_roster_identifier_kind to authenticated;
 -- Identity sequences are not in the generated defaults; deny them explicitly.
 revoke all on sequence private.offering_membership_events_id_seq
   from public, anon, authenticated, service_role;
-revoke all on sequence private.assignment_group_deadline_events_id_seq
+revoke all on sequence private.category_deadline_events_id_seq
   from public, anon, authenticated, service_role;
-revoke all on sequence private.assignment_score_events_score_event_id_seq
+revoke all on sequence private.task_score_events_score_event_id_seq
   from public, anon, authenticated, service_role;
 revoke all on sequence private.participant_activity_events_event_id_seq
   from public, anon, authenticated, service_role;

@@ -71,7 +71,7 @@ async fn main() -> Result<(), IngressError> {
     tracing::info!(
         listen = %runtime.config.listen,
         process_generation = %runtime.config.process_generation,
-        "challenge ingress ready"
+        "ingress ready"
     );
 
     loop {
@@ -98,7 +98,7 @@ async fn main() -> Result<(), IngressError> {
             }
             signal = tokio::signal::ctrl_c() => {
                 signal?;
-                tracing::info!("challenge ingress shutdown requested");
+                tracing::info!("ingress shutdown requested");
                 break;
             }
         }
@@ -239,8 +239,12 @@ async fn handle_connection(
         Ok(Some(authorization)) if authorization.authorized => authorization,
         result => {
             tracing::debug!(?result, "initial ingress relay authorization unavailable");
-            close_failed_open(database, admitted.session_id, "backend authorization unavailable")
-                .await;
+            close_failed_open(
+                database,
+                admitted.session_id,
+                "backend authorization unavailable",
+            )
+            .await;
             write_error(stream, protocol, ErrorStatus::Unavailable).await;
             return Ok(());
         }

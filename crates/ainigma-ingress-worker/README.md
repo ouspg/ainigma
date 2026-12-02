@@ -1,6 +1,6 @@
 # ainigma-ingress-worker
 
-Bounded plaintext challenge ingress for Ainigma. PostgreSQL authorizes and
+Bounded plaintext ingress for Ainigma. PostgreSQL authorizes and
 reserves every connection; the ingress opens only the registered local Unix
 socket and forwards bytes after the sandbox worker independently claims the session
 and replies `READY`.

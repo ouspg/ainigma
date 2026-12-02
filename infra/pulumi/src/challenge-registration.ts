@@ -3,11 +3,11 @@ import { local } from "@pulumi/command";
 import { isRecord, isWorkerLogin } from "./validation.ts";
 import type { WorkerDefinition } from "./worker-secrets.ts";
 import {
-  configuredWorkerAssignmentSupport,
-  registerWorkerAssignmentSupportSql,
+  configuredWorkerTaskSupport,
+  registerWorkerTaskSupportSql,
   sqlLiteral,
-  type WorkerAssignmentSupport,
-} from "./worker-assignment-support.ts";
+  type WorkerTaskSupport,
+} from "./worker-task-support.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const socketPath = /^\/[\x20-\x7e]{1,254}$/;
@@ -29,7 +29,7 @@ export interface ChallengeRegistration {
     readonly enabled: boolean;
     readonly socketPath: string;
     readonly uid: number;
-    readonly support: readonly WorkerAssignmentSupport[];
+    readonly support: readonly WorkerTaskSupport[];
   }[];
 }
 
@@ -110,7 +110,7 @@ export function configuredChallengeRegistration(
     return {
       ...route,
       uid: Number(route.uid),
-      support: configuredWorkerAssignmentSupport(route.support, "challengeRouting sandbox worker", [
+      support: configuredWorkerTaskSupport(route.support, "challengeRouting sandbox worker", [
         "instance",
       ]),
     };
@@ -139,9 +139,7 @@ export function challengeRegistrationSql(registration: ChallengeRegistration): s
   for (const worker of registration.workers) {
     statements.push(
       `select private.register_worker_host(${sqlLiteral(worker.hostId)}::uuid, ${sqlLiteral(worker.login)}::name, 'instance_worker'::private.worker_kind, ${sqlLiteral(worker.label)}, ${sqlLiteral(worker.courseId)}::uuid);`,
-      ...worker.support.map((support) =>
-        registerWorkerAssignmentSupportSql(worker.hostId, support),
-      ),
+      ...worker.support.map((support) => registerWorkerTaskSupportSql(worker.hostId, support)),
       `select private.register_worker_ingress_endpoint(${sqlLiteral(worker.endpointId)}::uuid, ${sqlLiteral(worker.hostId)}::uuid, ${sqlLiteral(worker.endpointGeneration)}::uuid, 'local_unix'::private.ingress_transport_kind, ${sqlLiteral(worker.socketPath)}, ${worker.uid}, null, null, null, false);`,
       `select private.set_worker_ingress_endpoint_enabled(${sqlLiteral(worker.endpointId)}::uuid, ${sqlLiteral(worker.endpointGeneration)}::uuid, ${worker.enabled});`,
       `select private.bind_ingress_worker_endpoint(${sqlLiteral(registration.ingress.hostId)}::uuid, ${sqlLiteral(worker.endpointId)}::uuid);`,

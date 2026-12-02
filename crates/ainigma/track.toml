@@ -1,5 +1,5 @@
 # Module Configuration
-# Can be a track, subpart of the track, CTF competition, or something else.
+# Can be a track, stage of the track, CTF competition, or something else.
 
 # UUIDv7
 identifier = "01908498-ac98-708d-b886-b6f2747ef785" # mandatory
@@ -32,9 +32,9 @@ points = 1 # mandatory
 # Task ID is used as flag prefix. Maybe further obfuscation needed for that but maybe not necessary
 # Task ID must contain the overall task ID as prefix
 stages = [
-  { id = "task001A", name = "Subpart A", description = "Task A", weight = 1, flag = { kind = "user_derived" } },
-  { id = "task001B", name = "Subpart B", description = "Task B", weight = 1, flag = { kind = "pure_random" } },
-  { id = "task001C", name = "Subpart C", description = "Task C", weight = 1, flag = { kind = "rng_seed" } },
+  { id = "task001A", name = "Stage A", description = "Task A", weight = 1, flag = { kind = "user_derived" } },
+  { id = "task001B", name = "Stage B", description = "Task B", weight = 1, flag = { kind = "pure_random" } },
+  { id = "task001C", name = "Stage C", description = "Task C", weight = 1, flag = { kind = "rng_seed" } },
 ]
 
 [categories.tasks.build]
@@ -58,7 +58,7 @@ kind = { internal = "vulnerable_server.py" }
 
 
 [[categories.tasks.build.output]]
-# Specific kind of resource; instruction for the assignment and should be used as it is
+# Specific kind of resource; instruction for the task and should be used as it is
 # It includes something that is expected to be different for every user doing the tasks, and as so it is needed here
 # Probably optionally generate file or as string from the builder
 kind = { readme = "readme.txt" }
@@ -91,7 +91,7 @@ kind = { internal = "vulnerable_server.py" }
 
 
 [[categories.tasks.build.output]]
-# Instruction for the assignment, should be used as it is
+# Instruction for the task, should be used as it is
 kind = { readme = "readme.txt" }
 
 

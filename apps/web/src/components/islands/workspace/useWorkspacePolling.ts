@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { AssignmentWorkspaceStatus } from "../../../lib/assignment-workspace/contract";
+import type { TaskWorkspaceStatus } from "../../../lib/task-workspace/contract";
 
-const pollingStates = new Set<AssignmentWorkspaceStatus["state"]>([
+const pollingStates = new Set<TaskWorkspaceStatus["state"]>([
   "building",
   "waiting_for_capacity",
   "provisioning",
@@ -19,7 +19,7 @@ function workspacePollDelay(attempt: number): number {
  * never overwrite a newer response.
  */
 export function useWorkspacePolling<Result>(
-  state: AssignmentWorkspaceStatus["state"] | null,
+  state: TaskWorkspaceStatus["state"] | null,
   load: () => Promise<Result>,
   apply: (result: Result) => void,
 ): void {

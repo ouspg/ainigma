@@ -137,7 +137,7 @@ select extensions.is_empty(
         'private.read_work(text,jsonb)'::regprocedure,
         'private.lock_work(text,bigint,integer)'::regprocedure,
         'private.finish_work(text,bigint,integer,integer)'::regprocedure,
-        'private.assignment_queue_delivery(text,uuid,text,integer)'::regprocedure
+        'private.task_queue_delivery(text,uuid,text,integer)'::regprocedure
       )
   $$,
   'only reviewed infrastructure adapters retain their schema-installer owner'
@@ -173,7 +173,7 @@ select extensions.is_empty(
       and not (
         role_row.rolname = 'authenticated'
         and procedure.oid in (
-          'private.can_download_assignment_object(text,text)'::regprocedure
+          'private.can_download_task_object(text,text)'::regprocedure
         )
       )
   $$,
@@ -195,12 +195,12 @@ select extensions.ok(
   )
   and has_function_privilege(
     'ainigma_artifact_storage_uploader',
-    'private.can_upload_assignment_download_object(text,text)',
+    'private.can_upload_task_download_object(text,text)',
     'EXECUTE'
   )
   and not has_function_privilege(
     'ainigma_artifact_storage_uploader',
-    'private.register_assignment_generation_output(uuid,uuid,text,text,text,text,text,text,bigint,jsonb)',
+    'private.register_task_generation_output(uuid,uuid,text,text,text,text,text,text,bigint,jsonb)',
     'EXECUTE'
   ),
   'Storage uploader can insert objects but cannot read, mutate, delete, or use builder SQL RPCs'
@@ -213,7 +213,7 @@ select extensions.is(
     where bucket.id = 'assignment-downloads'
   ),
   'false/52428800',
-  'assignment downloads use the declared private 50 MiB bucket'
+  'task downloads use the declared private 50 MiB bucket'
 );
 
 select extensions.is(
@@ -221,10 +221,10 @@ select extensions.is(
     select count(*)::integer
     from pg_catalog.pg_policy as policy
     where policy.polrelid = 'storage.objects'::regclass
-      and policy.polname like 'assignment_downloads_%'
+      and policy.polname like 'task_downloads_%'
   ),
   2,
-  'Storage objects retain exactly the reviewed assignment upload and download policies'
+  'Storage objects retain exactly the reviewed task upload and download policies'
 );
 
 select extensions.ok(
@@ -234,7 +234,7 @@ select extensions.ok(
     join pg_catalog.pg_index as index_metadata
       on index_metadata.indexrelid = index_relation.oid
     where index_relation.oid =
-      'private.assignment_generation_outputs_download_object_ref_key'::regclass
+      'private.task_generation_outputs_download_object_ref_key'::regclass
       and index_metadata.indisunique
       and index_metadata.indisvalid
       and index_metadata.indpred is not null

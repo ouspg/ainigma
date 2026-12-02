@@ -61,7 +61,7 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
     setExpandedWeekKey(activeWeekKey);
   }, [activeWeekKey]);
 
-  const activeReadingGroupKey = courses
+  const activeReadingCategoryKey = courses
     .flatMap((course) =>
       course.weeks.map((week) => ({
         key: `${course.href}/${week.slug}/readings`,
@@ -69,13 +69,13 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
       })),
     )
     .find(({ isActive }) => isActive)?.key;
-  const [expandedReadingGroupKey, setExpandedReadingGroupKey] = useState<string | undefined>(
-    activeReadingGroupKey,
+  const [expandedReadingCategoryKey, setExpandedReadingCategoryKey] = useState<string | undefined>(
+    activeReadingCategoryKey,
   );
 
   useEffect(() => {
-    setExpandedReadingGroupKey(activeReadingGroupKey);
-  }, [activeReadingGroupKey]);
+    setExpandedReadingCategoryKey(activeReadingCategoryKey);
+  }, [activeReadingCategoryKey]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1024px)");
@@ -160,9 +160,9 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
             ))}
             {course.weeks.map((week) => {
               const weekKey = `${course.href}/${week.slug}`;
-              const readingGroupKey = `${weekKey}/readings`;
+              const readingCategoryKey = `${weekKey}/readings`;
               const hasWeekContent =
-                week.assignments.length > 0 || week.readings.length > 0 || week.pages.length > 0;
+                week.tasks.length > 0 || week.readings.length > 0 || week.pages.length > 0;
               const isReadingActive = week.readings.some((reading) => reading.href === currentPath);
 
               return (
@@ -194,9 +194,11 @@ function LearningNavigationContent({ currentPath, courses, isAuthenticated, loca
                   {week.readings.length > 0 ? (
                     <SideNavItem
                       collapsible={{
-                        isCollapsed: expandedReadingGroupKey !== readingGroupKey,
+                        isCollapsed: expandedReadingCategoryKey !== readingCategoryKey,
                         onCollapsedChange: (isCollapsed) =>
-                          setExpandedReadingGroupKey(isCollapsed ? undefined : readingGroupKey),
+                          setExpandedReadingCategoryKey(
+                            isCollapsed ? undefined : readingCategoryKey,
+                          ),
                       }}
                       endContent={
                         <Text type="supporting" color="secondary" hasTabularNumbers>

@@ -1,15 +1,15 @@
 # _αἰνίσσομαι_ - _to speak in riddles_
 
-This software tries to effortlessly turn your cybersecurity assignment dreams into reality—complete with automatic grading.
+This software tries to effortlessly turn your cybersecurity task dreams into reality—complete with automatic grading.
 Think of it as a dynamic CTF challenge generator, but with a twist: every participant gets their own special flag to hunt down. No copy-pasting answers here!
 Even the connections need a hall pass: PostgreSQL authorizes each one before our ingress lets it near a sandbox.
 
-Ainigma is **a work in progress**. Courses are authored as code and served through an Astro web app. Supabase handles authentication, enrollment, progress, and assignment submissions. Dedicated workers build artifacts and run learner-specific challenges.
+Ainigma is **a work in progress**. Courses are authored as code and served through an Astro web app. Supabase handles authentication, enrollment, progress, and task submissions. Dedicated workers build artifacts and run learner-specific challenges.
 
 ## Start here
 
 - [Web app](apps/web/README.md): learner experience, routes, and local development.
-- [Courses](courses/) and [publisher](packages/publisher/README.md): course content and publication workflow.
+- [Tracks](tracks/) and [publisher](packages/publisher/README.md): track content and publication workflow.
 - [Supabase](supabase/README.md): local database, authentication, and schema guidance.
 - [Artifact builder](crates/ainigma-artifact-builder/README.md), [sandbox worker](crates/ainigma-sandbox-worker/README.md), and [ingress](crates/ainigma-ingress-worker/README.md): challenge generation, execution, and connection handling.
 - [Infrastructure](infra/pulumi/README.md) and [NixOS](infra/nix/README.md): deployment and host configuration.

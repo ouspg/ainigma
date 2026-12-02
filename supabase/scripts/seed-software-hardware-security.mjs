@@ -1,39 +1,39 @@
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { parseAssignmentContract } from "../../packages/publisher/src/course/assignment-contract.ts";
+import { parseTaskContract } from "../../packages/publisher/src/track/task-contract.ts";
 
 const trackContract = new URL(
-  "../../courses/software-hardware-security/track.toml",
+  "../../tracks/software-hardware-security/track.toml",
   import.meta.url,
 );
 
 /**
- * The seed publishes exactly what `course publish-assignments` would: the
+ * The seed publishes exactly what `track publish-tasks` would: the
  * parser output for the bundled contract. Week 3 replays the original release
  * with its deadline; Week 4 is the follow-up release. The storage end-to-end
  * test passes the same variables to its copy of the seed.
  */
-export async function seedAssignmentVariables() {
-  const contract = parseAssignmentContract(await readFile(trackContract, "utf8"));
+export async function seedTaskVariables() {
+  const contract = parseTaskContract(await readFile(trackContract, "utf8"));
   if (!contract.ok) {
-    throw new Error(`track.toml is not a valid assignment contract: ${contract.error.message}`);
+    throw new Error(`track.toml is not a valid task contract: ${contract.error.message}`);
   }
-  const assignmentsIn = (groupKey) =>
-    contract.value.assignments.filter((assignment) => assignment.group_key === groupKey);
-  const week3 = assignmentsIn("week-03").map((assignment) => ({
-    ...assignment,
+  const tasksIn = (categoryKey) =>
+    contract.value.tasks.filter((task) => task.category_key === categoryKey);
+  const week3 = tasksIn("week-03").map((task) => ({
+    ...task,
     submission_deadline: "2026-12-13T23:59:59+02:00",
   }));
-  const week4 = assignmentsIn("week-04");
+  const week4 = tasksIn("week-04");
   return {
-    trackKey: contract.value.courseDefinitionKey,
+    trackKey: contract.value.trackKey,
     week3,
     week4,
     psqlArgs: [
       "-v",
-      `week3_assignments_json=${JSON.stringify(week3)}`,
+      `week3_tasks_json=${JSON.stringify(week3)}`,
       "-v",
-      `week4_assignments_json=${JSON.stringify(week4)}`,
+      `week4_tasks_json=${JSON.stringify(week4)}`,
     ],
   };
 }
@@ -68,7 +68,7 @@ if (import.meta.main) {
     );
   }
 
-  const { psqlArgs } = await seedAssignmentVariables();
+  const { psqlArgs } = await seedTaskVariables();
   const result = spawnSync(
     "psql",
     [
@@ -79,7 +79,7 @@ if (import.meta.main) {
       `dev_personas_json=${JSON.stringify(personas)}`,
       ...psqlArgs,
       "-f",
-      "supabase/course-seeds/software-hardware-security.sql",
+      "supabase/track-seeds/software-hardware-security.sql",
     ],
     { stdio: "inherit" },
   );

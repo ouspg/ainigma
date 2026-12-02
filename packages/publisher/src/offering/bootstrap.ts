@@ -1,13 +1,8 @@
 import type { Database as PrivateDatabase } from "@ainigma/supabase-types/private";
 
+import type { AuthUserId, TrackKey, OfferingId, OfferingKey } from "../domain/identifiers.ts";
 import type {
-  AuthUserId,
-  CourseDefinitionKey,
-  CourseOfferingId,
-  CourseOfferingKey,
-} from "../domain/course-identifiers.ts";
-import type {
-  GithubCourseDefinitionConfiguration,
+  GithubTrackConfiguration,
   MembershipVerification,
   OfferingCode,
   OfferingCreateRequest,
@@ -16,12 +11,10 @@ import type {
   OfferingTimestamp,
 } from "../domain/offering-create.ts";
 
-type ProvisionLiveCourseOffering =
-  PrivateDatabase["private"]["Functions"]["provision_live_offering"];
-type ProvisionLiveCourseOfferingArgs = ProvisionLiveCourseOffering["Args"];
-type ConfigureGithubCourseDefinition =
-  PrivateDatabase["private"]["Functions"]["configure_github_track"];
-type ConfigureGithubCourseDefinitionArgs = ConfigureGithubCourseDefinition["Args"];
+type ProvisionLiveOffering = PrivateDatabase["private"]["Functions"]["provision_live_offering"];
+type ProvisionLiveOfferingArgs = ProvisionLiveOffering["Args"];
+type ConfigureGithubTrack = PrivateDatabase["private"]["Functions"]["configure_github_track"];
+type ConfigureGithubTrackArgs = ConfigureGithubTrack["Args"];
 
 /**
  * A complete map makes renamed, added, or removed generated RPC arguments a
@@ -37,7 +30,7 @@ const bootstrapParameterPosition = {
   p_external_url: 7,
   p_membership_verification: 8,
   p_status: 9,
-} as const satisfies Readonly<Record<keyof ProvisionLiveCourseOfferingArgs, number>>;
+} as const satisfies Readonly<Record<keyof ProvisionLiveOfferingArgs, number>>;
 
 const githubConfigurationParameterPosition = {
   p_track_key: 1,
@@ -46,7 +39,7 @@ const githubConfigurationParameterPosition = {
   p_repository_template_owner: 4,
   p_repository_template_name: 5,
   p_invitation_email_domain: 6,
-} as const satisfies Readonly<Record<keyof ConfigureGithubCourseDefinitionArgs, number>>;
+} as const satisfies Readonly<Record<keyof ConfigureGithubTrackArgs, number>>;
 
 /**
  * The single column {@link bootstrapStatement} returns. Shared so the statement
@@ -90,13 +83,13 @@ export const githubConfigurationStatement = `select private.configure_github_tra
 
 /** Generated return contract before the UUID is validated and branded. */
 export type OfferingBootstrapRow = Readonly<{
-  [bootstrapResultColumn]: ProvisionLiveCourseOffering["Returns"];
+  [bootstrapResultColumn]: ProvisionLiveOffering["Returns"];
 }>;
 
 /** The exact element types of {@link bootstrapStatement}'s placeholders, in order. */
 export type OfferingBootstrapParameters = readonly [
-  CourseOfferingKey,
-  CourseDefinitionKey,
+  OfferingKey,
+  TrackKey,
   OfferingCode,
   AuthUserId,
   OfferingTimestamp | null,
@@ -109,7 +102,7 @@ export type OfferingBootstrapParameters = readonly [
 export function bootstrapParameters(request: OfferingCreateRequest): OfferingBootstrapParameters {
   return [
     request.offeringKey,
-    request.courseDefinitionKey,
+    request.trackKey,
     request.code,
     request.ownerAuthUserId,
     request.startsAt,
@@ -121,7 +114,7 @@ export function bootstrapParameters(request: OfferingCreateRequest): OfferingBoo
 }
 
 export type GithubConfigurationParameters = readonly [
-  CourseDefinitionKey,
+  TrackKey,
   string,
   string,
   string,
@@ -130,11 +123,11 @@ export type GithubConfigurationParameters = readonly [
 ];
 
 export function githubConfigurationParameters(
-  courseDefinitionKey: CourseDefinitionKey,
-  configuration: GithubCourseDefinitionConfiguration,
+  trackKey: TrackKey,
+  configuration: GithubTrackConfiguration,
 ): GithubConfigurationParameters {
   return [
-    courseDefinitionKey,
+    trackKey,
     configuration.externalGroupId,
     configuration.externalGroupHandle,
     configuration.repositoryTemplateOwner,
@@ -144,7 +137,7 @@ export function githubConfigurationParameters(
 }
 
 export type OfferingBootstrapOutcome = Readonly<{
-  readonly courseId: CourseOfferingId;
+  readonly offeringId: OfferingId;
 }>;
 
 /**
@@ -175,7 +168,7 @@ const bootstrapRejections = [
     token: "track_external_configuration_conflict",
     code: "offering.external.configuration_conflict",
     message:
-      "That course definition already has different external-provider configuration. Offering creation never retargets it.",
+      "That track already has different external-provider configuration. Offering creation never retargets it.",
   },
   {
     sqlState: "P0002",
@@ -189,7 +182,7 @@ const bootstrapRejections = [
     token: "track_not_found",
     code: "offering.definition.unknown",
     message:
-      "No admitted course definition matches that key. Admit the definition before creating an offering for it.",
+      "No admitted track matches that key. Admit the definition before creating an offering for it.",
   },
   {
     sqlState: "PT409",
@@ -231,7 +224,7 @@ export function describeBootstrapFailure(error: {
     return {
       code: "offering.database.denied",
       message:
-        "The connection role may not register course offerings. Connect with a role that inherits ainigma_publisher.",
+        "The connection role may not register track offerings. Connect with a role that inherits ainigma_publisher.",
     };
   }
   for (const rejection of bootstrapRejections) {

@@ -1,14 +1,14 @@
-//! Assignment artifact builder.
+//! Task artifact builder.
 //!
 //! The track contract TOML named by `AINIGMA_TRACK_CONTRACT` declares every
-//! assignment, and each assignment's shell entrypoint owns its build. No track
+//! task, and each task's shell entrypoint owns its build. No track
 //! is compiled into this executable.
 //!
 //! Without arguments it runs the durable worker. `generate` builds one
-//! assignment locally from a throwaway secret, without a database or Storage.
+//! task locally from a throwaway secret, without a database or Storage.
 
-use ainigma_artifact_builder::configured::{ConfiguredAssignmentBuild, EntrypointStderr};
-use ainigma_artifact_builder::contract::AssignmentBuildContract;
+use ainigma_artifact_builder::configured::{ConfiguredTaskBuild, EntrypointStderr};
+use ainigma_artifact_builder::contract::TaskBuildContract;
 use ainigma_artifact_builder::{Job, WorkerConfig, run_worker, run_worker_once};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,12 +16,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use uuid::Uuid;
 
-const USAGE: &str = "usage: ainigma-artifact-builder [generate <assignment-id> <output-directory>]";
+const USAGE: &str = "usage: ainigma-artifact-builder [generate <task-id> <output-directory>]";
 
 enum Command {
     Worker,
     Generate {
-        assignment_key: String,
+        task_key: String,
         output_directory: PathBuf,
     },
 }
@@ -37,12 +37,10 @@ impl Command {
             arguments.next(),
             arguments.next(),
         ) {
-            ("generate", Some(assignment_key), Some(output_directory), None) => {
-                Ok(Self::Generate {
-                    assignment_key,
-                    output_directory: PathBuf::from(output_directory),
-                })
-            }
+            ("generate", Some(task_key), Some(output_directory), None) => Ok(Self::Generate {
+                task_key,
+                output_directory: PathBuf::from(output_directory),
+            }),
             _ => Err(USAGE.to_owned()),
         }
     }
@@ -74,7 +72,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             contract_path.display()
         )
     })?;
-    let contract = AssignmentBuildContract::parse(&contract_source)?;
+    let contract = TaskBuildContract::parse(&contract_source)?;
     let project_root = match std::env::var_os("AINIGMA_PROJECT_ROOT") {
         Some(root) => PathBuf::from(root),
         None => std::env::current_dir()?,
@@ -84,17 +82,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!(
                 contract = %contract_path.display(),
                 track = contract.track_key(),
-                assignments = contract.assignments().len(),
+                tasks = contract.tasks().len(),
                 "track contract loaded"
             );
             let secret = std::env::var("FLAG_SALT")
                 .map_err(|_| "FLAG_SALT is required")?
                 .into_bytes();
-            let build = Arc::new(ConfiguredAssignmentBuild::new(
-                contract,
-                secret,
-                project_root,
-            )?);
+            let build = Arc::new(ConfiguredTaskBuild::new(contract, secret, project_root)?);
             let cfg = WorkerConfig::from_env()?;
             tokio::runtime::Runtime::new()?.block_on(async {
                 if std::env::var_os("AINIGMA_ARTIFACT_BUILDER_ONCE").is_some() {
@@ -105,32 +99,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             })
         }
         Command::Generate {
-            assignment_key,
+            task_key,
             output_directory,
-        } => generate(contract, project_root, assignment_key, &output_directory),
+        } => generate(contract, project_root, task_key, &output_directory),
     }
 }
 
-/// Builds one assignment exactly as the worker would, but from a secret that
+/// Builds one task exactly as the worker would, but from a secret that
 /// exists only for this run. Its flags and answers verify nothing, so they are
 /// printed and the entrypoint's standard error is shown.
 fn generate(
-    contract: AssignmentBuildContract,
+    contract: TaskBuildContract,
     project_root: PathBuf,
-    assignment_key: String,
+    task_key: String,
     output_directory: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if contract.assignment(&assignment_key).is_none() {
+    if contract.task(&task_key).is_none() {
         let known = contract
-            .assignments()
+            .tasks()
             .iter()
-            .map(|assignment| assignment.key())
+            .map(|task| task.key())
             .collect::<Vec<_>>()
             .join(", ");
-        return Err(format!(
-            "assignment '{assignment_key}' is not in the contract; it declares: {known}"
-        )
-        .into());
+        return Err(
+            format!("task '{task_key}' is not in the contract; it declares: {known}").into(),
+        );
     }
     std::fs::create_dir_all(output_directory).map_err(|error| {
         format!(
@@ -139,12 +132,12 @@ fn generate(
         )
     })?;
     let throwaway_secret = [Uuid::new_v4().into_bytes(), Uuid::new_v4().into_bytes()].concat();
-    let build = ConfiguredAssignmentBuild::new(contract, throwaway_secret, project_root)?;
+    let build = ConfiguredTaskBuild::new(contract, throwaway_secret, project_root)?;
     let job = Job {
         operation_id: Uuid::nil(),
         lease_token: Uuid::new_v4(),
         generation_id: Uuid::new_v4(),
-        assignment_key,
+        task_key,
     };
     let output = build.build_in(
         output_directory,
@@ -153,13 +146,13 @@ fn generate(
         EntrypointStderr::Inherit,
     )?;
 
-    println!("assignment: {}", job.assignment_key);
+    println!("task: {}", job.task_key);
     println!("generation: {}", job.generation_id);
     println!("artifact:   {}", output.artifact_ref);
     for verifier in &output.verifiers {
         println!(
             "answer:     {} = {}",
-            verifier.subpart_key, verifier.expected_answer
+            verifier.stage_key, verifier.expected_answer
         );
     }
     for download in &output.downloads {

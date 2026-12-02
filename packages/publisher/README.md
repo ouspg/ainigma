@@ -1,34 +1,34 @@
 # @ainigma/publisher
 
-The `ainigma` course publisher and developer/operator CLI.
+The `ainigma` track publisher and developer/operator CLI.
 
-The current MVP registers a rolling course offering, its initial owner, and an
-optional GitHub organization/template configuration for the course definition.
-A new offering has no synthetic compiler release and serves the course
+The current MVP registers a rolling offering, its initial owner, and an
+optional GitHub organization/template configuration for the track.
+A new offering has no synthetic compiler release and serves the track
 definition from the deployed web app.
 
 `offering archive` is currently a placeholder. It will be implemented only when
 the publisher can build the historical artifact and derive release digests and
-assignment/runtime mappings from canonical course data and Rust-owned contracts.
+task/runtime mappings from canonical track data and Rust-owned contracts.
 Those derived values will not be CLI arguments in the final publisher.
 
-For the MVP, `course publish-bootstrap-assignment` is an intentionally narrow
-bridge for one remote-instance assignment. It records the immutable builder source and a
-zero-point, non-grading assignment contract. Remote artifact-builder and instance
+For the MVP, `track publish-bootstrap-task` is an intentionally narrow
+bridge for one remote-instance task. It records the immutable builder source and a
+zero-point, non-grading task contract. Remote artifact-builder and instance
 workers select their hard-coded files, arguments, and runtime settings using the
-assignment key. Generated artifact, generation, instance, offering, and learner
+task key. Generated artifact, generation, instance, offering, and participant
 IDs still come from the normal database state machine; the command does not
 manufacture completed state.
 
-`course publish-assignments` is the TOML-driven path for the local artifact
+`track publish-tasks` is the TOML-driven path for the local artifact
 builder. It reads the same schema-version-2 contract as the worker, registers
-the generated-verifier subparts and exact points, and atomically publishes all
-assignments into one offering. The bundled contract has four Week 3 instance
-assignments and both Week 4 download assignments. A new assignment needs a TOML
+the generated-verifier stages and exact points, and atomically publishes all
+tasks into one offering. The bundled contract has four Week 3 instance
+tasks and both Week 4 download tasks. A new task needs a TOML
 entry and its build assets, not a publisher code branch. Scored stages can use
 legacy `pure_random` flags or private answers returned by a seeded builder;
 repeatable generated indicators must opt into `allow_generated_answer_reuse`.
-Static and unscored read-only assignments may omit stages.
+Static and unscored read-only tasks may omit stages.
 
 ## Offering database authentication
 
@@ -125,14 +125,14 @@ vp -C packages/publisher run ainigma offering create \
   --github-email-domain oulu.fi
 ```
 
-Offering keys are immutable and definition-prefixed: `<course-definition-key>-<instance>`.
+Offering keys are immutable and definition-prefixed: `<track-key>-<instance>`.
 The instance portion may describe a term, cohort, or long-running space, such as `autumn-2026`
 or `continuous`.
 
 The four organization/template options must be supplied together. The email
 domain is optional and enables that domain for explicit email invitations.
 Identical retries are no-ops. Offering creation never retargets an existing
-course definition; different target or template configuration is rejected. A
+track; different target or template configuration is rejected. A
 supplied email domain is ensured as an additive invitation allowlist entry.
 
 These values are trusted database configuration, not worker credentials. Keep
@@ -146,12 +146,12 @@ identities. It is deliberately not a CLI option. Identifier lookup uses exact
 issuer equality, so aliases such as `github` or `https://github.com` are not
 equivalent.
 
-Publish the bundled Week 3 and Week 4 assignment definitions after the offering
+Publish the bundled Week 3 and Week 4 task definitions after the offering
 exists and its matching source bundle is deployed to the worker:
 
 ```sh
-vp -C packages/publisher run ainigma course publish-assignments \
-  --contract courses/software-hardware-security/track.toml \
+vp -C packages/publisher run ainigma track publish-tasks \
+  --contract tracks/software-hardware-security/track.toml \
   --offering autumn-2026 \
   --source-commit 0123456789abcdef0123456789abcdef01234567 \
   --source-digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
@@ -162,66 +162,66 @@ Use the actual immutable commit, source-bundle digest and reference; this
 command records provenance but does not package or upload the source. Deploy
 the builder with the new TOML and assets first; it builds every published
 version of the same major up to the one its contract declares. The TOML content
-digest does not hash task files, so change an assignment's `version` when its
+digest does not hash task files, so change a task's `version` when its
 entrypoint or assets change, following the patch, minor and major rules in the
 artifact builder README. For later releases, pass the previous
 `track_release_id` as `--expected-release`; an identical retry is
-safe. `--deadline` optionally initializes new assignment groups' deadlines.
+safe. `--deadline` optionally initializes new categories' deadlines.
 Existing group deadlines are staff-managed and are not overwritten by a retry.
 
-For an existing local sample database with the current schema, seed the course
+For an existing local sample database with the current schema, seed the track
 independently; no database reset is needed:
 
 ```sh
 vp run supabase:seed:software-hardware-security
 ```
 
-This creates the `local` offering, whose learner route is
-`software-hardware-security-local`, adds the seeded learner and instructor to
-their course roles under the seeded owner, and publishes the six assignment
+This creates the `local` offering, whose participant route is
+`software-hardware-security-local`, adds the seeded participant and instructor to
+their track roles under the seeded owner, and publishes the six task
 records from the worker contract against fake local release metadata. The
-Week 4 release leaves existing Week 3 assignment rows on their original
+Week 4 release leaves existing Week 3 task rows on their original
 `1.0.1` release. To replace the sample release with a worker-compatible release,
-use the publisher command above with the actual immutable course source commit
+use the publisher command above with the actual immutable track source commit
 and bundle that the local workers will run.
 
-Worker-host registration and assignment support remain separate operator
+Worker-host registration and task support remain separate operator
 steps. Both the artifact-builder and instance worker must advertise the
 `isolation.profile=setuid-exercise` label for Week 3 Task 3B, and the sandbox
 host must actually use the matching isolation profile. The publisher does not
 register hosts, provision instances, or enable ingress. The local artifact-builder
 prototype is still excluded from the root Cargo workspace, so publication alone
-does not make the build/instance flow runnable yet. The Week 4 course
-instructions are unchanged; this command publishes its database assignment,
+does not make the build/instance flow runnable yet. The Week 4 track
+instructions are unchanged; this command publishes its database task,
 but those instructions do not yet include a web workspace or download buttons.
 
-Publish a temporary remote-instance assignment whose source bundle is already available to
+Publish a temporary remote-instance task whose source bundle is already available to
 the remote artifact builder:
 
 ```sh
-vp -C packages/publisher run ainigma course publish-bootstrap-assignment \
+vp -C packages/publisher run ainigma track publish-bootstrap-task \
   --offering cli \
   --definition test-course-a \
-  --assignment buffer-overflow \
+  --task buffer-overflow \
   --deadline 2026-12-31T23:59:59Z \
   --source-commit 0123456789abcdef0123456789abcdef01234567 \
   --source-digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
   --source-ref artifact://software-hardware-security/source.tar.zst
 ```
 
-For the first assignment release, omit `--expected-release`. For every later
+For the first task release, omit `--expected-release`. For every later
 release, pass the `track_release_id` printed by the previous command
 as `--expected-release`; this prevents delayed commands from rolling an offering
 back. An immediate retry remains idempotent and may reuse the original expected
 release id.
 
-The assignment becomes visible immediately. A learner must still invoke
-`request_assignment_generation`; that request binds the generation to their
+The task becomes visible immediately. A participant must still invoke
+`request_task_generation`; that request binds the generation to their
 profile and enqueues artifact building. Artifact completion then enqueues instance
 provisioning. Before use, register compatible artifact-builder and instance workers,
 advertise the `bootstrap-instance` capability from both workers, bind the instance worker to
 the offering, and configure instance capacity. The deadline must still be in the
-future when the learner starts the assignment.
+future when the participant starts the task.
 
 The intended archival command surface is reserved without exposing internal
 release fields:

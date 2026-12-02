@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import type { ExternalUrl } from "../external-links";
-import { assignmentKeySchema } from "./identifier-schemas.ts";
+import { taskKeySchema } from "./identifier-schemas.ts";
 import { courseToneSchema } from "./course-grammar.ts";
 import { courseDefinitionKeySchema } from "./identifier-schemas.ts";
 
@@ -17,9 +17,9 @@ const orderedWeekContentFields = {
   estimatedMinutes: z.number().int().nonnegative(),
 } as const;
 
-const assignmentFileSchema = z.strictObject({
+const taskFileSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/),
-  // Authored paths are resolved below the assignment's week/assets directory;
+  // Authored paths are resolved below the task's week/assets directory;
   // the generator owns the separate streamed download URL.
   path: z.string().regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/),
   label: z.string().min(1).optional(),
@@ -28,32 +28,32 @@ const assignmentFileSchema = z.strictObject({
     // Preserve the author's display casing; Shiki normalization is separate.
     .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)
     .optional(),
-  // Assignment files are download-only unless an author explicitly opts into
+  // Task files are download-only unless an author explicitly opts into
   // a bounded, syntax-highlighted text preview.
   preview: z.boolean().default(false),
 });
 
-const assignmentWorkspaceSchema = z.strictObject({
-  assignmentKey: assignmentKeySchema,
+const taskWorkspaceSchema = z.strictObject({
+  taskKey: taskKeySchema,
   answerKind: z.enum(["answer", "flag"]).default("answer"),
   placement: z.enum(["after-content", "inline"]).default("after-content"),
   navLabel: z.string().trim().min(1).optional(),
 });
 
-const assignmentWorkspacesSchema = z
-  .array(assignmentWorkspaceSchema)
+const taskWorkspacesSchema = z
+  .array(taskWorkspaceSchema)
   .min(1)
   .superRefine((workspaces, context) => {
     const keys = new Set<string>();
     workspaces.forEach((workspace, index) => {
-      if (keys.has(workspace.assignmentKey)) {
+      if (keys.has(workspace.taskKey)) {
         context.addIssue({
           code: "custom",
-          path: [index, "assignmentKey"],
+          path: [index, "taskKey"],
           message: "Assignment workspaces must have distinct keys",
         });
       }
-      keys.add(workspace.assignmentKey);
+      keys.add(workspace.taskKey);
       if (workspaces.length > 1 && !workspace.navLabel) {
         context.addIssue({
           code: "custom",
@@ -71,17 +71,17 @@ const assignmentWorkspacesSchema = z
     });
   });
 
-const assignmentLinksSchema = z
+const taskLinksSchema = z
   .array(
     z.strictObject({
-      assignmentKey: assignmentKeySchema,
+      taskKey: taskKeySchema,
       navLabel: z.string().trim().min(1),
       anchor: z.string().regex(/^[a-z][a-z0-9-]*$/),
     }),
   )
   .min(1);
 
-export type AssignmentWorkspaceDefinition = z.output<typeof assignmentWorkspaceSchema>;
+export type TaskWorkspaceDefinition = z.output<typeof taskWorkspaceSchema>;
 
 export const courseEntrySchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -112,17 +112,17 @@ export const courseEntrySchema = z.discriminatedUnion("kind", [
     summary: z.string(),
   }),
   z.strictObject({
-    kind: z.literal("assignment"),
+    kind: z.literal("task"),
     ...orderedWeekContentFields,
     points: z.number().int().nonnegative(),
-    files: z.array(assignmentFileSchema).default([]),
-    workspaces: assignmentWorkspacesSchema.optional(),
-    assignmentLinks: assignmentLinksSchema.optional(),
+    files: z.array(taskFileSchema).default([]),
+    workspaces: taskWorkspacesSchema.optional(),
+    taskLinks: taskLinksSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("reading"),
     ...orderedWeekContentFields,
-    files: z.array(assignmentFileSchema).default([]),
+    files: z.array(taskFileSchema).default([]),
   }),
 ]);
 

@@ -3,14 +3,14 @@ import { courseRouteTargetPath, courseWeekContentSubpath, routes } from "../rout
 import type {
   Announcement,
   CourseInfo,
-  DashboardAssignment,
+  DashboardTask,
   LearningWorkspace,
   NextActivity,
   StudentProfile,
 } from "./types";
 import type {
   CourseOfferingSnapshot,
-  LearningAssignmentSnapshot,
+  LearningTaskSnapshot,
   LearningAnnouncementSnapshot,
   LearningSnapshot,
 } from "./repository";
@@ -37,10 +37,10 @@ function courseForAnnouncement(
   return course;
 }
 
-function dashboardAssignment(
-  item: LearningAssignmentSnapshot,
+function dashboardTask(
+  item: LearningTaskSnapshot,
   courseByRouteKey: Map<ReturnType<typeof buildCourseRouteKey>, CourseInfo>,
-): DashboardAssignment {
+): DashboardTask {
   const course = courseByRouteKey.get(
     buildCourseRouteKey(item.courseDefinitionKey, item.offeringKey),
   );
@@ -51,32 +51,30 @@ function dashboardAssignment(
   }
 
   for (const week of course.weeks) {
-    for (const assignment of week.assignments) {
-      const link = assignment.assignmentLinks?.find(
-        (candidate) => candidate.assignmentKey === item.assignmentKey,
-      );
+    for (const task of week.tasks) {
+      const link = task.taskLinks?.find((candidate) => candidate.taskKey === item.taskKey);
       if (!link) continue;
-      const hasParts = (assignment.assignmentLinks?.length ?? 0) > 1;
+      const hasParts = (task.taskLinks?.length ?? 0) > 1;
       return {
         id: item.id,
         offeringKey: item.offeringKey,
         courseDefinitionKey: item.courseDefinitionKey,
-        title: hasParts ? (link.navLabel ?? assignment.title) : assignment.title,
-        supporting: `${course.title} · ${hasParts ? assignment.title : week.title}`,
+        title: hasParts ? (link.navLabel ?? task.title) : task.title,
+        supporting: `${course.title} · ${hasParts ? task.title : week.title}`,
         effectiveDeadline: item.effectiveDeadline,
-        href: link.anchor ? `${assignment.href}#${link.anchor}` : assignment.href,
+        href: link.anchor ? `${task.href}#${link.anchor}` : task.href,
         status: item.status,
       };
     }
   }
 
-  // Operational assignments can be published ahead of their authored page.
+  // Operational tasks can be published ahead of their authored page.
   // Keep them visible while providing a route into the owning course.
   return {
     id: item.id,
     offeringKey: item.offeringKey,
     courseDefinitionKey: item.courseDefinitionKey,
-    title: item.assignmentKey.replace(/[-_]+/g, " "),
+    title: item.taskKey.replace(/[-_]+/g, " "),
     supporting: course.title,
     effectiveDeadline: item.effectiveDeadline,
     href: course.href,
@@ -90,12 +88,12 @@ function nextActivity(
   snapshot: CourseOfferingSnapshot,
 ): NextActivity {
   const courseRouteKey = buildCourseRouteKey(offering.courseDefinitionKey, offering.offeringKey);
-  const week = definition.weeks.find((candidate) => candidate.assignments.length > 0);
-  const assignment = week?.assignments[0];
+  const week = definition.weeks.find((candidate) => candidate.tasks.length > 0);
+  const task = week?.tasks[0];
   const href =
-    week && assignment
+    week && task
       ? routes.courseWeekContent.path({
-          content: courseWeekContentSubpath({ kind: "assignment", slug: assignment.slug }),
+          content: courseWeekContentSubpath({ kind: "task", slug: task.slug }),
           courseRouteKey,
           week: week.slug,
         })
@@ -104,10 +102,10 @@ function nextActivity(
 
   return {
     eyebrow: week ? `Week ${week.number} · ${week.title}` : definition.code,
-    title: assignment?.title ?? definition.title,
-    description: assignment?.summary ?? definition.summary,
+    title: task?.title ?? definition.title,
+    description: task?.summary ?? definition.summary,
     href,
-    estimatedMinutes: assignment?.estimatedMinutes ?? 0,
+    estimatedMinutes: task?.estimatedMinutes ?? 0,
     completedSteps: Math.min(snapshot.completedActivities, totalSteps),
     totalSteps,
     savedLabel: `${snapshot.progress}%`,
@@ -138,10 +136,10 @@ function buildCourse(
     );
   }
   const weeks = definition.weeks.map((week) => {
-    const assignments = week.assignments.map((assignment) => ({
-      ...assignment,
+    const tasks = week.tasks.map((task) => ({
+      ...task,
       href: routes.courseWeekContent.path({
-        content: courseWeekContentSubpath({ kind: "assignment", slug: assignment.slug }),
+        content: courseWeekContentSubpath({ kind: "task", slug: task.slug }),
         courseRouteKey,
         week: week.slug,
       }),
@@ -167,22 +165,22 @@ function buildCourse(
           ...item,
           href: routes.courseWeekContent.path({
             content:
-              item.kind === "assignment"
-                ? courseWeekContentSubpath({ kind: "assignment", slug: item.slug })
+              item.kind === "task"
+                ? courseWeekContentSubpath({ kind: "task", slug: item.slug })
                 : item.slug,
             courseRouteKey,
             week: week.slug,
           }),
         }))
       : [
-          ...assignments.map((assignment) => ({ ...assignment, kind: "assignment" as const })),
+          ...tasks.map((task) => ({ ...task, kind: "task" as const })),
           ...pages.map((page) => ({ ...page, kind: "page" as const })),
         ];
 
     return {
       ...week,
       href: routes.courseWeek.path({ courseRouteKey, week: week.slug }),
-      assignments,
+      tasks,
       readings,
       pages,
       navigation,
@@ -211,7 +209,7 @@ function buildCourse(
     tone: definition.tone,
     weeks,
     pages,
-    assignmentCount: definition.assignmentCount,
+    taskCount: definition.taskCount,
     ...(snapshot
       ? {
           participant: {
@@ -388,7 +386,7 @@ function buildWorkspace(
     profile,
     term: buildAcademicTerm(learning),
     courses,
-    assignments: learning.assignments.map((item) => dashboardAssignment(item, courseByRouteKey)),
+    tasks: learning.tasks.map((item) => dashboardTask(item, courseByRouteKey)),
     announcements: learning.announcements.map((item): Announcement => {
       const course = courseForAnnouncement(item, courseByRouteKey);
       const announcementPage = course.pages.find((page) => page.page === "announcements");

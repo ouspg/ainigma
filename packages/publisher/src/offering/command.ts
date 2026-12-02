@@ -51,8 +51,8 @@ export function offeringBootstrapReport(
   const { request } = command;
   return {
     offering_key: request.offeringKey,
-    track_key: request.courseDefinitionKey,
-    offering_id: outcome.courseId,
+    track_key: request.trackKey,
+    offering_id: outcome.offeringId,
   };
 }
 
@@ -86,7 +86,7 @@ export async function runOfferingCommand(
   renderLine(io.out, JSON.stringify(offeringBootstrapReport(outcome.value, command), null, 2));
   renderLine(
     io.err,
-    `Re-running this command is a no-op. Enrollment mode remains approval_required until you set it: ainigma-course-admin mode set --definition ${command.request.courseDefinitionKey} --offering ${command.request.offeringKey} --mode <approval_required|allowlist_auto|closed>`,
+    `Re-running this command is a no-op. Enrollment mode remains approval_required until you set it: ainigma-offering-admin mode set --definition ${command.request.trackKey} --offering ${command.request.offeringKey} --mode <approval_required|allowlist_auto|closed>`,
   );
   return exitCode.success;
 }

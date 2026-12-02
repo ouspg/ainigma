@@ -10,11 +10,11 @@ work is not progressing. It is not implemented yet, and it is not a prerequisite
 
 ## Three distinct states
 
-| State     | Authority                                                                  | What to compare                                            |
-| --------- | -------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Intended  | Checked local source or an immutable compiled artifact                     | Required capabilities, contracts, and pinned worker builds |
-| Published | The current offering's assignment/runtime bindings or an archived snapshot | What the deployment is supposed to run or retain           |
-| Observed  | Timestamped worker telemetry, leases, queue metrics, and recorded errors   | What has actually been reported                            |
+| State     | Authority                                                                | What to compare                                            |
+| --------- | ------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| Intended  | Checked local source or an immutable compiled artifact                   | Required capabilities, contracts, and pinned worker builds |
+| Published | The current offering's task/runtime bindings or an archived snapshot     | What the deployment is supposed to run or retain           |
+| Observed  | Timestamped worker telemetry, leases, queue metrics, and recorded errors | What has actually been reported                            |
 
 Local-versus-published differences are pending changes, not necessarily deployment errors.
 Published-versus-observed differences can indicate runtime drift. Never compare a changed local
@@ -92,9 +92,9 @@ keep hosted-only observability features optional for local and self-hosted deplo
 See [Supabase Queues API](https://supabase.com/docs/guides/queues/api).
 
 Default reports contain identifiers, aggregates, and redacted error codes. Do not expose expected
-answers, secrets, credentials, unrestricted queue payloads, or learner data. Bound query cost,
+answers, secrets, credentials, unrestricted queue payloads, or participant data. Bound query cost,
 result count, time range, and polling frequency. Never bundle operator credentials or diagnostic
-access into learner artifacts. Reuse existing logs/metrics systems for historical charts and
+access into participant artifacts. Reuse existing logs/metrics systems for historical charts and
 alerting instead of building another observability platform into the compiler.
 
 ## Current TODO

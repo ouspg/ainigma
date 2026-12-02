@@ -159,14 +159,14 @@ $pepper_id$;
 set local role ainigma_maintenance;
 do $registration$
 begin
-  perform private.register_assignment_verifier_pepper(
+  perform private.register_task_verifier_pepper(
     current_setting('ainigma_local.pepper_secret_id')::uuid
   );
   perform private.register_worker_host(
     ${sqlLiteral(hostId)}::uuid, ${sqlLiteral(login)}::name,
     'artifact_builder', 'local-artifact-builder', null
   );
-  perform private.register_worker_assignment_support(
+  perform private.register_worker_task_support(
     ${sqlLiteral(hostId)}::uuid, 'artifact'
   );
 end
@@ -191,7 +191,7 @@ select json_build_object(
     where name = ${sqlLiteral(names[1])}
   ),
   'pepper', (
-    select pepper_key_id from private.assignment_verifier_peppers
+    select pepper_key_id from private.task_verifier_peppers
     where vault_secret_id = current_setting('ainigma_local.pepper_secret_id')::uuid
       and status = 'active'
   )
@@ -249,8 +249,8 @@ async function main() {
     SUPABASE_URL: supabase.api.origin,
     SUPABASE_PUBLISHABLE_KEY: supabase.publishableKey,
     AINIGMA_ARTIFACT_STORAGE_TOKEN: artifactStorageToken(supabase.jwtSecret, login),
-    AINIGMA_PROJECT_ROOT: join(root, "course-builds/software-hardware-security"),
-    AINIGMA_TRACK_CONTRACT: join(root, "courses/software-hardware-security/track.toml"),
+    AINIGMA_PROJECT_ROOT: join(root, "track-builds/software-hardware-security"),
+    AINIGMA_TRACK_CONTRACT: join(root, "tracks/software-hardware-security/track.toml"),
   };
   if (options.includes("--once")) env.AINIGMA_ARTIFACT_BUILDER_ONCE = "1";
   else delete env.AINIGMA_ARTIFACT_BUILDER_ONCE;

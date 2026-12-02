@@ -11,9 +11,9 @@ const budgetFile = join(webRoot, "baselines/client-bundles.json");
 
 const componentEntries = {
   ActivityCenter: "/src/components/islands/ActivityCenter.tsx",
-  AssignmentPageStatusIsland: "/src/components/islands/AssignmentPageStatusIsland.tsx",
-  AssignmentWorkspaceIsland: "/src/components/islands/AssignmentWorkspaceIsland.tsx",
-  DashboardAssignments: "/src/components/islands/DashboardAssignments.tsx",
+  TaskPageStatusIsland: "/src/components/islands/TaskPageStatusIsland.tsx",
+  TaskWorkspaceIsland: "/src/components/islands/TaskWorkspaceIsland.tsx",
+  DashboardTasks: "/src/components/islands/DashboardTasks.tsx",
   LearningNavigation: "/src/components/shell/LearningNavigation.tsx",
   MobileNavToggle: "/src/components/shell/MobileNavToggle.tsx",
 };
@@ -48,14 +48,14 @@ const profiles = [
     id: "authenticatedDesk",
     route: "/desk/ (authenticated)",
     initialEntries: ["LearningNavigation", "MobileNavToggle"],
-    deferredEntries: ["ActivityCenter", "DashboardAssignments"],
+    deferredEntries: ["ActivityCenter", "DashboardTasks"],
     clientRouter: true,
   },
   {
-    id: "assignmentPage",
+    id: "taskPage",
     route: "/courses/test-course-a-test-course-a-local/week-01/packet-traces/ (authenticated)",
     initialEntries: ["LearningNavigation", "MobileNavToggle"],
-    deferredEntries: ["ActivityCenter", "AssignmentPageStatusIsland", "AssignmentWorkspaceIsland"],
+    deferredEntries: ["ActivityCenter", "TaskPageStatusIsland", "TaskWorkspaceIsland"],
     clientRouter: true,
   },
 ];

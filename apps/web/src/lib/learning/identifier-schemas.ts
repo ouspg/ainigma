@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import {
-  isAssignmentKey,
+  isTaskKey,
   isCourseDefinitionKey,
   isCourseDefinitionReleaseId,
   isCourseDefinitionSlug,
@@ -9,7 +9,7 @@ import {
   parseCourseDefinitionReleaseId,
   parseCourseDefinitionSlug,
   parseCourseOfferingKey,
-  isSubpartKey,
+  isStageKey,
 } from "./identifiers.ts";
 
 export const courseOfferingKeySchema = z
@@ -32,6 +32,6 @@ export const courseDefinitionReleaseIdSchema = z
   .refine(isCourseDefinitionReleaseId, "Invalid course definition release ID")
   .transform(parseCourseDefinitionReleaseId);
 
-export const assignmentKeySchema = z.string().refine(isAssignmentKey, "Invalid assignment key");
+export const taskKeySchema = z.string().refine(isTaskKey, "Invalid assignment key");
 
-export const subpartKeySchema = z.string().refine(isSubpartKey, "Invalid assignment subpart key");
+export const stageKeySchema = z.string().refine(isStageKey, "Invalid assignment subpart key");

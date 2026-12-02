@@ -16,44 +16,44 @@ insert into t.offerings values
   ('a', 'test-course-a', 'test-course-a-local'),
   ('b', 'test-course-b', 'test-course-b-local');
 
--- Valid catalog inputs for the assignment suites. Rows exist only here until a
+-- Valid catalog inputs for the task suites. Rows exist only here until a
 -- suite publishes one through the publisher RPCs; malformed inputs and
 -- expected results stay in the suite that exercises them.
-create table t.assignment_fixtures (
-  assignment_key private.assignment_key primary key,
+create table t.task_fixtures (
+  task_key private.task_key primary key,
   offering text not null default 'a' references t.offerings,
-  assignment_version private.assignment_semver not null default '1.0.0',
-  backend private.assignment_backend not null,
+  task_version private.task_semver not null default '1.0.0',
+  backend private.task_backend not null,
   points_numerator private.exact_fraction_numerator not null,
   points_denominator private.exact_fraction_denominator not null default 1,
-  required_capabilities private.assignment_capability[] not null default '{}',
+  required_capabilities private.task_capability[] not null default '{}',
   required_labels jsonb not null default '{}',
   content_digest text,
-  group_key private.assignment_group_key not null,
+  category_key private.category_key not null,
   -- Preserve the transport string exactly, including its UTC representation.
   submission_deadline text not null default '2099-01-01T00:00:00Z'
 );
 
-insert into t.assignment_fixtures (
-  assignment_key, backend, points_numerator, group_key
+insert into t.task_fixtures (
+  task_key, backend, points_numerator, category_key
 ) values
   ('static-one', 'static', 10, 'week-1'),
   ('scoring-one', 'static', 7, 'scoring-week'),
   ('staff-review-one', 'static', 5, 'staff-review-week'),
   ('retention-one', 'static', 3, 'retention-week');
 
-insert into t.assignment_fixtures (
-  assignment_key, backend, points_numerator, required_capabilities, group_key
+insert into t.task_fixtures (
+  task_key, backend, points_numerator, required_capabilities, category_key
 ) values
   ('artifact-one', 'artifact', 5, '{artifact:build}', 'week-1'),
   ('instance-one', 'instance', 5, '{instance:provision}', 'week-1');
 
-insert into t.assignment_fixtures (
-  assignment_key, backend, points_numerator, group_key, submission_deadline
+insert into t.task_fixtures (
+  task_key, backend, points_numerator, category_key, submission_deadline
 ) values
   ('expired-one', 'static', 1, 'week-2', '2000-01-01T00:00:00Z');
 
-insert into t.assignment_fixtures (assignment_key, backend, points_numerator, group_key) values
+insert into t.task_fixtures (task_key, backend, points_numerator, category_key) values
   ('delivery-instance', 'instance', 5, 'delivery'),
   ('delivery-static', 'static', 5, 'delivery'),
   ('delivery-other', 'static', 0, 'delivery'),
@@ -63,34 +63,34 @@ insert into t.assignment_fixtures (assignment_key, backend, points_numerator, gr
   ('manual-review-one', 'static', 10, 'manual-week');
 
 -- Offering B copies, for attacks that cross from one offering to another.
-insert into t.assignment_fixtures (assignment_key, offering, backend, points_numerator, group_key) values
+insert into t.task_fixtures (task_key, offering, backend, points_numerator, category_key) values
   ('scoring-b', 'b', 'static', 7, 'scoring-week-b'),
   ('manual-review-b', 'b', 'static', 10, 'manual-week-b');
 
-insert into t.assignment_fixtures (
-  assignment_key, assignment_version, backend, points_numerator,
-  required_capabilities, required_labels, group_key
+insert into t.task_fixtures (
+  task_key, task_version, backend, points_numerator,
+  required_capabilities, required_labels, category_key
 ) values
   ('builder-artifact-one', '1.2.4', 'artifact', 5, '{artifact:build}', '{"os":"linux"}', 'week-1'),
   ('builder-instance-one', '1.2.3', 'instance', 5, '{artifact:build}', '{"os":"linux"}', 'week-1');
 
-create table t.subpart_fixtures (
-  assignment_key private.assignment_key not null references t.assignment_fixtures,
-  subpart_key private.assignment_subpart_key not null,
-  subpart_type private.assignment_subpart_type not null,
-  weight private.assignment_weight not null,
+create table t.stage_fixtures (
+  task_key private.task_key not null references t.task_fixtures,
+  stage_key private.task_stage_key not null,
+  stage_type private.task_stage_type not null,
+  weight private.task_weight not null,
   is_required boolean not null,
-  normalizer private.assignment_normalizer,
-  verifier_kind private.assignment_verifier_kind,
-  max_answer_bytes private.assignment_answer_byte_limit,
-  scoring_mode private.assignment_scoring_mode not null default 'automatic',
+  normalizer private.task_normalizer,
+  verifier_kind private.task_verifier_kind,
+  max_answer_bytes private.task_answer_byte_limit,
+  scoring_mode private.task_scoring_mode not null default 'automatic',
   allow_generated_answer_reuse boolean not null default false,
   shared_answer text,
-  primary key (assignment_key, subpart_key)
+  primary key (task_key, stage_key)
 );
 
-insert into t.subpart_fixtures (
-  assignment_key, subpart_key, subpart_type, weight, is_required,
+insert into t.stage_fixtures (
+  task_key, stage_key, stage_type, weight, is_required,
   normalizer, verifier_kind, max_answer_bytes, shared_answer
 ) values
   ('static-one', 'bookmark', 'bookmark', 0, true, null, null, null, null),
@@ -111,21 +111,21 @@ insert into t.subpart_fixtures (
   ('delivery-static', 'answer', 'generated_answer', 5, true, 'trim-v1', 'shared', 128, 'right'),
   ('ingress-contract', 'answer', 'generated_answer', 1, true, 'trim-v1', 'generated', 128, null);
 
-insert into t.subpart_fixtures (
-  assignment_key, subpart_key, subpart_type, weight, is_required,
+insert into t.stage_fixtures (
+  task_key, stage_key, stage_type, weight, is_required,
   normalizer, verifier_kind, max_answer_bytes, scoring_mode
 ) values
   ('manual-review-one', 'answer', 'generated_answer', 10, true, null, null, 4096, 'manual'),
   ('manual-review-b', 'answer', 'generated_answer', 10, true, null, null, 4096, 'manual');
 
-insert into t.subpart_fixtures (
-  assignment_key, subpart_key, subpart_type, weight, is_required,
+insert into t.stage_fixtures (
+  task_key, stage_key, stage_type, weight, is_required,
   normalizer, verifier_kind, max_answer_bytes, allow_generated_answer_reuse
 ) values
   ('builder-artifact-one', 'indicator', 'generated_answer', 0, false, 'exact-v1', 'generated', 128, true);
 
 -- Input data only: reading it confers no authority on application tables.
-grant select on t.assignment_fixtures, t.subpart_fixtures to ainigma_publisher;
+grant select on t.task_fixtures, t.stage_fixtures to ainigma_publisher;
 
 -- Schemas whose tables and routines are the application's own. Grant audits
 -- enumerate these from the catalogs, so new objects are covered when added.

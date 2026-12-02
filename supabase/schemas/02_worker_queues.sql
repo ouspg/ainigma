@@ -35,7 +35,7 @@ begin
 end
 $$;
 
--- PGMQ 1.5 supports payload filtering. A provider/course maintenance pass must
+-- PGMQ 1.5 supports payload filtering. A provider/offering maintenance pass must
 -- not consume work belonging to another provider or offering.
 -- @owner postgres: PGMQ objects belong to the schema installer; the function
 -- owner holds no PGMQ privilege.
@@ -89,12 +89,12 @@ grant execute on function private.send_work(text, jsonb, integer), private.read_
 -- above run as the schema installer; domain functions run as the NOLOGIN owner.
 revoke all on schema pgmq from public, anon, authenticated, service_role;
 
--- Assignment queues retain terminal deliveries in PGMQ's archive. Enrollment
+-- Task queues retain terminal deliveries in PGMQ's archive. Enrollment
 -- queues keep their existing delete/retry semantics. These helpers are never
 -- granted to worker logins: a domain lease, not a queue receipt, owns authority.
 -- @owner postgres: PGMQ objects belong to the schema installer; the function
 -- owner holds no PGMQ privilege.
-create function private.assignment_queue_delivery(
+create function private.task_queue_delivery(
   p_queue text, p_operation_id uuid, p_action text, p_visibility integer default 300
 )
 returns boolean language plpgsql security definer set search_path = '' as $function$
@@ -103,11 +103,11 @@ declare
   v_message_id bigint;
   v_found boolean := false;
 begin
-  if p_queue not in ('build_assignment_artifact', 'provision_instance', 'cleanup_instance')
+  if p_queue not in ('build_task_artifact', 'provision_instance', 'cleanup_instance')
     or p_action not in ('read', 'exists', 'renew', 'release', 'archive')
     or p_operation_id is null or p_visibility is null or p_visibility not between 1 and 3600
   then
-    raise sqlstate 'PT400' using message = 'invalid_assignment_queue_operation';
+    raise sqlstate 'PT400' using message = 'invalid_task_queue_operation';
   end if;
   if pg_catalog.to_regclass(format('pgmq.%I', 'q_' || p_queue)) is null then
     return false;
@@ -141,7 +141,7 @@ begin
   return v_found;
 end
 $function$;
-revoke all on function private.assignment_queue_delivery(text, uuid, text, integer)
+revoke all on function private.task_queue_delivery(text, uuid, text, integer)
   from public, anon, authenticated, service_role;
-grant execute on function private.assignment_queue_delivery(text, uuid, text, integer)
+grant execute on function private.task_queue_delivery(text, uuid, text, integer)
   to ainigma_function_owner;

@@ -32,7 +32,7 @@ let
 in
 {
   options.ainigma.artifactBuilder = {
-    enable = lib.mkEnableOption "the colocated Ainigma assignment artifact builder";
+    enable = lib.mkEnableOption "the colocated Ainigma task artifact builder";
     package = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
       default = artifactBuilderPackage;
@@ -41,7 +41,7 @@ in
     contract = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = artifactBuilderContract;
-      description = "Track contract TOML that declares every assignment the builder accepts.";
+      description = "Track contract TOML that declares every task the builder accepts.";
     };
     source = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -112,7 +112,7 @@ in
     };
 
     systemd.services.ainigma-artifact-builder = {
-      description = "Ainigma assignment artifact builder";
+      description = "Ainigma task artifact builder";
       wantedBy = [ "multi-user.target" ];
       requires = [
         "ainigma-sandbox-worker.service"

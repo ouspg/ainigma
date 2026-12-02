@@ -5,717 +5,7 @@ export type Database = {
   
   "private": {
           Tables: {
-            "assignment_bookmarks": {
-                  Row: {
-                    "assignment_definition_id": string,"assignment_id": string,"assignment_version_id": string,"completed": boolean,"created_at": string,"offering_id": string,"profile_id": string,"subpart_id": string,"subpart_key": string,"track_release_id": string,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_definition_id": string,"assignment_id": string,"assignment_version_id": string,"completed": boolean,"created_at"?: string,"offering_id": string,"profile_id": string,"subpart_id": string,"subpart_key": string,"track_release_id": string,"updated_at"?: string
-                  }
-                  Update: {
-                    "assignment_definition_id"?: string,"assignment_id"?: string,"assignment_version_id"?: string,"completed"?: boolean,"created_at"?: string,"offering_id"?: string,"profile_id"?: string,"subpart_id"?: string,"subpart_key"?: string,"track_release_id"?: string,"updated_at"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_bookmarks_assignment_fkey"
-      columns: ["assignment_id","offering_id","assignment_definition_id"]
-isOneToOne: false
-      referencedRelation: "assignments"
-      referencedColumns: ["id","offering_id","assignment_definition_id"]
-    },{
-      foreignKeyName: "assignment_bookmarks_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    },{
-      foreignKeyName: "assignment_bookmarks_release_mapping_fkey"
-      columns: ["track_release_id","assignment_definition_id","assignment_version_id"]
-isOneToOne: false
-      referencedRelation: "track_release_assignments"
-      referencedColumns: ["track_release_id","assignment_definition_id","assignment_version_id"]
-    },{
-      foreignKeyName: "assignment_bookmarks_subpart_fkey"
-      columns: ["subpart_id","assignment_version_id","subpart_key"]
-isOneToOne: false
-      referencedRelation: "assignment_version_subparts"
-      referencedColumns: ["id","assignment_version_id","subpart_key"]
-    }
-                  ]
-                },"assignment_definitions": {
-                  Row: {
-                    "assignment_key": string,"created_at": string,"id": string,"track_key": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_key": string,"created_at"?: string,"id"?: string,"track_key": string
-                  }
-                  Update: {
-                    "assignment_key"?: string,"created_at"?: string,"id"?: string,"track_key"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_definitions_external_group_fkey"
-      columns: ["track_key"]
-isOneToOne: false
-      referencedRelation: "track_external_groups"
-      referencedColumns: ["track_key"]
-    }
-                  ]
-                },"assignment_generation_artifacts": {
-                  Row: {
-                    "artifact_digest": string,"artifact_ref": string,"assignment_id": string,"committed_at": string,"generation_id": string,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["assignment_generation_operation_kind"],"profile_id": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "artifact_digest": string,"artifact_ref": string,"assignment_id": string,"committed_at"?: string,"generation_id": string,"offering_id": string,"operation_id": string,"operation_kind"?: Database["private"]['Enums']["assignment_generation_operation_kind"],"profile_id": string
-                  }
-                  Update: {
-                    "artifact_digest"?: string,"artifact_ref"?: string,"assignment_id"?: string,"committed_at"?: string,"generation_id"?: string,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["assignment_generation_operation_kind"],"profile_id"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_generation_artifacts_generation_fkey"
-      columns: ["generation_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_generation_artifacts_operation_fkey"
-      columns: ["operation_id","generation_id","profile_id","assignment_id","offering_id","operation_kind"]
-isOneToOne: false
-      referencedRelation: "assignment_generation_operations"
-      referencedColumns: ["operation_id","generation_id","profile_id","assignment_id","offering_id","operation_kind"]
-    }
-                  ]
-                },"assignment_generation_operations": {
-                  Row: {
-                    "assignment_id": string,"attempt_count": number,"cancelled_at": string | null,"claimed_at": string | null,"completed_at": string | null,"failed_at": string | null,"generation_id": string,"lease_expires_at": string | null,"lease_token": string | null,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["assignment_generation_operation_kind"],"process_generation": string | null,"profile_id": string,"requested_at": string,"status": Database["private"]['Enums']["assignment_generation_operation_status"],"terminal_reason": string | null,"worker_host_id": string | null
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"failed_at"?: string | null,"generation_id": string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id": string,"operation_id"?: string,"operation_kind": Database["private"]['Enums']["assignment_generation_operation_kind"],"process_generation"?: string | null,"profile_id": string,"requested_at"?: string,"status"?: Database["private"]['Enums']["assignment_generation_operation_status"],"terminal_reason"?: string | null,"worker_host_id"?: string | null
-                  }
-                  Update: {
-                    "assignment_id"?: string,"attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"failed_at"?: string | null,"generation_id"?: string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["assignment_generation_operation_kind"],"process_generation"?: string | null,"profile_id"?: string,"requested_at"?: string,"status"?: Database["private"]['Enums']["assignment_generation_operation_status"],"terminal_reason"?: string | null,"worker_host_id"?: string | null
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_generation_operations_generation_fkey"
-      columns: ["generation_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_generation_operations_worker_host_id_fkey"
-      columns: ["worker_host_id"]
-isOneToOne: false
-      referencedRelation: "worker_hosts"
-      referencedColumns: ["worker_host_id"]
-    }
-                  ]
-                },"assignment_generation_outputs": {
-                  Row: {
-                    "assignment_id": string,"download_name": string | null,"generation_id": string,"instruction_data": Json | null,"media_type": string | null,"object_digest": string | null,"object_ref": string | null,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["assignment_generation_operation_kind"],"output_id": string,"output_key": string,"output_kind": Database["private"]['Enums']["assignment_generation_output_kind"],"profile_id": string,"size_bytes": number | null
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"download_name"?: string | null,"generation_id": string,"instruction_data"?: Json | null,"media_type"?: string | null,"object_digest"?: string | null,"object_ref"?: string | null,"offering_id": string,"operation_id": string,"operation_kind"?: Database["private"]['Enums']["assignment_generation_operation_kind"],"output_id"?: string,"output_key": string,"output_kind": Database["private"]['Enums']["assignment_generation_output_kind"],"profile_id": string,"size_bytes"?: number | null
-                  }
-                  Update: {
-                    "assignment_id"?: string,"download_name"?: string | null,"generation_id"?: string,"instruction_data"?: Json | null,"media_type"?: string | null,"object_digest"?: string | null,"object_ref"?: string | null,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["assignment_generation_operation_kind"],"output_id"?: string,"output_key"?: string,"output_kind"?: Database["private"]['Enums']["assignment_generation_output_kind"],"profile_id"?: string,"size_bytes"?: number | null
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_generation_outputs_operation_id_generation_id_p_fkey"
-      columns: ["operation_id","generation_id","profile_id","assignment_id","offering_id","operation_kind"]
-isOneToOne: false
-      referencedRelation: "assignment_generation_operations"
-      referencedColumns: ["operation_id","generation_id","profile_id","assignment_id","offering_id","operation_kind"]
-    }
-                  ]
-                },"assignment_generations": {
-                  Row: {
-                    "assignment_definition_id": string,"assignment_id": string,"assignment_version_id": string,"backend": Database["private"]['Enums']["assignment_backend"],"cancelled_at": string | null,"created_at": string,"failed_at": string | null,"generation_id": string,"offering_id": string,"profile_id": string,"ready_at": string | null,"request_idempotency_key": string,"requested_at": string,"slot": Database["private"]['Enums']["assignment_generation_slot"] | null,"status": Database["private"]['Enums']["assignment_generation_status"],"superseded_at": string | null,"terminal_reason": string | null,"track_release_id": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_definition_id": string,"assignment_id": string,"assignment_version_id": string,"backend": Database["private"]['Enums']["assignment_backend"],"cancelled_at"?: string | null,"created_at"?: string,"failed_at"?: string | null,"generation_id"?: string,"offering_id": string,"profile_id": string,"ready_at"?: string | null,"request_idempotency_key": string,"requested_at"?: string,"slot"?: Database["private"]['Enums']["assignment_generation_slot"] | null,"status": Database["private"]['Enums']["assignment_generation_status"],"superseded_at"?: string | null,"terminal_reason"?: string | null,"track_release_id": string
-                  }
-                  Update: {
-                    "assignment_definition_id"?: string,"assignment_id"?: string,"assignment_version_id"?: string,"backend"?: Database["private"]['Enums']["assignment_backend"],"cancelled_at"?: string | null,"created_at"?: string,"failed_at"?: string | null,"generation_id"?: string,"offering_id"?: string,"profile_id"?: string,"ready_at"?: string | null,"request_idempotency_key"?: string,"requested_at"?: string,"slot"?: Database["private"]['Enums']["assignment_generation_slot"] | null,"status"?: Database["private"]['Enums']["assignment_generation_status"],"superseded_at"?: string | null,"terminal_reason"?: string | null,"track_release_id"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_generations_assignment_fkey"
-      columns: ["assignment_id","offering_id","assignment_definition_id"]
-isOneToOne: false
-      referencedRelation: "assignments"
-      referencedColumns: ["id","offering_id","assignment_definition_id"]
-    },{
-      foreignKeyName: "assignment_generations_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    },{
-      foreignKeyName: "assignment_generations_release_mapping_fkey"
-      columns: ["track_release_id","assignment_definition_id","assignment_version_id"]
-isOneToOne: false
-      referencedRelation: "track_release_assignments"
-      referencedColumns: ["track_release_id","assignment_definition_id","assignment_version_id"]
-    },{
-      foreignKeyName: "assignment_generations_state_fkey"
-      columns: ["profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_participant_states"
-      referencedColumns: ["profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_generations_version_fkey"
-      columns: ["assignment_version_id","assignment_definition_id"]
-isOneToOne: false
-      referencedRelation: "assignment_versions"
-      referencedColumns: ["id","assignment_definition_id"]
-    }
-                  ]
-                },"assignment_group_deadline_events": {
-                  Row: {
-                    "actor_profile_id": string,"assignment_group_id": string,"created_at": string,"effective_deadline": string,"id": number,"idempotency_key": string,"new_deadline": string,"offering_id": string,"previous_deadline": string | null,"reason": string,"target_profile_id": string | null
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "actor_profile_id": string,"assignment_group_id": string,"created_at"?: string,"effective_deadline": string,"id"?: never,"idempotency_key": string,"new_deadline": string,"offering_id": string,"previous_deadline"?: string | null,"reason": string,"target_profile_id"?: string | null
-                  }
-                  Update: {
-                    "actor_profile_id"?: string,"assignment_group_id"?: string,"created_at"?: string,"effective_deadline"?: string,"id"?: never,"idempotency_key"?: string,"new_deadline"?: string,"offering_id"?: string,"previous_deadline"?: string | null,"reason"?: string,"target_profile_id"?: string | null
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_group_deadline_events_group_fkey"
-      columns: ["assignment_group_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_groups"
-      referencedColumns: ["id","offering_id"]
-    },{
-      foreignKeyName: "assignment_group_deadline_events_target_membership_fkey"
-      columns: ["offering_id","target_profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    }
-                  ]
-                },"assignment_group_participant_extensions": {
-                  Row: {
-                    "assignment_group_id": string,"created_at": string,"extended_until": string,"offering_id": string,"profile_id": string,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_group_id": string,"created_at"?: string,"extended_until": string,"offering_id": string,"profile_id": string,"updated_at"?: string
-                  }
-                  Update: {
-                    "assignment_group_id"?: string,"created_at"?: string,"extended_until"?: string,"offering_id"?: string,"profile_id"?: string,"updated_at"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_group_participant_extensions_group_fkey"
-      columns: ["assignment_group_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_groups"
-      referencedColumns: ["id","offering_id"]
-    },{
-      foreignKeyName: "assignment_group_participant_extensions_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    }
-                  ]
-                },"assignment_groups": {
-                  Row: {
-                    "created_at": string,"group_key": string,"id": string,"offering_id": string,"submission_deadline": string | null,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "created_at"?: string,"group_key": string,"id"?: string,"offering_id": string,"submission_deadline"?: string | null,"updated_at"?: string
-                  }
-                  Update: {
-                    "created_at"?: string,"group_key"?: string,"id"?: string,"offering_id"?: string,"submission_deadline"?: string | null,"updated_at"?: string
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"assignment_ingress_accounting": {
-                  Row: {
-                    "applied_revision": number,"assignment_id": string,"bucket_tokens": number,"bucket_updated_at": string,"last_violation_at": string | null,"profile_id": string,"restriction_started_at": string | null,"restriction_until": string | null,"strikes": number,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "applied_revision": number,"assignment_id": string,"bucket_tokens": number,"bucket_updated_at": string,"last_violation_at"?: string | null,"profile_id": string,"restriction_started_at"?: string | null,"restriction_until"?: string | null,"strikes"?: number,"updated_at"?: string
-                  }
-                  Update: {
-                    "applied_revision"?: number,"assignment_id"?: string,"bucket_tokens"?: number,"bucket_updated_at"?: string,"last_violation_at"?: string | null,"profile_id"?: string,"restriction_started_at"?: string | null,"restriction_until"?: string | null,"strikes"?: number,"updated_at"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_ingress_accounting_assignment_id_fkey"
-      columns: ["assignment_id"]
-isOneToOne: false
-      referencedRelation: "assignments"
-      referencedColumns: ["id"]
-    },{
-      foreignKeyName: "assignment_ingress_accounting_policy_fkey"
-      columns: ["assignment_id","applied_revision"]
-isOneToOne: false
-      referencedRelation: "assignment_ingress_policies"
-      referencedColumns: ["assignment_id","revision"]
-    }
-                  ]
-                },"assignment_ingress_policies": {
-                  Row: {
-                    "assignment_id": string,"bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at": string,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at"?: string,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number
-                  }
-                  Update: {
-                    "assignment_id"?: string,"bucket_capacity"?: number,"cooldown_initial_seconds"?: number,"cooldown_max_seconds"?: number,"cooldown_second_seconds"?: number,"enabled"?: boolean,"idle_timeout_seconds"?: number,"max_concurrent_sessions"?: number,"max_input_bytes"?: number,"max_output_bytes"?: number,"published_at"?: string,"refill_period_seconds"?: number,"refill_tokens"?: number,"revision"?: number,"rolling_hour_limit"?: number,"session_duration_seconds"?: number,"strike_decay_seconds"?: number
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_ingress_policies_assignment_id_fkey"
-      columns: ["assignment_id"]
-isOneToOne: false
-      referencedRelation: "assignments"
-      referencedColumns: ["id"]
-    }
-                  ]
-                },"assignment_instance_capacity": {
-                  Row: {
-                    "capacity_key": boolean,"global_resource_limit": number,"max_absolute_lifetime_seconds": number,"max_concurrent_provisioning": number,"max_lifetime_seconds": number,"provisioning_timeout_seconds": number,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "capacity_key"?: boolean,"global_resource_limit"?: number,"max_absolute_lifetime_seconds"?: number,"max_concurrent_provisioning"?: number,"max_lifetime_seconds"?: number,"provisioning_timeout_seconds"?: number,"updated_at"?: string
-                  }
-                  Update: {
-                    "capacity_key"?: boolean,"global_resource_limit"?: number,"max_absolute_lifetime_seconds"?: number,"max_concurrent_provisioning"?: number,"max_lifetime_seconds"?: number,"provisioning_timeout_seconds"?: number,"updated_at"?: string
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"assignment_instance_control_operations": {
-                  Row: {
-                    "assignment_id": string,"attempt_count": number,"cancelled_at": string | null,"claimed_at": string | null,"completed_at": string | null,"control_kind": Database["private"]['Enums']["assignment_instance_control_kind"],"control_operation_id": string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"lease_expires_at": string | null,"lease_token": string | null,"offering_id": string,"process_generation": string | null,"profile_id": string,"request_idempotency_key": string,"requested_at": string,"status": Database["private"]['Enums']["assignment_instance_control_status"],"successor_generation_id": string | null,"terminal_reason": string | null,"updated_at": string,"worker_host_id": string | null
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"control_kind": Database["private"]['Enums']["assignment_instance_control_kind"],"control_operation_id"?: string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id": string,"process_generation"?: string | null,"profile_id": string,"request_idempotency_key": string,"requested_at"?: string,"status"?: Database["private"]['Enums']["assignment_instance_control_status"],"successor_generation_id"?: string | null,"terminal_reason"?: string | null,"updated_at"?: string,"worker_host_id"?: string | null
-                  }
-                  Update: {
-                    "assignment_id"?: string,"attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"control_kind"?: Database["private"]['Enums']["assignment_instance_control_kind"],"control_operation_id"?: string,"generation_id"?: string,"instance_id"?: string,"instance_incarnation"?: string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id"?: string,"process_generation"?: string | null,"profile_id"?: string,"request_idempotency_key"?: string,"requested_at"?: string,"status"?: Database["private"]['Enums']["assignment_instance_control_status"],"successor_generation_id"?: string | null,"terminal_reason"?: string | null,"updated_at"?: string,"worker_host_id"?: string | null
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_instance_control_instance_fkey"
-      columns: ["instance_id","instance_incarnation","generation_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_instances"
-      referencedColumns: ["instance_id","instance_incarnation","generation_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_instance_control_operations_worker_host_id_fkey"
-      columns: ["worker_host_id"]
-isOneToOne: false
-      referencedRelation: "worker_hosts"
-      referencedColumns: ["worker_host_id"]
-    },{
-      foreignKeyName: "assignment_instance_control_successor_generation_fkey"
-      columns: ["successor_generation_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id"]
-    }
-                  ]
-                },"assignment_instances": {
-                  Row: {
-                    "assignment_id": string,"authorized_at": string,"connection_host": string | null,"connection_port": number | null,"connection_protocol": string | null,"created_at": string,"expires_at": string,"failure_reason": string | null,"generation_id": string,"instance_id": string,"instance_incarnation": string,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["assignment_generation_operation_kind"],"process_generation": string,"profile_id": string,"provider_instance_ref": string | null,"provision_lease_token": string,"provisioning_deadline_at": string,"ready_at": string | null,"resource_units": number,"state": Database["private"]['Enums']["assignment_instance_state"],"stopped_at": string | null,"updated_at": string,"worker_host_id": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"authorized_at"?: string,"connection_host"?: string | null,"connection_port"?: number | null,"connection_protocol"?: string | null,"created_at"?: string,"expires_at": string,"failure_reason"?: string | null,"generation_id": string,"instance_id"?: string,"instance_incarnation"?: string,"offering_id": string,"operation_id": string,"operation_kind"?: Database["private"]['Enums']["assignment_generation_operation_kind"],"process_generation": string,"profile_id": string,"provider_instance_ref"?: string | null,"provision_lease_token": string,"provisioning_deadline_at": string,"ready_at"?: string | null,"resource_units"?: number,"state": Database["private"]['Enums']["assignment_instance_state"],"stopped_at"?: string | null,"updated_at"?: string,"worker_host_id": string
-                  }
-                  Update: {
-                    "assignment_id"?: string,"authorized_at"?: string,"connection_host"?: string | null,"connection_port"?: number | null,"connection_protocol"?: string | null,"created_at"?: string,"expires_at"?: string,"failure_reason"?: string | null,"generation_id"?: string,"instance_id"?: string,"instance_incarnation"?: string,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["assignment_generation_operation_kind"],"process_generation"?: string,"profile_id"?: string,"provider_instance_ref"?: string | null,"provision_lease_token"?: string,"provisioning_deadline_at"?: string,"ready_at"?: string | null,"resource_units"?: number,"state"?: Database["private"]['Enums']["assignment_instance_state"],"stopped_at"?: string | null,"updated_at"?: string,"worker_host_id"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_instances_generation_fkey"
-      columns: ["generation_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_instances_operation_fkey"
-      columns: ["operation_id","generation_id","profile_id","assignment_id","offering_id","operation_kind"]
-isOneToOne: false
-      referencedRelation: "assignment_generation_operations"
-      referencedColumns: ["operation_id","generation_id","profile_id","assignment_id","offering_id","operation_kind"]
-    },{
-      foreignKeyName: "assignment_instances_worker_host_id_fkey"
-      columns: ["worker_host_id"]
-isOneToOne: false
-      referencedRelation: "worker_hosts"
-      referencedColumns: ["worker_host_id"]
-    }
-                  ]
-                },"assignment_participant_states": {
-                  Row: {
-                    "assignment_id": string,"created_at": string,"generation_locked_at": string | null,"offering_id": string,"profile_id": string,"started_at": string,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"created_at"?: string,"generation_locked_at"?: string | null,"offering_id": string,"profile_id": string,"started_at"?: string,"updated_at"?: string
-                  }
-                  Update: {
-                    "assignment_id"?: string,"created_at"?: string,"generation_locked_at"?: string | null,"offering_id"?: string,"profile_id"?: string,"started_at"?: string,"updated_at"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_participant_states_assignment_fkey"
-      columns: ["assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignments"
-      referencedColumns: ["id","offering_id"]
-    },{
-      foreignKeyName: "assignment_participant_states_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    }
-                  ]
-                },"assignment_request_limits": {
-                  Row: {
-                    "profile_id": string,"recent_requests": (string)[],"scope_key": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "profile_id": string,"recent_requests"?: (string)[],"scope_key": string
-                  }
-                  Update: {
-                    "profile_id"?: string,"recent_requests"?: (string)[],"scope_key"?: string
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"assignment_score_events": {
-                  Row: {
-                    "assignment_id": string,"assignment_version_id": string,"attempt_number": number,"created_at": string,"credit_denominator": number,"credit_numerator": number,"event_kind": Database["private"]['Enums']["assignment_score_event_kind"],"feedback": string | null,"generation_id": string,"idempotency_key": string | null,"offering_id": string,"points_awarded_denominator": number,"points_awarded_numerator": number,"profile_id": string,"reason": string | null,"review_completed": boolean | null,"reviewer_profile_id": string | null,"reviewer_role": Database["private"]['Enums']["offering_membership_role"] | null,"score_event_id": number,"source_submission_id": string | null,"subpart_id": string,"subpart_key": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"assignment_version_id": string,"attempt_number": number,"created_at"?: string,"credit_denominator": number,"credit_numerator": number,"event_kind"?: Database["private"]['Enums']["assignment_score_event_kind"],"feedback"?: string | null,"generation_id": string,"idempotency_key"?: string | null,"offering_id": string,"points_awarded_denominator": number,"points_awarded_numerator": number,"profile_id": string,"reason"?: string | null,"review_completed"?: boolean | null,"reviewer_profile_id"?: string | null,"reviewer_role"?: Database["private"]['Enums']["offering_membership_role"] | null,"score_event_id"?: never,"source_submission_id"?: string | null,"subpart_id": string,"subpart_key": string
-                  }
-                  Update: {
-                    "assignment_id"?: string,"assignment_version_id"?: string,"attempt_number"?: number,"created_at"?: string,"credit_denominator"?: number,"credit_numerator"?: number,"event_kind"?: Database["private"]['Enums']["assignment_score_event_kind"],"feedback"?: string | null,"generation_id"?: string,"idempotency_key"?: string | null,"offering_id"?: string,"points_awarded_denominator"?: number,"points_awarded_numerator"?: number,"profile_id"?: string,"reason"?: string | null,"review_completed"?: boolean | null,"reviewer_profile_id"?: string | null,"reviewer_role"?: Database["private"]['Enums']["offering_membership_role"] | null,"score_event_id"?: never,"source_submission_id"?: string | null,"subpart_id"?: string,"subpart_key"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_score_events_generation_fkey"
-      columns: ["generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-    },{
-      foreignKeyName: "assignment_score_events_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    },{
-      foreignKeyName: "assignment_score_events_reviewer_membership_fkey"
-      columns: ["offering_id","reviewer_profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    },{
-      foreignKeyName: "assignment_score_events_submission_fkey"
-      columns: ["source_submission_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_submission_details"
-      referencedColumns: ["submission_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_score_events_submission_fkey"
-      columns: ["source_submission_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_submissions"
-      referencedColumns: ["submission_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_score_events_subpart_fkey"
-      columns: ["subpart_id","assignment_version_id","subpart_key"]
-isOneToOne: false
-      referencedRelation: "assignment_version_subparts"
-      referencedColumns: ["id","assignment_version_id","subpart_key"]
-    }
-                  ]
-                },"assignment_submission_answers": {
-                  Row: {
-                    "assignment_id": string,"created_at": string,"normalized_answer": string | null,"offering_id": string,"profile_id": string,"submission_id": string,"submitted_answer": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"created_at"?: string,"normalized_answer"?: string | null,"offering_id": string,"profile_id": string,"submission_id": string,"submitted_answer": string
-                  }
-                  Update: {
-                    "assignment_id"?: string,"created_at"?: string,"normalized_answer"?: string | null,"offering_id"?: string,"profile_id"?: string,"submission_id"?: string,"submitted_answer"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_submission_answers_submission_fkey"
-      columns: ["submission_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_submission_details"
-      referencedColumns: ["submission_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "assignment_submission_answers_submission_fkey"
-      columns: ["submission_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_submissions"
-      referencedColumns: ["submission_id","profile_id","assignment_id","offering_id"]
-    }
-                  ]
-                },"assignment_submissions": {
-                  Row: {
-                    "answer_retention_until": string,"assignment_id": string,"assignment_version_id": string,"attempt_number": number,"credit_awarded_denominator": number,"credit_awarded_numerator": number,"fingerprint_pepper_key_id": string,"generation_id": string,"idempotency_key": string,"offering_id": string,"points_awarded_denominator": number,"points_awarded_numerator": number,"profile_id": string,"submission_fingerprint": string,"submission_id": string,"submitted_at": string,"subpart_id": string,"subpart_key": string,"verdict": Database["private"]['Enums']["assignment_submission_verdict"],"verifier_id": string | null
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "answer_retention_until": string,"assignment_id": string,"assignment_version_id": string,"attempt_number": number,"credit_awarded_denominator"?: number,"credit_awarded_numerator"?: number,"fingerprint_pepper_key_id": string,"generation_id": string,"idempotency_key": string,"offering_id": string,"points_awarded_denominator"?: number,"points_awarded_numerator"?: number,"profile_id": string,"submission_fingerprint": string,"submission_id"?: string,"submitted_at"?: string,"subpart_id": string,"subpart_key": string,"verdict": Database["private"]['Enums']["assignment_submission_verdict"],"verifier_id"?: string | null
-                  }
-                  Update: {
-                    "answer_retention_until"?: string,"assignment_id"?: string,"assignment_version_id"?: string,"attempt_number"?: number,"credit_awarded_denominator"?: number,"credit_awarded_numerator"?: number,"fingerprint_pepper_key_id"?: string,"generation_id"?: string,"idempotency_key"?: string,"offering_id"?: string,"points_awarded_denominator"?: number,"points_awarded_numerator"?: number,"profile_id"?: string,"submission_fingerprint"?: string,"submission_id"?: string,"submitted_at"?: string,"subpart_id"?: string,"subpart_key"?: string,"verdict"?: Database["private"]['Enums']["assignment_submission_verdict"],"verifier_id"?: string | null
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_submissions_fingerprint_pepper_fkey"
-      columns: ["fingerprint_pepper_key_id"]
-isOneToOne: false
-      referencedRelation: "assignment_verifier_peppers"
-      referencedColumns: ["pepper_key_id"]
-    },{
-      foreignKeyName: "assignment_submissions_generation_fkey"
-      columns: ["generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-    },{
-      foreignKeyName: "assignment_submissions_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    },{
-      foreignKeyName: "assignment_submissions_subpart_fkey"
-      columns: ["subpart_id","assignment_version_id","subpart_key"]
-isOneToOne: false
-      referencedRelation: "assignment_version_subparts"
-      referencedColumns: ["id","assignment_version_id","subpart_key"]
-    },{
-      foreignKeyName: "assignment_submissions_verifier_fkey"
-      columns: ["verifier_id","subpart_id"]
-isOneToOne: false
-      referencedRelation: "assignment_verifiers"
-      referencedColumns: ["verifier_id","subpart_id"]
-    }
-                  ]
-                },"assignment_subpart_progress": {
-                  Row: {
-                    "assignment_id": string,"assignment_version_id": string,"completed_at": string,"created_at": string,"credit_denominator": number,"credit_numerator": number,"offering_id": string,"profile_id": string,"source": Database["private"]['Enums']["assignment_progress_source"],"source_generation_id": string,"source_score_event_id": number,"subpart_id": string,"subpart_key": string,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_id": string,"assignment_version_id": string,"completed_at"?: string,"created_at"?: string,"credit_denominator": number,"credit_numerator": number,"offering_id": string,"profile_id": string,"source"?: Database["private"]['Enums']["assignment_progress_source"],"source_generation_id": string,"source_score_event_id": number,"subpart_id": string,"subpart_key": string,"updated_at"?: string
-                  }
-                  Update: {
-                    "assignment_id"?: string,"assignment_version_id"?: string,"completed_at"?: string,"created_at"?: string,"credit_denominator"?: number,"credit_numerator"?: number,"offering_id"?: string,"profile_id"?: string,"source"?: Database["private"]['Enums']["assignment_progress_source"],"source_generation_id"?: string,"source_score_event_id"?: number,"subpart_id"?: string,"subpart_key"?: string,"updated_at"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_subpart_progress_generation_fkey"
-      columns: ["source_generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-    },{
-      foreignKeyName: "assignment_subpart_progress_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    },{
-      foreignKeyName: "assignment_subpart_progress_score_event_fkey"
-      columns: ["source_score_event_id"]
-isOneToOne: false
-      referencedRelation: "assignment_score_events"
-      referencedColumns: ["score_event_id"]
-    },{
-      foreignKeyName: "assignment_subpart_progress_score_event_fkey"
-      columns: ["source_score_event_id"]
-isOneToOne: false
-      referencedRelation: "assignment_submission_details"
-      referencedColumns: ["review_event_id"]
-    },{
-      foreignKeyName: "assignment_subpart_progress_subpart_fkey"
-      columns: ["subpart_id","assignment_version_id","subpart_key"]
-isOneToOne: false
-      referencedRelation: "assignment_version_subparts"
-      referencedColumns: ["id","assignment_version_id","subpart_key"]
-    }
-                  ]
-                },"assignment_verifier_peppers": {
-                  Row: {
-                    "algorithm": Database["private"]['Enums']["assignment_verifier_algorithm"],"created_at": string,"pepper_key_id": string,"retired_at": string | null,"status": Database["private"]['Enums']["assignment_verifier_pepper_status"],"vault_secret_id": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "algorithm"?: Database["private"]['Enums']["assignment_verifier_algorithm"],"created_at"?: string,"pepper_key_id"?: string,"retired_at"?: string | null,"status"?: Database["private"]['Enums']["assignment_verifier_pepper_status"],"vault_secret_id": string
-                  }
-                  Update: {
-                    "algorithm"?: Database["private"]['Enums']["assignment_verifier_algorithm"],"created_at"?: string,"pepper_key_id"?: string,"retired_at"?: string | null,"status"?: Database["private"]['Enums']["assignment_verifier_pepper_status"],"vault_secret_id"?: string
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"assignment_verifiers": {
-                  Row: {
-                    "algorithm": Database["private"]['Enums']["assignment_verifier_algorithm"],"assignment_id": string | null,"assignment_version_id": string,"created_at": string,"expected_digest": string,"generation_id": string | null,"offering_id": string | null,"pepper_key_id": string,"profile_id": string | null,"subpart_id": string,"subpart_key": string,"verifier_id": string,"verifier_kind": Database["private"]['Enums']["assignment_verifier_kind"]
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "algorithm": Database["private"]['Enums']["assignment_verifier_algorithm"],"assignment_id"?: string | null,"assignment_version_id": string,"created_at"?: string,"expected_digest": string,"generation_id"?: string | null,"offering_id"?: string | null,"pepper_key_id": string,"profile_id"?: string | null,"subpart_id": string,"subpart_key": string,"verifier_id"?: string,"verifier_kind": Database["private"]['Enums']["assignment_verifier_kind"]
-                  }
-                  Update: {
-                    "algorithm"?: Database["private"]['Enums']["assignment_verifier_algorithm"],"assignment_id"?: string | null,"assignment_version_id"?: string,"created_at"?: string,"expected_digest"?: string,"generation_id"?: string | null,"offering_id"?: string | null,"pepper_key_id"?: string,"profile_id"?: string | null,"subpart_id"?: string,"subpart_key"?: string,"verifier_id"?: string,"verifier_kind"?: Database["private"]['Enums']["assignment_verifier_kind"]
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_verifiers_generation_fkey"
-      columns: ["generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id","assignment_version_id"]
-    },{
-      foreignKeyName: "assignment_verifiers_pepper_fkey"
-      columns: ["pepper_key_id"]
-isOneToOne: false
-      referencedRelation: "assignment_verifier_peppers"
-      referencedColumns: ["pepper_key_id"]
-    },{
-      foreignKeyName: "assignment_verifiers_subpart_fkey"
-      columns: ["subpart_id","assignment_version_id","subpart_key"]
-isOneToOne: false
-      referencedRelation: "assignment_version_subparts"
-      referencedColumns: ["id","assignment_version_id","subpart_key"]
-    },{
-      foreignKeyName: "assignment_verifiers_version_fkey"
-      columns: ["assignment_version_id"]
-isOneToOne: false
-      referencedRelation: "assignment_versions"
-      referencedColumns: ["id"]
-    }
-                  ]
-                },"assignment_version_subparts": {
-                  Row: {
-                    "allow_generated_answer_reuse": boolean,"assignment_definition_id": string,"assignment_key": string,"assignment_version_id": string,"created_at": string,"id": string,"is_required": boolean,"max_answer_bytes": number | null,"normalizer": Database["private"]['Enums']["assignment_normalizer"] | null,"scoring_mode": Database["private"]['Enums']["assignment_scoring_mode"],"subpart_key": string,"subpart_type": Database["private"]['Enums']["assignment_subpart_type"],"verifier_kind": Database["private"]['Enums']["assignment_verifier_kind"] | null,"weight": number
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "allow_generated_answer_reuse"?: boolean,"assignment_definition_id": string,"assignment_key": string,"assignment_version_id": string,"created_at"?: string,"id"?: string,"is_required"?: boolean,"max_answer_bytes"?: number | null,"normalizer"?: Database["private"]['Enums']["assignment_normalizer"] | null,"scoring_mode"?: Database["private"]['Enums']["assignment_scoring_mode"],"subpart_key": string,"subpart_type": Database["private"]['Enums']["assignment_subpart_type"],"verifier_kind"?: Database["private"]['Enums']["assignment_verifier_kind"] | null,"weight"?: number
-                  }
-                  Update: {
-                    "allow_generated_answer_reuse"?: boolean,"assignment_definition_id"?: string,"assignment_key"?: string,"assignment_version_id"?: string,"created_at"?: string,"id"?: string,"is_required"?: boolean,"max_answer_bytes"?: number | null,"normalizer"?: Database["private"]['Enums']["assignment_normalizer"] | null,"scoring_mode"?: Database["private"]['Enums']["assignment_scoring_mode"],"subpart_key"?: string,"subpart_type"?: Database["private"]['Enums']["assignment_subpart_type"],"verifier_kind"?: Database["private"]['Enums']["assignment_verifier_kind"] | null,"weight"?: number
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_version_subparts_version_fkey"
-      columns: ["assignment_version_id","assignment_definition_id","assignment_key"]
-isOneToOne: false
-      referencedRelation: "assignment_versions"
-      referencedColumns: ["id","assignment_definition_id","assignment_key"]
-    }
-                  ]
-                },"assignment_versions": {
-                  Row: {
-                    "assignment_definition_id": string,"assignment_key": string,"assignment_version": string,"backend": Database["private"]['Enums']["assignment_backend"],"content_digest": string | null,"created_at": string,"id": string,"points_denominator": number,"points_numerator": number,"required_capabilities": (unknown)[],"required_labels": NonNullable<Json>,"track_key": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_definition_id": string,"assignment_key": string,"assignment_version": string,"backend": Database["private"]['Enums']["assignment_backend"],"content_digest"?: string | null,"created_at"?: string,"id"?: string,"points_denominator": number,"points_numerator": number,"required_capabilities"?: (unknown)[],"required_labels"?: NonNullable<Json>,"track_key": string
-                  }
-                  Update: {
-                    "assignment_definition_id"?: string,"assignment_key"?: string,"assignment_version"?: string,"backend"?: Database["private"]['Enums']["assignment_backend"],"content_digest"?: string | null,"created_at"?: string,"id"?: string,"points_denominator"?: number,"points_numerator"?: number,"required_capabilities"?: (unknown)[],"required_labels"?: NonNullable<Json>,"track_key"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_versions_definition_fkey"
-      columns: ["assignment_definition_id","track_key","assignment_key"]
-isOneToOne: false
-      referencedRelation: "assignment_definitions"
-      referencedColumns: ["id","track_key","assignment_key"]
-    }
-                  ]
-                },"assignments": {
-                  Row: {
-                    "assignment_definition_id": string,"assignment_group_id": string,"assignment_key": string,"assignment_version_id": string,"availability": Database["private"]['Enums']["assignment_availability"],"created_at": string,"id": string,"ingress_policy_revision": number | null,"offering_id": string,"track_key": string,"track_release_id": string,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_definition_id": string,"assignment_group_id": string,"assignment_key": string,"assignment_version_id": string,"availability"?: Database["private"]['Enums']["assignment_availability"],"created_at"?: string,"id"?: string,"ingress_policy_revision"?: number | null,"offering_id": string,"track_key": string,"track_release_id": string,"updated_at"?: string
-                  }
-                  Update: {
-                    "assignment_definition_id"?: string,"assignment_group_id"?: string,"assignment_key"?: string,"assignment_version_id"?: string,"availability"?: Database["private"]['Enums']["assignment_availability"],"created_at"?: string,"id"?: string,"ingress_policy_revision"?: number | null,"offering_id"?: string,"track_key"?: string,"track_release_id"?: string,"updated_at"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "assignments_definition_fkey"
-      columns: ["assignment_definition_id","track_key","assignment_key"]
-isOneToOne: false
-      referencedRelation: "assignment_definitions"
-      referencedColumns: ["id","track_key","assignment_key"]
-    },{
-      foreignKeyName: "assignments_group_fkey"
-      columns: ["assignment_group_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_groups"
-      referencedColumns: ["id","offering_id"]
-    },{
-      foreignKeyName: "assignments_ingress_policy_fkey"
-      columns: ["id","ingress_policy_revision"]
-isOneToOne: false
-      referencedRelation: "assignment_ingress_policies"
-      referencedColumns: ["assignment_id","revision"]
-    },{
-      foreignKeyName: "assignments_release_fkey"
-      columns: ["track_release_id","track_key"]
-isOneToOne: false
-      referencedRelation: "track_releases"
-      referencedColumns: ["id","track_key"]
-    },{
-      foreignKeyName: "assignments_release_mapping_fkey"
-      columns: ["track_release_id","track_key","assignment_definition_id","assignment_version_id","assignment_key"]
-isOneToOne: false
-      referencedRelation: "track_release_assignments"
-      referencedColumns: ["track_release_id","track_key","assignment_definition_id","assignment_version_id","assignment_key"]
-    },{
-      foreignKeyName: "assignments_version_fkey"
-      columns: ["assignment_version_id","assignment_definition_id","assignment_key"]
-isOneToOne: false
-      referencedRelation: "assignment_versions"
-      referencedColumns: ["id","assignment_definition_id","assignment_key"]
-    }
-                  ]
-                },"auth_user_links": {
+            "auth_user_links": {
                   Row: {
                     "auth_user_id": string,"created_at": string,"profile_id": string
                   }
@@ -735,75 +25,71 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
-                },"challenge_ingress_sessions": {
+                },"categories": {
                   Row: {
-                    "activated_at": string | null,"admitted_at": string,"assignment_id": string,"close_reason": string | null,"closed_at": string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at": string | null,"ingress_host_id": string,"ingress_input_bytes": number,"ingress_lease_expires_at": string,"ingress_output_bytes": number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome": string | null,"policy_revision": number,"profile_id": string,"service_name": string,"session_id": string,"state": Database["private"]['Enums']["challenge_ingress_session_state"],"ticket_generation": number,"updated_at": string,"worker_closed_at": string | null,"worker_host_id": string,"worker_input_bytes": number,"worker_lease_expires_at": string | null,"worker_output_bytes": number,"worker_process_generation": string | null
+                    "category_key": string,"created_at": string,"id": string,"offering_id": string,"submission_deadline": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "activated_at"?: string | null,"admitted_at": string,"assignment_id": string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at"?: string | null,"ingress_host_id": string,"ingress_input_bytes"?: number,"ingress_lease_expires_at": string,"ingress_output_bytes"?: number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome"?: string | null,"policy_revision": number,"profile_id": string,"service_name"?: string,"session_id": string,"state"?: Database["private"]['Enums']["challenge_ingress_session_state"],"ticket_generation": number,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id": string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
+                    "category_key": string,"created_at"?: string,"id"?: string,"offering_id": string,"submission_deadline"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "activated_at"?: string | null,"admitted_at"?: string,"assignment_id"?: string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation"?: string,"endpoint_id"?: string,"generation_id"?: string,"hard_deadline_at"?: string,"idle_timeout_seconds"?: number,"ingress_closed_at"?: string | null,"ingress_host_id"?: string,"ingress_input_bytes"?: number,"ingress_lease_expires_at"?: string,"ingress_output_bytes"?: number,"ingress_process_generation"?: string,"instance_id"?: string,"instance_incarnation"?: string,"max_input_bytes"?: number,"max_output_bytes"?: number,"offering_id"?: string,"outcome"?: string | null,"policy_revision"?: number,"profile_id"?: string,"service_name"?: string,"session_id"?: string,"state"?: Database["private"]['Enums']["challenge_ingress_session_state"],"ticket_generation"?: number,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id"?: string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "challenge_ingress_sessions_assignment_fkey"
-      columns: ["assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignments"
-      referencedColumns: ["id","offering_id"]
-    },{
-      foreignKeyName: "challenge_ingress_sessions_endpoint_fkey"
-      columns: ["worker_host_id","endpoint_generation"]
-isOneToOne: false
-      referencedRelation: "worker_ingress_endpoints"
-      referencedColumns: ["worker_host_id","endpoint_generation"]
-    },{
-      foreignKeyName: "challenge_ingress_sessions_endpoint_id_fkey"
-      columns: ["endpoint_id"]
-isOneToOne: false
-      referencedRelation: "worker_ingress_endpoints"
-      referencedColumns: ["endpoint_id"]
-    },{
-      foreignKeyName: "challenge_ingress_sessions_ingress_host_id_fkey"
-      columns: ["ingress_host_id"]
-isOneToOne: false
-      referencedRelation: "ingress_hosts"
-      referencedColumns: ["ingress_host_id"]
-    },{
-      foreignKeyName: "challenge_ingress_sessions_instance_fkey"
-      columns: ["instance_id","instance_incarnation","generation_id","profile_id","assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignment_instances"
-      referencedColumns: ["instance_id","instance_incarnation","generation_id","profile_id","assignment_id","offering_id"]
-    },{
-      foreignKeyName: "challenge_ingress_sessions_policy_fkey"
-      columns: ["assignment_id","policy_revision"]
-isOneToOne: false
-      referencedRelation: "assignment_ingress_policies"
-      referencedColumns: ["assignment_id","revision"]
-    },{
-      foreignKeyName: "challenge_ingress_sessions_worker_host_id_fkey"
-      columns: ["worker_host_id"]
-isOneToOne: false
-      referencedRelation: "worker_hosts"
-      referencedColumns: ["worker_host_id"]
-    }
-                  ]
-                },"challenge_tickets": {
-                  Row: {
-                    "created_at": string,"generation": number,"profile_id": string,"revoked_at": string | null,"rotated_at": string | null,"token": string,"token_digest": string,"updated_at": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "created_at"?: string,"generation"?: number,"profile_id": string,"revoked_at"?: string | null,"rotated_at"?: string | null,"token": string,"token_digest": string,"updated_at"?: string
-                  }
-                  Update: {
-                    "created_at"?: string,"generation"?: number,"profile_id"?: string,"revoked_at"?: string | null,"rotated_at"?: string | null,"token"?: string,"token_digest"?: string,"updated_at"?: string
+                    "category_key"?: string,"created_at"?: string,"id"?: string,"offering_id"?: string,"submission_deadline"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     
+                  ]
+                },"category_deadline_events": {
+                  Row: {
+                    "actor_profile_id": string,"category_id": string,"created_at": string,"effective_deadline": string,"id": number,"idempotency_key": string,"new_deadline": string,"offering_id": string,"previous_deadline": string | null,"reason": string,"target_profile_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "actor_profile_id": string,"category_id": string,"created_at"?: string,"effective_deadline": string,"id"?: never,"idempotency_key": string,"new_deadline": string,"offering_id": string,"previous_deadline"?: string | null,"reason": string,"target_profile_id"?: string | null
+                  }
+                  Update: {
+                    "actor_profile_id"?: string,"category_id"?: string,"created_at"?: string,"effective_deadline"?: string,"id"?: never,"idempotency_key"?: string,"new_deadline"?: string,"offering_id"?: string,"previous_deadline"?: string | null,"reason"?: string,"target_profile_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "category_deadline_events_group_fkey"
+      columns: ["category_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "categories"
+      referencedColumns: ["id","offering_id"]
+    },{
+      foreignKeyName: "category_deadline_events_target_membership_fkey"
+      columns: ["offering_id","target_profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    }
+                  ]
+                },"category_participant_extensions": {
+                  Row: {
+                    "category_id": string,"created_at": string,"extended_until": string,"offering_id": string,"profile_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "category_id": string,"created_at"?: string,"extended_until": string,"offering_id": string,"profile_id": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "category_id"?: string,"created_at"?: string,"extended_until"?: string,"offering_id"?: string,"profile_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "category_participant_extensions_group_fkey"
+      columns: ["category_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "categories"
+      referencedColumns: ["id","offering_id"]
+    },{
+      foreignKeyName: "category_participant_extensions_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    }
                   ]
                 },"external_offering_access": {
                   Row: {
@@ -875,6 +161,76 @@ isOneToOne: false
                   }
                   Update: {
                     "created_at"?: string,"current_process_generation"?: string | null,"database_login_role"?: unknown,"expected_peer_uid"?: number,"host_label"?: string,"ingress_host_id"?: string,"last_seen_at"?: string | null,"status"?: Database["private"]['Enums']["ingress_host_status"],"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"ingress_sessions": {
+                  Row: {
+                    "activated_at": string | null,"admitted_at": string,"close_reason": string | null,"closed_at": string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at": string | null,"ingress_host_id": string,"ingress_input_bytes": number,"ingress_lease_expires_at": string,"ingress_output_bytes": number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome": string | null,"policy_revision": number,"profile_id": string,"service_name": string,"session_id": string,"state": Database["private"]['Enums']["ingress_session_state"],"task_id": string,"ticket_generation": number,"updated_at": string,"worker_closed_at": string | null,"worker_host_id": string,"worker_input_bytes": number,"worker_lease_expires_at": string | null,"worker_output_bytes": number,"worker_process_generation": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "activated_at"?: string | null,"admitted_at": string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at"?: string | null,"ingress_host_id": string,"ingress_input_bytes"?: number,"ingress_lease_expires_at": string,"ingress_output_bytes"?: number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome"?: string | null,"policy_revision": number,"profile_id": string,"service_name"?: string,"session_id": string,"state"?: Database["private"]['Enums']["ingress_session_state"],"task_id": string,"ticket_generation": number,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id": string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
+                  }
+                  Update: {
+                    "activated_at"?: string | null,"admitted_at"?: string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation"?: string,"endpoint_id"?: string,"generation_id"?: string,"hard_deadline_at"?: string,"idle_timeout_seconds"?: number,"ingress_closed_at"?: string | null,"ingress_host_id"?: string,"ingress_input_bytes"?: number,"ingress_lease_expires_at"?: string,"ingress_output_bytes"?: number,"ingress_process_generation"?: string,"instance_id"?: string,"instance_incarnation"?: string,"max_input_bytes"?: number,"max_output_bytes"?: number,"offering_id"?: string,"outcome"?: string | null,"policy_revision"?: number,"profile_id"?: string,"service_name"?: string,"session_id"?: string,"state"?: Database["private"]['Enums']["ingress_session_state"],"task_id"?: string,"ticket_generation"?: number,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id"?: string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ingress_sessions_endpoint_fkey"
+      columns: ["worker_host_id","endpoint_generation"]
+isOneToOne: false
+      referencedRelation: "worker_ingress_endpoints"
+      referencedColumns: ["worker_host_id","endpoint_generation"]
+    },{
+      foreignKeyName: "ingress_sessions_endpoint_id_fkey"
+      columns: ["endpoint_id"]
+isOneToOne: false
+      referencedRelation: "worker_ingress_endpoints"
+      referencedColumns: ["endpoint_id"]
+    },{
+      foreignKeyName: "ingress_sessions_ingress_host_id_fkey"
+      columns: ["ingress_host_id"]
+isOneToOne: false
+      referencedRelation: "ingress_hosts"
+      referencedColumns: ["ingress_host_id"]
+    },{
+      foreignKeyName: "ingress_sessions_instance_fkey"
+      columns: ["instance_id","instance_incarnation","generation_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_instances"
+      referencedColumns: ["instance_id","instance_incarnation","generation_id","profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "ingress_sessions_policy_fkey"
+      columns: ["task_id","policy_revision"]
+isOneToOne: false
+      referencedRelation: "task_ingress_policies"
+      referencedColumns: ["task_id","revision"]
+    },{
+      foreignKeyName: "ingress_sessions_task_fkey"
+      columns: ["task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["id","offering_id"]
+    },{
+      foreignKeyName: "ingress_sessions_worker_host_id_fkey"
+      columns: ["worker_host_id"]
+isOneToOne: false
+      referencedRelation: "worker_hosts"
+      referencedColumns: ["worker_host_id"]
+    }
+                  ]
+                },"ingress_tickets": {
+                  Row: {
+                    "created_at": string,"generation": number,"profile_id": string,"revoked_at": string | null,"rotated_at": string | null,"token": string,"token_digest": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"generation"?: number,"profile_id": string,"revoked_at"?: string | null,"rotated_at"?: string | null,"token": string,"token_digest": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"generation"?: number,"profile_id"?: string,"revoked_at"?: string | null,"rotated_at"?: string | null,"token"?: string,"token_digest"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     
@@ -963,28 +319,22 @@ isOneToOne: false
                   ]
                 },"participant_activity_events": {
                   Row: {
-                    "assignment_id": string | null,"created_at": string,"event_id": number,"event_kind": Database["private"]['Enums']["participant_activity_kind"],"generation_id": string | null,"occurred_at": string,"offering_id": string,"offering_membership_event_id": number | null,"profile_id": string,"repository_profile_id": string | null
+                    "created_at": string,"event_id": number,"event_kind": Database["private"]['Enums']["participant_activity_kind"],"generation_id": string | null,"occurred_at": string,"offering_id": string,"offering_membership_event_id": number | null,"profile_id": string,"repository_profile_id": string | null,"task_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "assignment_id"?: string | null,"created_at"?: string,"event_id"?: never,"event_kind": Database["private"]['Enums']["participant_activity_kind"],"generation_id"?: string | null,"occurred_at": string,"offering_id": string,"offering_membership_event_id"?: number | null,"profile_id": string,"repository_profile_id"?: string | null
+                    "created_at"?: string,"event_id"?: never,"event_kind": Database["private"]['Enums']["participant_activity_kind"],"generation_id"?: string | null,"occurred_at": string,"offering_id": string,"offering_membership_event_id"?: number | null,"profile_id": string,"repository_profile_id"?: string | null,"task_id"?: string | null
                   }
                   Update: {
-                    "assignment_id"?: string | null,"created_at"?: string,"event_id"?: never,"event_kind"?: Database["private"]['Enums']["participant_activity_kind"],"generation_id"?: string | null,"occurred_at"?: string,"offering_id"?: string,"offering_membership_event_id"?: number | null,"profile_id"?: string,"repository_profile_id"?: string | null
+                    "created_at"?: string,"event_id"?: never,"event_kind"?: Database["private"]['Enums']["participant_activity_kind"],"generation_id"?: string | null,"occurred_at"?: string,"offering_id"?: string,"offering_membership_event_id"?: number | null,"profile_id"?: string,"repository_profile_id"?: string | null,"task_id"?: string | null
                   }
                   Relationships: [
                     {
-      foreignKeyName: "participant_activity_events_assignment_fkey"
-      columns: ["assignment_id","offering_id"]
-isOneToOne: false
-      referencedRelation: "assignments"
-      referencedColumns: ["id","offering_id"]
-    },{
       foreignKeyName: "participant_activity_events_generation_fkey"
-      columns: ["generation_id","profile_id","assignment_id","offering_id"]
+      columns: ["generation_id","profile_id","task_id","offering_id"]
 isOneToOne: false
-      referencedRelation: "assignment_generations"
-      referencedColumns: ["generation_id","profile_id","assignment_id","offering_id"]
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id"]
     },{
       foreignKeyName: "participant_activity_events_offering_membership_event_fkey"
       columns: ["offering_membership_event_id","profile_id","offering_id"]
@@ -997,6 +347,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "offering_repository_provisioning"
       referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "participant_activity_events_task_fkey"
+      columns: ["task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["id","offering_id"]
     }
                   ]
                 },"participant_activity_inbox_states": {
@@ -1039,6 +395,650 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"task_bookmarks": {
+                  Row: {
+                    "completed": boolean,"created_at": string,"offering_id": string,"profile_id": string,"stage_id": string,"stage_key": string,"task_definition_id": string,"task_id": string,"task_version_id": string,"track_release_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "completed": boolean,"created_at"?: string,"offering_id": string,"profile_id": string,"stage_id": string,"stage_key": string,"task_definition_id": string,"task_id": string,"task_version_id": string,"track_release_id": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "completed"?: boolean,"created_at"?: string,"offering_id"?: string,"profile_id"?: string,"stage_id"?: string,"stage_key"?: string,"task_definition_id"?: string,"task_id"?: string,"task_version_id"?: string,"track_release_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_bookmarks_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "task_bookmarks_release_mapping_fkey"
+      columns: ["track_release_id","task_definition_id","task_version_id"]
+isOneToOne: false
+      referencedRelation: "track_release_tasks"
+      referencedColumns: ["track_release_id","task_definition_id","task_version_id"]
+    },{
+      foreignKeyName: "task_bookmarks_stage_fkey"
+      columns: ["stage_id","task_version_id","stage_key"]
+isOneToOne: false
+      referencedRelation: "task_version_stages"
+      referencedColumns: ["id","task_version_id","stage_key"]
+    },{
+      foreignKeyName: "task_bookmarks_task_fkey"
+      columns: ["task_id","offering_id","task_definition_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["id","offering_id","task_definition_id"]
+    }
+                  ]
+                },"task_definitions": {
+                  Row: {
+                    "created_at": string,"id": string,"task_key": string,"track_key": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id"?: string,"task_key": string,"track_key": string
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: string,"task_key"?: string,"track_key"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_definitions_external_group_fkey"
+      columns: ["track_key"]
+isOneToOne: false
+      referencedRelation: "track_external_groups"
+      referencedColumns: ["track_key"]
+    }
+                  ]
+                },"task_generation_artifacts": {
+                  Row: {
+                    "artifact_digest": string,"artifact_ref": string,"committed_at": string,"generation_id": string,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["task_generation_operation_kind"],"profile_id": string,"task_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "artifact_digest": string,"artifact_ref": string,"committed_at"?: string,"generation_id": string,"offering_id": string,"operation_id": string,"operation_kind"?: Database["private"]['Enums']["task_generation_operation_kind"],"profile_id": string,"task_id": string
+                  }
+                  Update: {
+                    "artifact_digest"?: string,"artifact_ref"?: string,"committed_at"?: string,"generation_id"?: string,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["task_generation_operation_kind"],"profile_id"?: string,"task_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_generation_artifacts_generation_fkey"
+      columns: ["generation_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "task_generation_artifacts_operation_fkey"
+      columns: ["operation_id","generation_id","profile_id","task_id","offering_id","operation_kind"]
+isOneToOne: false
+      referencedRelation: "task_generation_operations"
+      referencedColumns: ["operation_id","generation_id","profile_id","task_id","offering_id","operation_kind"]
+    }
+                  ]
+                },"task_generation_operations": {
+                  Row: {
+                    "attempt_count": number,"cancelled_at": string | null,"claimed_at": string | null,"completed_at": string | null,"failed_at": string | null,"generation_id": string,"lease_expires_at": string | null,"lease_token": string | null,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["task_generation_operation_kind"],"process_generation": string | null,"profile_id": string,"requested_at": string,"status": Database["private"]['Enums']["task_generation_operation_status"],"task_id": string,"terminal_reason": string | null,"worker_host_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"failed_at"?: string | null,"generation_id": string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id": string,"operation_id"?: string,"operation_kind": Database["private"]['Enums']["task_generation_operation_kind"],"process_generation"?: string | null,"profile_id": string,"requested_at"?: string,"status"?: Database["private"]['Enums']["task_generation_operation_status"],"task_id": string,"terminal_reason"?: string | null,"worker_host_id"?: string | null
+                  }
+                  Update: {
+                    "attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"failed_at"?: string | null,"generation_id"?: string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["task_generation_operation_kind"],"process_generation"?: string | null,"profile_id"?: string,"requested_at"?: string,"status"?: Database["private"]['Enums']["task_generation_operation_status"],"task_id"?: string,"terminal_reason"?: string | null,"worker_host_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_generation_operations_generation_fkey"
+      columns: ["generation_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "task_generation_operations_worker_host_id_fkey"
+      columns: ["worker_host_id"]
+isOneToOne: false
+      referencedRelation: "worker_hosts"
+      referencedColumns: ["worker_host_id"]
+    }
+                  ]
+                },"task_generation_outputs": {
+                  Row: {
+                    "download_name": string | null,"generation_id": string,"instruction_data": Json | null,"media_type": string | null,"object_digest": string | null,"object_ref": string | null,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["task_generation_operation_kind"],"output_id": string,"output_key": string,"output_kind": Database["private"]['Enums']["task_generation_output_kind"],"profile_id": string,"size_bytes": number | null,"task_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "download_name"?: string | null,"generation_id": string,"instruction_data"?: Json | null,"media_type"?: string | null,"object_digest"?: string | null,"object_ref"?: string | null,"offering_id": string,"operation_id": string,"operation_kind"?: Database["private"]['Enums']["task_generation_operation_kind"],"output_id"?: string,"output_key": string,"output_kind": Database["private"]['Enums']["task_generation_output_kind"],"profile_id": string,"size_bytes"?: number | null,"task_id": string
+                  }
+                  Update: {
+                    "download_name"?: string | null,"generation_id"?: string,"instruction_data"?: Json | null,"media_type"?: string | null,"object_digest"?: string | null,"object_ref"?: string | null,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["task_generation_operation_kind"],"output_id"?: string,"output_key"?: string,"output_kind"?: Database["private"]['Enums']["task_generation_output_kind"],"profile_id"?: string,"size_bytes"?: number | null,"task_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_generation_outputs_operation_id_generation_id_profile_fkey"
+      columns: ["operation_id","generation_id","profile_id","task_id","offering_id","operation_kind"]
+isOneToOne: false
+      referencedRelation: "task_generation_operations"
+      referencedColumns: ["operation_id","generation_id","profile_id","task_id","offering_id","operation_kind"]
+    }
+                  ]
+                },"task_generations": {
+                  Row: {
+                    "backend": Database["private"]['Enums']["task_backend"],"cancelled_at": string | null,"created_at": string,"failed_at": string | null,"generation_id": string,"offering_id": string,"profile_id": string,"ready_at": string | null,"request_idempotency_key": string,"requested_at": string,"slot": Database["private"]['Enums']["task_generation_slot"] | null,"status": Database["private"]['Enums']["task_generation_status"],"superseded_at": string | null,"task_definition_id": string,"task_id": string,"task_version_id": string,"terminal_reason": string | null,"track_release_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "backend": Database["private"]['Enums']["task_backend"],"cancelled_at"?: string | null,"created_at"?: string,"failed_at"?: string | null,"generation_id"?: string,"offering_id": string,"profile_id": string,"ready_at"?: string | null,"request_idempotency_key": string,"requested_at"?: string,"slot"?: Database["private"]['Enums']["task_generation_slot"] | null,"status": Database["private"]['Enums']["task_generation_status"],"superseded_at"?: string | null,"task_definition_id": string,"task_id": string,"task_version_id": string,"terminal_reason"?: string | null,"track_release_id": string
+                  }
+                  Update: {
+                    "backend"?: Database["private"]['Enums']["task_backend"],"cancelled_at"?: string | null,"created_at"?: string,"failed_at"?: string | null,"generation_id"?: string,"offering_id"?: string,"profile_id"?: string,"ready_at"?: string | null,"request_idempotency_key"?: string,"requested_at"?: string,"slot"?: Database["private"]['Enums']["task_generation_slot"] | null,"status"?: Database["private"]['Enums']["task_generation_status"],"superseded_at"?: string | null,"task_definition_id"?: string,"task_id"?: string,"task_version_id"?: string,"terminal_reason"?: string | null,"track_release_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_generations_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "task_generations_release_mapping_fkey"
+      columns: ["track_release_id","task_definition_id","task_version_id"]
+isOneToOne: false
+      referencedRelation: "track_release_tasks"
+      referencedColumns: ["track_release_id","task_definition_id","task_version_id"]
+    },{
+      foreignKeyName: "task_generations_state_fkey"
+      columns: ["profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_participant_states"
+      referencedColumns: ["profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "task_generations_task_fkey"
+      columns: ["task_id","offering_id","task_definition_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["id","offering_id","task_definition_id"]
+    },{
+      foreignKeyName: "task_generations_version_fkey"
+      columns: ["task_version_id","task_definition_id"]
+isOneToOne: false
+      referencedRelation: "task_versions"
+      referencedColumns: ["id","task_definition_id"]
+    }
+                  ]
+                },"task_ingress_accounting": {
+                  Row: {
+                    "applied_revision": number,"bucket_tokens": number,"bucket_updated_at": string,"last_violation_at": string | null,"profile_id": string,"restriction_started_at": string | null,"restriction_until": string | null,"strikes": number,"task_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "applied_revision": number,"bucket_tokens": number,"bucket_updated_at": string,"last_violation_at"?: string | null,"profile_id": string,"restriction_started_at"?: string | null,"restriction_until"?: string | null,"strikes"?: number,"task_id": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "applied_revision"?: number,"bucket_tokens"?: number,"bucket_updated_at"?: string,"last_violation_at"?: string | null,"profile_id"?: string,"restriction_started_at"?: string | null,"restriction_until"?: string | null,"strikes"?: number,"task_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_ingress_accounting_policy_fkey"
+      columns: ["task_id","applied_revision"]
+isOneToOne: false
+      referencedRelation: "task_ingress_policies"
+      referencedColumns: ["task_id","revision"]
+    },{
+      foreignKeyName: "task_ingress_accounting_task_id_fkey"
+      columns: ["task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"task_ingress_policies": {
+                  Row: {
+                    "bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at": string,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number,"task_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at"?: string,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number,"task_id": string
+                  }
+                  Update: {
+                    "bucket_capacity"?: number,"cooldown_initial_seconds"?: number,"cooldown_max_seconds"?: number,"cooldown_second_seconds"?: number,"enabled"?: boolean,"idle_timeout_seconds"?: number,"max_concurrent_sessions"?: number,"max_input_bytes"?: number,"max_output_bytes"?: number,"published_at"?: string,"refill_period_seconds"?: number,"refill_tokens"?: number,"revision"?: number,"rolling_hour_limit"?: number,"session_duration_seconds"?: number,"strike_decay_seconds"?: number,"task_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_ingress_policies_task_id_fkey"
+      columns: ["task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"task_instance_capacity": {
+                  Row: {
+                    "capacity_key": boolean,"global_resource_limit": number,"max_absolute_lifetime_seconds": number,"max_concurrent_provisioning": number,"max_lifetime_seconds": number,"provisioning_timeout_seconds": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "capacity_key"?: boolean,"global_resource_limit"?: number,"max_absolute_lifetime_seconds"?: number,"max_concurrent_provisioning"?: number,"max_lifetime_seconds"?: number,"provisioning_timeout_seconds"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "capacity_key"?: boolean,"global_resource_limit"?: number,"max_absolute_lifetime_seconds"?: number,"max_concurrent_provisioning"?: number,"max_lifetime_seconds"?: number,"provisioning_timeout_seconds"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"task_instance_control_operations": {
+                  Row: {
+                    "attempt_count": number,"cancelled_at": string | null,"claimed_at": string | null,"completed_at": string | null,"control_kind": Database["private"]['Enums']["task_instance_control_kind"],"control_operation_id": string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"lease_expires_at": string | null,"lease_token": string | null,"offering_id": string,"process_generation": string | null,"profile_id": string,"request_idempotency_key": string,"requested_at": string,"status": Database["private"]['Enums']["task_instance_control_status"],"successor_generation_id": string | null,"task_id": string,"terminal_reason": string | null,"updated_at": string,"worker_host_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"control_kind": Database["private"]['Enums']["task_instance_control_kind"],"control_operation_id"?: string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id": string,"process_generation"?: string | null,"profile_id": string,"request_idempotency_key": string,"requested_at"?: string,"status"?: Database["private"]['Enums']["task_instance_control_status"],"successor_generation_id"?: string | null,"task_id": string,"terminal_reason"?: string | null,"updated_at"?: string,"worker_host_id"?: string | null
+                  }
+                  Update: {
+                    "attempt_count"?: number,"cancelled_at"?: string | null,"claimed_at"?: string | null,"completed_at"?: string | null,"control_kind"?: Database["private"]['Enums']["task_instance_control_kind"],"control_operation_id"?: string,"generation_id"?: string,"instance_id"?: string,"instance_incarnation"?: string,"lease_expires_at"?: string | null,"lease_token"?: string | null,"offering_id"?: string,"process_generation"?: string | null,"profile_id"?: string,"request_idempotency_key"?: string,"requested_at"?: string,"status"?: Database["private"]['Enums']["task_instance_control_status"],"successor_generation_id"?: string | null,"task_id"?: string,"terminal_reason"?: string | null,"updated_at"?: string,"worker_host_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_instance_control_instance_fkey"
+      columns: ["instance_id","instance_incarnation","generation_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_instances"
+      referencedColumns: ["instance_id","instance_incarnation","generation_id","profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "task_instance_control_operations_worker_host_id_fkey"
+      columns: ["worker_host_id"]
+isOneToOne: false
+      referencedRelation: "worker_hosts"
+      referencedColumns: ["worker_host_id"]
+    },{
+      foreignKeyName: "task_instance_control_successor_generation_fkey"
+      columns: ["successor_generation_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id"]
+    }
+                  ]
+                },"task_instances": {
+                  Row: {
+                    "authorized_at": string,"connection_host": string | null,"connection_port": number | null,"connection_protocol": string | null,"created_at": string,"expires_at": string,"failure_reason": string | null,"generation_id": string,"instance_id": string,"instance_incarnation": string,"offering_id": string,"operation_id": string,"operation_kind": Database["private"]['Enums']["task_generation_operation_kind"],"process_generation": string,"profile_id": string,"provider_instance_ref": string | null,"provision_lease_token": string,"provisioning_deadline_at": string,"ready_at": string | null,"resource_units": number,"state": Database["private"]['Enums']["task_instance_state"],"stopped_at": string | null,"task_id": string,"updated_at": string,"worker_host_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "authorized_at"?: string,"connection_host"?: string | null,"connection_port"?: number | null,"connection_protocol"?: string | null,"created_at"?: string,"expires_at": string,"failure_reason"?: string | null,"generation_id": string,"instance_id"?: string,"instance_incarnation"?: string,"offering_id": string,"operation_id": string,"operation_kind"?: Database["private"]['Enums']["task_generation_operation_kind"],"process_generation": string,"profile_id": string,"provider_instance_ref"?: string | null,"provision_lease_token": string,"provisioning_deadline_at": string,"ready_at"?: string | null,"resource_units"?: number,"state": Database["private"]['Enums']["task_instance_state"],"stopped_at"?: string | null,"task_id": string,"updated_at"?: string,"worker_host_id": string
+                  }
+                  Update: {
+                    "authorized_at"?: string,"connection_host"?: string | null,"connection_port"?: number | null,"connection_protocol"?: string | null,"created_at"?: string,"expires_at"?: string,"failure_reason"?: string | null,"generation_id"?: string,"instance_id"?: string,"instance_incarnation"?: string,"offering_id"?: string,"operation_id"?: string,"operation_kind"?: Database["private"]['Enums']["task_generation_operation_kind"],"process_generation"?: string,"profile_id"?: string,"provider_instance_ref"?: string | null,"provision_lease_token"?: string,"provisioning_deadline_at"?: string,"ready_at"?: string | null,"resource_units"?: number,"state"?: Database["private"]['Enums']["task_instance_state"],"stopped_at"?: string | null,"task_id"?: string,"updated_at"?: string,"worker_host_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_instances_generation_fkey"
+      columns: ["generation_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "task_instances_operation_fkey"
+      columns: ["operation_id","generation_id","profile_id","task_id","offering_id","operation_kind"]
+isOneToOne: false
+      referencedRelation: "task_generation_operations"
+      referencedColumns: ["operation_id","generation_id","profile_id","task_id","offering_id","operation_kind"]
+    },{
+      foreignKeyName: "task_instances_worker_host_id_fkey"
+      columns: ["worker_host_id"]
+isOneToOne: false
+      referencedRelation: "worker_hosts"
+      referencedColumns: ["worker_host_id"]
+    }
+                  ]
+                },"task_participant_states": {
+                  Row: {
+                    "created_at": string,"generation_locked_at": string | null,"offering_id": string,"profile_id": string,"started_at": string,"task_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"generation_locked_at"?: string | null,"offering_id": string,"profile_id": string,"started_at"?: string,"task_id": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"generation_locked_at"?: string | null,"offering_id"?: string,"profile_id"?: string,"started_at"?: string,"task_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_participant_states_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "task_participant_states_task_fkey"
+      columns: ["task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["id","offering_id"]
+    }
+                  ]
+                },"task_request_limits": {
+                  Row: {
+                    "profile_id": string,"recent_requests": (string)[],"scope_key": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "profile_id": string,"recent_requests"?: (string)[],"scope_key": string
+                  }
+                  Update: {
+                    "profile_id"?: string,"recent_requests"?: (string)[],"scope_key"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"task_score_events": {
+                  Row: {
+                    "attempt_number": number,"created_at": string,"credit_denominator": number,"credit_numerator": number,"event_kind": Database["private"]['Enums']["task_score_event_kind"],"feedback": string | null,"generation_id": string,"idempotency_key": string | null,"offering_id": string,"points_awarded_denominator": number,"points_awarded_numerator": number,"profile_id": string,"reason": string | null,"review_completed": boolean | null,"reviewer_profile_id": string | null,"reviewer_role": Database["private"]['Enums']["offering_membership_role"] | null,"score_event_id": number,"source_submission_id": string | null,"stage_id": string,"stage_key": string,"task_id": string,"task_version_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempt_number": number,"created_at"?: string,"credit_denominator": number,"credit_numerator": number,"event_kind"?: Database["private"]['Enums']["task_score_event_kind"],"feedback"?: string | null,"generation_id": string,"idempotency_key"?: string | null,"offering_id": string,"points_awarded_denominator": number,"points_awarded_numerator": number,"profile_id": string,"reason"?: string | null,"review_completed"?: boolean | null,"reviewer_profile_id"?: string | null,"reviewer_role"?: Database["private"]['Enums']["offering_membership_role"] | null,"score_event_id"?: never,"source_submission_id"?: string | null,"stage_id": string,"stage_key": string,"task_id": string,"task_version_id": string
+                  }
+                  Update: {
+                    "attempt_number"?: number,"created_at"?: string,"credit_denominator"?: number,"credit_numerator"?: number,"event_kind"?: Database["private"]['Enums']["task_score_event_kind"],"feedback"?: string | null,"generation_id"?: string,"idempotency_key"?: string | null,"offering_id"?: string,"points_awarded_denominator"?: number,"points_awarded_numerator"?: number,"profile_id"?: string,"reason"?: string | null,"review_completed"?: boolean | null,"reviewer_profile_id"?: string | null,"reviewer_role"?: Database["private"]['Enums']["offering_membership_role"] | null,"score_event_id"?: never,"source_submission_id"?: string | null,"stage_id"?: string,"stage_key"?: string,"task_id"?: string,"task_version_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_score_events_generation_fkey"
+      columns: ["generation_id","profile_id","task_id","offering_id","task_version_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id","task_version_id"]
+    },{
+      foreignKeyName: "task_score_events_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "task_score_events_reviewer_membership_fkey"
+      columns: ["offering_id","reviewer_profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "task_score_events_stage_fkey"
+      columns: ["stage_id","task_version_id","stage_key"]
+isOneToOne: false
+      referencedRelation: "task_version_stages"
+      referencedColumns: ["id","task_version_id","stage_key"]
+    },{
+      foreignKeyName: "task_score_events_submission_fkey"
+      columns: ["source_submission_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_submission_details"
+      referencedColumns: ["submission_id","profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "task_score_events_submission_fkey"
+      columns: ["source_submission_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_submissions"
+      referencedColumns: ["submission_id","profile_id","task_id","offering_id"]
+    }
+                  ]
+                },"task_stage_progress": {
+                  Row: {
+                    "completed_at": string,"created_at": string,"credit_denominator": number,"credit_numerator": number,"offering_id": string,"profile_id": string,"source": Database["private"]['Enums']["task_progress_source"],"source_generation_id": string,"source_score_event_id": number,"stage_id": string,"stage_key": string,"task_id": string,"task_version_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "completed_at"?: string,"created_at"?: string,"credit_denominator": number,"credit_numerator": number,"offering_id": string,"profile_id": string,"source"?: Database["private"]['Enums']["task_progress_source"],"source_generation_id": string,"source_score_event_id": number,"stage_id": string,"stage_key": string,"task_id": string,"task_version_id": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "completed_at"?: string,"created_at"?: string,"credit_denominator"?: number,"credit_numerator"?: number,"offering_id"?: string,"profile_id"?: string,"source"?: Database["private"]['Enums']["task_progress_source"],"source_generation_id"?: string,"source_score_event_id"?: number,"stage_id"?: string,"stage_key"?: string,"task_id"?: string,"task_version_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_stage_progress_generation_fkey"
+      columns: ["source_generation_id","profile_id","task_id","offering_id","task_version_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id","task_version_id"]
+    },{
+      foreignKeyName: "task_stage_progress_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "task_stage_progress_score_event_fkey"
+      columns: ["source_score_event_id"]
+isOneToOne: false
+      referencedRelation: "task_score_events"
+      referencedColumns: ["score_event_id"]
+    },{
+      foreignKeyName: "task_stage_progress_score_event_fkey"
+      columns: ["source_score_event_id"]
+isOneToOne: false
+      referencedRelation: "task_submission_details"
+      referencedColumns: ["review_event_id"]
+    },{
+      foreignKeyName: "task_stage_progress_stage_fkey"
+      columns: ["stage_id","task_version_id","stage_key"]
+isOneToOne: false
+      referencedRelation: "task_version_stages"
+      referencedColumns: ["id","task_version_id","stage_key"]
+    }
+                  ]
+                },"task_submission_answers": {
+                  Row: {
+                    "created_at": string,"normalized_answer": string | null,"offering_id": string,"profile_id": string,"submission_id": string,"submitted_answer": string,"task_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"normalized_answer"?: string | null,"offering_id": string,"profile_id": string,"submission_id": string,"submitted_answer": string,"task_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"normalized_answer"?: string | null,"offering_id"?: string,"profile_id"?: string,"submission_id"?: string,"submitted_answer"?: string,"task_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_submission_answers_submission_fkey"
+      columns: ["submission_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_submission_details"
+      referencedColumns: ["submission_id","profile_id","task_id","offering_id"]
+    },{
+      foreignKeyName: "task_submission_answers_submission_fkey"
+      columns: ["submission_id","profile_id","task_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "task_submissions"
+      referencedColumns: ["submission_id","profile_id","task_id","offering_id"]
+    }
+                  ]
+                },"task_submissions": {
+                  Row: {
+                    "answer_retention_until": string,"attempt_number": number,"credit_awarded_denominator": number,"credit_awarded_numerator": number,"fingerprint_pepper_key_id": string,"generation_id": string,"idempotency_key": string,"offering_id": string,"points_awarded_denominator": number,"points_awarded_numerator": number,"profile_id": string,"stage_id": string,"stage_key": string,"submission_fingerprint": string,"submission_id": string,"submitted_at": string,"task_id": string,"task_version_id": string,"verdict": Database["private"]['Enums']["task_submission_verdict"],"verifier_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "answer_retention_until": string,"attempt_number": number,"credit_awarded_denominator"?: number,"credit_awarded_numerator"?: number,"fingerprint_pepper_key_id": string,"generation_id": string,"idempotency_key": string,"offering_id": string,"points_awarded_denominator"?: number,"points_awarded_numerator"?: number,"profile_id": string,"stage_id": string,"stage_key": string,"submission_fingerprint": string,"submission_id"?: string,"submitted_at"?: string,"task_id": string,"task_version_id": string,"verdict": Database["private"]['Enums']["task_submission_verdict"],"verifier_id"?: string | null
+                  }
+                  Update: {
+                    "answer_retention_until"?: string,"attempt_number"?: number,"credit_awarded_denominator"?: number,"credit_awarded_numerator"?: number,"fingerprint_pepper_key_id"?: string,"generation_id"?: string,"idempotency_key"?: string,"offering_id"?: string,"points_awarded_denominator"?: number,"points_awarded_numerator"?: number,"profile_id"?: string,"stage_id"?: string,"stage_key"?: string,"submission_fingerprint"?: string,"submission_id"?: string,"submitted_at"?: string,"task_id"?: string,"task_version_id"?: string,"verdict"?: Database["private"]['Enums']["task_submission_verdict"],"verifier_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_submissions_fingerprint_pepper_fkey"
+      columns: ["fingerprint_pepper_key_id"]
+isOneToOne: false
+      referencedRelation: "task_verifier_peppers"
+      referencedColumns: ["pepper_key_id"]
+    },{
+      foreignKeyName: "task_submissions_generation_fkey"
+      columns: ["generation_id","profile_id","task_id","offering_id","task_version_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id","task_version_id"]
+    },{
+      foreignKeyName: "task_submissions_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "task_submissions_stage_fkey"
+      columns: ["stage_id","task_version_id","stage_key"]
+isOneToOne: false
+      referencedRelation: "task_version_stages"
+      referencedColumns: ["id","task_version_id","stage_key"]
+    },{
+      foreignKeyName: "task_submissions_verifier_fkey"
+      columns: ["verifier_id","stage_id"]
+isOneToOne: false
+      referencedRelation: "task_verifiers"
+      referencedColumns: ["verifier_id","stage_id"]
+    }
+                  ]
+                },"task_verifier_peppers": {
+                  Row: {
+                    "algorithm": Database["private"]['Enums']["task_verifier_algorithm"],"created_at": string,"pepper_key_id": string,"retired_at": string | null,"status": Database["private"]['Enums']["task_verifier_pepper_status"],"vault_secret_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "algorithm"?: Database["private"]['Enums']["task_verifier_algorithm"],"created_at"?: string,"pepper_key_id"?: string,"retired_at"?: string | null,"status"?: Database["private"]['Enums']["task_verifier_pepper_status"],"vault_secret_id": string
+                  }
+                  Update: {
+                    "algorithm"?: Database["private"]['Enums']["task_verifier_algorithm"],"created_at"?: string,"pepper_key_id"?: string,"retired_at"?: string | null,"status"?: Database["private"]['Enums']["task_verifier_pepper_status"],"vault_secret_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"task_verifiers": {
+                  Row: {
+                    "algorithm": Database["private"]['Enums']["task_verifier_algorithm"],"created_at": string,"expected_digest": string,"generation_id": string | null,"offering_id": string | null,"pepper_key_id": string,"profile_id": string | null,"stage_id": string,"stage_key": string,"task_id": string | null,"task_version_id": string,"verifier_id": string,"verifier_kind": Database["private"]['Enums']["task_verifier_kind"]
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "algorithm": Database["private"]['Enums']["task_verifier_algorithm"],"created_at"?: string,"expected_digest": string,"generation_id"?: string | null,"offering_id"?: string | null,"pepper_key_id": string,"profile_id"?: string | null,"stage_id": string,"stage_key": string,"task_id"?: string | null,"task_version_id": string,"verifier_id"?: string,"verifier_kind": Database["private"]['Enums']["task_verifier_kind"]
+                  }
+                  Update: {
+                    "algorithm"?: Database["private"]['Enums']["task_verifier_algorithm"],"created_at"?: string,"expected_digest"?: string,"generation_id"?: string | null,"offering_id"?: string | null,"pepper_key_id"?: string,"profile_id"?: string | null,"stage_id"?: string,"stage_key"?: string,"task_id"?: string | null,"task_version_id"?: string,"verifier_id"?: string,"verifier_kind"?: Database["private"]['Enums']["task_verifier_kind"]
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_verifiers_generation_fkey"
+      columns: ["generation_id","profile_id","task_id","offering_id","task_version_id"]
+isOneToOne: false
+      referencedRelation: "task_generations"
+      referencedColumns: ["generation_id","profile_id","task_id","offering_id","task_version_id"]
+    },{
+      foreignKeyName: "task_verifiers_pepper_fkey"
+      columns: ["pepper_key_id"]
+isOneToOne: false
+      referencedRelation: "task_verifier_peppers"
+      referencedColumns: ["pepper_key_id"]
+    },{
+      foreignKeyName: "task_verifiers_stage_fkey"
+      columns: ["stage_id","task_version_id","stage_key"]
+isOneToOne: false
+      referencedRelation: "task_version_stages"
+      referencedColumns: ["id","task_version_id","stage_key"]
+    },{
+      foreignKeyName: "task_verifiers_version_fkey"
+      columns: ["task_version_id"]
+isOneToOne: false
+      referencedRelation: "task_versions"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"task_version_stages": {
+                  Row: {
+                    "allow_generated_answer_reuse": boolean,"created_at": string,"id": string,"is_required": boolean,"max_answer_bytes": number | null,"normalizer": Database["private"]['Enums']["task_normalizer"] | null,"scoring_mode": Database["private"]['Enums']["task_scoring_mode"],"stage_key": string,"stage_type": Database["private"]['Enums']["task_stage_type"],"task_definition_id": string,"task_key": string,"task_version_id": string,"verifier_kind": Database["private"]['Enums']["task_verifier_kind"] | null,"weight": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "allow_generated_answer_reuse"?: boolean,"created_at"?: string,"id"?: string,"is_required"?: boolean,"max_answer_bytes"?: number | null,"normalizer"?: Database["private"]['Enums']["task_normalizer"] | null,"scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"stage_key": string,"stage_type": Database["private"]['Enums']["task_stage_type"],"task_definition_id": string,"task_key": string,"task_version_id": string,"verifier_kind"?: Database["private"]['Enums']["task_verifier_kind"] | null,"weight"?: number
+                  }
+                  Update: {
+                    "allow_generated_answer_reuse"?: boolean,"created_at"?: string,"id"?: string,"is_required"?: boolean,"max_answer_bytes"?: number | null,"normalizer"?: Database["private"]['Enums']["task_normalizer"] | null,"scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"stage_key"?: string,"stage_type"?: Database["private"]['Enums']["task_stage_type"],"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"verifier_kind"?: Database["private"]['Enums']["task_verifier_kind"] | null,"weight"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_version_stages_version_fkey"
+      columns: ["task_version_id","task_definition_id","task_key"]
+isOneToOne: false
+      referencedRelation: "task_versions"
+      referencedColumns: ["id","task_definition_id","task_key"]
+    }
+                  ]
+                },"task_versions": {
+                  Row: {
+                    "backend": Database["private"]['Enums']["task_backend"],"content_digest": string | null,"created_at": string,"id": string,"points_denominator": number,"points_numerator": number,"required_capabilities": (unknown)[],"required_labels": NonNullable<Json>,"task_definition_id": string,"task_key": string,"task_version": string,"track_key": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "backend": Database["private"]['Enums']["task_backend"],"content_digest"?: string | null,"created_at"?: string,"id"?: string,"points_denominator": number,"points_numerator": number,"required_capabilities"?: (unknown)[],"required_labels"?: NonNullable<Json>,"task_definition_id": string,"task_key": string,"task_version": string,"track_key": string
+                  }
+                  Update: {
+                    "backend"?: Database["private"]['Enums']["task_backend"],"content_digest"?: string | null,"created_at"?: string,"id"?: string,"points_denominator"?: number,"points_numerator"?: number,"required_capabilities"?: (unknown)[],"required_labels"?: NonNullable<Json>,"task_definition_id"?: string,"task_key"?: string,"task_version"?: string,"track_key"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "task_versions_definition_fkey"
+      columns: ["task_definition_id","track_key","task_key"]
+isOneToOne: false
+      referencedRelation: "task_definitions"
+      referencedColumns: ["id","track_key","task_key"]
+    }
+                  ]
+                },"tasks": {
+                  Row: {
+                    "availability": Database["private"]['Enums']["task_availability"],"category_id": string,"created_at": string,"id": string,"ingress_policy_revision": number | null,"offering_id": string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "availability"?: Database["private"]['Enums']["task_availability"],"category_id": string,"created_at"?: string,"id"?: string,"ingress_policy_revision"?: number | null,"offering_id": string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "availability"?: Database["private"]['Enums']["task_availability"],"category_id"?: string,"created_at"?: string,"id"?: string,"ingress_policy_revision"?: number | null,"offering_id"?: string,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "tasks_definition_fkey"
+      columns: ["task_definition_id","track_key","task_key"]
+isOneToOne: false
+      referencedRelation: "task_definitions"
+      referencedColumns: ["id","track_key","task_key"]
+    },{
+      foreignKeyName: "tasks_group_fkey"
+      columns: ["category_id","offering_id"]
+isOneToOne: false
+      referencedRelation: "categories"
+      referencedColumns: ["id","offering_id"]
+    },{
+      foreignKeyName: "tasks_ingress_policy_fkey"
+      columns: ["id","ingress_policy_revision"]
+isOneToOne: false
+      referencedRelation: "task_ingress_policies"
+      referencedColumns: ["task_id","revision"]
+    },{
+      foreignKeyName: "tasks_release_fkey"
+      columns: ["track_release_id","track_key"]
+isOneToOne: false
+      referencedRelation: "track_releases"
+      referencedColumns: ["id","track_key"]
+    },{
+      foreignKeyName: "tasks_release_mapping_fkey"
+      columns: ["track_release_id","track_key","task_definition_id","task_version_id","task_key"]
+isOneToOne: false
+      referencedRelation: "track_release_tasks"
+      referencedColumns: ["track_release_id","track_key","task_definition_id","task_version_id","task_key"]
+    },{
+      foreignKeyName: "tasks_version_fkey"
+      columns: ["task_version_id","task_definition_id","task_key"]
+isOneToOne: false
+      referencedRelation: "task_versions"
+      referencedColumns: ["id","task_definition_id","task_key"]
+    }
+                  ]
                 },"track_external_email_domains": {
                   Row: {
                     "domain_suffix": string,"track_key": string
@@ -1073,36 +1073,36 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
-                },"track_release_assignments": {
+                },"track_release_tasks": {
                   Row: {
-                    "assignment_definition_id": string,"assignment_key": string,"assignment_version_id": string,"created_at": string,"track_key": string,"track_release_id": string
+                    "created_at": string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assignment_definition_id": string,"assignment_key": string,"assignment_version_id": string,"created_at"?: string,"track_key": string,"track_release_id": string
+                    "created_at"?: string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   Update: {
-                    "assignment_definition_id"?: string,"assignment_key"?: string,"assignment_version_id"?: string,"created_at"?: string,"track_key"?: string,"track_release_id"?: string
+                    "created_at"?: string,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string
                   }
                   Relationships: [
                     {
-      foreignKeyName: "track_release_assignments_definition_fkey"
-      columns: ["assignment_definition_id","track_key","assignment_key"]
+      foreignKeyName: "track_release_tasks_definition_fkey"
+      columns: ["task_definition_id","track_key","task_key"]
 isOneToOne: false
-      referencedRelation: "assignment_definitions"
-      referencedColumns: ["id","track_key","assignment_key"]
+      referencedRelation: "task_definitions"
+      referencedColumns: ["id","track_key","task_key"]
     },{
-      foreignKeyName: "track_release_assignments_release_fkey"
+      foreignKeyName: "track_release_tasks_release_fkey"
       columns: ["track_release_id","track_key"]
 isOneToOne: false
       referencedRelation: "track_releases"
       referencedColumns: ["id","track_key"]
     },{
-      foreignKeyName: "track_release_assignments_version_fkey"
-      columns: ["assignment_version_id","assignment_definition_id","assignment_key"]
+      foreignKeyName: "track_release_tasks_version_fkey"
+      columns: ["task_version_id","task_definition_id","task_key"]
 isOneToOne: false
-      referencedRelation: "assignment_versions"
-      referencedColumns: ["id","assignment_definition_id","assignment_key"]
+      referencedRelation: "task_versions"
+      referencedColumns: ["id","task_definition_id","task_key"]
     }
                   ]
                 },"track_releases": {
@@ -1123,26 +1123,6 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "track_external_groups"
       referencedColumns: ["track_key"]
-    }
-                  ]
-                },"worker_assignment_support": {
-                  Row: {
-                    "assignment_backend": Database["private"]['Enums']["assignment_backend"],"capabilities": (unknown)[],"created_at": string,"labels": NonNullable<Json>,"worker_host_id": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "assignment_backend": Database["private"]['Enums']["assignment_backend"],"capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"worker_host_id": string
-                  }
-                  Update: {
-                    "assignment_backend"?: Database["private"]['Enums']["assignment_backend"],"capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"worker_host_id"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "worker_assignment_support_worker_host_id_fkey"
-      columns: ["worker_host_id"]
-isOneToOne: false
-      referencedRelation: "worker_hosts"
-      referencedColumns: ["worker_host_id"]
     }
                   ]
                 },"worker_hosts": {
@@ -1179,6 +1159,26 @@ isOneToOne: false
       referencedColumns: ["worker_host_id"]
     }
                   ]
+                },"worker_task_support": {
+                  Row: {
+                    "capabilities": (unknown)[],"created_at": string,"labels": NonNullable<Json>,"task_backend": Database["private"]['Enums']["task_backend"],"worker_host_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"task_backend": Database["private"]['Enums']["task_backend"],"worker_host_id": string
+                  }
+                  Update: {
+                    "capabilities"?: (unknown)[],"created_at"?: string,"labels"?: NonNullable<Json>,"task_backend"?: Database["private"]['Enums']["task_backend"],"worker_host_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "worker_task_support_worker_host_id_fkey"
+      columns: ["worker_host_id"]
+isOneToOne: false
+      referencedRelation: "worker_hosts"
+      referencedColumns: ["worker_host_id"]
+    }
+                  ]
                 }
           }
           Views: {
@@ -1195,20 +1195,6 @@ isOneToOne: false
                          }
                         Relationships: [
                     
-                  ]
-                },"assignment_submission_details": {
-                  Row: {
-                    "answer_available": boolean | null,"assignment_id": string,"assignment_key": string,"assignment_version": string,"attempt_number": number | null,"automatic_points_awarded_denominator": number,"automatic_points_awarded_numerator": number,"completion_source": Database["private"]['Enums']["assignment_completion_source"] | null,"current_completed": boolean | null,"current_points_awarded_denominator": number | null,"current_points_awarded_numerator": number | null,"generation_id": string,"offering_id": string,"profile_id": string,"review_completed": boolean | null,"review_credit_denominator": number | null,"review_credit_numerator": number | null,"review_event_id": number | null,"review_feedback": string | null,"review_points_awarded_denominator": number | null,"review_points_awarded_numerator": number | null,"reviewed_at": string | null,"reviewer_profile_id": string | null,"reviewer_role": Database["private"]['Enums']["offering_membership_role"] | null,"scoring_mode": Database["private"]['Enums']["assignment_scoring_mode"],"submission_id": string,"submitted_answer": string | null,"submitted_at": string,"subpart_key": string,"verdict": Database["private"]['Enums']["assignment_submission_verdict"]
-                  }
-                  ComputedFields: never
-                  Relationships: [
-                    {
-      foreignKeyName: "assignment_submissions_membership_fkey"
-      columns: ["offering_id","profile_id"]
-isOneToOne: false
-      referencedRelation: "active_participants"
-      referencedColumns: ["offering_id","profile_id"]
-    }
                   ]
                 },"auth_identities": {
                   Row: {
@@ -1238,6 +1224,20 @@ isOneToOne: false
                         Relationships: [
                     
                   ]
+                },"task_submission_details": {
+                  Row: {
+                    "answer_available": boolean | null,"attempt_number": number | null,"automatic_points_awarded_denominator": number,"automatic_points_awarded_numerator": number,"completion_source": Database["private"]['Enums']["task_completion_source"] | null,"current_completed": boolean | null,"current_points_awarded_denominator": number | null,"current_points_awarded_numerator": number | null,"generation_id": string,"offering_id": string,"profile_id": string,"review_completed": boolean | null,"review_credit_denominator": number | null,"review_credit_numerator": number | null,"review_event_id": number | null,"review_feedback": string | null,"review_points_awarded_denominator": number | null,"review_points_awarded_numerator": number | null,"reviewed_at": string | null,"reviewer_profile_id": string | null,"reviewer_role": Database["private"]['Enums']["offering_membership_role"] | null,"scoring_mode": Database["private"]['Enums']["task_scoring_mode"],"stage_key": string,"submission_id": string,"submitted_answer": string | null,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": Database["private"]['Enums']["task_submission_verdict"]
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    {
+      foreignKeyName: "task_submissions_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    }
+                  ]
                 }
           }
           Functions: {
@@ -1255,7 +1255,7 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
-"admit_challenge_connection":
+"admit_ingress_connection":
 { Args: { "p_process_generation": string,"p_session_id": string,"p_token_digest": string }; Returns: {
               "admitted": boolean,"endpoint_generation": string,"endpoint_id": string,"expected_peer_uid": number,"hard_deadline_at": string,"idle_timeout_seconds": number,"max_input_bytes": number,"max_output_bytes": number,"policy_revision": number,"result_code": string,"retry_at": string,"session_id": string,"unix_socket_path": string
             }[]
@@ -1263,59 +1263,14 @@ isOneToOne: false
 "advance_open_offerings_to_release":
 { Args: { "p_track_release_id": string }; Returns: number
                            },
-"assignment_download_object_name":
-{ Args: { "p_generation_id": string,"p_object_digest": string,"p_output_key": string }; Returns: string
-                           },
-"assignment_generation_instance_prerequisites_complete":
-{ Args: { "p_generation_id": string }; Returns: boolean
-                           },
-"assignment_hmac_digest":
-{ Args: { "p_normalized_answer": string,"p_pepper_key_id": string }; Returns: string
-                           },
-"assignment_instance_control_result":
-{ Args: { "p_control_operation_id": string,"p_profile_id": string }; Returns: {
-              "completed_at": string,"control_kind": Database["private"]['Enums']["assignment_instance_control_kind"],"control_operation_id": string,"control_status": Database["private"]['Enums']["assignment_instance_control_status"],"generation_id": string,"instance_id": string,"instance_state": Database["private"]['Enums']["assignment_instance_state"],"requested_at": string,"successor_generation_id": string,"successor_generation_status": Database["private"]['Enums']["assignment_generation_status"]
-            }[]
-                           },
-"assignment_progress_status":
-{ Args: { "p_has_activity": boolean,"p_required_completed": number,"p_required_total": number }; Returns: Database["private"]['Enums']["assignment_progress_status"]
-                           },
-"assignment_queue_delivery":
-{ Args: { "p_action": string,"p_operation_id": string,"p_queue": string,"p_visibility"?: number }; Returns: boolean
-                           },
-"assignment_required_answers_complete":
-{ Args: { "p_assignment_id": string,"p_profile_id": string }; Returns: boolean
-                           },
-"assignment_submission_fingerprint":
-{ Args: { "p_answer": string,"p_context": string,"p_pepper_key_id": string }; Returns: string
-                           },
-"assignment_subpart_scores":
-{ Args: { "p_assignment_id"?: string,"p_offering_id": string,"p_profile_id": string }; Returns: {
-              "assignment_id": string,"available_points_denominator": number,"available_points_numerator": number,"bookmarked": boolean,"completed": boolean,"completion_source": Database["private"]['Enums']["assignment_completion_source"],"earned_points_denominator": number,"earned_points_numerator": number,"generation_locked": boolean,"has_activity": boolean,"is_required": boolean,"subpart_id": string,"subpart_key": unknown,"subpart_type": Database["private"]['Enums']["assignment_subpart_type"],"weight": number
-            }[]
-                           },
-"assignment_version_buildable":
-{ Args: { "p_buildable": Json,"p_version_id": string }; Returns: boolean
-                           },
-"assignment_version_compatible":
-{ Args: { "p_declared": unknown,"p_version": unknown }; Returns: boolean
-                           },
-"assignment_version_subpart_points":
-{ Args: { "p_assignment_version_id": string,"p_credit_denominator": number,"p_credit_numerator": number,"p_subpart_id": string }; Returns: Database["private"]['CompositeTypes']["rational_value"]
-                          SetofOptions: {
-        from: "*"
-        to: "rational_value"
-        isOneToOne: true
-        isSetofReturn: false
-      } },
-"backfill_assignment_ingress_policies":
-{ Args: { "p_after_assignment_id"?: string,"p_limit"?: number }; Returns: {
-              "last_assignment_id": string,"processed": number
-            }[]
-                           },
-"backfill_challenge_tickets":
+"backfill_ingress_tickets":
 { Args: { "p_after_profile_id"?: string,"p_limit"?: number }; Returns: {
               "last_profile_id": string,"processed": number
+            }[]
+                           },
+"backfill_task_ingress_policies":
+{ Args: { "p_after_task_id"?: string,"p_limit"?: number }; Returns: {
+              "last_task_id": string,"processed": number
             }[]
                            },
 "bind_ingress_worker_endpoint":
@@ -1330,32 +1285,14 @@ isOneToOne: false
 "build_offering_repository_name":
 { Args: { "p_offering_key": string,"p_user_handle": string }; Returns: string
                            },
-"can_download_assignment_object":
+"can_download_task_object":
 { Args: { "p_bucket_id": string,"p_object_name": string }; Returns: boolean
                            },
-"can_upload_assignment_download_object":
+"can_upload_task_download_object":
 { Args: { "p_bucket_id": string,"p_object_name": string }; Returns: boolean
                            },
-"cancel_assignment_instance_generation":
+"cancel_task_instance_generation":
 { Args: { "p_generation_id": string,"p_reason": string }; Returns: undefined
-                           },
-"challenge_execution_eligible":
-{ Args: { "p_assignment_id": string,"p_now"?: string,"p_offering_id": string,"p_profile_id": string }; Returns: boolean
-                           },
-"claim_assignment_artifact_build":
-{ Args: { "p_lease_seconds"?: number,"p_operation_id": string,"p_process_generation": string }; Returns: {
-              "assignment_id": string,"assignment_version": string,"backend": string,"generation_id": string,"lease_expires_at": string,"lease_token": string,"operation_id": string,"process_generation": string
-            }[]
-                           },
-"claim_assignment_instance_cleanup":
-{ Args: { "p_control_operation_id": string,"p_lease_seconds"?: number,"p_process_generation": string }; Returns: {
-              "control_kind": string,"control_operation_id": string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"lease_expires_at": string,"lease_token": string,"process_generation": string,"successor_generation_id": string
-            }[]
-                           },
-"claim_assignment_instance_provision":
-{ Args: { "p_lease_seconds"?: number,"p_operation_id": string,"p_process_generation": string }; Returns: {
-              "assignment_id": string,"assignment_version": string,"expires_at": string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"operation_id": string,"provision_lease_token": string,"provisioning_deadline_at": string
-            }[]
                            },
 "claim_external_invitation":
 { Args: { "p_offering_id"?: string,"p_profile_id"?: string,"p_provider_kind": string }; Returns: {
@@ -1367,7 +1304,7 @@ isOneToOne: false
               "action": string,"attempt_count": unknown,"delivery_id": string,"event_name": string,"lease_token": string,"payload": Json,"provider_kind": string
             }[]
                            },
-"claim_next_assignment_work":
+"claim_next_task_work":
 { Args: { "p_buildable"?: Json,"p_lease_seconds"?: number,"p_operation_kind": string,"p_process_generation": string }; Returns: {
               "claim": Json,"operation_id": string,"operation_kind": string
             }[]
@@ -1377,29 +1314,29 @@ isOneToOne: false
               "access_request_id": string,"attempt_count": unknown,"external_group_handle": unknown,"external_group_id": unknown,"external_repository_id": unknown,"external_repository_url": string,"external_user_handle": string,"external_user_id": unknown,"lease_token": string,"offering_id": string,"offering_key": unknown,"profile_id": string,"provider_issuer": unknown,"provider_kind": string,"repository_name": string,"repository_template_name": unknown,"repository_template_owner": unknown
             }[]
                            },
-"claim_worker_challenge_session":
+"claim_task_artifact_build":
+{ Args: { "p_lease_seconds"?: number,"p_operation_id": string,"p_process_generation": string }; Returns: {
+              "backend": string,"generation_id": string,"lease_expires_at": string,"lease_token": string,"operation_id": string,"process_generation": string,"task_id": string,"task_version": string
+            }[]
+                           },
+"claim_task_instance_cleanup":
+{ Args: { "p_control_operation_id": string,"p_lease_seconds"?: number,"p_process_generation": string }; Returns: {
+              "control_kind": string,"control_operation_id": string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"lease_expires_at": string,"lease_token": string,"process_generation": string,"successor_generation_id": string
+            }[]
+                           },
+"claim_task_instance_provision":
+{ Args: { "p_lease_seconds"?: number,"p_operation_id": string,"p_process_generation": string }; Returns: {
+              "expires_at": string,"generation_id": string,"instance_id": string,"instance_incarnation": string,"operation_id": string,"provision_lease_token": string,"provisioning_deadline_at": string,"task_id": string,"task_version": string
+            }[]
+                           },
+"claim_worker_ingress_session":
 { Args: { "p_process_generation": string,"p_session_id": string }; Returns: {
               "claimed": boolean,"expected_ingress_peer_uid": number,"hard_deadline_at": string,"idle_timeout_seconds": number,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"result_code": string,"service_name": string,"worker_lease_expires_at": string
             }[]
                            },
-"close_challenge_sessions":
+"close_ingress_sessions":
 { Args: { "p_process_generation": string,"p_reports": Json }; Returns: {
-              "session_id": string,"state": Database["private"]['Enums']["challenge_ingress_session_state"]
-            }[]
-                           },
-"complete_assignment_artifact_build":
-{ Args: { "p_artifact_digest": string,"p_artifact_ref": string,"p_lease_token": string,"p_operation_id": string }; Returns: {
-              "artifact_digest": string,"generation_id": string,"generation_status": string,"operation_id": string,"operation_status": string,"slot": string
-            }[]
-                           },
-"complete_assignment_instance_cleanup":
-{ Args: { "p_control_operation_id": string,"p_instance_id": string,"p_instance_incarnation": string,"p_lease_token": string }; Returns: {
-              "control_kind": string,"control_operation_id": string,"control_status": string,"generation_id": string,"instance_id": string,"instance_state": string,"successor_generation_id": string
-            }[]
-                           },
-"complete_assignment_instance_provision":
-{ Args: { "p_connection_host"?: string,"p_connection_port"?: number,"p_connection_protocol"?: string,"p_instance_id": string,"p_instance_incarnation": string,"p_operation_id": string,"p_provider_instance_ref": string,"p_provision_lease_token": string }; Returns: {
-              "connection_host": string,"connection_port": number,"connection_protocol": string,"expires_at": string,"generation_id": string,"generation_status": string,"instance_id": string,"instance_incarnation": string,"instance_state": string,"operation_id": string,"operation_status": string,"provider_instance_ref": string,"slot": string
+              "session_id": string,"state": Database["private"]['Enums']["ingress_session_state"]
             }[]
                            },
 "complete_external_invitation":
@@ -1411,22 +1348,37 @@ isOneToOne: false
 "complete_offering_repository_provisioning":
 { Args: { "p_external_repository_id": string,"p_external_repository_url": string,"p_lease_token": string,"p_offering_id": string,"p_profile_id": string,"p_repository_name": string }; Returns: undefined
                            },
-"configure_assignment_instance_capacity":
-{ Args: { "p_global_resource_limit": number,"p_max_absolute_lifetime_seconds": number,"p_max_concurrent_provisioning": number,"p_max_lifetime_seconds": number,"p_provisioning_timeout_seconds": number }; Returns: undefined
+"complete_task_artifact_build":
+{ Args: { "p_artifact_digest": string,"p_artifact_ref": string,"p_lease_token": string,"p_operation_id": string }; Returns: {
+              "artifact_digest": string,"generation_id": string,"generation_status": string,"operation_id": string,"operation_status": string,"slot": string
+            }[]
+                           },
+"complete_task_instance_cleanup":
+{ Args: { "p_control_operation_id": string,"p_instance_id": string,"p_instance_incarnation": string,"p_lease_token": string }; Returns: {
+              "control_kind": string,"control_operation_id": string,"control_status": string,"generation_id": string,"instance_id": string,"instance_state": string,"successor_generation_id": string
+            }[]
+                           },
+"complete_task_instance_provision":
+{ Args: { "p_connection_host"?: string,"p_connection_port"?: number,"p_connection_protocol"?: string,"p_instance_id": string,"p_instance_incarnation": string,"p_operation_id": string,"p_provider_instance_ref": string,"p_provision_lease_token": string }; Returns: {
+              "connection_host": string,"connection_port": number,"connection_protocol": string,"expires_at": string,"generation_id": string,"generation_status": string,"instance_id": string,"instance_incarnation": string,"instance_state": string,"operation_id": string,"operation_status": string,"provider_instance_ref": string,"slot": string
+            }[]
                            },
 "configure_github_track":
 { Args: { "p_external_group_handle": string,"p_external_group_id": string,"p_invitation_email_domain"?: string,"p_repository_template_name": string,"p_repository_template_owner": string,"p_track_key": string }; Returns: undefined
                            },
+"configure_task_instance_capacity":
+{ Args: { "p_global_resource_limit": number,"p_max_absolute_lifetime_seconds": number,"p_max_concurrent_provisioning": number,"p_max_lifetime_seconds": number,"p_provisioning_timeout_seconds": number }; Returns: undefined
+                           },
 "confirm_external_offering_access":
 { Args: { "p_external_group_handle": string,"p_external_group_id": string,"p_external_invitation_id": string,"p_external_user_handle": string,"p_external_user_id": string,"p_offering_id": string,"p_profile_id": string }; Returns: undefined
                            },
-"consume_assignment_request_limit":
-{ Args: { "p_assignment_id"?: string,"p_consume"?: boolean,"p_profile_id": string }; Returns: undefined
-                           },
-"current_challenge_relay_side":
-{ Args: Record<PropertyKey, never>; Returns: string
+"consume_task_request_limit":
+{ Args: { "p_consume"?: boolean,"p_profile_id": string,"p_task_id"?: string }; Returns: undefined
                            },
 "current_ingress_host_id":
+{ Args: Record<PropertyKey, never>; Returns: string
+                           },
+"current_ingress_relay_side":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
 "current_profile_id":
@@ -1435,42 +1387,42 @@ isOneToOne: false
 "current_worker_host_id":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
-"effective_assignment_deadline":
-{ Args: { "p_assignment_id": string,"p_offering_id": string,"p_profile_id": string }; Returns: string
+"effective_category_deadline":
+{ Args: { "p_category_id": string,"p_offering_id": string,"p_profile_id": string }; Returns: string
                            },
-"effective_assignment_group_deadline":
-{ Args: { "p_assignment_group_id": string,"p_offering_id": string,"p_profile_id": string }; Returns: string
+"effective_task_deadline":
+{ Args: { "p_offering_id": string,"p_profile_id": string,"p_task_id": string }; Returns: string
                            },
-"emit_assignment_instance_cleanup":
+"emit_task_instance_cleanup":
 { Args: { "p_control_operation_id": string,"p_delay_seconds"?: number }; Returns: undefined
                            },
-"end_challenge_assignment_execution":
-{ Args: { "p_assignment_id": string,"p_profile_id": string,"p_reason": string }; Returns: undefined
-                           },
-"enqueue_assignment_generation_operation":
-{ Args: { "p_generation_id": string }; Returns: string
-                           },
-"enqueue_assignment_operation":
-{ Args: { "p_generation_id": string,"p_operation_kind": Database["private"]['Enums']["assignment_generation_operation_kind"] }; Returns: string
+"end_task_execution":
+{ Args: { "p_profile_id": string,"p_reason": string,"p_task_id": string }; Returns: undefined
                            },
 "enqueue_offering_repository_provisioning":
 { Args: { "p_offering_id": string,"p_profile_id": string }; Returns: boolean
                            },
-"ensure_assignment_instance_cleanup":
-{ Args: { "p_delay_seconds"?: number,"p_instance_id": string }; Returns: string
+"enqueue_task_generation_operation":
+{ Args: { "p_generation_id": string }; Returns: string
+                           },
+"enqueue_task_operation":
+{ Args: { "p_generation_id": string,"p_operation_kind": Database["private"]['Enums']["task_generation_operation_kind"] }; Returns: string
                            },
 "ensure_auth_user_profile":
 { Args: { "p_auth_user_id": string }; Returns: string
                            },
-"ensure_challenge_ticket":
+"ensure_ingress_ticket":
 { Args: { "p_profile_id": string }; Returns: number
                            },
-"fail_assignment_artifact_build":
+"ensure_task_instance_cleanup":
+{ Args: { "p_delay_seconds"?: number,"p_instance_id": string }; Returns: string
+                           },
+"fail_task_artifact_build":
 { Args: { "p_lease_token": string,"p_operation_id": string,"p_reason": string }; Returns: {
               "generation_id": string,"generation_status": string,"operation_id": string,"operation_status": string
             }[]
                            },
-"fail_assignment_instance_provision":
+"fail_task_instance_provision":
 { Args: { "p_instance_id": string,"p_instance_incarnation": string,"p_operation_id": string,"p_provision_lease_token": string,"p_reason": string }; Returns: {
               "generation_id": string,"generation_status": string,"instance_id": string,"instance_state": string,"operation_id": string,"operation_status": string
             }[]
@@ -1478,18 +1430,18 @@ isOneToOne: false
 "finish_work":
 { Args: { "p_delay"?: number,"p_message_id": number,"p_queue": string,"p_receipt": number }; Returns: boolean
                            },
-"get_assignment_work_input":
+"get_task_work_input":
 { Args: { "p_lease_token": string,"p_operation_id": string }; Returns: {
-              "assignment_key": string,"assignment_version": string,"backend": string,"generation_id": string,"image_digest": string,"image_ref": string,"input_schema_version": number,"source_digest": string,"source_ref": string,"track_key": string
+              "backend": string,"generation_id": string,"image_digest": string,"image_ref": string,"input_schema_version": number,"source_digest": string,"source_ref": string,"task_key": string,"task_version": string,"track_key": string
             }[]
                            },
 "has_offering_role":
 { Args: { "p_offering_id": string,"p_roles": (Database["private"]['Enums']["offering_membership_role"])[] }; Returns: boolean
                            },
 "holds_worker_lease":
-{ Args: { "p_host": Omit<Database["private"]['Tables']["worker_hosts"]['Row'], Database["private"]['Tables']["worker_hosts"]['ComputedFields']>,"p_lease_token": string,"p_leased": Omit<Database["private"]['Tables']["assignment_generation_operations"]['Row'], Database["private"]['Tables']["assignment_generation_operations"]['ComputedFields']> }; Returns: boolean
+{ Args: { "p_host": Omit<Database["private"]['Tables']["worker_hosts"]['Row'], Database["private"]['Tables']["worker_hosts"]['ComputedFields']>,"p_lease_token": string,"p_leased": Omit<Database["private"]['Tables']["task_generation_operations"]['Row'], Database["private"]['Tables']["task_generation_operations"]['ComputedFields']> }; Returns: boolean
                            } |
-{ Args: { "p_host": Omit<Database["private"]['Tables']["worker_hosts"]['Row'], Database["private"]['Tables']["worker_hosts"]['ComputedFields']>,"p_lease_token": string,"p_leased": Omit<Database["private"]['Tables']["assignment_instance_control_operations"]['Row'], Database["private"]['Tables']["assignment_instance_control_operations"]['ComputedFields']> }; Returns: boolean
+{ Args: { "p_host": Omit<Database["private"]['Tables']["worker_hosts"]['Row'], Database["private"]['Tables']["worker_hosts"]['ComputedFields']>,"p_lease_token": string,"p_leased": Omit<Database["private"]['Tables']["task_instance_control_operations"]['Row'], Database["private"]['Tables']["task_instance_control_operations"]['ComputedFields']> }; Returns: boolean
                            },
 "jsonb_is_nonnegative_integer":
 { Args: { "p_value": Json }; Returns: boolean
@@ -1505,10 +1457,12 @@ isOneToOne: false
 "lock_active_participant":
 { Args: { "p_offering_id": string,"p_profile_id": string }; Returns: undefined
                            },
-"lock_assignment_operation":
+"lock_participant":
+{ Args: { "p_offering_id": string,"p_profile_id": string }; Returns: boolean
+                           },
+"lock_task_operation":
 { Args: { "p_operation_id": string }; Returns: {
-              "assignment_id": string,
-"attempt_count": number,
+              "attempt_count": number,
 "cancelled_at": string | null,
 "claimed_at": string | null,
 "completed_at": string | null,
@@ -1518,45 +1472,35 @@ isOneToOne: false
 "lease_token": string | null,
 "offering_id": string,
 "operation_id": string,
-"operation_kind": Database["private"]['Enums']["assignment_generation_operation_kind"],
+"operation_kind": Database["private"]['Enums']["task_generation_operation_kind"],
 "process_generation": string | null,
 "profile_id": string,
 "requested_at": string,
-"status": Database["private"]['Enums']["assignment_generation_operation_status"],
+"status": Database["private"]['Enums']["task_generation_operation_status"],
+"task_id": string,
 "terminal_reason": string | null,
 "worker_host_id": string | null
             }
                           SetofOptions: {
         from: "*"
-        to: "assignment_generation_operations"
+        to: "task_generation_operations"
         isOneToOne: true
         isSetofReturn: false
       } },
-"lock_participant":
-{ Args: { "p_offering_id": string,"p_profile_id": string }; Returns: boolean
-                           },
 "lock_work":
 { Args: { "p_message_id": number,"p_queue": string,"p_receipt": number }; Returns: boolean
                            },
-"new_challenge_ticket":
+"new_ingress_ticket":
 { Args: Record<PropertyKey, never>; Returns: {
               "token": string,"token_digest": string
             }[]
                            },
-"normalize_assignment_answer":
-{ Args: { "p_answer": string,"p_normalizer": Database["private"]['Enums']["assignment_normalizer"] }; Returns: string
+"normalize_task_answer":
+{ Args: { "p_answer": string,"p_normalizer": Database["private"]['Enums']["task_normalizer"] }; Returns: string
                            },
 "offering_access_state":
 { Args: { "p_offering_id": string,"p_profile_id": string }; Returns: "requestable"|"enrollment_closed"|"pending"|"awaiting_external_access"|"active"|"suspended"|"revoked"
                            },
-"parse_assignment_subpart_input":
-{ Args: { "p_value": Json }; Returns: Database["private"]['CompositeTypes']["assignment_subpart_input"]
-                          SetofOptions: {
-        from: "*"
-        to: "assignment_subpart_input"
-        isOneToOne: true
-        isSetofReturn: false
-      } },
 "parse_exact_fraction_input":
 { Args: { "p_value": Json }; Returns: Database["private"]['CompositeTypes']["exact_fraction_input"]
                           SetofOptions: {
@@ -1565,34 +1509,42 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"parse_task_stage_input":
+{ Args: { "p_value": Json }; Returns: Database["private"]['CompositeTypes']["task_stage_input"]
+                          SetofOptions: {
+        from: "*"
+        to: "task_stage_input"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
 "provision_live_offering":
 { Args: { "p_code": string,"p_ends_at"?: string,"p_external_url"?: string,"p_membership_verification"?: Database["private"]['Enums']["offering_membership_verification"],"p_offering_key": string,"p_owner_auth_user_id": string,"p_starts_at"?: string,"p_status"?: Database["private"]['Enums']["offering_status"],"p_track_key": string }; Returns: string
                            },
-"publish_assignment_ingress_policy":
-{ Args: { "p_assignment_id": string,"p_override"?: Json }; Returns: number
+"publish_offering_tasks":
+{ Args: { "p_offering_route_key": string,"p_tasks": Json }; Returns: number
                            },
-"publish_assignment_release":
-{ Args: { "p_assignments": Json,"p_expected_release_id": string,"p_offering_route_key": string,"p_release_id": string }; Returns: number
+"publish_task_ingress_policy":
+{ Args: { "p_override"?: Json,"p_task_id": string }; Returns: number
                            },
-"publish_offering_assignments":
-{ Args: { "p_assignments": Json,"p_offering_route_key": string }; Returns: number
+"publish_task_release":
+{ Args: { "p_expected_release_id": string,"p_offering_route_key": string,"p_release_id": string,"p_tasks": Json }; Returns: number
                            },
-"publish_track_release_assignments":
-{ Args: { "p_assignments": Json,"p_track_release_id": string }; Returns: number
-                           },
-"purge_assignment_submission_answers":
-{ Args: { "p_limit"?: number }; Returns: number
+"publish_track_release_tasks":
+{ Args: { "p_tasks": Json,"p_track_release_id": string }; Returns: number
                            },
 "purge_external_platform_webhook_events":
 { Args: { "p_retention"?: string }; Returns: number
+                           },
+"purge_task_submission_answers":
+{ Args: { "p_limit"?: number }; Returns: number
                            },
 "read_work":
 { Args: { "p_filter"?: Json,"p_queue": string }; Returns: {
               "message_id": number,"payload": Json,"receipt": number
             }[]
                            },
-"reap_challenge_ingress_sessions":
-{ Args: { "p_assignment_id": string,"p_now"?: string,"p_profile_id": string }; Returns: number
+"reap_ingress_sessions":
+{ Args: { "p_now"?: string,"p_profile_id": string,"p_task_id": string }; Returns: number
                            },
 "reconcile_auth_identities":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -1630,35 +1582,32 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
-"register_assignment_definition":
-{ Args: { "p_assignment_key": string,"p_track_key": string }; Returns: string
-                           },
-"register_assignment_generation_output":
-{ Args: { "p_download_name"?: string,"p_instruction_data"?: Json,"p_lease_token": string,"p_media_type"?: string,"p_object_digest"?: string,"p_object_ref"?: string,"p_operation_id": string,"p_output_key": string,"p_output_kind": string,"p_size_bytes"?: number }; Returns: string
-                           },
-"register_assignment_verifier_pepper":
-{ Args: { "p_vault_secret_id": string }; Returns: string
-                           },
-"register_assignment_version":
-{ Args: { "p_assignment_definition_id": string,"p_assignment_version": string,"p_backend": Database["private"]['Enums']["assignment_backend"],"p_content_digest"?: string,"p_points_denominator"?: number,"p_points_numerator": number,"p_required_capabilities"?: (unknown)[],"p_required_labels"?: Json }; Returns: string
-                           },
-"register_assignment_version_subpart":
-{ Args: { "p_allow_generated_answer_reuse"?: boolean,"p_assignment_version_id": string,"p_is_required"?: boolean,"p_max_answer_bytes"?: number,"p_normalizer"?: Database["private"]['Enums']["assignment_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["assignment_scoring_mode"],"p_subpart_key": string,"p_subpart_type": Database["private"]['Enums']["assignment_subpart_type"],"p_verifier_kind"?: Database["private"]['Enums']["assignment_verifier_kind"],"p_weight"?: number }; Returns: string
-                           },
-"register_generated_assignment_verifier":
-{ Args: { "p_expected_answer": string,"p_lease_token": string,"p_operation_id": string,"p_pepper_key_id": string,"p_subpart_key": string }; Returns: string
+"register_generated_task_verifier":
+{ Args: { "p_expected_answer": string,"p_lease_token": string,"p_operation_id": string,"p_pepper_key_id": string,"p_stage_key": string }; Returns: string
                            },
 "register_ingress_host":
 { Args: { "p_database_login_role": unknown,"p_expected_peer_uid": number,"p_host_label": string,"p_ingress_host_id": string }; Returns: string
                            },
-"register_shared_assignment_verifier":
-{ Args: { "p_assignment_version_id": string,"p_expected_answer": string,"p_pepper_key_id": string,"p_subpart_key": string }; Returns: string
+"register_shared_task_verifier":
+{ Args: { "p_expected_answer": string,"p_pepper_key_id": string,"p_stage_key": string,"p_task_version_id": string }; Returns: string
+                           },
+"register_task_definition":
+{ Args: { "p_task_key": string,"p_track_key": string }; Returns: string
+                           },
+"register_task_generation_output":
+{ Args: { "p_download_name"?: string,"p_instruction_data"?: Json,"p_lease_token": string,"p_media_type"?: string,"p_object_digest"?: string,"p_object_ref"?: string,"p_operation_id": string,"p_output_key": string,"p_output_kind": string,"p_size_bytes"?: number }; Returns: string
+                           },
+"register_task_verifier_pepper":
+{ Args: { "p_vault_secret_id": string }; Returns: string
+                           },
+"register_task_version":
+{ Args: { "p_backend": Database["private"]['Enums']["task_backend"],"p_content_digest"?: string,"p_points_denominator"?: number,"p_points_numerator": number,"p_required_capabilities"?: (unknown)[],"p_required_labels"?: Json,"p_task_definition_id": string,"p_task_version": string }; Returns: string
+                           },
+"register_task_version_stage":
+{ Args: { "p_allow_generated_answer_reuse"?: boolean,"p_is_required"?: boolean,"p_max_answer_bytes"?: number,"p_normalizer"?: Database["private"]['Enums']["task_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"p_stage_key": string,"p_stage_type": Database["private"]['Enums']["task_stage_type"],"p_task_version_id": string,"p_verifier_kind"?: Database["private"]['Enums']["task_verifier_kind"],"p_weight"?: number }; Returns: string
                            },
 "register_track_release":
 { Args: { "p_artifact_ref": string,"p_source_commit_sha": string,"p_track_key": string,"p_track_release_digest": string }; Returns: string
-                           },
-"register_worker_assignment_support":
-{ Args: { "p_assignment_backend": Database["private"]['Enums']["assignment_backend"],"p_capabilities"?: (unknown)[],"p_labels"?: Json,"p_worker_host_id": string }; Returns: undefined
                            },
 "register_worker_host":
 { Args: { "p_database_login_role": unknown,"p_host_label": string,"p_offering_id"?: string,"p_worker_host_id": string,"p_worker_kind": Database["private"]['Enums']["worker_kind"] }; Returns: string
@@ -1666,27 +1615,30 @@ isOneToOne: false
 "register_worker_ingress_endpoint":
 { Args: { "p_enabled"?: boolean,"p_endpoint_generation": string,"p_endpoint_id": string,"p_expected_peer_uid"?: number,"p_remote_host"?: string,"p_remote_peer_identity"?: string,"p_remote_port"?: number,"p_transport": Database["private"]['Enums']["ingress_transport_kind"],"p_unix_socket_path"?: string,"p_worker_host_id": string }; Returns: string
                            },
-"renew_assignment_artifact_build":
-{ Args: { "p_lease_seconds"?: number,"p_lease_token": string,"p_operation_id": string }; Returns: string
+"register_worker_task_support":
+{ Args: { "p_capabilities"?: (unknown)[],"p_labels"?: Json,"p_task_backend": Database["private"]['Enums']["task_backend"],"p_worker_host_id": string }; Returns: undefined
                            },
-"renew_assignment_instance_cleanup":
-{ Args: { "p_control_operation_id": string,"p_lease_seconds"?: number,"p_lease_token": string }; Returns: string
-                           },
-"renew_assignment_instance_provision":
-{ Args: { "p_lease_seconds"?: number,"p_operation_id": string,"p_provision_lease_token": string }; Returns: string
-                           },
-"renew_challenge_sessions":
+"renew_ingress_sessions":
 { Args: { "p_process_generation": string,"p_reports": Json }; Returns: {
               "hard_deadline_at": string,"idle_timeout_seconds": number,"lease_expires_at": string,"max_input_bytes": number,"max_output_bytes": number,"renewed": boolean,"result_code": string,"session_id": string
             }[]
                            },
-"report_assignment_instance_lost":
-{ Args: { "p_instance_id": string,"p_instance_incarnation": string,"p_process_generation": string }; Returns: boolean
+"renew_task_artifact_build":
+{ Args: { "p_lease_seconds"?: number,"p_lease_token": string,"p_operation_id": string }; Returns: string
+                           },
+"renew_task_instance_cleanup":
+{ Args: { "p_control_operation_id": string,"p_lease_seconds"?: number,"p_lease_token": string }; Returns: string
+                           },
+"renew_task_instance_provision":
+{ Args: { "p_lease_seconds"?: number,"p_operation_id": string,"p_provision_lease_token": string }; Returns: string
                            },
 "report_identity_anomalies":
 { Args: Record<PropertyKey, never>; Returns: {
               "anomaly": string,"auth_identity_id": string,"auth_user_id": string,"detail": string,"profile_id": string
             }[]
+                           },
+"report_task_instance_lost":
+{ Args: { "p_instance_id": string,"p_instance_incarnation": string,"p_process_generation": string }; Returns: boolean
                            },
 "repository_provisioning_identity":
 { Args: { "p_lease_token": string,"p_offering_id": string,"p_profile_id": string }; Returns: string
@@ -1737,6 +1689,54 @@ isOneToOne: false
 "sync_auth_identity":
 { Args: { "p_identity_id": string }; Returns: string
                            },
+"task_download_object_name":
+{ Args: { "p_generation_id": string,"p_object_digest": string,"p_output_key": string }; Returns: string
+                           },
+"task_execution_eligible":
+{ Args: { "p_now"?: string,"p_offering_id": string,"p_profile_id": string,"p_task_id": string }; Returns: boolean
+                           },
+"task_generation_instance_prerequisites_complete":
+{ Args: { "p_generation_id": string }; Returns: boolean
+                           },
+"task_hmac_digest":
+{ Args: { "p_normalized_answer": string,"p_pepper_key_id": string }; Returns: string
+                           },
+"task_instance_control_result":
+{ Args: { "p_control_operation_id": string,"p_profile_id": string }; Returns: {
+              "completed_at": string,"control_kind": Database["private"]['Enums']["task_instance_control_kind"],"control_operation_id": string,"control_status": Database["private"]['Enums']["task_instance_control_status"],"generation_id": string,"instance_id": string,"instance_state": Database["private"]['Enums']["task_instance_state"],"requested_at": string,"successor_generation_id": string,"successor_generation_status": Database["private"]['Enums']["task_generation_status"]
+            }[]
+                           },
+"task_progress_status":
+{ Args: { "p_has_activity": boolean,"p_required_completed": number,"p_required_total": number }; Returns: Database["private"]['Enums']["task_progress_status"]
+                           },
+"task_queue_delivery":
+{ Args: { "p_action": string,"p_operation_id": string,"p_queue": string,"p_visibility"?: number }; Returns: boolean
+                           },
+"task_required_answers_complete":
+{ Args: { "p_profile_id": string,"p_task_id": string }; Returns: boolean
+                           },
+"task_stage_scores":
+{ Args: { "p_offering_id": string,"p_profile_id": string,"p_task_id"?: string }; Returns: {
+              "available_points_denominator": number,"available_points_numerator": number,"bookmarked": boolean,"completed": boolean,"completion_source": Database["private"]['Enums']["task_completion_source"],"earned_points_denominator": number,"earned_points_numerator": number,"generation_locked": boolean,"has_activity": boolean,"is_required": boolean,"stage_id": string,"stage_key": unknown,"stage_type": Database["private"]['Enums']["task_stage_type"],"task_id": string,"weight": number
+            }[]
+                           },
+"task_submission_fingerprint":
+{ Args: { "p_answer": string,"p_context": string,"p_pepper_key_id": string }; Returns: string
+                           },
+"task_version_buildable":
+{ Args: { "p_buildable": Json,"p_version_id": string }; Returns: boolean
+                           },
+"task_version_compatible":
+{ Args: { "p_declared": unknown,"p_version": unknown }; Returns: boolean
+                           },
+"task_version_stage_points":
+{ Args: { "p_credit_denominator": number,"p_credit_numerator": number,"p_stage_id": string,"p_task_version_id": string }; Returns: Database["private"]['CompositeTypes']["rational_value"]
+                          SetofOptions: {
+        from: "*"
+        to: "rational_value"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
 "transfer_offering_ownership":
 { Args: { "p_actor_profile_id": string,"p_new_owner_profile_id": string,"p_offering_id": string,"p_reason": string }; Returns: undefined
                            },
@@ -1752,26 +1752,11 @@ isOneToOne: false
 "upsert_verified_identifier":
 { Args: { "p_issuer": string,"p_kind": Database["private"]['Enums']["profile_identifier_kind"],"p_normalized_value": string,"p_profile_id": string,"p_provider_identity_id": string,"p_scheme_version": number,"p_source_auth_user_id": string,"p_verified_at": string }; Returns: string
                            },
-"valid_assignment_buildable":
-{ Args: { "p_buildable": Json }; Returns: boolean
-                           },
-"valid_assignment_capabilities":
-{ Args: { "p_capabilities": (unknown)[] }; Returns: boolean
-                           },
-"valid_assignment_labels":
-{ Args: { "p_labels": Json }; Returns: boolean
-                           },
-"valid_assignment_semver":
-{ Args: { "p_value": string }; Returns: boolean
-                           },
-"valid_assignment_subpart_contract":
-{ Args: { "p_max_answer_bytes": number,"p_normalizer": Database["private"]['Enums']["assignment_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["assignment_scoring_mode"],"p_type": Database["private"]['Enums']["assignment_subpart_type"],"p_verifier_kind": Database["private"]['Enums']["assignment_verifier_kind"],"p_weight": number }; Returns: boolean
-                           },
-"valid_challenge_relay_reports":
-{ Args: { "p_reports": Json,"p_shape": Json }; Returns: boolean
-                           },
 "valid_credit_rational":
 { Args: { "p_denominator": number,"p_numerator": number }; Returns: boolean
+                           },
+"valid_ingress_relay_reports":
+{ Args: { "p_reports": Json,"p_shape": Json }; Returns: boolean
                            },
 "valid_reduced_fraction":
 { Args: { "p_denominator": number,"p_numerator": number }; Returns: boolean
@@ -1781,6 +1766,21 @@ isOneToOne: false
                            },
 "valid_sha256_hex":
 { Args: { "p_value": string }; Returns: boolean
+                           },
+"valid_task_buildable":
+{ Args: { "p_buildable": Json }; Returns: boolean
+                           },
+"valid_task_capabilities":
+{ Args: { "p_capabilities": (unknown)[] }; Returns: boolean
+                           },
+"valid_task_labels":
+{ Args: { "p_labels": Json }; Returns: boolean
+                           },
+"valid_task_semver":
+{ Args: { "p_value": string }; Returns: boolean
+                           },
+"valid_task_stage_contract":
+{ Args: { "p_max_answer_bytes": number,"p_normalizer": Database["private"]['Enums']["task_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"p_type": Database["private"]['Enums']["task_stage_type"],"p_verifier_kind": Database["private"]['Enums']["task_verifier_kind"],"p_weight": number }; Returns: boolean
                            },
 "valid_worker_lease_seconds":
 { Args: { "p_lease_seconds": number }; Returns: boolean
@@ -1793,20 +1793,20 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
-"worker_supports_assignment_version":
+"worker_supports_task_version":
 { Args: { "p_version_id": string,"p_worker_host_id": string }; Returns: boolean
                            }
           }
           Enums: {
-            "assignment_availability": "draft"|"enabled"|"disabled","assignment_backend": "static"|"artifact"|"instance","assignment_completion_source": "bookmark"|"solve"|"review","assignment_generation_operation_kind": "build_assignment_artifact"|"provision_instance","assignment_generation_operation_status": "queued"|"claimed"|"completed"|"failed"|"cancelled","assignment_generation_output_kind": "download"|"instruction_data","assignment_generation_slot": "current"|"pending","assignment_generation_status": "pending"|"ready"|"failed"|"cancelled"|"superseded","assignment_instance_control_kind": "stop"|"restart","assignment_instance_control_status": "queued"|"claimed"|"completed"|"cancelled","assignment_instance_state": "provisioning"|"ready"|"cleanup_pending"|"stopped","assignment_normalizer": "exact-v1"|"trim-v1","assignment_progress_source": "solve"|"review","assignment_progress_status": "not_started"|"in_progress"|"completed","assignment_score_event_kind": "solve"|"revoke"|"restore"|"review","assignment_scoring_mode": "automatic"|"manual","assignment_submission_verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review","assignment_subpart_type": "generated_answer"|"shared_answer"|"bookmark","assignment_verifier_algorithm": "hmac-sha256-v1","assignment_verifier_kind": "shared"|"generated","assignment_verifier_pepper_status": "active"|"retired","challenge_ingress_session_state": "reserved"|"active"|"closing"|"closed","external_invitation_method": "email"|"external_user_id","external_offering_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","external_platform_webhook_state": "queued"|"processing"|"processed"|"blocked","ingress_host_status": "active"|"draining"|"disabled","ingress_transport_kind": "local_unix"|"remote_mtls","offering_access_authorization_status": "preauthorized"|"not_preauthorized"|"unverified","offering_access_decision_source": "owner"|"allowlist","offering_membership_event_kind": "created"|"transitioned","offering_membership_revocation_source": "offering_staff"|"external_provider","offering_membership_role": "owner"|"instructor"|"participant","offering_membership_status": "active"|"suspended"|"revoked","offering_membership_verification": "external_membership"|"approval_only","offering_roster_allowlist_status": "active"|"revoked","offering_status": "draft"|"published"|"archived","participant_activity_kind": "artifact_ready"|"instance_ready"|"repository_ready"|"offering_access_granted"|"assignment_completed","profile_identifier_kind": "email"|"external_user_id"|"external_user_handle"|"student_identifier","repository_provisioning_state": "queued"|"provisioning"|"retry_wait"|"ready"|"blocked","worker_host_status": "active"|"draining"|"disabled","worker_kind": "artifact_builder"|"instance_worker"
+            "external_invitation_method": "email"|"external_user_id","external_offering_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","external_platform_webhook_state": "queued"|"processing"|"processed"|"blocked","ingress_host_status": "active"|"draining"|"disabled","ingress_session_state": "reserved"|"active"|"closing"|"closed","ingress_transport_kind": "local_unix"|"remote_mtls","offering_access_authorization_status": "preauthorized"|"not_preauthorized"|"unverified","offering_access_decision_source": "owner"|"allowlist","offering_membership_event_kind": "created"|"transitioned","offering_membership_revocation_source": "offering_staff"|"external_provider","offering_membership_role": "owner"|"instructor"|"participant","offering_membership_status": "active"|"suspended"|"revoked","offering_membership_verification": "external_membership"|"approval_only","offering_roster_allowlist_status": "active"|"revoked","offering_status": "draft"|"published"|"archived","participant_activity_kind": "artifact_ready"|"instance_ready"|"repository_ready"|"offering_access_granted"|"task_completed","profile_identifier_kind": "email"|"external_user_id"|"external_user_handle"|"student_identifier","repository_provisioning_state": "queued"|"provisioning"|"retry_wait"|"ready"|"blocked","task_availability": "draft"|"enabled"|"disabled","task_backend": "static"|"artifact"|"instance","task_completion_source": "bookmark"|"solve"|"review","task_generation_operation_kind": "build_task_artifact"|"provision_instance","task_generation_operation_status": "queued"|"claimed"|"completed"|"failed"|"cancelled","task_generation_output_kind": "download"|"instruction_data","task_generation_slot": "current"|"pending","task_generation_status": "pending"|"ready"|"failed"|"cancelled"|"superseded","task_instance_control_kind": "stop"|"restart","task_instance_control_status": "queued"|"claimed"|"completed"|"cancelled","task_instance_state": "provisioning"|"ready"|"cleanup_pending"|"stopped","task_normalizer": "exact-v1"|"trim-v1","task_progress_source": "solve"|"review","task_progress_status": "not_started"|"in_progress"|"completed","task_score_event_kind": "solve"|"revoke"|"restore"|"review","task_scoring_mode": "automatic"|"manual","task_stage_type": "generated_answer"|"shared_answer"|"bookmark","task_submission_verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review","task_verifier_algorithm": "hmac-sha256-v1","task_verifier_kind": "shared"|"generated","task_verifier_pepper_status": "active"|"retired","worker_host_status": "active"|"draining"|"disabled","worker_kind": "artifact_builder"|"instance_worker"
           }
           CompositeTypes: {
-            "assignment_subpart_input": {
-                        "subpart_key": unknown,"subpart_type": Database["private"]['Enums']["assignment_subpart_type"] | null,"weight": unknown,"is_required": boolean | null,"scoring_mode": Database["private"]['Enums']["assignment_scoring_mode"] | null,"normalizer": Database["private"]['Enums']["assignment_normalizer"] | null,"verifier_kind": Database["private"]['Enums']["assignment_verifier_kind"] | null,"max_answer_bytes": unknown,"shared_answer": string | null,"pepper_id": string | null,"allow_generated_answer_reuse": boolean | null
-                      },"exact_fraction_input": {
+            "exact_fraction_input": {
                         "numerator": unknown,"denominator": unknown
                       },"rational_value": {
                         "numerator": number | null,"denominator": number | null
+                      },"task_stage_input": {
+                        "stage_key": unknown,"stage_type": Database["private"]['Enums']["task_stage_type"] | null,"weight": unknown,"is_required": boolean | null,"scoring_mode": Database["private"]['Enums']["task_scoring_mode"] | null,"normalizer": Database["private"]['Enums']["task_normalizer"] | null,"verifier_kind": Database["private"]['Enums']["task_verifier_kind"] | null,"max_answer_bytes": unknown,"shared_answer": string | null,"pepper_id": string | null,"allow_generated_answer_reuse": boolean | null
                       }
           }
         }
@@ -1920,7 +1920,7 @@ export type CompositeTypes<
 export const Constants = {
   "private": {
           Enums: {
-            "assignment_availability": ["draft", "enabled", "disabled"],"assignment_backend": ["static", "artifact", "instance"],"assignment_completion_source": ["bookmark", "solve", "review"],"assignment_generation_operation_kind": ["build_assignment_artifact", "provision_instance"],"assignment_generation_operation_status": ["queued", "claimed", "completed", "failed", "cancelled"],"assignment_generation_output_kind": ["download", "instruction_data"],"assignment_generation_slot": ["current", "pending"],"assignment_generation_status": ["pending", "ready", "failed", "cancelled", "superseded"],"assignment_instance_control_kind": ["stop", "restart"],"assignment_instance_control_status": ["queued", "claimed", "completed", "cancelled"],"assignment_instance_state": ["provisioning", "ready", "cleanup_pending", "stopped"],"assignment_normalizer": ["exact-v1", "trim-v1"],"assignment_progress_source": ["solve", "review"],"assignment_progress_status": ["not_started", "in_progress", "completed"],"assignment_score_event_kind": ["solve", "revoke", "restore", "review"],"assignment_scoring_mode": ["automatic", "manual"],"assignment_submission_verdict": ["correct", "incorrect", "invalid_format", "verifier_error", "submitted_for_review"],"assignment_subpart_type": ["generated_answer", "shared_answer", "bookmark"],"assignment_verifier_algorithm": ["hmac-sha256-v1"],"assignment_verifier_kind": ["shared", "generated"],"assignment_verifier_pepper_status": ["active", "retired"],"challenge_ingress_session_state": ["reserved", "active", "closing", "closed"],"external_invitation_method": ["email", "external_user_id"],"external_offering_access_state": ["not_started", "invitation_pending", "sso_required", "active", "failed", "revoked"],"external_platform_webhook_state": ["queued", "processing", "processed", "blocked"],"ingress_host_status": ["active", "draining", "disabled"],"ingress_transport_kind": ["local_unix", "remote_mtls"],"offering_access_authorization_status": ["preauthorized", "not_preauthorized", "unverified"],"offering_access_decision_source": ["owner", "allowlist"],"offering_membership_event_kind": ["created", "transitioned"],"offering_membership_revocation_source": ["offering_staff", "external_provider"],"offering_membership_role": ["owner", "instructor", "participant"],"offering_membership_status": ["active", "suspended", "revoked"],"offering_membership_verification": ["external_membership", "approval_only"],"offering_roster_allowlist_status": ["active", "revoked"],"offering_status": ["draft", "published", "archived"],"participant_activity_kind": ["artifact_ready", "instance_ready", "repository_ready", "offering_access_granted", "assignment_completed"],"profile_identifier_kind": ["email", "external_user_id", "external_user_handle", "student_identifier"],"repository_provisioning_state": ["queued", "provisioning", "retry_wait", "ready", "blocked"],"worker_host_status": ["active", "draining", "disabled"],"worker_kind": ["artifact_builder", "instance_worker"]
+            "external_invitation_method": ["email", "external_user_id"],"external_offering_access_state": ["not_started", "invitation_pending", "sso_required", "active", "failed", "revoked"],"external_platform_webhook_state": ["queued", "processing", "processed", "blocked"],"ingress_host_status": ["active", "draining", "disabled"],"ingress_session_state": ["reserved", "active", "closing", "closed"],"ingress_transport_kind": ["local_unix", "remote_mtls"],"offering_access_authorization_status": ["preauthorized", "not_preauthorized", "unverified"],"offering_access_decision_source": ["owner", "allowlist"],"offering_membership_event_kind": ["created", "transitioned"],"offering_membership_revocation_source": ["offering_staff", "external_provider"],"offering_membership_role": ["owner", "instructor", "participant"],"offering_membership_status": ["active", "suspended", "revoked"],"offering_membership_verification": ["external_membership", "approval_only"],"offering_roster_allowlist_status": ["active", "revoked"],"offering_status": ["draft", "published", "archived"],"participant_activity_kind": ["artifact_ready", "instance_ready", "repository_ready", "offering_access_granted", "task_completed"],"profile_identifier_kind": ["email", "external_user_id", "external_user_handle", "student_identifier"],"repository_provisioning_state": ["queued", "provisioning", "retry_wait", "ready", "blocked"],"task_availability": ["draft", "enabled", "disabled"],"task_backend": ["static", "artifact", "instance"],"task_completion_source": ["bookmark", "solve", "review"],"task_generation_operation_kind": ["build_task_artifact", "provision_instance"],"task_generation_operation_status": ["queued", "claimed", "completed", "failed", "cancelled"],"task_generation_output_kind": ["download", "instruction_data"],"task_generation_slot": ["current", "pending"],"task_generation_status": ["pending", "ready", "failed", "cancelled", "superseded"],"task_instance_control_kind": ["stop", "restart"],"task_instance_control_status": ["queued", "claimed", "completed", "cancelled"],"task_instance_state": ["provisioning", "ready", "cleanup_pending", "stopped"],"task_normalizer": ["exact-v1", "trim-v1"],"task_progress_source": ["solve", "review"],"task_progress_status": ["not_started", "in_progress", "completed"],"task_score_event_kind": ["solve", "revoke", "restore", "review"],"task_scoring_mode": ["automatic", "manual"],"task_stage_type": ["generated_answer", "shared_answer", "bookmark"],"task_submission_verdict": ["correct", "incorrect", "invalid_format", "verifier_error", "submitted_for_review"],"task_verifier_algorithm": ["hmac-sha256-v1"],"task_verifier_kind": ["shared", "generated"],"task_verifier_pepper_status": ["active", "retired"],"worker_host_status": ["active", "draining", "disabled"],"worker_kind": ["artifact_builder", "instance_worker"]
           }
         }
 } as const

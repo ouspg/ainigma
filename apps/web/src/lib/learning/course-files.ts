@@ -1,8 +1,8 @@
 import type { AppPath } from "../routes";
-import { COURSE_ASSIGNMENT_FILES } from "./generated/course-files";
+import { COURSE_TASK_FILES } from "./generated/course-files";
 
 /**
- * A repository-owned file explicitly exposed by an assignment.
+ * A repository-owned file explicitly exposed by a task.
  *
  * This is deliberately separate from participant-specific artifacts and instance
  * descriptors. Those must come from an authorized runtime response and must
@@ -21,8 +21,6 @@ export interface CourseFile {
   readonly previewUrl?: AppPath;
 }
 
-export function getCourseAssignmentFiles(entryId: string): readonly CourseFile[] {
-  return Object.hasOwn(COURSE_ASSIGNMENT_FILES, entryId)
-    ? (COURSE_ASSIGNMENT_FILES[entryId] ?? [])
-    : [];
+export function getCourseTaskFiles(entryId: string): readonly CourseFile[] {
+  return Object.hasOwn(COURSE_TASK_FILES, entryId) ? (COURSE_TASK_FILES[entryId] ?? []) : [];
 }

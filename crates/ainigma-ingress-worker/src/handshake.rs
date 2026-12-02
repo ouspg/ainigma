@@ -132,7 +132,7 @@ pub enum HandshakeError {
     UnexpectedEof(Option<ClientProtocol>),
     #[error("malformed challenge handshake")]
     Malformed(Option<ClientProtocol>),
-    #[error("CONNECT target is not this challenge ingress")]
+    #[error("CONNECT target is not this ingress")]
     WrongAuthority,
     #[error("missing or ambiguous proxy authentication")]
     Authentication,

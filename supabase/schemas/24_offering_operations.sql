@@ -73,7 +73,7 @@ begin
   end if;
 
   -- One statement updates several offerings. Lock them first, in lock order
-  -- (24_assignment_operations), as the update itself takes rows in any order.
+  -- (24_task_operations), as the update itself takes rows in any order.
   perform 1
   from public.offerings as offering
   where offering.track_key = v_track_key
@@ -181,7 +181,7 @@ end
 $function$;
 
 comment on function private.configure_github_track(text, text, text, text, text, text) is
-  'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral course-definition target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
+  'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral track target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
 
 -- Bootstrap an offering that follows the deployed web content and future compiler releases.
 -- Auth owns user creation; this function only resolves an already-existing Auth user to the
@@ -223,7 +223,7 @@ begin
 
   -- Serialize retries for one definition and offering pair before checking and inserting the row.
   perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('course-offering:' || p_track_key || ':' || p_offering_key, 0)
+    pg_catalog.hashtextextended('offering:' || p_track_key || ':' || p_offering_key, 0)
   );
 
   if not exists (
@@ -299,7 +299,7 @@ end
 $function$;
 
 comment on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) is
-  'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and assignment publication remains release-backed.';
+  'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and task publication remains release-backed.';
 
 -- Branching is a compiler/control-plane operation. It creates a new operational space and owner
 -- membership from an exact existing definition release; it never copies the source directory.

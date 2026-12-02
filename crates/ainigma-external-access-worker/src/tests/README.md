@@ -290,7 +290,7 @@ Each webhook orchestration test has its own offering, provider kind, and
 group. An unfiltered `poll_with_webhooks` pass in one test cannot change the
 rows of another test.
 
-The other durability tests use one fixture scenario each, or a fresh learner
+The other durability tests use one fixture scenario each, or a fresh participant
 that no other test uses. They filter the worker calls by course and profile.
 
 ## 10. Add a test
@@ -328,12 +328,12 @@ Repository jobs (`private.offering_repository_provisioning.last_error`):
 | `repository_collaborator_transport`          | Grant transport failure                   | Yes   |
 | `repository_completion_failed`               | Database failure after provider success   | Yes   |
 | `repository_name_collision`                  | The repository exists but is not ours     | No    |
-| `offering_membership_revoked`                  | Local access was revoked before recording | No¹   |
+| `offering_membership_revoked`                | Local access was revoked before recording | No¹   |
 | `unsupported_external_provider`              | No adapter supports the provider instance | No    |
 | `rate_limited`                               | Provider rate limit                       | Yes   |
 
 ¹ Not retried automatically. After staff restore the membership, the
-learner's next repository request revives the job.
+participant's next repository request revives the job.
 
 Access records (`private.external_offering_access.failure_code`):
 

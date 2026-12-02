@@ -156,7 +156,7 @@ begin
 end
 $function$;
 
--- Course-staff-managed allowlist entry creation is offering-scoped and repeat-safe.
+-- Offering-staff-managed allowlist entry creation is offering-scoped and repeat-safe.
 -- The provider issuer is derived from the offering configuration so a caller
 -- cannot add an identifier from another provider namespace. When allowlist
 -- auto-enrollment is enabled, matching pending participant requests are approved

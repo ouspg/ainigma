@@ -1,4 +1,4 @@
--- Course-wide announcements are operational data. Authored long-form offering
+-- Offering-wide announcements are operational data. Authored long-form offering
 -- material remains in Git; this table stores only the dated participant feed item.
 create table private.offering_announcements (
   id uuid primary key default gen_random_uuid(),

@@ -9,7 +9,7 @@ sidebar:
 
 The external access worker manages provider access for approved course records.
 It sends or adopts invitations, reconciles membership, and creates private
-submission repositories only for explicit learner or operator requests.
+submission repositories only for explicit participant or operator requests.
 
 Offerings using `approval_only` membership verification create local course
 membership in the database and produce no GitHub access work. The worker may
@@ -18,7 +18,7 @@ is linked. Both modes require an approved access request.
 
 The database contract is provider-neutral. GitHub is the only external
 platform adapter implemented by this worker. The worker does not create
-student memberships or authenticate students.
+participant memberships or authenticate participants.
 
 ## GitHub webhook ingress
 
@@ -204,10 +204,10 @@ request cannot undo that remote side effect.
 Existing organization members are confirmed without sending invitations.
 Three consecutive complete snapshots missing an active member revoke local
 course access; provider errors do not count as absence. Local revocation does
-not delete GitHub membership. A learner the snapshots revoked may request
+not delete GitHub membership. A participant the snapshots revoked may request
 access again, and only a new approved request restores it. A revocation by
-course staff is final for the learner: their requests are refused and only
-staff restore the membership. The learner's next repository request then
+offering staff is final for the participant: their requests are refused and only
+staff restore the membership. The participant's next repository request then
 revives a job the revocation blocked. Repository creation is never implicitly
 coupled to confirmation.
 

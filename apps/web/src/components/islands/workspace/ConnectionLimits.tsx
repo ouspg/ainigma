@@ -1,6 +1,6 @@
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import type { ChallengeConnectionStatus } from "../../../lib/assignment-workspace/contract";
+import type { IngressConnectionStatus } from "../../../lib/task-workspace/contract";
 import {
   connectionOutcomeLabel,
   formatBytes,
@@ -8,7 +8,7 @@ import {
   formatRefillRate,
   formatTimestamp,
   type WorkspaceCopy,
-} from "../../../lib/assignment-workspace/display";
+} from "../../../lib/task-workspace/display";
 import type { Locale } from "../../../lib/i18n";
 
 function Detail({ label, value }: { label: string; value: string }) {
@@ -29,13 +29,13 @@ function Detail({ label, value }: { label: string; value: string }) {
 }
 
 interface Props {
-  status: ChallengeConnectionStatus;
+  status: IngressConnectionStatus;
   isConnectionReady: boolean;
   copy: WorkspaceCopy;
   locale: Locale;
 }
 
-/** The lab's destination and the admission limits the challenge ingress enforces. */
+/** The lab's destination and the admission limits the ingress enforces. */
 export default function ConnectionLimits({ status, isConnectionReady, copy, locale }: Props) {
   return (
     <VStack gap={2}>

@@ -2,11 +2,11 @@
 source: crates/ainigma-artifact-builder/src/contract.rs
 expression: repository_track_contract()
 ---
-AssignmentBuildContract {
+TaskBuildContract {
     track_key: "software-hardware-security",
     version: "1.0.1",
-    assignments: [
-        AssignmentContract {
+    tasks: [
+        TaskContract {
             key: "shellcoding-lab3-task-1",
             version: "1.0.1",
             backend: Instance,
@@ -42,7 +42,7 @@ AssignmentBuildContract {
                 },
             ),
         },
-        AssignmentContract {
+        TaskContract {
             key: "shellcoding-lab3-task-2",
             version: "1.0.1",
             backend: Instance,
@@ -78,7 +78,7 @@ AssignmentBuildContract {
                 },
             ),
         },
-        AssignmentContract {
+        TaskContract {
             key: "shellcoding-lab3-task-3a",
             version: "1.0.1",
             backend: Instance,
@@ -114,7 +114,7 @@ AssignmentBuildContract {
                 },
             ),
         },
-        AssignmentContract {
+        TaskContract {
             key: "shellcoding-lab3-task-3b",
             version: "1.0.1",
             backend: Instance,
@@ -150,7 +150,7 @@ AssignmentBuildContract {
                 },
             ),
         },
-        AssignmentContract {
+        TaskContract {
             key: "week4-malware-task-1",
             version: "1.0.3",
             backend: Artifact,
@@ -189,7 +189,7 @@ AssignmentBuildContract {
                 },
             ),
         },
-        AssignmentContract {
+        TaskContract {
             key: "week4-malware-task-2",
             version: "1.0.2",
             backend: Artifact,

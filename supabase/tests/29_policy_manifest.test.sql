@@ -30,10 +30,10 @@ insert into t.reviewed_policies values
     null),
   ('realtime.messages', 'participant_activity_broadcast_receive', 'SELECT', '{authenticated}', $q$((extension = 'broadcast'::text) AND (topic = ( SELECT realtime.topic() AS topic)) AND (( SELECT realtime.topic() AS topic) = ('user:'::text || (( SELECT auth.uid() AS uid))::text)))$q$,
     null),
-  ('storage.objects', 'assignment_downloads_participant_download', 'SELECT', '{authenticated}', $q$((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text, 'object.sign'::text]) AND private.can_download_assignment_object(bucket_id, name))$q$,
+  ('storage.objects', 'task_downloads_participant_download', 'SELECT', '{authenticated}', $q$((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text, 'object.sign'::text]) AND private.can_download_task_object(bucket_id, name))$q$,
     null),
-  ('storage.objects', 'assignment_downloads_worker_upload', 'INSERT', '{ainigma_artifact_storage_uploader}', null,
-    $q$((bucket_id = 'assignment-downloads'::text) AND private.can_upload_assignment_download_object(bucket_id, name))$q$);
+  ('storage.objects', 'task_downloads_worker_upload', 'INSERT', '{ainigma_artifact_storage_uploader}', null,
+    $q$((bucket_id = 'assignment-downloads'::text) AND private.can_upload_task_download_object(bucket_id, name))$q$);
 
 select extensions.set_eq(
   $$select schemaname || '.' || tablename, policyname, cmd, roles::text[], qual, with_check

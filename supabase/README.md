@@ -121,7 +121,7 @@ members. Login by itself intentionally grants no course access.
 
 `vp run supabase:reset_db` regenerates the development fixtures, recreates the local database, applies
 every migration in order, runs `seed.sql`, loads the custom roles from `roles.sql`, and reapplies
-the owner-only Vault policy. Course specific local data lives in `course-seeds/` and can be applied
+the owner-only Vault policy. Course specific local data lives in `track-seeds/` and can be applied
 independently after a reset. Seed the hardware security course and grant the multi-course participant
 access with:
 
@@ -130,8 +130,8 @@ vp run supabase:seed:software-hardware-security
 ```
 
 The course seed creates the local offering, owner, standalone instructor, multi-course participant, and
-the six runnable assignments from the worker contract. Its Week 4-only release preserves existing
-Week 3 assignment rows and generations. Run the course seed on an existing local database without
+the six runnable tasks from the worker contract. Its Week 4-only release preserves existing
+Week 3 task rows and generations. Run the course seed on an existing local database without
 resetting it. Its fake release provenance is for local sample data only. The generated base seed is produced from the schema-aware
 `seed.template.sql` and the fixture data in `supabase/dev-personas.json`; regenerate it after
 changing either file:
@@ -253,7 +253,7 @@ Do not pass `--include-seed` for production. `seed.sql` is for local/test data.
 The staging path can publish a rolling offering that follows the authored content bundled in the
 latest web deployment. A new offering has no synthetic compiler release. When a real release is
 registered, `private.advance_open_offerings_to_release` advances it from `NULL`; later
-releases continue advancing it until it is archived. Assignment publication and scoring remain
+releases continue advancing it until it is archived. Task publication and scoring remain
 unavailable before that first release.
 
 Supabase Auth must create the owner identity first. Have the owner sign in to the staging web app
@@ -288,7 +288,7 @@ retargets an existing definition; different target or template configuration is 
 supplied email domain is ensured as an additive invitation allowlist entry. The GitHub App
 credentials stay in the worker's SOPS configuration and are never passed to the publisher.
 
-Once provisioned, the owner can use `@ainigma/course-admin` with their normal user access token to
+Once provisioned, the owner can use `@ainigma/offering-admin` with their normal user access token to
 set enrollment mode, manage the allowlist, and approve or reject participant requests. The publisher
 function is private and is not callable through the public Data API.
 

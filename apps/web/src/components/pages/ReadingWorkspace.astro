@@ -4,31 +4,31 @@ import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { ArrowLeft, ArrowRight, CalendarClock, Clock3, Star } from "lucide-react";
-import AssignmentFiles from "./AssignmentFiles.astro";
-import AssignmentWorkspace from "../content/AssignmentWorkspace.astro";
-import AssignmentPageStatusIsland from "../islands/AssignmentPageStatusIsland";
-import type { AssignmentPageDeadline } from "../../lib/learning/assignment-page-deadline";
+import TaskFiles from "./TaskFiles.astro";
+import TaskWorkspace from "../content/TaskWorkspace.astro";
+import TaskPageStatusIsland from "../islands/TaskPageStatusIsland";
+import type { TaskPageDeadline } from "../../lib/learning/task-page-deadline";
 import type { OutlineSection } from "../../lib/learning/catalog";
 import type { CourseFile } from "../../lib/learning/course-files";
-import type { AssignmentWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
+import type { TaskWorkspaceDefinition } from "../../lib/learning/course-frontmatter";
 import type { CourseRouteKey } from "../../lib/learning/identifiers";
 import {
-  assignmentPageStatusNavId,
-  assignmentWorkspaceAnchor,
-} from "../../lib/assignment-workspace/anchors";
+  taskPageStatusNavId,
+  taskWorkspaceAnchor,
+} from "../../lib/task-workspace/anchors";
 import type {
   ReadingHeaderMeta,
   ReadingPageLink,
 } from "../../lib/learning/course-reading-page";
 import { getMessages, type Locale } from "../../lib/i18n";
-import { formatAssignmentDeadline } from "../../lib/progress/format-assignment-deadline";
+import { formatTaskDeadline } from "../../lib/progress/format-task-deadline";
 import { localizedPath } from "../../lib/routes";
 
 interface Props {
   eyebrow: string;
   title: string;
   summary: string;
-  deadline?: AssignmentPageDeadline;
+  deadline?: TaskPageDeadline;
   files?: readonly CourseFile[];
   meta?: ReadingHeaderMeta;
   outline?: OutlineSection[];
@@ -37,7 +37,7 @@ interface Props {
   locale: Locale;
   courseRouteKey: CourseRouteKey;
   isMember: boolean;
-  workspaces?: readonly AssignmentWorkspaceDefinition[];
+  workspaces?: readonly TaskWorkspaceDefinition[];
 }
 
 const {
@@ -57,12 +57,12 @@ const {
 } = Astro.props;
 const copy = getMessages(locale).reading;
 const courseCopy = getMessages(locale).course;
-const workspaceCopy = getMessages(locale).assignmentWorkspace;
+const workspaceCopy = getMessages(locale).taskWorkspace;
 const footnotesIndex = outline.findIndex((section) => section.slug === "footnote-label");
 const outlineBeforeWorkspace = footnotesIndex < 0 ? outline : outline.slice(0, footnotesIndex);
 const outlineAfterWorkspace = footnotesIndex < 0 ? [] : outline.slice(footnotesIndex);
-const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
-  assignmentWorkspaceAnchor(workspace.assignmentKey);
+const workspaceAnchor = (workspace: TaskWorkspaceDefinition) =>
+  taskWorkspaceAnchor(workspace.taskKey);
 ---
 
 <VStack className="reading-workspace" gap={8} padding={8}>
@@ -91,23 +91,23 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
     {meta?.variant === "stats" && (
       <HStack
         as="section"
-        className="assignment-stats"
+        className="task-stats"
         gap={2}
         vAlign="stretch"
-        aria-label={courseCopy.assignmentDetails}
+        aria-label={courseCopy.taskDetails}
       >
         {meta.items.map((item) => (
           <HStack
-            className="assignment-stat"
+            className="task-stat"
             gap={1}
             padding={1}
             hAlign="center"
             vAlign="center"
           >
             {item.kind === "duration" ? (
-              <Clock3 className="assignment-stat-icon" size={14} aria-hidden="true" />
+              <Clock3 className="task-stat-icon" size={14} aria-hidden="true" />
             ) : (
-              <Star className="assignment-stat-icon" size={14} aria-hidden="true" />
+              <Star className="task-stat-icon" size={14} aria-hidden="true" />
             )}
             <Text type="supporting" weight="semibold" hasTabularNumbers>
               {item.value}
@@ -118,8 +118,8 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
           </HStack>
         ))}
         {deadline && (
-          <HStack className="assignment-stat" gap={1} padding={1} hAlign="center" vAlign="center">
-            <CalendarClock className="assignment-stat-icon" size={14} aria-hidden="true" />
+          <HStack className="task-stat" gap={1} padding={1} hAlign="center" vAlign="center">
+            <CalendarClock className="task-stat-icon" size={14} aria-hidden="true" />
             {deadline.effectiveDeadline === null ? (
               <Text type="supporting" weight="semibold">
                 {workspaceCopy.deadlineUnset}
@@ -131,7 +131,7 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
                 </Text>
                 <Text type="supporting" weight="semibold">
                   <time datetime={deadline.effectiveDeadline}>
-                    {formatAssignmentDeadline(deadline.effectiveDeadline, locale)}
+                    {formatTaskDeadline(deadline.effectiveDeadline, locale)}
                   </time>
                 </Text>
               </>
@@ -146,9 +146,9 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
       </Text>
     )}
     {isMember && workspaces.map((workspace) => (
-      <AssignmentPageStatusIsland
+      <TaskPageStatusIsland
         client:idle
-        assignmentKey={workspace.assignmentKey}
+        taskKey={workspace.taskKey}
         titleLabel={workspaces.length === 1 ? workspaceCopy.statusLabel : workspace.navLabel ?? workspaceCopy.completionLabel}
         {courseRouteKey}
         {locale}
@@ -184,7 +184,7 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
                   ))}
                   {workspaces.map((workspace) => (
                     <a
-                      class="assignment-nav-card"
+                      class="task-nav-card"
                       data-status={isMember ? "loading" : "not-started"}
                       href={`#${workspaceAnchor(workspace)}`}
                     >
@@ -193,8 +193,8 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
                       </Text>
                       {isMember ? (
                         <VStack
-                          id={assignmentPageStatusNavId(workspace.assignmentKey)}
-                          className="assignment-page-status-nav"
+                          id={taskPageStatusNavId(workspace.taskKey)}
+                          className="task-page-status-nav"
                           gap={0}
                         />
                       ) : null}
@@ -213,7 +213,7 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
             </nav>
           ) : null}
           {files.length > 0 ? (
-            <AssignmentFiles
+            <TaskFiles
               files={files}
               title={copy.files}
               closeLabel={copy.closeFile}
@@ -234,14 +234,14 @@ const workspaceAnchor = (workspace: AssignmentWorkspaceDefinition) =>
       {workspaces
         .filter((workspace) => workspace.placement === "after-content")
         .map((workspace) => (
-          <AssignmentWorkspace
-            assignmentKey={workspace.assignmentKey}
+          <TaskWorkspace
+            taskKey={workspace.taskKey}
             answerKind={workspace.answerKind}
           />
         ))}
 
       {files.length > 0 ? (
-        <AssignmentFiles
+        <TaskFiles
           files={files}
           title={copy.files}
           closeLabel={copy.closeFile}

@@ -15,7 +15,7 @@ import { JSON_SCHEMA, load } from "js-yaml";
 import { codeToHast, hastToHtml } from "shiki";
 import { coursePageNameSchema, type CoursePageName } from "../src/lib/learning/course-grammar.ts";
 import { courseEntrySchema, type CourseEntryData } from "../src/lib/learning/course-frontmatter.ts";
-import { assignmentWorkspaceAnchor } from "../src/lib/assignment-workspace/anchors.ts";
+import { taskWorkspaceAnchor } from "../src/lib/task-workspace/anchors.ts";
 import { canonicalCourseEntryId } from "../src/lib/learning/content-entry-id.ts";
 import { courseAssetUrl, courseFilePreviewUrl } from "../src/lib/learning/course-asset-path.ts";
 import { isCourseDefinitionSlug } from "../src/lib/learning/identifiers.ts";
@@ -24,7 +24,7 @@ import type { CourseDefinition } from "../src/lib/learning/types.ts";
 import { writeGeneratedFile } from "./generated-file.ts";
 import { normalizeShikiLanguage, shikiThemes } from "./syntax-highlighting.ts";
 
-const root = fileURLToPath(new URL("../../../courses", import.meta.url));
+const root = fileURLToPath(new URL("../../../tracks", import.meta.url));
 const authoredAssetsDirectory = "assets";
 const generatedDirectory = fileURLToPath(
   new URL("../src/lib/learning/generated/", import.meta.url),
@@ -75,7 +75,7 @@ export interface AuthoredCourseRecord {
 
 interface WeekGroup {
   readonly slug: string;
-  readonly assignments: Map<string, CourseEntryDataOfKind<"assignment">>;
+  readonly tasks: Map<string, CourseEntryDataOfKind<"task">>;
   readonly readings: Map<string, CourseEntryDataOfKind<"reading">>;
   readonly pages: Map<string, CourseEntryDataOfKind<"course-page">>;
   overview?: CourseEntryDataOfKind<"week">;
@@ -115,7 +115,7 @@ function filesIn(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true })
     .flatMap((entry) => {
       const fullPath = path.join(directory, entry.name);
-      // Course assets are declared by assignment frontmatter and are not
+      // Course assets are declared by task frontmatter and are not
       // authored content entries. Auxiliary README files are likewise not
       // course pages and do not need entry frontmatter.
       if (entry.isDirectory() && entry.name === authoredAssetsDirectory) return [];
@@ -162,7 +162,7 @@ function getWeekGroup(course: CourseGroup, slug: string): WeekGroup {
 
   const group: WeekGroup = {
     slug,
-    assignments: new Map(),
+    tasks: new Map(),
     readings: new Map(),
     pages: new Map(),
   };
@@ -194,21 +194,21 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
       }
       weekNumbers.add(weekOverview.weekNumber);
 
-      const assignments = inAuthoredOrder(week.assignments).map(([slug, assignment]) => ({
+      const tasks = inAuthoredOrder(week.tasks).map(([slug, task]) => ({
         slug,
-        title: assignment.navLabel ?? assignment.title,
-        summary: assignment.summary,
-        estimatedMinutes: assignment.estimatedMinutes,
-        points: assignment.points,
-        ...(assignment.workspaces || assignment.assignmentLinks
+        title: task.navLabel ?? task.title,
+        summary: task.summary,
+        estimatedMinutes: task.estimatedMinutes,
+        points: task.points,
+        ...(task.workspaces || task.taskLinks
           ? {
-              assignmentLinks: [
-                ...(assignment.workspaces ?? []).map((workspace) => ({
-                  assignmentKey: workspace.assignmentKey,
+              taskLinks: [
+                ...(task.workspaces ?? []).map((workspace) => ({
+                  taskKey: workspace.taskKey,
                   ...(workspace.navLabel ? { navLabel: workspace.navLabel } : {}),
-                  anchor: assignmentWorkspaceAnchor(workspace.assignmentKey),
+                  anchor: taskWorkspaceAnchor(workspace.taskKey),
                 })),
-                ...(assignment.assignmentLinks ?? []),
+                ...(task.taskLinks ?? []),
               ],
             }
           : {}),
@@ -224,11 +224,11 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
         title: page.navLabel ?? page.title,
       }));
       const navigation = [
-        ...[...week.assignments].map(([slug, assignment]) => ({
-          kind: "assignment" as const,
+        ...[...week.tasks].map(([slug, task]) => ({
+          kind: "task" as const,
           slug,
-          title: assignment.navLabel ?? assignment.title,
-          order: assignment.order,
+          title: task.navLabel ?? task.title,
+          order: task.order,
         })),
         ...[...week.pages].map(([slug, page]) => ({
           kind: "page" as const,
@@ -250,7 +250,7 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
         number: weekOverview.weekNumber,
         title: weekOverview.title,
         summary: weekOverview.summary,
-        assignments,
+        tasks,
         readings,
         pages,
         navigation,
@@ -258,14 +258,14 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
     })
     .sort((left, right) => left.number - right.number || compareText(left.slug, right.slug));
 
-  const assignmentKeys = new Set<string>();
+  const taskKeys = new Set<string>();
   for (const week of weeks) {
-    for (const assignment of week.assignments) {
-      for (const link of assignment.assignmentLinks ?? []) {
-        if (assignmentKeys.has(link.assignmentKey)) {
-          throw new Error(`Duplicate assignment key ${link.assignmentKey} in course ${group.slug}`);
+    for (const task of week.tasks) {
+      for (const link of task.taskLinks ?? []) {
+        if (taskKeys.has(link.taskKey)) {
+          throw new Error(`Duplicate assignment key ${link.taskKey} in course ${group.slug}`);
         }
-        assignmentKeys.add(link.assignmentKey);
+        taskKeys.add(link.taskKey);
       }
     }
   }
@@ -294,7 +294,7 @@ function buildDefinition(group: CourseGroup): CourseDefinition {
     draft: overview.draft,
     weeks,
     pages,
-    assignmentCount: weeks.reduce((count, week) => count + week.assignments.length, 0),
+    taskCount: weeks.reduce((count, week) => count + week.tasks.length, 0),
   };
 }
 
@@ -302,7 +302,7 @@ interface ResolvedCourseAsset {
   readonly absolutePath: string;
   /** Validated course/week/asset path used by the streaming endpoint. */
   readonly assetRelativePath: string;
-  /** Authored path relative to the configured courses root. */
+  /** Authored path relative to the configured tracks root. */
   readonly sourcePath: string;
 }
 
@@ -433,7 +433,7 @@ export async function buildCourseFileManifest(
     compareText(canonicalCourseEntryId(left.sourcePath), canonicalCourseEntryId(right.sourcePath)),
   );
   for (const record of orderedRecords) {
-    if (record.data.kind !== "assignment" && record.data.kind !== "reading") continue;
+    if (record.data.kind !== "task" && record.data.kind !== "reading") continue;
     if (record.data.files.length === 0) continue;
 
     const ids = new Set<string>();
@@ -617,16 +617,16 @@ export function buildCourseDefinitions(
         week.overview = data;
         break;
       }
-      case "assignment": {
+      case "task": {
         if (sourceParts.length !== 3 || !sourceParts[1]) {
-          invalidStructure(record, `${courseSlug}/<week>/<assignment>.mdx`);
+          invalidStructure(record, `${courseSlug}/<week>/<task>.mdx`);
         }
-        const assignmentSlug = markdownStem(sourceParts[2] ?? "");
-        if (assignmentSlug === "index") {
-          invalidStructure(record, `${courseSlug}/<week>/<assignment>.mdx`);
+        const taskSlug = markdownStem(sourceParts[2] ?? "");
+        if (taskSlug === "index") {
+          invalidStructure(record, `${courseSlug}/<week>/<task>.mdx`);
         }
         const week = getWeekGroup(group, sourceParts[1]);
-        week.assignments.set(assignmentSlug, data);
+        week.tasks.set(taskSlug, data);
         break;
       }
       case "reading": {
@@ -695,7 +695,7 @@ function renderFileManifest(
       entryFiles.map(generatedFileMetadata),
     ]),
   );
-  return `// @generated by scripts/build-course-manifest.ts — do not edit manually.\nimport type { CourseFile } from "../course-files";\n\nexport const COURSE_ASSIGNMENT_FILES: Readonly<Record<string, readonly CourseFile[]>> = ${JSON.stringify(metadata, null, 2)};\n`;
+  return `// @generated by scripts/build-course-manifest.ts — do not edit manually.\nimport type { CourseFile } from "../course-files";\n\nexport const COURSE_TASK_FILES: Readonly<Record<string, readonly CourseFile[]>> = ${JSON.stringify(metadata, null, 2)};\n`;
 }
 
 function renderFilePreview(previewHtml: string): string {

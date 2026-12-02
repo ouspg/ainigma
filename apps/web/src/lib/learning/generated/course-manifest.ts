@@ -19,16 +19,16 @@ export const COURSE_DEFINITIONS = [
         "number": 3,
         "title": "Shellcoding and exploits",
         "summary": "Study memory corruption, shellcode construction, and code-reuse attacks through practical exploitation.",
-        "assignments": [
+        "tasks": [
           {
             "slug": "task-1-buffer-overflows",
             "title": "Task 1 · Buffer overflows",
             "summary": "Analyze a buffer overflow and redirect execution to a hidden function.",
             "estimatedMinutes": 120,
             "points": 1,
-            "assignmentLinks": [
+            "taskLinks": [
               {
-                "assignmentKey": "shellcoding-lab3-task-1",
+                "taskKey": "shellcoding-lab3-task-1",
                 "anchor": "assignment-workspace-shellcoding-lab3-task-1"
               }
             ]
@@ -39,9 +39,9 @@ export const COURSE_DEFINITIONS = [
             "summary": "Craft shellcode and execute it through the vulnerable program.",
             "estimatedMinutes": 120,
             "points": 2,
-            "assignmentLinks": [
+            "taskLinks": [
               {
-                "assignmentKey": "shellcoding-lab3-task-2",
+                "taskKey": "shellcoding-lab3-task-2",
                 "anchor": "assignment-workspace-shellcoding-lab3-task-2"
               }
             ]
@@ -52,14 +52,14 @@ export const COURSE_DEFINITIONS = [
             "summary": "Apply return-to-libc and return-oriented programming without an executable stack.",
             "estimatedMinutes": 240,
             "points": 1,
-            "assignmentLinks": [
+            "taskLinks": [
               {
-                "assignmentKey": "shellcoding-lab3-task-3a",
+                "taskKey": "shellcoding-lab3-task-3a",
                 "navLabel": "Part A · Return-to-libc",
                 "anchor": "assignment-workspace-shellcoding-lab3-task-3a"
               },
               {
-                "assignmentKey": "shellcoding-lab3-task-3b",
+                "taskKey": "shellcoding-lab3-task-3b",
                 "navLabel": "Part B · ROP",
                 "anchor": "assignment-workspace-shellcoding-lab3-task-3b"
               }
@@ -112,22 +112,22 @@ export const COURSE_DEFINITIONS = [
             "title": "Grading"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-1-buffer-overflows",
             "title": "Task 1 · Buffer overflows"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-2-arbitrary-code-execution",
             "title": "Task 2 · Arbitrary code execution"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-3-defeating-nx",
             "title": "Task 3 · Defeating NX"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-4-advanced-rop",
             "title": "Task 4 · Advanced ROP"
           }
@@ -138,16 +138,16 @@ export const COURSE_DEFINITIONS = [
         "number": 4,
         "title": "Reverse engineering and malware analysis",
         "summary": "Analyze native binaries, malicious documents, trojans, and malware behavior through static and dynamic techniques.",
-        "assignments": [
+        "tasks": [
           {
             "slug": "task-1-reverse-engineering",
             "title": "Task 1 · Reverse engineering",
             "summary": "Reverse-engineer a small native executable and recover its original input.",
             "estimatedMinutes": 120,
             "points": 1,
-            "assignmentLinks": [
+            "taskLinks": [
               {
-                "assignmentKey": "week4-malware-task-1",
+                "taskKey": "week4-malware-task-1",
                 "anchor": "assignment-workspace-week4-malware-task-1"
               }
             ]
@@ -158,9 +158,9 @@ export const COURSE_DEFINITIONS = [
             "summary": "Use static-analysis tools to distinguish suspicious PDF and Office documents.",
             "estimatedMinutes": 120,
             "points": 1,
-            "assignmentLinks": [
+            "taskLinks": [
               {
-                "assignmentKey": "week4-malware-task-2",
+                "taskKey": "week4-malware-task-2",
                 "navLabel": "Document investigation",
                 "anchor": "assignment-workspace-week4-malware-task-2"
               }
@@ -202,27 +202,27 @@ export const COURSE_DEFINITIONS = [
             "title": "Grading"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-1-reverse-engineering",
             "title": "Task 1 · Reverse engineering"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-2-malicious-documents",
             "title": "Task 2 · Malicious documents"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-3-office-document-analysis",
             "title": "Task 3 · Office document analysis"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-4-trojan-analysis",
             "title": "Task 4 · Trojan analysis"
           },
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "task-5-wannacry-analysis",
             "title": "Task 5 · WannaCry analysis"
           }
@@ -230,7 +230,7 @@ export const COURSE_DEFINITIONS = [
       }
     ],
     "pages": [],
-    "assignmentCount": 9
+    "taskCount": 9
   },
   {
     "courseDefinitionSlug": "test-course-a",
@@ -249,21 +249,21 @@ export const COURSE_DEFINITIONS = [
         "number": 1,
         "title": "Network forensics",
         "summary": "Learn to separate observable network evidence from the explanations we build around it.",
-        "assignments": [
+        "tasks": [
           {
             "slug": "packet-traces",
             "title": "Packet traces",
             "summary": "Read a short capture, isolate an anomaly, and document the evidence behind your conclusion.",
             "estimatedMinutes": 35,
             "points": 6,
-            "assignmentLinks": [
+            "taskLinks": [
               {
-                "assignmentKey": "packet-triage",
+                "taskKey": "packet-triage",
                 "navLabel": "Guided analysis",
                 "anchor": "guided-analysis"
               },
               {
-                "assignmentKey": "investigation-flag",
+                "taskKey": "investigation-flag",
                 "navLabel": "Submit the finding",
                 "anchor": "submit-the-finding"
               }
@@ -274,7 +274,7 @@ export const COURSE_DEFINITIONS = [
         "pages": [],
         "navigation": [
           {
-            "kind": "assignment",
+            "kind": "task",
             "slug": "packet-traces",
             "title": "Packet traces"
           }
@@ -285,7 +285,7 @@ export const COURSE_DEFINITIONS = [
         "number": 2,
         "title": "Web protocols",
         "summary": "Prepare for the next set of exercises on HTTP semantics and proxy behavior.",
-        "assignments": [],
+        "tasks": [],
         "readings": [],
         "pages": [],
         "navigation": []
@@ -303,7 +303,7 @@ export const COURSE_DEFINITIONS = [
         "label": "Reading materials"
       }
     ],
-    "assignmentCount": 1
+    "taskCount": 1
   },
   {
     "courseDefinitionSlug": "test-course-b",
@@ -318,6 +318,6 @@ export const COURSE_DEFINITIONS = [
     "draft": false,
     "weeks": [],
     "pages": [],
-    "assignmentCount": 0
+    "taskCount": 0
   }
 ] as const satisfies readonly CourseDefinition[];

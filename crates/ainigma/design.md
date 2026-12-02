@@ -1,16 +1,16 @@
 # Autograder
 
-The purpose of this software is to make generation of cybersecurity-related assignments and their automatic grading possible.
+The purpose of this software is to make generation of cybersecurity-related tasks and their automatic grading possible.
 It is one sort of CTF challenge generator, where every participant has an unique flag to discover.
 The idea is converted to be more suitable for teaching.
 
-The general idea is that completion of the task requires finding of _flag_ to complete the assignment.
+The general idea is that completion of the task requires finding of _flag_ to complete the task.
 
-- Flag can be just random hex string, but it can be also an answer for the maths assignment or some other tasks, where can be only one, unambiguous correct answer.
+- Flag can be just random hex string, but it can be also an answer for the maths task or some other tasks, where can be only one, unambiguous correct answer.
 
 'Plagiarism' is indeed an issue, and it seems that students are inclined to put most effort for tasks if that is not required.
-As a consequence, **the primary purpose** of this tool is to create uniquely tailored assignments for each student.
-While it does not prevent on sharing the process flow for completing the study assignments, it at least makes it a bit more difficult.
+As a consequence, **the primary purpose** of this tool is to create uniquely tailored tasks for each student.
+While it does not prevent on sharing the process flow for completing the study tasks, it at least makes it a bit more difficult.
 Completion of the process is required to extract the flag.
 
 As a result, this software should support many courses, and courses can have varying tasks.
@@ -113,7 +113,7 @@ Relevant, but maybe no need to implement in the same file:
   - Track random flags or task-specific correct answers, returned by builder
   - There is user, identified by (UUID Version 7) , with some other fields which act as identifer (GitHub repo, student-id), so that we can connect same user by using different means
 
-If the task assignment requires question or other information (likely for Moodle exam generation), it should be defined here.
+If the task requires question or other information (likely for Moodle exam generation), it should be defined here.
 
 Also, if the question requires dynamic data (from the build process), there should be some placeholders in this initial data, which could be replaced by this dynamic data.
 
@@ -302,7 +302,7 @@ If task is specified for a week, then task must have ID, points and name to be s
   - shell
   - Overall task configuration must have at least one flag with type and identifier. Identifier must be linked to specific task and there must be flag for every task and no unused flags.
 
-If the task has many subparts and all the flags must be embedded at once during build, then subtasks configuration format is used as seen from the example file.
+If the task has many stages and all the flags must be embedded at once during build, then subtasks configuration format is used as seen from the example file.
 
 ### Build output output types
 

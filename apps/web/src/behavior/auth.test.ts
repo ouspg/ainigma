@@ -23,7 +23,7 @@ describe("auth protocol behavior baseline", () => {
     vi.stubEnv("PUBLIC_SUPABASE_PUBLISHABLE_KEY", "publishable-test-key");
     supabase.auth.signInWithOAuth.mockResolvedValue({
       data: {
-        url: "http://192.168.1.144:8000/auth/v1/authorize?provider=github&code_challenge=test",
+        url: "http://192.168.1.144:8000/auth/v1/authorize?provider=github&code_ingress=test",
       },
       error: null,
     });
@@ -40,7 +40,7 @@ describe("auth protocol behavior baseline", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe(
-      "https://api.example.test/auth/v1/authorize?provider=github&code_challenge=test",
+      "https://api.example.test/auth/v1/authorize?provider=github&code_ingress=test",
     );
     expectPrivate(response);
     expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith({

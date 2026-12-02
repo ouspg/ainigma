@@ -24,7 +24,7 @@ ModuleConfiguration {
                                 "task001A",
                             ),
                             name: Some(
-                                "Subpart A",
+                                "Stage A",
                             ),
                             description: Some(
                                 "Task A",
@@ -41,7 +41,7 @@ ModuleConfiguration {
                                 "task001B",
                             ),
                             name: Some(
-                                "Subpart B",
+                                "Stage B",
                             ),
                             description: Some(
                                 "Task B",
@@ -58,7 +58,7 @@ ModuleConfiguration {
                                 "task001C",
                             ),
                             name: Some(
-                                "Subpart C",
+                                "Stage C",
                             ),
                             description: Some(
                                 "Task C",

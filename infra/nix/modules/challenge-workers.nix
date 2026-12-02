@@ -473,7 +473,7 @@ in
       };
     };
 
-    # The shared rootless store grows without bound otherwise: every assignment
+    # The shared rootless store grows without bound otherwise: every task
     # build leaves its multi-stage intermediates behind as dangling images, and
     # a sandbox that ends without a destroy keeps its per-instance network. The
     # worker never prunes shared images, and a stopped container is deliberately
@@ -520,7 +520,7 @@ in
           active)
             builder_procs=$(${pkgs.coreutils}/bin/wc -w < /sys/fs/cgroup/system.slice/ainigma-artifact-builder.service/cgroup.procs 2>/dev/null || true)
             if [ "$builder_procs" != "1" ]; then
-              echo "an assignment build is in flight (builder cgroup processes: $builder_procs); skipping this prune"
+              echo "a task build is in flight (builder cgroup processes: $builder_procs); skipping this prune"
               exit 0
             fi
             ;;

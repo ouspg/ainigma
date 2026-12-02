@@ -57,7 +57,7 @@ from auth.identities as identity_row;
 
 create table public.profiles (
   id uuid primary key default gen_random_uuid(),
-  display_name text not null default 'Learner',
+  display_name text not null default 'Participant',
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
   constraint profiles_display_name_check check (

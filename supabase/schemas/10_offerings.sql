@@ -39,13 +39,13 @@ create table public.offerings (
 );
 
 comment on table public.offerings is
-  'Operational offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Assignment publication still requires a concrete release.';
+  'Operational offerings. Titles, navigation, and authored content remain in Git. Non-archived offerings follow successive compiler releases; a new offering may start without one and render the deployed web definition until the first release is published. Task publication still requires a concrete release.';
 comment on column public.offerings.offering_key is
   'Immutable term or cohort key, unique within a track. Web routes append it to the track key; the stored value stays separate.';
 comment on column public.offerings.track_key is
   'Immutable key of the reusable Git-authored track rendered for this offering.';
 comment on column public.offerings.track_release_id is
-  'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by track_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Assignment publication and scoring require a non-null value.';
+  'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by track_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Task publication and scoring require a non-null value.';
 comment on column public.offerings.membership_verification is
   'Post-approval offering membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 

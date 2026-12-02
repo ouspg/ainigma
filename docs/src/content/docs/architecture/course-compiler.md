@@ -3,7 +3,7 @@ title: Course compiler
 description: The source of truth, workflow, and current implementation plan for course releases.
 ---
 
-The course compiler is the boundary between authored course code, the learner web application,
+The course compiler is the boundary between authored course code, the participant web application,
 Supabase operational state, and runtime workers. Its job is to validate the live course and produce
 the reproducible snapshot used when its offering is archived. It must report mismatches before they
 become a missing course, a broken task, or an incompatible worker deployment.
@@ -12,7 +12,7 @@ This page is the current architecture and working TODO list. Update it when the 
 authority boundary changes. Temporary design notes may explain alternatives, but they do not
 override this page.
 
-The `ainigma` CLI currently provides offering bootstrap. Assignment publication remains a manual
+The `ainigma` CLI currently provides offering bootstrap. Task publication remains a manual
 database operation; the source compiler described here is not implemented yet. Existing web build
 scripts and Rust worker commands are not that compiler. It is one module of the developer/operator tool;
 dependency maintenance, runtime inspection, and eventual deployment share the executable without
@@ -35,7 +35,7 @@ Read-only deployment diagnostics and their TODOs are tracked in
 
 The compiler will parse course MDX through [Sätteri](https://satteri.bruits.org/) using its typed
 JavaScript API. Sätteri performs Markdown and MDX parsing in Rust and uses Oxc for expressions; the
-learner web application already uses this processor. Share the course extraction logic and parser
+participant web application already uses this processor. Share the course extraction logic and parser
 configuration with the web integration instead of maintaining a second regex or remark-based
 interpretation of course source. This does not require changing the Nimbus documentation processor.
 
@@ -84,7 +84,7 @@ These identifiers must remain distinct:
 
 One deployed instance has at most one published offering. It renders the latest deployed definition
 by key and may have no release pointer while active. Archiving must calculate and pin the exact
-instruction, assignment, and runtime snapshot before changing the status to `archived`.
+instruction, task, and runtime snapshot before changing the status to `archived`.
 
 ## Worker capabilities and version consistency
 
@@ -98,14 +98,14 @@ later.
 Authorization and compatibility have separate owners. The operator registers which backends a host
 may run and which capabilities and labels it satisfies; that registration is the approved
 deployment metadata, and it carries no versions. Compatibility belongs to the deployed track
-contract: each generation is pinned to one exact published assignment version, and a builder
-declares on every claim the version its contract builds for each assignment. The runtime hands it
+contract: each generation is pinned to one exact published task version, and a builder
+declares on every claim the version its contract builds for each task. The runtime hands it
 only published versions with the same major that are not newer. The declaration can narrow what
 the registration authorizes but never widen it, and work that no deployed builder declares stays
 queued instead of failing. The runtime enforces this when claiming work and accepting results,
 together with leases and fencing; inspection reports observed violations but cannot replace it.
 
-Assignment versions are plain `MAJOR.MINOR.PATCH` with one rule: the newest code of a major must
+Task versions are plain `MAJOR.MINOR.PATCH` with one rule: the newest code of a major must
 build every older version of that major correctly. A patch changes only task internals, a minor may
 change generated content or add outputs, and a major is anything else, such as a changed stage set,
 answer format, removed output, or new worker requirement. Patch and minor releases deploy the
@@ -122,10 +122,10 @@ major means deploying that contract and its build files alongside the current on
 The proposed commands separate local validation, artifact creation, testing, and remote changes:
 
 ```text
-ainigma course check
-ainigma course build
-ainigma course diff --target <offering-key>
-ainigma course test
+ainigma track check
+ainigma track build
+ainigma track diff --target <offering-key>
+ainigma track test
 ainigma offering create
 ainigma offering archive --target <offering-key>
 ```
@@ -157,9 +157,9 @@ or failed inspection, never as a clean deployment.
 ### `course build`
 
 Creates a deterministic local artifact from the complete declared source closure. The artifact
-contains learner-safe metadata and contracts, but no secrets, expected answers, private repository
+contains participant-safe metadata and contracts, but no secrets, expected answers, private repository
 paths, or private worker configuration. The build records canonical input bytes and their digests.
-Private runtime inputs and any private artifacts must remain separate from this learner artifact.
+Private runtime inputs and any private artifacts must remain separate from this participant artifact.
 
 ### `course diff`
 
@@ -192,8 +192,8 @@ completed archive is a no-op; failure before the database transition leaves the 
 After archival, historical instructions and database state remain readable. Enrollment,
 publication, generation, submissions, instances, and other interaction stay locked. The only
 user-facing state exception is an authorized, audited manual grading correction; resource cleanup
-may still finish. Until canonical compilation exists, active assignment publication remains manual and the
-publisher must not introduce a second assignment schema.
+may still finish. Until canonical compilation exists, active task publication remains manual and the
+publisher must not introduce a second task schema.
 
 ## Current implementation plan
 
@@ -231,7 +231,7 @@ publisher must not introduce a second assignment schema.
 - [ ] Validate runtime-aware MDX components against those contracts.
 - [ ] Resolve component bindings and static properties with compiler/web parity fixtures.
 - [ ] Validate that a deployed builder declares a compatible version for every published
-      assignment; reject unmet capabilities and labels.
+      task; reject unmet capabilities and labels.
 - [ ] Specify canonical numeric/serialization rules and test shared contract fixtures with Rust.
 - [ ] Add deterministic task builds, output validation, grader self-tests, and idempotent cleanup.
 
@@ -249,8 +249,8 @@ publisher must not introduce a second assignment schema.
 
 The first useful course-compilation milestone is not archival. It is this invariant:
 
-> A clean offline `ainigma course check` validates the supported source contracts needed to produce
-> one internally consistent learner manifest. An explicit target check additionally reports the
+> A clean offline `ainigma track check` validates the supported source contracts needed to produce
+> one internally consistent participant manifest. An explicit target check additionally reports the
 > missing external registrations required to run it safely and eventually archive it.
 
 Example target-check diagnostic for the missing-registration fixture, not a live deployment report:
@@ -258,9 +258,9 @@ Example target-check diagnostic for the missing-registration fixture, not a live
 ```text
 software-hardware-security
   Git definition:       OK
-  learner manifest:     OK
+  participant manifest:     OK
   published offering:   found
-  assignment mapping:   missing
+  task mapping:   missing
   archive snapshot:     not created (active offering)
 ```
 

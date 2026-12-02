@@ -44,7 +44,7 @@ create type public.offering_access_state as enum (
 );
 
 -- The authenticated allowlist RPC accepts only identifier kinds that can
--- establish course-roster membership. Keep this narrower than the private
+-- establish offering-roster membership. Keep this narrower than the private
 -- profile identifier enum, which also contains display-only provider handles.
 create type public.offering_roster_identifier_kind as enum (
   'email',
@@ -193,7 +193,7 @@ check (value between 0 and 1000000000);
 create domain private.exact_fraction_denominator as integer
 check (value between 1 and 1000000000);
 
-create domain private.assignment_weight as integer
+create domain private.task_weight as integer
 check (value between 0 and 1000000);
 
 create type private.exact_fraction_input as (
@@ -207,26 +207,26 @@ create type private.rational_value as (
 );
 
 -- The answer byte bound is shared by publication input and stored contracts.
-create domain private.assignment_answer_byte_limit as integer
+create domain private.task_answer_byte_limit as integer
 check (value between 1 and 65536);
 
-create type private.assignment_progress_status as enum (
+create type private.task_progress_status as enum (
   'not_started', 'in_progress', 'completed'
 );
 
-create domain private.assignment_key as text
+create domain private.task_key as text
 check (
   value = btrim(value)
   and value ~ '^[a-z][a-z0-9_-]{2,127}$'
 );
 
-create domain private.assignment_group_key as text
+create domain private.category_key as text
 check (
   value = btrim(value)
   and value ~ '^[a-z][a-z0-9_-]{1,63}$'
 );
 
-create domain private.assignment_subpart_key as text
+create domain private.task_stage_key as text
 check (
   value = btrim(value)
   and value ~ '^[a-z][a-z0-9_-]{0,63}$'
@@ -235,7 +235,7 @@ check (
 -- Participant-visible download metadata is validated independently from private
 -- object locators. Names are one safe filename segment; media types are plain
 -- type/subtype values without parameters.
-create domain private.assignment_download_name as text
+create domain private.task_download_name as text
 check (
   value = btrim(value)
   and octet_length(value) between 1 and 255
@@ -245,16 +245,16 @@ check (
   and value !~ '[[:cntrl:]]'
 );
 
-create domain private.assignment_download_media_type as text
+create domain private.task_download_media_type as text
 check (
   value = btrim(value)
   and octet_length(value) between 3 and 255
   and value ~ '^[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*/[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*$'
 );
 
--- Assignment versions are plain MAJOR.MINOR.PATCH so compatibility is a
--- numeric comparison; see private.assignment_version_compatible.
-create function private.valid_assignment_semver(p_value text)
+-- Task versions are plain MAJOR.MINOR.PATCH so compatibility is a
+-- numeric comparison; see private.task_version_compatible.
+create function private.valid_task_semver(p_value text)
 returns boolean
 language sql immutable set search_path = ''
 as $function$
@@ -276,52 +276,52 @@ $function$;
 create domain private.sha256_hex as text
 check (value is null or private.valid_sha256_hex(value));
 
-create domain private.assignment_semver as text
+create domain private.task_semver as text
 check (
-  value is null or private.valid_assignment_semver(value)
+  value is null or private.valid_task_semver(value)
 );
 
-create domain private.assignment_capability as text
+create domain private.task_capability as text
 check (
   value = btrim(value)
   and value ~ '^[a-z][a-z0-9:_-]{0,63}$'
 );
 
-create domain private.assignment_idempotency_key as text
+create domain private.task_idempotency_key as text
 check (
   value = btrim(value)
   and char_length(value) between 8 and 128
   and value !~ '[[:space:]]'
 );
 
-create type private.assignment_backend as enum (
+create type private.task_backend as enum (
   'static',
   'artifact',
   'instance'
 );
 
-create type private.assignment_subpart_type as enum (
+create type private.task_stage_type as enum (
   'generated_answer',
   'shared_answer',
   'bookmark'
 );
 
-create type private.assignment_verifier_kind as enum (
+create type private.task_verifier_kind as enum (
   'shared',
   'generated'
 );
 
-create type private.assignment_scoring_mode as enum (
+create type private.task_scoring_mode as enum (
   'automatic',
   'manual'
 );
 
-create type private.assignment_normalizer as enum (
+create type private.task_normalizer as enum (
   'exact-v1',
   'trim-v1'
 );
 
-create type private.assignment_availability as enum (
+create type private.task_availability as enum (
   'draft',
   'enabled',
   'disabled'
@@ -338,7 +338,7 @@ create type private.worker_host_status as enum (
   'disabled'
 );
 
-create type private.assignment_generation_status as enum (
+create type private.task_generation_status as enum (
   'pending',
   'ready',
   'failed',
@@ -346,21 +346,21 @@ create type private.assignment_generation_status as enum (
   'superseded'
 );
 
-create type private.assignment_generation_slot as enum (
+create type private.task_generation_slot as enum (
   'current',
   'pending'
 );
 
-create type private.assignment_verifier_algorithm as enum (
+create type private.task_verifier_algorithm as enum (
   'hmac-sha256-v1'
 );
 
-create type private.assignment_verifier_pepper_status as enum (
+create type private.task_verifier_pepper_status as enum (
   'active',
   'retired'
 );
 
-create type private.assignment_submission_verdict as enum (
+create type private.task_submission_verdict as enum (
   'correct',
   'incorrect',
   'invalid_format',
@@ -368,32 +368,32 @@ create type private.assignment_submission_verdict as enum (
   'submitted_for_review'
 );
 
-create type private.assignment_score_event_kind as enum (
+create type private.task_score_event_kind as enum (
   'solve',
   'revoke',
   'restore',
   'review'
 );
 
-create type private.assignment_progress_source as enum (
+create type private.task_progress_source as enum (
   'solve',
   'review'
 );
 
 -- API projections include bookmark completion, but durable scoring progress
 -- deliberately cannot: bookmark state has its own table and evidence model.
-create type private.assignment_completion_source as enum (
+create type private.task_completion_source as enum (
   'bookmark',
   'solve',
   'review'
 );
 
-create type private.assignment_generation_operation_kind as enum (
-  'build_assignment_artifact',
+create type private.task_generation_operation_kind as enum (
+  'build_task_artifact',
   'provision_instance'
 );
 
-create type private.assignment_generation_operation_status as enum (
+create type private.task_generation_operation_status as enum (
   'queued',
   'claimed',
   'completed',
@@ -401,12 +401,12 @@ create type private.assignment_generation_operation_status as enum (
   'cancelled'
 );
 
-create type private.assignment_generation_output_kind as enum (
+create type private.task_generation_output_kind as enum (
   'download',
   'instruction_data'
 );
 
-create type private.assignment_instance_state as enum (
+create type private.task_instance_state as enum (
   'provisioning',
   'ready',
   'cleanup_pending',
@@ -416,7 +416,7 @@ create type private.assignment_instance_state as enum (
 -- Participant-facing projection shared by generated files and optional instance
 -- orchestration. This is a public contract type because browser RPCs return
 -- it; private worker states remain implementation details.
-create type public.assignment_workspace_state as enum (
+create type public.task_workspace_state as enum (
   'not_started',
   'building',
   'waiting_for_capacity',
@@ -427,12 +427,12 @@ create type public.assignment_workspace_state as enum (
   'failed'
 );
 
-create type private.assignment_instance_control_kind as enum (
+create type private.task_instance_control_kind as enum (
   'stop',
   'restart'
 );
 
-create type private.assignment_instance_control_status as enum (
+create type private.task_instance_control_status as enum (
   'queued',
   'claimed',
   'completed',

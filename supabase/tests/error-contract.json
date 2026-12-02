@@ -12,62 +12,62 @@
       "message": "profile_not_provisioned"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT404",
       "message": "offering_not_found"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
       "message": "offering_archived"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
       "message": "track_release_changed"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "release_assignment_set_published"
+      "message": "release_task_set_published"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "assignment_version_metadata_mismatch"
+      "message": "task_version_metadata_mismatch"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "assignment_subpart_metadata_mismatch"
+      "message": "task_stage_metadata_mismatch"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "assignment_subpart_set_mismatch"
+      "message": "task_stage_set_mismatch"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "assignment_publication_conflict"
+      "message": "task_publication_conflict"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "release_assignment_set_mismatch"
+      "message": "release_task_set_mismatch"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "release_assignment_mapping_conflict"
+      "message": "release_task_mapping_conflict"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "sqlstate": "PT409",
-      "message": "assignment_version_published"
+      "message": "task_version_published"
     },
     {
-      "client": "packages/publisher/src/course/bootstrap-assignment.ts",
+      "client": "packages/publisher/src/track/bootstrap-task.ts",
       "message": "track_release_metadata_mismatch"
     },
     {
@@ -101,11 +101,11 @@
     },
     {
       "client": "crates/ainigma-sandbox-worker/src/database_worker.rs",
-      "message": "assignment_operation_lease_conflict"
+      "message": "task_operation_lease_conflict"
     },
     {
       "client": "crates/ainigma-sandbox-worker/src/database_worker.rs",
-      "message": "assignment_operation_not_claimed"
+      "message": "task_operation_not_claimed"
     },
     {
       "client": "crates/ainigma-sandbox-worker/src/database_worker.rs",

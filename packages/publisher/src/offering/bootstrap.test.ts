@@ -23,7 +23,7 @@ type OfferingCreateInput = z.input<typeof offeringCreateRequestSchema>;
 function request(overrides: Partial<OfferingCreateInput> = {}): OfferingCreateRequest {
   return offeringCreateRequestSchema.parse({
     offeringKey: "test-course-a-live",
-    courseDefinitionKey: "test-course-a",
+    trackKey: "test-course-a",
     code: "TEST-A-LIVE",
     ownerAuthUserId: "50000000-0000-0000-0000-000000000001",
     startsAt: null,
@@ -31,17 +31,17 @@ function request(overrides: Partial<OfferingCreateInput> = {}): OfferingCreateRe
     externalUrl: null,
     membershipVerification: "approval_only",
     status: "published",
-    githubCourseDefinitionConfiguration: null,
+    githubTrackConfiguration: null,
     ...overrides,
   });
 }
 
 describe("offering bootstrap statement", () => {
-  it("accepts an offering key separate from the course definition key", () => {
+  it("accepts an offering key separate from the track key", () => {
     expect(
       request({
         offeringKey: "autumn-2026",
-        courseDefinitionKey: "software-hardware-security",
+        trackKey: "software-hardware-security",
       }).offeringKey,
     ).toBe("autumn-2026");
   });
@@ -92,7 +92,7 @@ describe("offering bootstrap statement", () => {
       request({
         startsAt: "2026-09-01T00:00:00Z",
         endsAt: "2026-12-31T00:00:00Z",
-        externalUrl: "https://example.test/course",
+        externalUrl: "https://example.test/track",
         membershipVerification: "external_membership",
         status: "draft",
       }),
@@ -100,7 +100,7 @@ describe("offering bootstrap statement", () => {
     expect(parameters.slice(4)).toEqual([
       "2026-09-01T00:00:00Z",
       "2026-12-31T00:00:00Z",
-      "https://example.test/course",
+      "https://example.test/track",
       "external_membership",
       "draft",
     ]);
@@ -108,7 +108,7 @@ describe("offering bootstrap statement", () => {
 
   it("passes one complete GitHub definition configuration", () => {
     const configured = request({
-      githubCourseDefinitionConfiguration: {
+      githubTrackConfiguration: {
         externalGroupId: "320458245",
         externalGroupHandle: "ainigma-test",
         repositoryTemplateOwner: "ouspg",
@@ -117,10 +117,7 @@ describe("offering bootstrap statement", () => {
       },
     });
     expect(
-      githubConfigurationParameters(
-        configured.courseDefinitionKey,
-        configured.githubCourseDefinitionConfiguration!,
-      ),
+      githubConfigurationParameters(configured.trackKey, configured.githubTrackConfiguration!),
     ).toEqual([
       "test-course-a",
       "320458245",

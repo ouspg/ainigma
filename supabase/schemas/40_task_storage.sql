@@ -1,0 +1,112 @@
+-- Supabase Storage authorization for immutable task downloads.
+--
+-- The worker uses a dedicated JWT role which can only insert. Its signed
+-- worker_login claim must identify the same active artifact-builder host that
+-- currently owns the generation's unexpired build lease. Participants use their
+-- normal Auth JWT and may GET or sign only an output registered for their
+-- current, ready generation. Bucket listing, mutation, and deletion have no
+-- policy.
+
+create function private.can_upload_task_download_object(
+  p_bucket_id text,
+  p_object_name text
+)
+returns boolean
+language sql stable security definer set search_path = ''
+begin atomic
+  select coalesce(
+    p_bucket_id = 'assignment-downloads'
+    and p_object_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z][a-z0-9_-]{0,63}/[0-9a-f]{64}$'
+    and exists (
+      select 1
+      from private.task_generation_operations as operation
+      join private.task_generations as generation
+        on generation.generation_id = operation.generation_id
+       and generation.profile_id = operation.profile_id
+       and generation.task_id = operation.task_id
+       and generation.offering_id = operation.offering_id
+      join private.worker_hosts as host
+        on host.worker_host_id = operation.worker_host_id
+      where operation.operation_kind = 'build_task_artifact'
+        and operation.status = 'claimed'
+        and operation.lease_expires_at > statement_timestamp()
+        and operation.process_generation = host.current_process_generation
+        and host.status = 'active'
+        and host.worker_kind = 'artifact_builder'
+        and host.database_login_role::text = (auth.jwt() ->> 'worker_login')
+        and generation.slot = 'pending'
+        and generation.status = 'pending'
+        and p_object_name = private.task_download_object_name(
+          generation.generation_id,
+          split_part(p_object_name, '/', 2),
+          split_part(p_object_name, '/', 3)
+        )
+    ),
+    false
+  );
+end;
+
+create function private.can_download_task_object(
+  p_bucket_id text,
+  p_object_name text
+)
+returns boolean
+language sql stable security definer set search_path = ''
+begin atomic
+  select coalesce(
+    p_bucket_id = 'assignment-downloads'
+    and exists (
+      select 1
+      from private.task_generation_outputs as output
+      join private.task_generations as generation
+        on generation.generation_id = output.generation_id
+       and generation.profile_id = output.profile_id
+       and generation.task_id = output.task_id
+       and generation.offering_id = output.offering_id
+      join private.task_generation_artifacts as artifact
+        on artifact.generation_id = output.generation_id
+       and artifact.profile_id = output.profile_id
+       and artifact.task_id = output.task_id
+       and artifact.offering_id = output.offering_id
+      join private.tasks as task
+        on task.id = output.task_id
+       and task.task_version_id = generation.task_version_id
+       and task.availability = 'enabled'
+      join public.offerings as offering
+        on offering.id = output.offering_id
+       and offering.status = 'published'
+      join private.auth_user_links as auth_link
+        on auth_link.profile_id = output.profile_id
+       and auth_link.auth_user_id = private.request_auth_user_id()
+      join private.active_participants as membership
+        on membership.offering_id = output.offering_id
+       and membership.profile_id = output.profile_id
+      where output.output_kind = 'download'
+        and output.object_ref = p_object_name
+        and generation.slot = 'current'
+        and generation.status = 'ready'
+    ),
+    false
+  );
+end;
+
+create policy task_downloads_worker_upload
+on storage.objects
+for insert
+to ainigma_artifact_storage_uploader
+with check (
+  bucket_id = 'assignment-downloads'
+  and private.can_upload_task_download_object(bucket_id, name)
+);
+
+create policy task_downloads_participant_download
+on storage.objects
+for select
+to authenticated
+using (
+  bucket_id = 'assignment-downloads'
+  and storage.allow_any_operation(
+    array['object.get_authenticated_info', 'object.get_authenticated', 'object.sign']
+  )
+  and private.can_download_task_object(bucket_id, name)
+);

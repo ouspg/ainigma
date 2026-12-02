@@ -5,7 +5,7 @@
   ainigma.challengeWorkers = {
     runtime = "podman";
     guestPort = 1337;
-    # The shellcode assignment intentionally contains a setuid transition.
+    # The shellcode task intentionally contains a setuid transition.
     # This profile omits only no-new-privileges inside the container.
     isolationProfile = "setuid-exercise";
     maxSandboxes = 4;

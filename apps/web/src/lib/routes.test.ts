@@ -77,20 +77,20 @@ describe("application route contract", () => {
     expect(localizedPath("fi", routes.course.path({ courseRouteKey }))).toBe(
       "/fi/courses/security-fundamentals-spring-2026/",
     );
-    expect(routes.courseAssignmentWorkspace.path({ courseRouteKey })).toBe(
+    expect(routes.courseTaskWorkspace.path({ courseRouteKey })).toBe(
       "/api/courses/security-fundamentals-spring-2026/assignment-workspace",
     );
-    expect(routes.courseAssignmentWorkspace.path({ courseRouteKey })).toBe(
+    expect(routes.courseTaskWorkspace.path({ courseRouteKey })).toBe(
       "/api/courses/security-fundamentals-spring-2026/assignment-workspace",
     );
     expect(
-      routes.courseAssignmentDownload.path({
+      routes.courseTaskDownload.path({
         courseRouteKey,
-        assignmentKey: "packet triage",
+        taskKey: "packet triage",
         outputId: "70000000-0000-4000-8000-000000000001",
       }),
     ).toBe(
-      "/api/courses/security-fundamentals-spring-2026/assignment-downloads/70000000-0000-4000-8000-000000000001?assignmentKey=packet%20triage",
+      "/api/courses/security-fundamentals-spring-2026/assignment-downloads/70000000-0000-4000-8000-000000000001?taskKey=packet%20triage",
     );
     expect(routes.courseRepository.path({ courseRouteKey })).toBe(
       "/api/courses/security-fundamentals-spring-2026/repository",
@@ -153,11 +153,7 @@ describe("application route contract", () => {
   it("assigns endpoint policy per method and rejects unsupported methods", () => {
     expect(
       matchedRoute(
-        resolveAppRoute(
-          routes.courseAssignmentWorkspace.pattern,
-          { offering: courseRouteKey },
-          "GET",
-        ),
+        resolveAppRoute(routes.courseTaskWorkspace.pattern, { offering: courseRouteKey }, "GET"),
       ),
     ).toMatchObject({
       method: "GET",
@@ -167,11 +163,7 @@ describe("application route contract", () => {
     });
     expect(
       matchedRoute(
-        resolveAppRoute(
-          routes.courseAssignmentWorkspace.pattern,
-          { offering: courseRouteKey },
-          "POST",
-        ),
+        resolveAppRoute(routes.courseTaskWorkspace.pattern, { offering: courseRouteKey }, "POST"),
       ),
     ).toMatchObject({
       method: "POST",
@@ -206,16 +198,12 @@ describe("application route contract", () => {
     });
 
     expect(
-      resolveAppRoute(
-        routes.courseAssignmentWorkspace.pattern,
-        { offering: courseRouteKey },
-        "DELETE",
-      ),
+      resolveAppRoute(routes.courseTaskWorkspace.pattern, { offering: courseRouteKey }, "DELETE"),
     ).toEqual({
       status: "methodNotAllowed",
-      id: "courseAssignmentWorkspace",
+      id: "courseTaskWorkspace",
       allowedMethods: ["GET", "HEAD", "POST"],
-      pattern: routes.courseAssignmentWorkspace.pattern,
+      pattern: routes.courseTaskWorkspace.pattern,
     });
   });
 
@@ -241,7 +229,7 @@ describe("application route contract", () => {
     expect(routePatternUsesParticipantShell(routes.announcements.pattern)).toBe(true);
     expect(routePatternUsesParticipantShell(routes.course.pattern)).toBe(true);
     expect(routePatternUsesParticipantShell(routes.login.pattern)).toBe(false);
-    expect(routePatternUsesParticipantShell(routes.courseAssignmentWorkspace.pattern)).toBe(false);
+    expect(routePatternUsesParticipantShell(routes.courseTaskWorkspace.pattern)).toBe(false);
   });
 
   it("registers every source page exactly once plus the explicit development route", () => {

@@ -1,4 +1,4 @@
-//! Worker-side view of the shared assignment publication contract.
+//! Worker-side view of the shared task publication contract.
 //!
 //! The publisher treats this TOML as the source of truth for points, categories
 //! and submission policy and stores the published version in PostgreSQL. This
@@ -12,43 +12,43 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path};
 use thiserror::Error;
 
-const MAX_ASSIGNMENTS: usize = 256;
+const MAX_TASKS: usize = 256;
 const MAX_STAGES: usize = 64;
 const MAX_OUTPUTS: usize = 64;
 
 #[derive(Debug, Error)]
 pub enum ContractError {
-    #[error("invalid assignment contract TOML: {0}")]
+    #[error("invalid task contract TOML: {0}")]
     Toml(#[from] toml::de::Error),
-    #[error("invalid assignment contract: {0}")]
+    #[error("invalid task contract: {0}")]
     Invalid(String),
 }
 
 #[derive(Clone, Debug)]
-pub struct AssignmentBuildContract {
+pub struct TaskBuildContract {
     track_key: String,
     version: String,
-    assignments: Vec<AssignmentContract>,
+    tasks: Vec<TaskContract>,
 }
 
 #[derive(Clone, Debug)]
-pub struct AssignmentContract {
+pub struct TaskContract {
     key: String,
     version: String,
-    backend: AssignmentBackend,
+    backend: TaskBackend,
     stages: Vec<StageContract>,
     build: Option<BuildContract>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub enum AssignmentBackend {
+pub enum TaskBackend {
     Static,
     Artifact,
     Instance,
 }
 
-impl AssignmentBackend {
+impl TaskBackend {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Static => "static",
@@ -186,20 +186,20 @@ struct ContractInput {
 struct CategoryInput {
     number: u32,
     name: String,
-    // Used by the publisher to group assignments; optional for older worker
+    // Used by the publisher to group tasks; optional for older worker
     // contracts that predate publication grouping.
-    #[serde(rename = "group_key")]
-    _group_key: Option<String>,
-    assignments: Vec<AssignmentInput>,
+    #[serde(rename = "category_key")]
+    _category_key: Option<String>,
+    tasks: Vec<TaskInput>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AssignmentInput {
+struct TaskInput {
     id: String,
     name: String,
     version: Option<String>,
-    backend: AssignmentBackend,
+    backend: TaskBackend,
     // Publication metadata is validated by the publisher. Keep these fields
     // explicit so genuinely unknown contract keys still fail closed here.
     #[serde(rename = "points")]
@@ -269,12 +269,12 @@ enum OutputKind {
     Internal(String),
 }
 
-impl AssignmentBuildContract {
+impl TaskBuildContract {
     pub fn parse(source: &str) -> Result<Self, ContractError> {
         let input: ContractInput = toml::from_str(source)?;
-        if input.schema_version != 2 {
+        if input.schema_version != 3 {
             return invalid(format!(
-                "unsupported schema_version {}; expected 2",
+                "unsupported schema_version {}; expected 3",
                 input.schema_version
             ));
         }
@@ -285,24 +285,24 @@ impl AssignmentBuildContract {
             return invalid("at least one category is required".to_owned());
         }
         let mut category_numbers = HashSet::new();
-        let mut assignment_keys = HashSet::new();
-        let mut assignments = Vec::new();
+        let mut task_keys = HashSet::new();
+        let mut tasks = Vec::new();
         for category in input.categories {
             if category.number == 0 || !category_numbers.insert(category.number) {
                 return invalid(format!("invalid or duplicate category {}", category.number));
             }
             validate_name(&category.name, "category name")?;
-            if category.assignments.is_empty() {
-                return invalid(format!("category {} has no assignments", category.number));
+            if category.tasks.is_empty() {
+                return invalid(format!("category {} has no tasks", category.number));
             }
-            for item in category.assignments {
-                if assignments.len() >= MAX_ASSIGNMENTS {
-                    return invalid(format!("contract exceeds {MAX_ASSIGNMENTS} assignments"));
+            for item in category.tasks {
+                if tasks.len() >= MAX_TASKS {
+                    return invalid(format!("contract exceeds {MAX_TASKS} tasks"));
                 }
-                validate_assignment_key(&item.id)?;
-                validate_name(&item.name, "assignment name")?;
-                if !assignment_keys.insert(item.id.clone()) {
-                    return invalid(format!("duplicate assignment id '{}'", item.id));
+                validate_task_key(&item.id)?;
+                validate_name(&item.name, "task name")?;
+                if !task_keys.insert(item.id.clone()) {
+                    return invalid(format!("duplicate task id '{}'", item.id));
                 }
                 let version = item.version.unwrap_or_else(|| input.version.clone());
                 validate_version(&version)?;
@@ -337,21 +337,21 @@ impl AssignmentBuildContract {
                     })
                     .collect::<Result<Vec<_>, ContractError>>()?;
                 let build = item.build.map(BuildContract::from_input).transpose()?;
-                let assignment = AssignmentContract {
+                let task = TaskContract {
                     key: item.id,
                     version,
                     backend: item.backend,
                     stages,
                     build,
                 };
-                assignment.validate()?;
-                assignments.push(assignment);
+                task.validate()?;
+                tasks.push(task);
             }
         }
         Ok(Self {
             track_key: input.track_key,
             version: input.version,
-            assignments,
+            tasks,
         })
     }
 
@@ -363,25 +363,23 @@ impl AssignmentBuildContract {
         &self.version
     }
 
-    pub fn assignment(&self, key: &str) -> Option<&AssignmentContract> {
-        self.assignments
-            .iter()
-            .find(|assignment| assignment.key == key)
+    pub fn task(&self, key: &str) -> Option<&TaskContract> {
+        self.tasks.iter().find(|task| task.key == key)
     }
 
-    pub fn assignments(&self) -> &[AssignmentContract] {
-        &self.assignments
+    pub fn tasks(&self) -> &[TaskContract] {
+        &self.tasks
     }
 }
 
-impl AssignmentContract {
+impl TaskContract {
     pub fn key(&self) -> &str {
         &self.key
     }
     pub fn version(&self) -> &str {
         &self.version
     }
-    pub fn backend(&self) -> AssignmentBackend {
+    pub fn backend(&self) -> TaskBackend {
         self.backend
     }
     pub fn stages(&self) -> &[StageContract] {
@@ -393,10 +391,7 @@ impl AssignmentContract {
 
     fn validate(&self) -> Result<(), ContractError> {
         if self.stages.len() > MAX_STAGES {
-            return invalid(format!(
-                "assignment '{}' exceeds {MAX_STAGES} stages",
-                self.key
-            ));
+            return invalid(format!("task '{}' exceeds {MAX_STAGES} stages", self.key));
         }
         let mut stage_keys = HashSet::new();
         for stage in &self.stages {
@@ -405,19 +400,19 @@ impl AssignmentContract {
             }
             if !stage_keys.insert(&stage.key) {
                 return invalid(format!(
-                    "assignment '{}' has duplicate stage '{}'",
+                    "task '{}' has duplicate stage '{}'",
                     self.key, stage.key
                 ));
             }
         }
         match (self.backend, &self.build) {
-            (AssignmentBackend::Static, None) if self.stages.is_empty() => Ok(()),
-            (AssignmentBackend::Static, _) => invalid(format!(
-                "static assignment '{}' must not declare a build or generated stages",
+            (TaskBackend::Static, None) if self.stages.is_empty() => Ok(()),
+            (TaskBackend::Static, _) => invalid(format!(
+                "static task '{}' must not declare a build or generated stages",
                 self.key
             )),
-            (AssignmentBackend::Artifact | AssignmentBackend::Instance, None) => {
-                invalid(format!("assignment '{}' requires a build", self.key))
+            (TaskBackend::Artifact | TaskBackend::Instance, None) => {
+                invalid(format!("task '{}' requires a build", self.key))
             }
             (backend, Some(build)) => build.validate(&self.key, backend),
         }
@@ -461,11 +456,9 @@ impl BuildContract {
         &self.outputs
     }
 
-    fn validate(&self, assignment: &str, backend: AssignmentBackend) -> Result<(), ContractError> {
+    fn validate(&self, task: &str, backend: TaskBackend) -> Result<(), ContractError> {
         if self.outputs.len() > MAX_OUTPUTS {
-            return invalid(format!(
-                "assignment '{assignment}' exceeds {MAX_OUTPUTS} outputs"
-            ));
+            return invalid(format!("task '{task}' exceeds {MAX_OUTPUTS} outputs"));
         }
         validate_relative_path(&self.directory, "build directory")?;
         match &self.builder {
@@ -483,9 +476,7 @@ impl BuildContract {
                 || value.len() > 512
                 || value.chars().any(char::is_control)
             {
-                return invalid(format!(
-                    "assignment '{assignment}' has an invalid build parameter"
-                ));
+                return invalid(format!("task '{task}' has an invalid build parameter"));
             }
         }
         let mut output_keys = HashSet::new();
@@ -497,7 +488,7 @@ impl BuildContract {
             validate_relative_path(output.path(), "output path")?;
             if !output_paths.insert(output.path()) {
                 return invalid(format!(
-                    "assignment '{assignment}' has duplicate output path '{}'",
+                    "task '{task}' has duplicate output path '{}'",
                     output.path()
                 ));
             }
@@ -506,9 +497,7 @@ impl BuildContract {
                     return invalid(format!("invalid output key '{key}'"));
                 }
                 if !output_keys.insert(key) {
-                    return invalid(format!(
-                        "assignment '{assignment}' has duplicate output key '{key}'"
-                    ));
+                    return invalid(format!("task '{task}' has duplicate output key '{key}'"));
                 }
             }
             match output {
@@ -520,7 +509,7 @@ impl BuildContract {
                     }
                     if !download_names.insert(name) {
                         return invalid(format!(
-                            "assignment '{assignment}' has duplicate download name '{name}'"
+                            "task '{task}' has duplicate download name '{name}'"
                         ));
                     }
                     if !valid_media_type(media_type) {
@@ -535,21 +524,15 @@ impl BuildContract {
             }
         }
         if download_count > MAX_DOWNLOAD_OUTPUTS {
-            return invalid(format!(
-                "assignment '{assignment}' exceeds the download count limit"
-            ));
+            return invalid(format!("task '{task}' exceeds the download count limit"));
         }
-        if (backend == AssignmentBackend::Instance && instance_count != 1)
-            || (backend != AssignmentBackend::Instance && instance_count != 0)
+        if (backend == TaskBackend::Instance && instance_count != 1)
+            || (backend != TaskBackend::Instance && instance_count != 0)
         {
-            return invalid(format!(
-                "assignment '{assignment}' has an invalid instance output"
-            ));
+            return invalid(format!("task '{task}' has an invalid instance output"));
         }
-        if backend == AssignmentBackend::Artifact && download_count == 0 {
-            return invalid(format!(
-                "artifact assignment '{assignment}' requires a resource output"
-            ));
+        if backend == TaskBackend::Artifact && download_count == 0 {
+            return invalid(format!("artifact task '{task}' requires a resource output"));
         }
         Ok(())
     }
@@ -625,14 +608,14 @@ fn reject_download_metadata(
     Ok(())
 }
 
-fn validate_assignment_key(value: &str) -> Result<(), ContractError> {
+fn validate_task_key(value: &str) -> Result<(), ContractError> {
     if !(3..=128).contains(&value.len())
         || !value.as_bytes()[0].is_ascii_lowercase()
         || !value.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
         })
     {
-        return invalid(format!("invalid assignment id '{value}'"));
+        return invalid(format!("invalid task id '{value}'"));
     }
     Ok(())
 }
@@ -677,12 +660,12 @@ fn validate_name(value: &str, label: &str) -> Result<(), ContractError> {
 
 fn validate_version(value: &str) -> Result<(), ContractError> {
     if !valid_semver(value) {
-        return invalid(format!("invalid assignment version '{value}'"));
+        return invalid(format!("invalid task version '{value}'"));
     }
     Ok(())
 }
 
-/// Mirrors `private.valid_assignment_semver`: plain MAJOR.MINOR.PATCH.
+/// Mirrors `private.valid_task_semver`: plain MAJOR.MINOR.PATCH.
 fn valid_semver(value: &str) -> bool {
     let parts: Vec<&str> = value.split('.').collect();
     (5..=255).contains(&value.len())
@@ -703,34 +686,34 @@ pub(crate) mod tests {
     use super::*;
 
     const VALID: &str = r#"
-schema_version = 2
+schema_version = 3
 track_key = "test-course"
 name = "Track"
 version = "1.0.0"
 [[categories]]
 number = 1
 name = "Week 1"
-[[categories.assignments]]
+[[categories.tasks]]
 id = "download-task"
 name = "Download task"
 backend = "artifact"
 stages = [{ id = "answer", flag = { kind = "pure_random" } }]
-[categories.assignments.build]
-directory = "assignments/download"
+[categories.tasks.build]
+directory = "tasks/download"
 builder = { shell = {} }
-[[categories.assignments.build.output]]
+[[categories.tasks.build.output]]
 key = "binary"
 kind = { resource = "task.bin" }
 "#;
 
     /// The published track contract kept beside its instructions. It is read
     /// at test time because it lives outside this crate's packaged source.
-    pub(crate) fn repository_track_contract() -> AssignmentBuildContract {
+    pub(crate) fn repository_track_contract() -> TaskBuildContract {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../courses/software-hardware-security/track.toml"
+            "/../../tracks/software-hardware-security/track.toml"
         );
-        AssignmentBuildContract::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+        TaskBuildContract::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
     /// Tests never copy values the track contract carries. This snapshot is
@@ -744,34 +727,28 @@ kind = { resource = "task.bin" }
     #[test]
     fn track_shape_accepts_artifact_instance_and_static() {
         let input = format!(
-            "{VALID}\n[[categories.assignments]]\nid = \"instance-task\"\nname = \"Instance\"\nbackend = \"instance\"\n[categories.assignments.build]\ndirectory = \"assignments/instance\"\nbuilder = {{ shell = {{ entrypoint = \"setup.sh\" }} }}\n[[categories.assignments.build.output]]\nkind = {{ instance = \"image.txt\" }}\n[[categories.assignments]]\nid = \"static-task\"\nname = \"Static\"\nbackend = \"static\"\n"
+            "{VALID}\n[[categories.tasks]]\nid = \"instance-task\"\nname = \"Instance\"\nbackend = \"instance\"\n[categories.tasks.build]\ndirectory = \"tasks/instance\"\nbuilder = {{ shell = {{ entrypoint = \"setup.sh\" }} }}\n[[categories.tasks.build.output]]\nkind = {{ instance = \"image.txt\" }}\n[[categories.tasks]]\nid = \"static-task\"\nname = \"Static\"\nbackend = \"static\"\n"
         );
-        let contract = AssignmentBuildContract::parse(&input).unwrap();
+        let contract = TaskBuildContract::parse(&input).unwrap();
         assert_eq!(contract.track_key(), "test-course");
-        assert_eq!(contract.assignments().len(), 3);
+        assert_eq!(contract.tasks().len(), 3);
         assert_eq!(
-            contract.assignment("instance-task").unwrap().backend(),
-            AssignmentBackend::Instance
+            contract.task("instance-task").unwrap().backend(),
+            TaskBackend::Instance
         );
-        assert!(
-            contract
-                .assignment("static-task")
-                .unwrap()
-                .build()
-                .is_none()
-        );
+        assert!(contract.task("static-task").unwrap().build().is_none());
     }
 
     #[test]
     fn rejects_backend_and_output_mismatch() {
         assert!(
-            AssignmentBuildContract::parse(
+            TaskBuildContract::parse(
                 &VALID.replace("backend = \"artifact\"", "backend = \"instance\"")
             )
             .is_err()
         );
         assert!(
-            AssignmentBuildContract::parse(&VALID.replace(
+            TaskBuildContract::parse(&VALID.replace(
                 "kind = { resource = \"task.bin\" }",
                 "kind = { instance = \"image.txt\" }"
             ))
@@ -782,41 +759,39 @@ kind = { resource = "task.bin" }
     #[test]
     fn rejects_unknown_fields_traversal_and_duplicate_keys() {
         assert!(
-            AssignmentBuildContract::parse(
+            TaskBuildContract::parse(
                 &VALID.replace("name = \"Track\"", "name = \"Track\"\nunknown = true")
             )
             .is_err()
         );
         assert!(
-            AssignmentBuildContract::parse(&VALID.replace(
-                "directory = \"assignments/download\"",
+            TaskBuildContract::parse(&VALID.replace(
+                "directory = \"tasks/download\"",
                 "directory = \"../download\""
             ))
             .is_err()
         );
         assert!(
-            AssignmentBuildContract::parse(
-                &VALID.replace("key = \"binary\"", "key = \"../binary\"")
-            )
-            .is_err()
+            TaskBuildContract::parse(&VALID.replace("key = \"binary\"", "key = \"../binary\""))
+                .is_err()
         );
         assert!(
-            AssignmentBuildContract::parse(
+            TaskBuildContract::parse(
                 &VALID.replace("kind = \"pure_random\"", "kind = \"unknown\"")
             )
             .is_err()
         );
         assert!(
-            AssignmentBuildContract::parse(&VALID.replace(
+            TaskBuildContract::parse(&VALID.replace(
                 "kind = \"pure_random\"",
                 "kind = \"pure_random\", length = 32"
             ))
             .is_err()
         );
         let duplicate = format!(
-            "{VALID}\n[[categories.assignments.build.output]]\nkey = \"binary\"\nkind = {{ resource = \"other.bin\" }}\n"
+            "{VALID}\n[[categories.tasks.build.output]]\nkey = \"binary\"\nkind = {{ resource = \"other.bin\" }}\n"
         );
-        assert!(AssignmentBuildContract::parse(&duplicate).is_err());
+        assert!(TaskBuildContract::parse(&duplicate).is_err());
     }
 
     #[test]
@@ -825,25 +800,25 @@ kind = { resource = "task.bin" }
             "flag = { kind = \"pure_random\" }",
             "answer = { kind = \"builder\" }, allow_generated_answer_reuse = true",
         );
-        let parsed = AssignmentBuildContract::parse(&builder).unwrap();
-        let stage = &parsed.assignment("download-task").unwrap().stages()[0];
+        let parsed = TaskBuildContract::parse(&builder).unwrap();
+        let stage = &parsed.task("download-task").unwrap().stages()[0];
         assert_eq!(stage.source(), AnswerSource::Builder);
         assert!(
-            AssignmentBuildContract::parse(&VALID.replace(
+            TaskBuildContract::parse(&VALID.replace(
                 "flag = { kind = \"pure_random\" }",
                 "flag = { kind = \"pure_random\" }, allow_generated_answer_reuse = true"
             ))
             .is_err()
         );
         assert!(
-            AssignmentBuildContract::parse(&VALID.replace(
+            TaskBuildContract::parse(&VALID.replace(
                 "flag = { kind = \"pure_random\" }",
                 "answer = { kind = \"builder\" }, flag = { kind = \"pure_random\" }"
             ))
             .is_err()
         );
         assert!(
-            AssignmentBuildContract::parse(&VALID.replace(
+            TaskBuildContract::parse(&VALID.replace(
                 "flag = { kind = \"pure_random\" }",
                 "answer = { kind = \"unknown\" }"
             ))
@@ -854,12 +829,11 @@ kind = { resource = "task.bin" }
     #[test]
     fn requires_database_shaped_track_key() {
         assert!(
-            AssignmentBuildContract::parse(&VALID.replace("track_key = \"test-course\"\n", ""))
-                .is_err()
+            TaskBuildContract::parse(&VALID.replace("track_key = \"test-course\"\n", "")).is_err()
         );
         for invalid_key in ["ab", "Test-course", "test_track", "test-course-é"] {
             assert!(
-                AssignmentBuildContract::parse(&VALID.replace(
+                TaskBuildContract::parse(&VALID.replace(
                     "track_key = \"test-course\"",
                     &format!("track_key = \"{invalid_key}\"")
                 ))

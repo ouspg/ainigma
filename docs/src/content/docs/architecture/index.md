@@ -9,7 +9,7 @@ sidebar:
 
 Ainigma is currently organized into independently owned areas:
 
-- **Web** contains the learner-facing application.
+- **Web** contains the participant-facing application.
 - **Supabase** contains database-backed services and authentication.
 - **Workers** contains runtime contracts and course workers.
 - **Infrastructure** contains deployment and operations.

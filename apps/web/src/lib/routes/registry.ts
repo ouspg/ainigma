@@ -24,7 +24,7 @@ function courseFilePathParams(params: AstroRouteParams): { readonly path: string
 }
 
 export type CourseWeekContentLocation =
-  | { readonly kind: "assignment"; readonly slug: string }
+  | { readonly kind: "task"; readonly slug: string }
   | { readonly kind: "reading"; readonly slug: string };
 
 export function courseWeekContentSubpath(location: CourseWeekContentLocation): string {
@@ -36,7 +36,7 @@ export function courseWeekContentSubpath(location: CourseWeekContentLocation): s
 
 export function parseCourseWeekContentSubpath(value: string): CourseWeekContentLocation | null {
   const parts = value.split("/");
-  if (parts.length === 1 && parts[0]) return { kind: "assignment", slug: parts[0] };
+  if (parts.length === 1 && parts[0]) return { kind: "task", slug: parts[0] };
   return parts.length === 2 && parts[0] === "readings" && parts[1]
     ? { kind: "reading", slug: parts[1] }
     : null;
@@ -285,7 +285,7 @@ export const routes = {
       asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/repository`),
     parseParams: courseRouteParams,
   }),
-  courseAssignmentWorkspace: defineRoute({
+  courseTaskWorkspace: defineRoute({
     kind: "endpoint",
     pattern: "/api/courses/[offering]/assignment-workspace",
     methods: {
@@ -296,21 +296,21 @@ export const routes = {
       asAppPath(`/api/courses/${encodeSegment(courseRouteKey)}/assignment-workspace`),
     parseParams: courseRouteParams,
   }),
-  courseAssignmentDownload: defineRoute({
+  courseTaskDownload: defineRoute({
     kind: "endpoint",
     pattern: "/api/courses/[offering]/assignment-downloads/[output]",
     methods: { GET: endpointPolicy("courseMember", "none") },
     path: ({
       courseRouteKey,
-      assignmentKey,
+      taskKey,
       outputId,
     }: {
       courseRouteKey: CourseRouteKey;
-      assignmentKey: string;
+      taskKey: string;
       outputId: string;
     }) =>
       asAppPath(
-        `/api/courses/${encodeSegment(courseRouteKey)}/assignment-downloads/${encodeSegment(outputId)}?assignmentKey=${encodeSegment(assignmentKey)}`,
+        `/api/courses/${encodeSegment(courseRouteKey)}/assignment-downloads/${encodeSegment(outputId)}?taskKey=${encodeSegment(taskKey)}`,
       ),
     parseParams: courseRouteParams,
   }),

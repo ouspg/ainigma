@@ -61,9 +61,9 @@ pulumi up --refresh --stack production
 ```
 
 The artifact builder also needs an active verifier pepper. Query
-`private.assignment_verifier_peppers` through the production DB tunnel and use
+`private.task_verifier_peppers` through the production DB tunnel and use
 an active `pepper_key_id`. If none exists, create a random Vault secret and
-register it with `private.register_assignment_verifier_pepper` using the
+register it with `private.register_task_verifier_pepper` using the
 maintenance role before syncing. `FLAG_SALT` is generated once by the sync and
 retained in the encrypted host file. Do not change it for a normal password
 rotation.
@@ -74,12 +74,12 @@ With the admin database connection from the tunnel, the one-time pepper SQL is:
 with secret as (
   select vault.create_secret(
     encode(extensions.gen_random_bytes(32), 'hex'),
-    'ainigma-assignment-verifier-pepper-production',
-    'Production assignment verifier pepper',
+    'ainigma-task-verifier-pepper-production',
+    'Production task verifier pepper',
     null
   ) as id
 )
-select private.register_assignment_verifier_pepper(id) as pepper_key_id
+select private.register_task_verifier_pepper(id) as pepper_key_id
 from secret;
 ```
 
@@ -109,9 +109,9 @@ infra/nix/secrets/workers/production/worker/ainigma_ingress_production_host01.ya
 infra/nix/secrets/workers/production/worker/ainigma_artifact_builder_production_host01.yaml
 ```
 
-Commit the artifact-builder assignment files and the encrypted worker file
+Commit the artifact-builder task files and the encrypted worker file
 before building the NixOS host. The worker module activates only when that
-encrypted file is present in the Git source. Its assignment source is packaged
+encrypted file is present in the Git source. Its task source is packaged
 into an immutable Nix store path and mounted read-only, while the builder and
 sandbox worker share the same rootless Podman store on the worker host.
 

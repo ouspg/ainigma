@@ -43,7 +43,7 @@ comment on column private.track_external_groups.external_group_handle is
 comment on column private.track_external_groups.repository_template_owner is
   'Provider owner of the public repository template; it may differ from the access group.';
 comment on column private.track_external_groups.repository_template_name is
-  'Provider repository name of the public template used for student repositories.';
+  'Provider repository name of the public template used for participant repositories.';
 comment on column private.track_external_groups.email_domain_enforced is
   'Whether email invitation targets must match the configured domain suffixes.';
 comment on column private.track_external_groups.invitation_retention_days is

@@ -231,12 +231,12 @@ select extensions.throws_ok(
 -- Fixture inputs never confer the publisher's authority.
 select t.passes(
   t.denied(
-    'owner', $$select * from t.register_assignment_fixture('staff-review-one')$$, '42501', null, 'x'
+    'owner', $$select * from t.register_task_fixture('staff-review-one')$$, '42501', null, 'x'
   ),
   'fixture registration cannot elevate an authenticated caller'
 );
 select extensions.throws_ok(
-  $$select t.fixture_manifests(array['staff-review-one', 'missing-assignment'])$$, 'P0002', null,
+  $$select t.fixture_manifests(array['staff-review-one', 'missing-task'])$$, 'P0002', null,
   'publication input cannot silently omit a missing fixture');
 
 -- Row visibility.

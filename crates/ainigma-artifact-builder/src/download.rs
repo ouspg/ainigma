@@ -5,7 +5,7 @@ use thiserror::Error;
 
 /// Maximum number of downloadable files one generation may publish.
 pub const MAX_DOWNLOAD_OUTPUTS: usize = 16;
-/// Supabase Storage bucket limit for one assignment download (50 MiB).
+/// Supabase Storage bucket limit for one task download (50 MiB).
 pub const MAX_DOWNLOAD_SIZE_BYTES: u64 = 50 * 1024 * 1024;
 /// Maximum combined size of one generation's downloadable files (200 MiB).
 pub const MAX_TOTAL_DOWNLOAD_SIZE_BYTES: u64 = 200 * 1024 * 1024;
@@ -30,7 +30,7 @@ pub enum DownloadOutputError {
     TotalSizeExceeded,
 }
 
-/// One immutable file emitted by an assignment build.
+/// One immutable file emitted by a task build.
 ///
 /// Construction validates every value that becomes storage or HTTP metadata.
 /// The database repeats these checks at its trust boundary.

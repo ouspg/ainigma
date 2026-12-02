@@ -49,7 +49,7 @@ function learningSnapshot(
   return {
     asOf: "2026-09-18T12:00:00+00:00",
     courseOfferings,
-    assignments: [],
+    tasks: [],
     announcements: [],
     activity,
   };
@@ -82,8 +82,8 @@ describe("buildCourseCatalog", () => {
           eventId: 45,
           offeringKey: courseAOfferingKey,
           courseDefinitionKey: courseBOffering.courseDefinitionKey,
-          assignmentId: null,
-          assignmentKey: null,
+          taskId: null,
+          taskKey: null,
           kind: "offering_access_granted",
           occurredAt: "2026-09-18T11:57:00+00:00",
           isCleared: false,
@@ -147,7 +147,7 @@ describe("getLearningWorkspace", () => {
     );
 
     expect(workspace.courses).toHaveLength(0);
-    expect(workspace.assignments).toHaveLength(0);
+    expect(workspace.tasks).toHaveLength(0);
     expect(workspace.announcements).toHaveLength(0);
     expect(workspace.activity).toHaveLength(0);
   });
@@ -187,8 +187,8 @@ describe("getLearningWorkspace", () => {
             eventId: 42,
             offeringKey: courseAOfferingKey,
             courseDefinitionKey: courseADefinitionKey,
-            assignmentId: "90000000-0000-4000-8000-000000000001",
-            assignmentKey: "investigation-flag",
+            taskId: "90000000-0000-4000-8000-000000000001",
+            taskKey: "investigation-flag",
             kind: "artifact_ready",
             occurredAt: "2026-09-18T11:55:00+00:00",
             isCleared: false,
@@ -203,8 +203,8 @@ describe("getLearningWorkspace", () => {
         eventId: 42,
         offeringKey: courseAOfferingKey,
         courseDefinitionKey: courseADefinitionKey,
-        assignmentId: "90000000-0000-4000-8000-000000000001",
-        assignmentKey: "investigation-flag",
+        taskId: "90000000-0000-4000-8000-000000000001",
+        taskKey: "investigation-flag",
         kind: "artifact",
         occurredAt: "2026-09-18T11:55:00+00:00",
         href: "/courses/test-course-a-local/",
@@ -223,8 +223,8 @@ describe("getLearningWorkspace", () => {
             eventId: 43,
             offeringKey: courseAOfferingKey,
             courseDefinitionKey: courseADefinitionKey,
-            assignmentId: null,
-            assignmentKey: null,
+            taskId: null,
+            taskKey: null,
             kind: "repository_ready",
             occurredAt: "2026-09-18T11:56:00+00:00",
             isCleared: false,
@@ -239,8 +239,8 @@ describe("getLearningWorkspace", () => {
         eventId: 43,
         offeringKey: courseAOfferingKey,
         courseDefinitionKey: courseADefinitionKey,
-        assignmentId: null,
-        assignmentKey: null,
+        taskId: null,
+        taskKey: null,
         kind: "repository",
         occurredAt: "2026-09-18T11:56:00+00:00",
         href: "/courses/test-course-a-local/",
@@ -257,8 +257,8 @@ describe("getLearningWorkspace", () => {
             eventId: 44,
             offeringKey: courseAOfferingKey,
             courseDefinitionKey: courseADefinitionKey,
-            assignmentId: null,
-            assignmentKey: null,
+            taskId: null,
+            taskKey: null,
             kind: "offering_access_granted",
             occurredAt: "2026-09-18T11:57:00+00:00",
             isCleared: false,
@@ -272,8 +272,8 @@ describe("getLearningWorkspace", () => {
         eventId: 44,
         offeringKey: courseAOfferingKey,
         courseDefinitionKey: courseADefinitionKey,
-        assignmentId: null,
-        assignmentKey: null,
+        taskId: null,
+        taskKey: null,
         kind: "course-access",
         occurredAt: "2026-09-18T11:57:00+00:00",
         href: "/courses/test-course-a-local/",

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { fileURLToPath } from "node:url";
 
-import { courseDefinitionReleaseIdSchema } from "./domain/bootstrap-assignment.ts";
+import { trackReleaseIdSchema } from "./domain/bootstrap-task.ts";
 import type { ProcessInvocation } from "./domain/dependency-update.ts";
-import { courseOfferingIdSchema } from "./domain/course-identifiers.ts";
+import { offeringIdSchema } from "./domain/identifiers.ts";
 import { ok } from "./domain/result.ts";
 import { run, type CliIo, type CliRuntime } from "./cli.ts";
 
@@ -70,8 +70,8 @@ describe("ainigma CLI", () => {
   it("generates top-level help from the command definitions", async () => {
     const captured = recordingIo();
     await expect(run(["--help"], captured.io)).resolves.toBe(0);
-    expect(captured.out()).toContain("Course compiler and developer/operator CLI.");
-    expect(captured.out()).toContain("course");
+    expect(captured.out()).toContain("Track compiler and developer/operator CLI.");
+    expect(captured.out()).toContain("track");
     expect(captured.out()).toContain("deps");
     expect(captured.out()).toContain("inspect");
     expect(captured.err()).toBe("");
@@ -79,7 +79,7 @@ describe("ainigma CLI", () => {
 
   it("generates check help, including its declared options", async () => {
     const captured = recordingIo();
-    await expect(run(["course", "check", "--help"], captured.io)).resolves.toBe(0);
+    await expect(run(["track", "check", "--help"], captured.io)).resolves.toBe(0);
     expect(captured.out()).toContain("--file PATH");
     expect(captured.out()).toContain("--stdin");
     expect(captured.out()).toContain("--json");
@@ -95,19 +95,19 @@ describe("ainigma CLI", () => {
     expect(captured.out()).toBe("");
   });
 
-  it("parses and dispatches the temporary remote-instance assignment publication command", async () => {
+  it("parses and dispatches the temporary remote-instance task publication command", async () => {
     const captured = recordingIo();
     const seen: string[] = [];
     await expect(
       run(
         [
-          "course",
-          "publish-bootstrap-assignment",
+          "track",
+          "publish-bootstrap-task",
           "--offering",
           "test-course-a-live",
           "--definition",
           "test-course-a",
-          "--assignment",
+          "--task",
           "buffer-overflow",
           "--deadline",
           "2099-01-01T00:00:00Z",
@@ -121,15 +121,13 @@ describe("ainigma CLI", () => {
         captured.io,
         {
           ...emptyNpmRuntime,
-          assignmentDatabase: async (request) => {
+          taskDatabase: async (request) => {
             seen.push(
-              `${request.assignmentKey}:${request.assignmentVersion}:${request.groupKey}:${request.expectedReleaseId ?? "none"}`,
+              `${request.taskKey}:${request.taskVersion}:${request.categoryKey}:${request.expectedReleaseId ?? "none"}`,
             );
             return ok({
-              track_release_id: courseDefinitionReleaseIdSchema.parse(
-                "60000000-0000-0000-0000-000000000001",
-              ),
-              published_assignment_count: 1,
+              track_release_id: trackReleaseIdSchema.parse("60000000-0000-0000-0000-000000000001"),
+              published_task_count: 1,
             });
           },
         },
@@ -138,8 +136,8 @@ describe("ainigma CLI", () => {
     expect(seen).toEqual(["buffer-overflow:1.0.0:bootstrap:none"]);
     expect(JSON.parse(captured.out())).toMatchObject({
       offering_key: "test-course-a-live",
-      assignment_key: "buffer-overflow",
-      assignment_version: "1.0.0",
+      task_key: "buffer-overflow",
+      task_version: "1.0.0",
       required_worker_capability: "bootstrap-instance",
     });
   });
@@ -154,10 +152,10 @@ describe("ainigma CLI", () => {
   for (const [argv, expected] of [
     [[], "No matching option or command found."],
     [["nonsense"], "Unexpected option or subcommand: `nonsense`."],
-    [["course"], "No matching option or command found."],
-    [["course", "check"], "No matching option found."],
+    [["track"], "No matching option or command found."],
+    [["track", "check"], "No matching option found."],
     [["deps"], "No matching command found."],
-    [["course", "check", "--stdin", "--stdin"], "cannot be used multiple times"],
+    [["track", "check", "--stdin", "--stdin"], "cannot be used multiple times"],
   ] as const) {
     it(`renders Optique's generated usage error for ${argv.join(" ") || "no arguments"}`, async () => {
       const captured = recordingIo();
@@ -171,9 +169,9 @@ describe("ainigma CLI", () => {
   it("decodes a valid command before dispatching it", async () => {
     const captured = recordingIo();
     await expect(
-      run(["course", "check", "--stdin", "--json", "--pretty"], captured.io),
+      run(["track", "check", "--stdin", "--json", "--pretty"], captured.io),
     ).resolves.toBe(1);
-    expect(captured.err()).toContain("ainigma course check (stdin): not implemented yet");
+    expect(captured.err()).toContain("ainigma track check (stdin): not implemented yet");
     expect(captured.out()).toBe("");
   });
 
@@ -190,7 +188,7 @@ describe("ainigma CLI", () => {
     process.env["AINIGMA_LOG_LEVEL"] = "verbose";
     try {
       const captured = recordingIo();
-      await expect(run(["course", "build"], captured.io)).resolves.toBe(2);
+      await expect(run(["track", "build"], captured.io)).resolves.toBe(2);
       expect(captured.err()).toContain("Invalid AINIGMA_LOG_LEVEL: verbose");
     } finally {
       if (previous === undefined) delete process.env["AINIGMA_LOG_LEVEL"];
@@ -261,7 +259,7 @@ describe("ainigma CLI", () => {
   });
 
   it("reports unimplemented non-dependency commands after successful parsing", async () => {
-    for (const argv of [["course", "build"], ["inspect"]]) {
+    for (const argv of [["track", "build"], ["inspect"]]) {
       const captured = recordingIo();
       await expect(run(argv, captured.io)).resolves.toBe(1);
       expect(captured.err()).toContain("not implemented yet");
@@ -624,7 +622,7 @@ describe("ainigma CLI", () => {
           database: async (request) => {
             seen.push(`${request.offeringKey}:${request.status}:${request.membershipVerification}`);
             return ok({
-              courseId: courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001"),
+              offeringId: offeringIdSchema.parse("70000000-0000-0000-0000-000000000001"),
             });
           },
         },
@@ -668,9 +666,9 @@ describe("ainigma CLI", () => {
         {
           ...emptyNpmRuntime,
           database: async (request) => {
-            seen.push(request.githubCourseDefinitionConfiguration);
+            seen.push(request.githubTrackConfiguration);
             return ok({
-              courseId: courseOfferingIdSchema.parse("70000000-0000-0000-0000-000000000001"),
+              offeringId: offeringIdSchema.parse("70000000-0000-0000-0000-000000000001"),
             });
           },
         },

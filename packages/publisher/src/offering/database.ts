@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { QueryResultRow } from "pg";
 
-import { courseOfferingIdSchema } from "../domain/course-identifiers.ts";
+import { offeringIdSchema } from "../domain/identifiers.ts";
 import type { OfferingCreateRequest } from "../domain/offering-create.ts";
 import { err, ok, type Result } from "../domain/result.ts";
 import {
@@ -62,10 +62,10 @@ export function offeringDatabaseUrl(
  * `satisfies` clause keeps the key tied to the statement's alias.
  */
 const bootstrapRowSchema = z.strictObject({
-  offering_id: courseOfferingIdSchema,
+  offering_id: offeringIdSchema,
 } satisfies Record<
   typeof bootstrapResultColumn,
-  typeof courseOfferingIdSchema
+  typeof offeringIdSchema
 >) satisfies z.ZodType<OfferingBootstrapRow>;
 
 export function postgresOfferingDatabase(
@@ -77,12 +77,9 @@ export function postgresOfferingDatabase(
     try {
       await client.connect();
       await client.query("begin");
-      if (request.githubCourseDefinitionConfiguration !== null) {
+      if (request.githubTrackConfiguration !== null) {
         await client.query(githubConfigurationStatement, [
-          ...githubConfigurationParameters(
-            request.courseDefinitionKey,
-            request.githubCourseDefinitionConfiguration,
-          ),
+          ...githubConfigurationParameters(request.trackKey, request.githubTrackConfiguration),
         ]);
       }
       // Spreading keeps the readonly parameter tuple without an assertion.
@@ -98,7 +95,7 @@ export function postgresOfferingDatabase(
         });
       }
       await client.query("commit");
-      return ok({ courseId: row.data.offering_id });
+      return ok({ offeringId: row.data.offering_id });
     } catch (error: unknown) {
       await client.query("rollback").catch(() => undefined);
       return err(describeBootstrapFailure(postgresFailure(error)));

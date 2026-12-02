@@ -23,7 +23,7 @@ variable, or state-path aliases. Drain any sandbox worker test host before
 switching its service definition; old and new service identities must not run
 against the same worker registration or local state.
 
-There is no worker-owned learner shell. The loopback TCP mapping is the sole
+There is no worker-owned participant shell. The loopback TCP mapping is the sole
 ingress destination of a lab.
 
 ## Lifecycle guarantees
@@ -91,7 +91,7 @@ that login's `session_user` to one registered worker host.
 The outer Tokio coordinator owns short SQLx RPCs, lease timers, and one
 `PgListener`. `LISTEN ainigma_assignment_work` is only a fast wake-up. On
 startup and at a bounded interval it also calls the durable
-`claim_next_assignment_work` RPC, so lost/coalesced notifications are safe.
+`claim_next_task_work` RPC, so lost/coalesced notifications are safe.
 PGMQ visibility, fenced operation leases, and terminal database transactions
 remain authoritative.
 
@@ -114,8 +114,8 @@ means the worker verified readiness during provisioning. A delayed durable
 the cleanup immediately visible. The one health event is loss: every 15
 seconds the worker lists the engine once, and a sandbox the engine no longer
 runs or lists (it died, or did not survive a host restart) is reported with
-`report_assignment_instance_lost`, as is every stopped sandbox found at
-startup. A ready lab's cleanup then runs at once, freeing the learner's
+`report_task_instance_lost`, as is every stopped sandbox found at
+startup. A ready lab's cleanup then runs at once, freeing the participant's
 capacity. When the report says no open lab owns the sandbox, the worker removes
 it itself, so no sandbox outlives its lab. An unknown liveness answer reports
 nothing. The worker stores the public ingress
@@ -157,8 +157,8 @@ configuration and specifications rather than serving the sandbox
 with another isolation model, and the `smolvm` examples require
 `--features smolvm`. `AINIGMA_SANDBOX_ISOLATION_PROFILE` selects the trusted
 `standard` or `setuid-exercise` profile. The latter omits only Podman's
-`no-new-privileges` control for assignments whose intended path executes a
-setuid binary; learner input and image metadata cannot select the profile.
+`no-new-privileges` control for tasks whose intended path executes a
+setuid binary; participant input and image metadata cannot select the profile.
 `AINIGMA_SANDBOX_STATE_DIR` holds the lock that keeps one worker process per
 engine, and the SmolVM OCI image views.
 
@@ -213,7 +213,7 @@ container has worker-ownership, instance, isolation-profile, and recorded
 specification labels. Reconnect and cleanup inspect those labels and refuse a
 foreign or differently configured same-name container.
 
-A learner container runs rootless with a unique automatic subordinate-ID range,
+A participant container runs rootless with a unique automatic subordinate-ID range,
 all capabilities dropped, a read-only root, bounded tmpfs and logs, private
 namespaces, cgroup/ulimit bounds, an internal DNS-disabled per-instance network,
 and a loopback-only published service. The standard profile enables
@@ -257,12 +257,12 @@ leak into the shared supervisor contract.
 The manual real-VM harness runs the worker against a disposable clone of the
 local database, with restricted worker and ingress logins and a private SmolVM
 engine data directory. It boots a batch of echo-image labs for several
-learners, and one learner reaches its lab the way a learner would: through
+participants, and one participant reaches its lab the way a participant would: through
 `ainigma-ingress-worker` with the ticket the database issued, across the
 worker's challenge socket to the VM, while a wrong ticket is refused. Both
 services run as one account there, so their UID checks pass by equality; the
 two-user separation still needs Linux. The harness then ends labs every way a
-lab can end: capacity, learner stop, membership revocation, restart, lifetime
+lab can end: capacity, participant stop, membership revocation, restart, lifetime
 expiry, worker crashes before, during and after provisions and cleanups, and a
 VM dying underneath the worker. After every step the engine must run exactly
 the labs the database calls ready, and at the end nothing may remain. A

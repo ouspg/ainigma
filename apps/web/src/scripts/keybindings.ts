@@ -3,7 +3,7 @@ const isEditableTarget = (target: EventTarget | null): boolean =>
   target.closest("input, textarea, select, [contenteditable]") !== null;
 
 const selectOpenCodePreview = (): boolean => {
-  const dialog = document.querySelector<HTMLDialogElement>(".assignment-file-dialog[open]");
+  const dialog = document.querySelector<HTMLDialogElement>(".task-file-dialog[open]");
   const code = dialog?.querySelector("pre code");
   if (!(dialog instanceof HTMLDialogElement) || !(code instanceof HTMLElement)) return false;
 

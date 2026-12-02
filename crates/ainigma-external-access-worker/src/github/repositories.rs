@@ -31,7 +31,7 @@ impl RepositoryLookup {
     }
 }
 
-/// Idempotently ensure the student repository exists: adopt an existing
+/// Idempotently ensure the participant repository exists: adopt an existing
 /// private repository when the course user already maintains it, otherwise
 /// generate it from the template when absent and verify that it is one this
 /// worker generated and that it has content before the job is recorded

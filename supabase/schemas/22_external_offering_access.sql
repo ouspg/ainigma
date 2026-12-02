@@ -638,7 +638,7 @@ $function$;
 -- Called only by the trusted provider integration after it has confirmed the
 -- stable user ID is an active membership in the offering organization. An
 -- invitation ID is required for invitation-based access, but is null when
--- confirming a student who was already a member. The username is a current
+-- confirming a participant who was already a member. The username is a current
 -- provider API handle, not the identity key.
 create function private.confirm_external_offering_access(
   p_offering_id uuid,

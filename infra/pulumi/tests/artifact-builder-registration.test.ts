@@ -38,9 +38,9 @@ void test("artifact builder registration binds only its login and supported back
   const sql = artifactBuilderRegistrationSql(configured);
   assert.match(sql, /register_worker_host/);
   assert.match(sql, /'artifact_builder'::private.worker_kind/);
-  assert.match(sql, /register_worker_assignment_support/);
-  assert.match(sql, /'instance'::private.assignment_backend/);
-  assert.match(sql, /'artifact'::private.assignment_backend/);
+  assert.match(sql, /register_worker_task_support/);
+  assert.match(sql, /'instance'::private.task_backend/);
+  assert.match(sql, /'artifact'::private.task_backend/);
   assert.match(sql, /setuid-exercise/);
   assert.ok(!sql.includes("undefined"));
 });

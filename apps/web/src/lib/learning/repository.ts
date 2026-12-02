@@ -17,7 +17,7 @@ type DatabaseProgressStatus = PublicRpcRow<"get_my_offering_progress">["progress
 type ActivityEventRow = PrivateTables<{ schema: "private" }, "participant_activity_events">;
 type DatabaseActivityKind = ActivityEventRow["event_kind"];
 const ACTIVITY_PAGE_SIZE = 50;
-type DatabaseActivityRow = PublicRpcRow<"list_my_activity", "assignment_id" | "assignment_key">;
+type DatabaseActivityRow = PublicRpcRow<"list_my_activity", "task_id" | "task_key">;
 
 const databaseProgressStatusSchema = exhaustiveStringEnumSchema<DatabaseProgressStatus>()([
   "not_started",
@@ -29,7 +29,7 @@ const databaseActivityKindSchema = exhaustiveStringEnumSchema<DatabaseActivityKi
   "instance_ready",
   "repository_ready",
   "offering_access_granted",
-  "assignment_completed",
+  "task_completed",
 ]);
 const fractionPartSchema = z.string().regex(/^(0|[1-9]\d*)$/);
 const positiveFractionPartSchema = z.string().regex(/^[1-9]\d*$/);
@@ -42,10 +42,10 @@ const activityBaseSchema = {
   occurred_at: z.iso.datetime({ offset: true }),
   is_cleared: z.boolean(),
 } as const;
-const assignmentActivitySchema = z.strictObject({
+const taskActivitySchema = z.strictObject({
   ...activityBaseSchema,
-  assignment_id: z.uuid(),
-  assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
+  task_id: z.uuid(),
+  task_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
   activity_kind: databaseActivityKindSchema.exclude([
     "repository_ready",
     "offering_access_granted",
@@ -53,18 +53,18 @@ const assignmentActivitySchema = z.strictObject({
 });
 const repositoryActivitySchema = z.strictObject({
   ...activityBaseSchema,
-  assignment_id: z.null(),
-  assignment_key: z.null(),
+  task_id: z.null(),
+  task_key: z.null(),
   activity_kind: z.literal("repository_ready"),
 });
 const courseAccessActivitySchema = z.strictObject({
   ...activityBaseSchema,
-  assignment_id: z.null(),
-  assignment_key: z.null(),
+  task_id: z.null(),
+  task_key: z.null(),
   activity_kind: z.literal("offering_access_granted"),
 });
 const activitySchema = z.discriminatedUnion("activity_kind", [
-  assignmentActivitySchema,
+  taskActivitySchema,
   repositoryActivitySchema,
   courseAccessActivitySchema,
 ]) satisfies z.ZodType<DatabaseActivityRow>;
@@ -99,13 +99,13 @@ const workspaceResponseSchema = z
         published_at: z.iso.datetime({ offset: true }),
       }),
     ),
-    assignments: z
+    tasks: z
       .array(
         z.strictObject({
           id: z.uuid(),
           offering_key: courseOfferingKeySchema,
           track_key: courseDefinitionKeySchema,
-          assignment_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
+          task_key: z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/),
           effective_deadline: z.iso.datetime({ offset: true }).nullable(),
           progress_status: databaseProgressStatusSchema,
         }),
@@ -117,7 +117,7 @@ const workspaceResponseSchema = z
     // Deploy the accepting web parser before adding pagination metadata to the RPC.
     activity_has_more: z.boolean().optional(),
   })
-  .refine((response) => (response.assignments === undefined) !== (response.agenda === undefined), {
+  .refine((response) => (response.tasks === undefined) !== (response.agenda === undefined), {
     message: "Learning workspace must contain either assignments or the legacy agenda.",
   });
 
@@ -140,11 +140,11 @@ export interface LearningAnnouncementSnapshot {
   readonly publishedAt: string;
 }
 
-export interface LearningAssignmentSnapshot {
+export interface LearningTaskSnapshot {
   readonly id: string;
   readonly offeringKey: CourseOfferingKey;
   readonly courseDefinitionKey: CourseDefinitionKey;
-  readonly assignmentKey: string;
+  readonly taskKey: string;
   readonly effectiveDeadline: string | null;
   readonly status: CourseStatus;
 }
@@ -160,21 +160,21 @@ interface LearningActivitySnapshotBase {
 export type LearningActivitySnapshot = LearningActivitySnapshotBase &
   (
     | {
-        readonly assignmentId: string;
-        readonly assignmentKey: string;
+        readonly taskId: string;
+        readonly taskKey: string;
         readonly kind: Exclude<
           DatabaseActivityKind,
           "repository_ready" | "offering_access_granted"
         >;
       }
     | {
-        readonly assignmentId: null;
-        readonly assignmentKey: null;
+        readonly taskId: null;
+        readonly taskKey: null;
         readonly kind: Extract<DatabaseActivityKind, "repository_ready">;
       }
     | {
-        readonly assignmentId: null;
-        readonly assignmentKey: null;
+        readonly taskId: null;
+        readonly taskKey: null;
         readonly kind: Extract<DatabaseActivityKind, "offering_access_granted">;
       }
   );
@@ -182,7 +182,7 @@ export type LearningActivitySnapshot = LearningActivitySnapshotBase &
 export interface LearningSnapshot {
   readonly asOf: string;
   readonly courseOfferings: readonly CourseOfferingSnapshot[];
-  readonly assignments: readonly LearningAssignmentSnapshot[];
+  readonly tasks: readonly LearningTaskSnapshot[];
   readonly announcements: readonly LearningAnnouncementSnapshot[];
   readonly activity: readonly LearningActivitySnapshot[];
   readonly activityHasMore?: boolean;
@@ -217,16 +217,16 @@ function activitySnapshot(row: z.output<typeof activitySchema>): LearningActivit
   if (row.activity_kind === "repository_ready" || row.activity_kind === "offering_access_granted") {
     return {
       ...base,
-      assignmentId: null,
-      assignmentKey: null,
+      taskId: null,
+      taskKey: null,
       kind: row.activity_kind,
     };
   }
 
   return {
     ...base,
-    assignmentId: row.assignment_id,
-    assignmentKey: row.assignment_key,
+    taskId: row.task_id,
+    taskKey: row.task_key,
     kind: row.activity_kind,
   };
 }
@@ -258,13 +258,13 @@ export function parseLearningSnapshot(data: unknown): LearningSnapshot {
       title: announcement.title,
       publishedAt: announcement.published_at,
     })),
-    assignments: (result.assignments ?? []).map((assignment) => ({
-      id: assignment.id,
-      offeringKey: assignment.offering_key,
-      courseDefinitionKey: assignment.track_key,
-      assignmentKey: assignment.assignment_key,
-      effectiveDeadline: assignment.effective_deadline,
-      status: courseStatus(assignment.progress_status),
+    tasks: (result.tasks ?? []).map((task) => ({
+      id: task.id,
+      offeringKey: task.offering_key,
+      courseDefinitionKey: task.track_key,
+      taskKey: task.task_key,
+      effectiveDeadline: task.effective_deadline,
+      status: courseStatus(task.progress_status),
     })),
     activity: result.activity.map(activitySnapshot),
     ...(result.activity_has_more === undefined

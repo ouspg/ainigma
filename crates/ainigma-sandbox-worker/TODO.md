@@ -37,8 +37,8 @@ Recommended flow:
 Layer policy matters:
 
 - Cache secret-free base/toolchain layers globally on each worker.
-- Put the per-learner flag/run-specific content in one final private layer.
-- Cache that final layer only under a private per-resource policy; never mount or reuse it for another learner.
+- Put the per-participant flag/run-specific content in one final private layer.
+- Cache that final layer only under a private per-resource policy; never mount or reuse it for another participant.
 - Pin referenced cache entries while VMs use them; evict unreferenced layers under a disk budget.
 
 Downloads run outside the supervisor command handler, with bounded subprocess

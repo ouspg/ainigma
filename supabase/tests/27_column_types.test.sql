@@ -14,8 +14,8 @@ insert into t.domain_cases values
   ('private.network_host', 'lab.example.test', 'lab example'),
   ('private.network_port', '65535', '65536'),
   ('private.queue_message_id', '1', '0'),
-  ('private.assignment_capability_set', '{artifact:build}', '{artifact:build,artifact:build}'),
-  ('private.assignment_label_map', '{"os": "linux"}', '{"os": ""}');
+  ('private.task_capability_set', '{artifact:build}', '{artifact:build,artifact:build}'),
+  ('private.task_label_map', '{"os": "linux"}', '{"os": ""}');
 
 select extensions.lives_ok(
   pg_catalog.format('select %L::%s', case_row.valid, case_row.domain_name),
@@ -56,31 +56,31 @@ select extensions.throws_ok(
   'a queue receipt cannot exist without its message');
 
 -- The evidence tables keep only the identity they point at. Their narrower
--- keys must still refuse a row that mixes two assignments.
+-- keys must still refuse a row that mixes two tasks.
 select t.register_pepper();
-select t.publish_assignments(array['scoring-one', 'static-one']);
-select t.act('memberCourseA', $$select public.request_assignment_generation(
-  t.assignment_id('scoring-one'), t.assignment_version('scoring-one'), 'integrity-generation')$$);
-select t.act('memberCourseA', $$select public.submit_assignment_answer(
-  t.assignment_id('scoring-one'), 'letmein', 'integrity-answer', 'required')$$);
+select t.publish_tasks(array['scoring-one', 'static-one']);
+select t.act('memberCourseA', $$select public.request_task_generation(
+  t.task_id('scoring-one'), t.task_version('scoring-one'), 'integrity-generation')$$);
+select t.act('memberCourseA', $$select public.submit_task_answer(
+  t.task_id('scoring-one'), 'letmein', 'integrity-answer', 'required')$$);
 select t.remember('other_version', (
-  select assignment.assignment_version_id::text from private.assignments as assignment
-  where assignment.id = t.assignment_id('static-one')));
-select t.remember('other_subpart', (
-  select subpart.id::text from private.assignment_version_subparts as subpart
-  where subpart.assignment_version_id = t.id('other_version') and subpart.subpart_key = 'answer'));
+  select task.task_version_id::text from private.tasks as task
+  where task.id = t.task_id('static-one')));
+select t.remember('other_stage', (
+  select stage.id::text from private.task_version_stages as stage
+  where stage.task_version_id = t.id('other_version') and stage.stage_key = 'answer'));
 select extensions.throws_ok(
-  $$update private.assignment_subpart_progress set subpart_id = t.id('other_subpart')
-    where profile_id = t.profile('memberCourseA') and assignment_id = t.assignment_id('scoring-one')$$,
-  '23503', null, 'progress cannot point at a subpart of another version');
+  $$update private.task_stage_progress set stage_id = t.id('other_stage')
+    where profile_id = t.profile('memberCourseA') and task_id = t.task_id('scoring-one')$$,
+  '23503', null, 'progress cannot point at a stage of another version');
 select extensions.throws_ok(
-  $$update private.assignment_subpart_progress set assignment_version_id = t.id('other_version')
-    where profile_id = t.profile('memberCourseA') and assignment_id = t.assignment_id('scoring-one')$$,
+  $$update private.task_stage_progress set task_version_id = t.id('other_version')
+    where profile_id = t.profile('memberCourseA') and task_id = t.task_id('scoring-one')$$,
   '23503', null, 'progress cannot claim a version other than its generation''s');
 select extensions.throws_ok(
-  $$update private.assignment_generations set assignment_version_id = t.id('other_version')
-    where profile_id = t.profile('memberCourseA') and assignment_id = t.assignment_id('scoring-one')$$,
-  '23503', null, 'a generation cannot take a version of another assignment definition');
+  $$update private.task_generations set task_version_id = t.id('other_version')
+    where profile_id = t.profile('memberCourseA') and task_id = t.task_id('scoring-one')$$,
+  '23503', null, 'a generation cannot take a version of another task definition');
 
 select * from extensions.finish();
 rollback;

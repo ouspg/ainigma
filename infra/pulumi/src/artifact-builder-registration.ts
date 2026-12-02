@@ -3,11 +3,11 @@ import { local } from "@pulumi/command";
 import { isRecord, isWorkerLogin } from "./validation.ts";
 import type { WorkerDefinition } from "./worker-secrets.ts";
 import {
-  configuredWorkerAssignmentSupport,
-  registerWorkerAssignmentSupportSql,
+  configuredWorkerTaskSupport,
+  registerWorkerTaskSupportSql,
   sqlLiteral,
-  type WorkerAssignmentSupport,
-} from "./worker-assignment-support.ts";
+  type WorkerTaskSupport,
+} from "./worker-task-support.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -15,7 +15,7 @@ export interface ArtifactBuilderRegistration {
   readonly hostId: string;
   readonly login: string;
   readonly label: string;
-  readonly support: readonly WorkerAssignmentSupport[];
+  readonly support: readonly WorkerTaskSupport[];
 }
 
 function requiredString(value: Record<string, unknown>, key: string): string {
@@ -45,7 +45,7 @@ export function configuredArtifactBuilderRegistration(
   ) {
     throw new Error("artifactBuilder host identity is invalid or its login is not configured");
   }
-  const support = configuredWorkerAssignmentSupport(value["support"], "artifactBuilder", [
+  const support = configuredWorkerTaskSupport(value["support"], "artifactBuilder", [
     "instance",
     "artifact",
   ]);
@@ -58,7 +58,7 @@ export function artifactBuilderRegistrationSql(registration: ArtifactBuilderRegi
     `select private.register_worker_host(${sqlLiteral(registration.hostId)}::uuid, ${sqlLiteral(registration.login)}::name, 'artifact_builder'::private.worker_kind, ${sqlLiteral(registration.label)}, null);`,
   ];
   for (const support of registration.support) {
-    statements.push(registerWorkerAssignmentSupportSql(registration.hostId, support));
+    statements.push(registerWorkerTaskSupportSql(registration.hostId, support));
   }
   statements.push("commit;");
   return `${statements.join("\n")}\n`;

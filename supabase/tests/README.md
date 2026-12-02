@@ -33,7 +33,7 @@ must be made:
 Supabase grants `anon` and `authenticated` full table privileges on
 `realtime.messages` and `storage.objects`, so their policies are the only
 barrier. `28_realtime_boundary` and the download block of
-`18_assignment_worker_delivery` run those policies as every actor, setting
+`18_task_worker_delivery` run those policies as every actor, setting
 `realtime.topic` and `storage.operation` the way Realtime and Storage do. These
 two settings are the only ones the lint lets a suite pass to `set_config`.
 
@@ -73,7 +73,7 @@ when the boundary it guards is broken.
 - **World.** `fixtures/world.sql` is the only place that names seeded courses,
   catalog fixtures, trusted platform roles and the SQLSTATEs that count as a
   denial. Suites refer to `t.offering('a')`, `t.offering_id('a')`,
-  `t.profile('owner')` and `t.assignment_id('scoring-one')`. Seeded people are
+  `t.profile('owner')` and `t.task_id('scoring-one')`. Seeded people are
   resolved by persona key from `dev-personas.json`, never copied.
 - **Scenario values.** `t.remember(name, value)` writes a name once;
   `t.id(name)` and `t.ref(name)` read it and raise if it is missing.
@@ -108,7 +108,7 @@ when the boundary it guards is broken.
   rows whose columns equal the values in the `match` JSON object, read as the
   test owner. An empty match or an unknown column raises. Use it instead of a
   hand-written `count(*)`; joins and non-equality conditions still need SQL.
-- **Setup.** `t.register_pepper()` and `t.publish_assignment(key)` publish a
+- **Setup.** `t.register_pepper()` and `t.publish_task(key)` publish a
   catalog fixture through the real capability RPCs and raise if a step fails.
   The `t.register_*_fixture` helpers run single steps as the calling actor.
 
@@ -130,7 +130,7 @@ database into a disposable one and never write to the development database.
   the Rust artifact builder against the clone, then grades the downloads.
 - `vp run supabase:test:concurrency` drives separate, restricted database
   logins to check lock ordering and lease renewal across real connections.
-  It proves the lock order in `24_assignment_operations.sql`: participants in one
+  It proves the lock order in `24_task_operations.sql`: participants in one
   course run in parallel, while one participant's work and course-wide changes
   wait for each other.
   Challenge admission, claim, renewal and close identify the relay by its
@@ -138,7 +138,7 @@ database into a disposable one and never write to the development database.
   rules are tested here. Suite 18 covers the session-closing triggers, which do
   not depend on the login.
 
-Both reuse `18_assignment_worker_delivery.test.sql` as committed setup, up to a
+Both reuse `18_task_worker_delivery.test.sql` as committed setup, up to a
 named marker comment in that suite (`-- STORAGE_E2E_BUILD_CLAIM_READY`,
 `-- CONCURRENCY_INSTANCE_READY`). `harness.mjs` inlines `\ir` includes and
 drops the toolkit schema before each commit. Keep those markers when editing

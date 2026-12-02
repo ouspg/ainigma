@@ -76,7 +76,7 @@ and 2 + 2 GiB.
 
 - **Database and API:** Ainigma's Supabase CLI ports (API `54321`, Postgres
   `54322`) or its Docker network.
-- **Lab access:** a participant's ticket from `public.get_my_challenge_ticket()`;
+- **Lab access:** a participant's ticket from `public.get_my_ingress_ticket()`;
   connect to the advertised host and port, send `AINIGMA/1 <ticket>\r\n`, expect
   `OK\n`, then the bytes are the lab's.
 - **Another Supabase project** needs its own `project_id` and port block.

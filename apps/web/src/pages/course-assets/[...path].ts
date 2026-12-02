@@ -14,7 +14,7 @@ import {
 import { courseAssetUrl } from "../../lib/learning/course-asset-path";
 import { logEvent, logOperationError } from "../../lib/observability/log";
 
-const developmentAssetRoot = fileURLToPath(new URL("../../../../../courses/", import.meta.url));
+const developmentAssetRoot = fileURLToPath(new URL("../../../../../tracks/", import.meta.url));
 
 /** Production serves only the absolute root its wrapper configures, never a cwd-relative guess. */
 function assetRoot(): string | null {

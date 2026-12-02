@@ -18,7 +18,7 @@ have one policy, and course assets are served only from a build-time allowlist.
 | 4   | Constrain the file-preview HTML sink                      | Done                      |
 | 5   | Validate configuration once, and fail closed              | Done, without `astro:env` |
 | 6   | Run the web checks in CI                                  | Deferred                  |
-| 7   | Break up `AssignmentWorkspaceIsland`                      | Done                      |
+| 7   | Break up `TaskWorkspaceIsland`                            | Done                      |
 | 8   | One browser API client instead of three                   | Done                      |
 | 9   | Converge the two answer-submission paths                  | Done                      |
 | 10  | Split `routes.ts` by concern, parse every param there     | Done                      |
@@ -106,14 +106,14 @@ Not added in this pass. The checks it would run are unchanged: `check:web`, `tes
 (which runs the bundle and CSP checks), `npm audit --audit-level=high`, generated-file drift, and
 `test:auth` with a local Supabase.
 
-### 7. `AssignmentWorkspaceIsland` — done (955 → 544 lines)
+### 7. `TaskWorkspaceIsland` — done (955 → 544 lines)
 
-- `lib/assignment-workspace/workspace-state.ts`: one reducer holds the last confirmed workspace,
+- `lib/task-workspace/workspace-state.ts`: one reducer holds the last confirmed workspace,
   whether the latest load failed, the single user request in flight (`refreshing`, `starting`,
   `controlling`), the stop/restart confirmation bound to its instance, and the ticket as
   `hidden | revealing | shown(rotation)`. The six booleans and two reset effects are gone, and a
   ticket that arrives after the lab stopped stays hidden.
-- `lib/assignment-workspace/display.ts`: the pure formatting and display rules.
+- `lib/task-workspace/display.ts`: the pure formatting and display rules.
 - `islands/workspace/`: `useWorkspacePolling` (discards a poll that resolves after the state
   changed), `useAnnounceWhenShown`, and the connection limits, connection examples, ticket panel
   and downloads sections.
@@ -129,13 +129,13 @@ handles it differently yet.
 
 ### 9. One answer path — done
 
-`courses/test-course-a/week-01/packet-traces.mdx` now uses `AssignmentWorkspace` (a worksheet for
+`tracks/test-course-a/week-01/packet-traces.mdx` now uses `TaskWorkspace` (a worksheet for
 `packet-triage`, `answerKind="flag"` for `investigation-flag`). The challenge endpoint, its client,
 both islands, both content components, `src/data/challenges.json`, the progress hook, the
 bookmark helper and the unused Sätteri activity-outline plugin are deleted. The `packet-triage`
-seed drops its required bookmark subpart, which no UI can complete any more. Reapply
-`supabase/assignment-seed.sql` after the next reset to try the page; the current local database
-has no test-course-A assignments.
+seed drops its required bookmark stage, which no UI can complete any more. Reapply
+`supabase/task-seed.sql` after the next reset to try the page; the current local database
+has no test-course-A tasks.
 
 ### 10. Routes — done
 
@@ -162,8 +162,8 @@ carried over.
 ### 13. Bundle-budget ratchet — done
 
 `--write` only lowers budgets and refuses growth; `--write --allow-growth` raises them. The desk
-and assignment profiles now count `client:visible` and `client:idle` islands as deferred, which is
-when they load. `challengePage` became `assignmentPage`.
+and task profiles now count `client:visible` and `client:idle` islands as deferred, which is
+when they load. `ingressPage` became `taskPage`.
 
 ### 14. Dependency follow-ups — open
 
@@ -189,7 +189,7 @@ pull in the 0.7 spring animator, gesture host and expanded layer runtime. Measur
 | `TextInput`        | 40.0 KB | 50.5 KB |
 | `Button`           | 31.8 KB | 43.5 KB |
 
-Current sizes (gzip): desk 246 KB initial + 137 KB deferred; assignment page 246 KB + 171 KB.
+Current sizes (gzip): desk 246 KB initial + 137 KB deferred; task page 246 KB + 171 KB.
 Suggested order, re-measuring with `vp run bundle:baseline` after each step:
 
 1. **Replace `SegmentedControl` and `Popover` inside islands** with native elements: a radio group
@@ -203,8 +203,8 @@ Suggested order, re-measuring with `vp run bundle:baseline` after each step:
 
 ### 16. Remove the unused bookmark RPC — open (new)
 
-With the challenge endpoint gone, the web app no longer calls `set_my_assignment_bookmark`.
-Bookmark subparts remain in the schema (the publisher's bootstrap assignment uses one, not
+With the challenge endpoint gone, the web app no longer calls `set_my_task_bookmark`.
+Bookmark stages remain in the schema (the publisher's bootstrap task uses one, not
 required), so only the learner-facing RPC and its grant are candidates for removal, through the
 declarative schema files.
 

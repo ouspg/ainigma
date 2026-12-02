@@ -19,9 +19,9 @@ const participant = course.participant;
 function getWeekContentSummary(week: CourseInfo["weeks"][number]): string {
   const parts: string[] = [];
 
-  if (week.assignments.length > 0) {
+  if (week.tasks.length > 0) {
     parts.push(
-      `${week.assignments.length} ${week.assignments.length === 1 ? copy.activity : copy.activities}`,
+      `${week.tasks.length} ${week.tasks.length === 1 ? copy.activity : copy.activities}`,
     );
   }
 

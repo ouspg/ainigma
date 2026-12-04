@@ -77,6 +77,9 @@ begin;
 \else
   -- Create a disposable definition/release/offering when the clean database
   -- does not contain the configured offering yet.
+  insert into private.tracks (track_key)
+  values (:'test_track_key');
+
   insert into private.track_external_groups (
     track_key,
     provider_kind,

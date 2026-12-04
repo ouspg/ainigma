@@ -13,7 +13,7 @@ begin
     from (values
       ('ainigma_function_owner'::name),
       ('ainigma_maintenance'::name),
-      ('ainigma_external_provisioning_worker'::name),
+      ('ainigma_external_provisioning_worker'::name), -- teaching only
       ('ainigma_publisher'::name),
       ('ainigma_artifact_builder'::name),
       ('ainigma_artifact_storage_uploader'::name),

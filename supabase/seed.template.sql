@@ -100,6 +100,9 @@ select private.sync_auth_identity((persona ->> 'identityId')::uuid)
 from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as data(persona);
 reset role;
 
+insert into private.tracks (track_key)
+values ('test-course-a'), ('test-course-b');
+
 insert into private.track_external_groups (
   track_key,
   provider_kind,

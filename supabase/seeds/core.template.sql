@@ -1,0 +1,192 @@
+-- Development personas, tracks, releases, offerings and memberships.
+-- The teaching project loads these on reset. Range pgTAP suites load them
+-- inside their test transaction. The persona payload comes from dev-personas.json.
+
+grant ainigma_maintenance to postgres;
+
+select set_config(
+  'ainigma_seed.personas',
+  $ainigma_fixture$
+{{DEV_PERSONAS_JSON}}
+$ainigma_fixture$,
+  false
+);
+
+insert into auth.users (
+  instance_id,
+  id,
+  aud,
+  role,
+  email,
+  confirmation_token,
+  recovery_token,
+  email_change_token_current,
+  email_change_token_new,
+  email_change,
+  phone_change_token,
+  phone_change,
+  reauthentication_token,
+  raw_app_meta_data,
+  raw_user_meta_data,
+  created_at,
+  updated_at
+)
+select
+  '00000000-0000-0000-0000-000000000000'::uuid,
+  (persona ->> 'userId')::uuid,
+  'authenticated',
+  'authenticated',
+  persona ->> 'email',
+  '',
+  '',
+  '',
+  '',
+  '',
+  '',
+  '',
+  '',
+  '{"provider":"github","providers":["github"]}'::jsonb,
+  '{}'::jsonb,
+  clock_timestamp(),
+  clock_timestamp()
+from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as data(persona);
+
+insert into auth.identities (
+  id,
+  provider_id,
+  user_id,
+  identity_data,
+  provider,
+  created_at,
+  updated_at
+)
+select
+  (persona ->> 'identityId')::uuid,
+  persona ->> 'providerId',
+  (persona ->> 'userId')::uuid,
+  jsonb_build_object(
+    'sub', persona ->> 'providerId',
+    'user_name', 'ainigma-local-' || (persona ->> 'key'),
+    'email', persona ->> 'email',
+    'email_verified', true
+  ),
+  'github',
+  clock_timestamp(),
+  clock_timestamp()
+from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as data(persona);
+
+select set_config(
+  'ainigma_seed.profile_ids',
+  coalesce(
+    (
+      select jsonb_object_agg(persona ->> 'key', link.profile_id::text)::text
+      from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as data(persona)
+      join private.auth_user_links as link
+        on link.auth_user_id = (persona ->> 'userId')::uuid
+    ),
+    '{}'::text
+  ),
+  false
+);
+
+update public.profiles as profile
+set display_name = persona ->> 'profileLabel'
+from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as data(persona)
+join private.auth_user_links as link
+  on link.auth_user_id = (persona ->> 'userId')::uuid
+where profile.id = link.profile_id;
+
+set role ainigma_maintenance;
+select private.sync_auth_identity((persona ->> 'identityId')::uuid)
+from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as data(persona);
+reset role;
+
+insert into private.tracks (track_key)
+values ('test-course-a'), ('test-course-b');
+
+insert into private.track_releases (
+  id,
+  track_key,
+  source_commit_sha,
+  track_release_digest,
+  artifact_ref
+)
+values
+  (
+    '60000000-0000-0000-0000-000000000001',
+    'test-course-a',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    'ainigma-dev:test-course-a:release-1'
+  ),
+  (
+    '60000000-0000-0000-0000-000000000002',
+    'test-course-b',
+    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    'ainigma-dev:test-course-b:release-1'
+  );
+
+-- The software-hardware-security release is intentionally not seeded.
+-- Publisher bootstrap registers that track with its external-provider
+-- definition and creates the offering in this local workflow.
+-- (
+--   '60000000-0000-0000-0000-000000000003',
+--   'software-hardware-security',
+--   'cccccccccccccccccccccccccccccccccccccccc',
+--   'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+--   'ainigma-dev:software-hardware-security:release-1'
+-- );
+
+select private.branch_offering(
+  'test-course-a-local',
+  '60000000-0000-0000-0000-000000000001',
+  'TEST-A',
+  (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
+);
+select private.branch_offering(
+  'test-course-b-local',
+  '60000000-0000-0000-0000-000000000002',
+  'TEST-B',
+  (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
+);
+-- Create the software-hardware-security offering through the publisher CLI so
+-- local development exercises the same bootstrap path as staging.
+-- select private.branch_offering(
+--   'hardware-security-course-local',
+--   '60000000-0000-0000-0000-000000000003',
+--   'IC00AJ74',
+--   (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid
+-- );
+
+update public.offerings
+set status = 'published',
+    starts_at = '2026-08-24 00:00:00+03'::timestamptz,
+    ends_at = '2026-12-13 23:59:59+02'::timestamptz
+where offering_key in ('test-course-a-local', 'test-course-b-local');
+
+select set_config(
+  'ainigma_seed.offering_ids',
+  (
+    select jsonb_object_agg(replace(offering_key, '-', '_'), id::text)::text
+    from public.offerings
+    where offering_key in ('test-course-a-local', 'test-course-b-local')
+  ),
+  false
+);
+
+set role ainigma_maintenance;
+
+select private.add_offering_membership(
+  (current_setting('ainigma_seed.offering_ids')::jsonb ->> replace(membership ->> 'offeringKey', '-', '_'))::uuid,
+  (current_setting('ainigma_seed.profile_ids')::jsonb ->> (persona ->> 'key'))::uuid,
+  (membership ->> 'role')::private.offering_membership_role,
+  (current_setting('ainigma_seed.profile_ids')::jsonb ->> 'owner')::uuid,
+  'development seed ' || (persona ->> 'key')
+)
+from jsonb_array_elements(current_setting('ainigma_seed.personas')::jsonb) as people(persona)
+cross join lateral jsonb_array_elements(coalesce(persona -> 'memberships', '[]'::jsonb)) as memberships(membership);
+
+reset role;
+
+revoke ainigma_maintenance from postgres;

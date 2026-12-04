@@ -12,6 +12,8 @@ grant ainigma_maintenance to postgres;
 select set_config('ainigma_seed.personas', :'dev_personas_json', true);
 \o
 
+select private.register_track('software-hardware-security');
+
 insert into private.track_external_groups (
   track_key,
   provider_kind,

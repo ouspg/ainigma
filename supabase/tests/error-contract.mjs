@@ -5,10 +5,12 @@
 // code the client writes and the schema reads back; both must still contain it.
 // Run: vp run supabase:test:contract. Static: no database is needed.
 import { readFileSync, readdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { modules, projects, repository } from "../scripts/projects.mjs";
 
-const repository = fileURLToPath(new URL("../../", import.meta.url));
-const schemas = `${repository}supabase/schemas/`;
+// The clients in error-contract.json all talk to Ainigma's database.
+const schemaDirectories = projects.ainigma.modules.map(
+  (module) => `${repository}${modules[module]}/`,
+);
 const contract = JSON.parse(
   readFileSync(new URL("./error-contract.json", import.meta.url), "utf8"),
 );
@@ -39,10 +41,13 @@ function withoutComments(sql) {
     .join("\n");
 }
 
-const sql = readdirSync(schemas)
-  .filter((name) => name.endsWith(".sql"))
-  .sort()
-  .map((name) => withoutComments(readFileSync(schemas + name, "utf8")))
+const sql = schemaDirectories
+  .flatMap((directory) =>
+    readdirSync(directory)
+      .filter((name) => name.endsWith(".sql"))
+      .sort()
+      .map((name) => withoutComments(readFileSync(directory + name, "utf8"))),
+  )
   .join("\n");
 
 const problems = [];

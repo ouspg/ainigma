@@ -1,0 +1,282 @@
+-- Compiler-controlled track release and offering lifecycle operations.
+
+-- A release digest is immutable: replay may reuse it only when commit and artifact metadata still match.
+create function private.register_track_release(
+  p_track_key text,
+  p_source_commit_sha text,
+  p_track_release_digest text,
+  p_artifact_ref text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_release private.track_releases%rowtype;
+begin
+  insert into private.track_releases (
+    track_key,
+    source_commit_sha,
+    track_release_digest,
+    artifact_ref
+  )
+  values (
+    p_track_key,
+    p_source_commit_sha,
+    p_track_release_digest,
+    p_artifact_ref
+  )
+  on conflict (track_key, track_release_digest) do nothing
+  returning * into v_release;
+
+  if v_release.id is null then
+    select release.*
+    into strict v_release
+    from private.track_releases as release
+    where release.track_key = p_track_key
+      and release.track_release_digest = p_track_release_digest;
+
+    if v_release.source_commit_sha <> p_source_commit_sha
+      or v_release.artifact_ref <> p_artifact_ref
+    then
+      raise exception 'track_release_metadata_mismatch';
+    end if;
+  end if;
+
+  return v_release.id;
+end
+$function$;
+
+-- The Ainigma publisher calls this after admitting and deploying a release. Every non-archived
+-- offering follows the definition's releases, including the transition from no release to the
+-- first real one. Archived offerings deliberately retain their final release pointer.
+create function private.advance_open_offerings_to_release(
+  p_track_release_id uuid
+)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_track_key text;
+  v_updated_count integer;
+begin
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
+
+  if v_track_key is null then
+    raise no_data_found using message = 'track_release_not_found';
+  end if;
+
+  -- One statement updates several offerings. Lock them first, in lock order
+  -- (24_task_operations), as the update itself takes rows in any order.
+  perform 1
+  from public.offerings as offering
+  where offering.track_key = v_track_key
+    and offering.status <> 'archived'
+    and offering.track_release_id is distinct from p_track_release_id
+  order by offering.id
+  for no key update;
+
+  update public.offerings as offering
+  set track_release_id = p_track_release_id
+  where offering.track_key = v_track_key
+    and offering.status <> 'archived'
+    and offering.track_release_id is distinct from p_track_release_id;
+
+  get diagnostics v_updated_count = row_count;
+  return v_updated_count;
+end
+$function$;
+
+-- Bootstrap an offering that follows the deployed web content and future compiler releases.
+-- Auth owns user creation; this function only resolves an already-existing Auth user to the
+-- application profile and creates the offering plus its initial owner atomically. It is private
+-- and publisher-only so browser and general maintenance callers cannot manufacture offering owners.
+create function private.provision_live_offering(
+  p_offering_key text,
+  p_track_key text,
+  p_code text,
+  p_owner_auth_user_id uuid,
+  p_starts_at timestamptz default null,
+  p_ends_at timestamptz default null,
+  p_external_url text default null,
+  p_membership_verification private.offering_membership_verification default 'approval_only',
+  p_status private.offering_status default 'published'
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_offering public.offerings%rowtype;
+  v_offering_id uuid;
+  v_owner_profile_id uuid;
+  v_existing_owner_profile_id uuid;
+begin
+  if p_offering_key is null or p_offering_key = '' then
+    raise sqlstate 'PT400' using message = 'offering_key_required';
+  end if;
+
+  if p_track_key is null or p_track_key = '' then
+    raise sqlstate 'PT400' using message = 'track_key_required';
+  end if;
+
+  if p_owner_auth_user_id is null then
+    raise sqlstate 'PT400' using message = 'owner_auth_user_id_required';
+  end if;
+
+  -- Serialize retries for one definition and offering pair before checking and inserting the row.
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('offering:' || p_track_key || ':' || p_offering_key, 0)
+  );
+
+  if not exists (
+    select 1
+    from private.tracks as track
+    where track.track_key = p_track_key
+  ) then
+    raise sqlstate 'PT404' using message = 'track_not_found';
+  end if;
+
+  v_owner_profile_id := private.ensure_auth_user_profile(p_owner_auth_user_id);
+
+  select offering.*
+  into v_offering
+  from public.offerings as offering
+  where offering.offering_key = p_offering_key
+    and offering.track_key = p_track_key
+  for no key update;
+
+  if found then
+    select membership.profile_id
+    into v_existing_owner_profile_id
+    from public.offering_memberships as membership
+    where membership.offering_id = v_offering.id
+      and membership.role = 'owner'
+      and membership.status = 'active';
+
+    if v_existing_owner_profile_id is null then
+      raise sqlstate 'PT409' using message = 'offering_owner_missing';
+    end if;
+
+    if v_existing_owner_profile_id <> v_owner_profile_id then
+      raise sqlstate 'PT409' using message = 'offering_owner_conflict';
+    end if;
+
+    return v_offering.id;
+  end if;
+
+  insert into public.offerings (
+    offering_key,
+    track_key,
+    track_release_id,
+    code,
+    status,
+    starts_at,
+    ends_at,
+    external_url,
+    membership_verification
+  )
+  values (
+    p_offering_key,
+    p_track_key,
+    null,
+    p_code,
+    p_status,
+    p_starts_at,
+    p_ends_at,
+    p_external_url,
+    p_membership_verification
+  )
+  returning id into v_offering_id;
+
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (v_offering_id, v_owner_profile_id, 'owner', 'active');
+
+  perform private.record_offering_membership_event(
+    v_offering_id, v_owner_profile_id, null, null, 'owner', 'active', v_owner_profile_id,
+    'initial rolling offering owner'
+  );
+
+  return v_offering_id;
+end
+$function$;
+
+comment on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) is
+  'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and task publication remains release-backed.';
+
+-- Branching is a compiler/control-plane operation. It creates a new operational space and owner
+-- membership from an exact existing definition release; it never copies the source directory.
+create function private.branch_offering(
+  p_offering_key text,
+  p_track_release_id uuid,
+  p_code text,
+  p_owner_profile_id uuid,
+  p_starts_at timestamptz default null,
+  p_ends_at timestamptz default null,
+  p_external_url text default null,
+  p_membership_verification private.offering_membership_verification default 'external_membership'
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_offering_id uuid;
+  v_track_key text;
+begin
+  select release.track_key
+  into v_track_key
+  from private.track_releases as release
+  where release.id = p_track_release_id;
+
+  if v_track_key is null then
+    raise no_data_found using message = 'track_release_not_found';
+  end if;
+
+  if not exists (
+    select 1 from public.profiles as profile where profile.id = p_owner_profile_id
+  ) then
+    raise no_data_found using message = 'owner_profile_not_found';
+  end if;
+
+  insert into public.offerings (
+    offering_key,
+    track_key,
+    track_release_id,
+    code,
+    membership_verification,
+    starts_at,
+    ends_at,
+    external_url
+  )
+  values (
+    p_offering_key,
+    v_track_key,
+    p_track_release_id,
+    p_code,
+    p_membership_verification,
+    p_starts_at,
+    p_ends_at,
+    p_external_url
+  )
+  returning id into v_offering_id;
+
+  insert into public.offering_memberships (offering_id, profile_id, role, status)
+  values (v_offering_id, p_owner_profile_id, 'owner', 'active');
+
+  perform private.record_offering_membership_event(
+    v_offering_id, p_owner_profile_id, null, null, 'owner', 'active', p_owner_profile_id,
+    'initial offering owner'
+  );
+
+  return v_offering_id;
+end
+$function$;

@@ -8,7 +8,6 @@ const write = (path, value) =>
   writeGeneratedFile(fileURLToPath(new URL(path, import.meta.url)), value);
 
 const personas = JSON.parse(read("../../../supabase/dev-personas.json"));
-const seedTemplate = read("../../../supabase/seed.template.sql");
 
 if (!Array.isArray(personas) || personas.length === 0) {
   throw new Error("Expected at least one local auth persona.");
@@ -70,17 +69,25 @@ while (personaPayload.includes(`$${fixtureTag}$`)) {
 }
 
 const fixtureMarker = "{{DEV_PERSONAS_JSON}}";
-if (seedTemplate.split(fixtureMarker).length !== 2) {
-  throw new Error(`Seed template must contain exactly one ${fixtureMarker} marker.`);
+
+/** Render one seed template with the persona payload. */
+function renderSeed(templatePath) {
+  const template = read(templatePath);
+  if (template.split(fixtureMarker).length !== 2) {
+    throw new Error(`${templatePath} must contain exactly one ${fixtureMarker} marker.`);
+  }
+  return template
+    .replaceAll("$ainigma_fixture$", `$${fixtureTag}$`)
+    .replace(fixtureMarker, personaPayload);
 }
 
-const seedSql = seedTemplate
-  .replaceAll("$ainigma_fixture$", `$${fixtureTag}$`)
-  .replace(fixtureMarker, personaPayload);
-const seedChanged = write(
-  "../../../supabase/seed.sql",
-  `-- @generated from seed.template.sql and dev-personas.json; do not edit manually.\n${seedSql}`,
-);
+const generatedSeed = (template) =>
+  `-- @generated from supabase/seeds/${template} and supabase/dev-personas.json; do not edit manually.\n` +
+  renderSeed(`../../../supabase/seeds/${template}`);
+const seedChanged = [
+  write("../../../supabase/tests/fixtures/core.sql", generatedSeed("core.template.sql")),
+  write("../../../supabase/seeds/teaching.sql", generatedSeed("teaching.template.sql")),
+].some(Boolean);
 
 const personaTs = JSON.stringify(
   personas.map(({ key, label, description }) => ({ key, label, description })),

@@ -45,7 +45,7 @@ vp run check
   the learning desk's Course progress list.
 - Authenticated learner state comes from the narrowly granted `get_my_learning_workspace` Supabase
   RPC. It derives progress from durable task records and reads offering schedules and course
-  announcements from Postgres. Local examples belong in `supabase/seed.template.sql`; the web app
+  announcements from Postgres. Local examples belong in `supabase/seeds/*.template.sql`; the web app
   has no fallback learner-state fixture.
 - Expected answers are published separately to Postgres and are never
   part of the web metadata or production bundle; the task RPC is the authoritative evaluator.

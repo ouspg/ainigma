@@ -8,7 +8,8 @@
 
 use crate::{
     ImageRef, InstanceId, IsolationProfile, LabId, ResourceSpec, SandboxEvent, SandboxRuntime,
-    SandboxSpec, SandboxState, SandboxSupervisor, ServiceSpec, SupervisorConfig,
+    SandboxSpec, SandboxState, SandboxSupervisor, ServiceSpec, SupervisorConfig, WorkerError,
+    backend_for,
 };
 use ainigma_ingress_worker::relay::{RelayAuthorization, RelayMeter, RelayReport};
 use ainigma_ingress_worker::{
@@ -419,9 +420,6 @@ pub async fn run_database_worker(
     // record, so a second process would act on the same sandboxes.
     let _instance_lock =
         WorkerInstanceLock::acquire(crate::sandbox::state_dir().join("worker.lock"))?;
-    let (supervisor, mut supervisor_events) =
-        SupervisorThread::spawn(config.supervisor.clone(), Arc::clone(&shutdown))?;
-
     let pool = PgPoolOptions::new()
         .max_connections(4)
         .acquire_timeout(Duration::from_secs(10))
@@ -432,8 +430,13 @@ pub async fn run_database_worker(
         .connect_lazy(&config.database_url)?;
     let database = Database::new(pool, ingress_pool, Uuid::new_v4(), config.lease_seconds);
 
-    start_process_with_retry(&database, &shutdown).await?;
+    let Some(supervisor) = recover_supervisor(&database, &config.supervisor, &shutdown).await?
+    else {
+        return Ok(());
+    };
     let mut listener = listener_with_retry(&config.database_url, &shutdown).await?;
+    let (supervisor, mut supervisor_events) =
+        SupervisorThread::spawn(supervisor, Arc::clone(&shutdown))?;
     let (ingress_failure_tx, mut ingress_failure_rx) = mpsc::channel(1);
     let ingress_task = if let (Some(socket_path), Some(expected_uid)) = (
         config.ingress_socket_path.clone(),
@@ -915,23 +918,39 @@ async fn close_failed_worker_session(database: &Database, session_id: Uuid, reas
     }
 }
 
-async fn start_process_with_retry(
+async fn recover_supervisor(
     database: &Database,
+    config: &SupervisorConfig,
     shutdown: &AtomicBool,
-) -> Result<(), DatabaseWorkerError> {
-    loop {
+) -> Result<Option<SandboxSupervisor>, DatabaseWorkerError> {
+    let ready = loop {
         if shutdown.load(Ordering::SeqCst) {
-            return Ok(());
+            return Ok(None);
         }
         match database.start_process().await {
-            Ok(()) => return Ok(()),
+            Ok(ready) => break ready,
             Err(error) if is_fence_loss(&error) => return Err(DatabaseWorkerError::Fenced),
             Err(error) => {
                 tracing::warn!(%error, "could not register the worker process; retrying");
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
+    };
+    // Retry an unavailable engine without registering a new fencing epoch.
+    let backend = backend_for(config.runtime);
+    while !shutdown.load(Ordering::SeqCst) {
+        match SandboxSupervisor::recover(Arc::clone(&backend), config.clone(), &ready) {
+            Ok(supervisor) => return Ok(Some(supervisor)),
+            Err(error @ WorkerError::InvalidSpec(_)) => {
+                return Err(DatabaseWorkerError::Config(error.to_string()));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not read the startup engine inventory; retrying");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
     }
+    Ok(None)
 }
 
 async fn listener_with_retry(
@@ -983,12 +1002,28 @@ impl Database {
         }
     }
 
-    async fn start_process(&self) -> Result<(), DatabaseWorkerError> {
+    async fn start_process(&self) -> Result<Vec<LabId>, DatabaseWorkerError> {
+        // Establish ownership and snapshot this host's ready labs before engine
+        // inspection. No database lock is held while the engine is contacted.
+        let mut tx = self.pool.begin().await?;
         sqlx::query("select private.start_worker_process($1)")
             .bind(self.process_generation)
-            .fetch_optional(&self.pool)
+            .execute(&mut *tx)
             .await?;
-        Ok(())
+        let ready = sqlx::query_as::<_, (Uuid, Uuid)>(
+            "select instance_id, instance_incarnation from private.list_ready_task_instances($1)",
+        )
+        .bind(self.process_generation)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ready
+            .into_iter()
+            .map(|(instance, incarnation)| LabId {
+                instance,
+                incarnation,
+            })
+            .collect())
     }
 
     async fn claim_provision(&self) -> Result<Option<ProvisionClaim>, DatabaseWorkerError> {
@@ -1664,8 +1699,7 @@ async fn handle_supervisor_signal(
             if database.report_lost(lab).await? {
                 tracing::warn!(instance_id = %lab.instance, "lab sandbox is gone; reported it for cleanup");
             } else {
-                tracing::info!(instance_id = %lab.instance, "a dead sandbox serves no open lab; removing it");
-                supervisor.discard(InstanceId::for_lab(lab.instance))?;
+                supervisor.discard(lab)?;
             }
             return Ok(());
         }
@@ -1894,14 +1928,11 @@ struct SupervisorThread {
 }
 
 impl SupervisorThread {
-    /// Start the supervisor, which adopts what the engine already holds, on
-    /// its own thread.
+    /// Run the recovered supervisor on its own thread.
     fn spawn(
-        config: SupervisorConfig,
+        supervisor: SandboxSupervisor,
         shutdown: Arc<AtomicBool>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<SupervisorSignal>), DatabaseWorkerError> {
-        let supervisor = SandboxSupervisor::production(config)
-            .map_err(|error| DatabaseWorkerError::Supervisor(error.to_string()))?;
         let (commands, command_rx) = std_mpsc::channel();
         let (events, event_rx) = mpsc::unbounded_channel();
         thread::Builder::new()
@@ -1922,9 +1953,9 @@ impl SupervisorThread {
     }
 
     /// Remove a sandbox no lab needs; no database work waits on it.
-    fn discard(&self, name: InstanceId) -> Result<(), DatabaseWorkerError> {
+    fn discard(&self, lab: LabId) -> Result<(), DatabaseWorkerError> {
         self.commands
-            .send(SupervisorCommand::Discard { name })
+            .send(SupervisorCommand::Discard { lab })
             .map_err(|_| DatabaseWorkerError::Supervisor("supervisor thread stopped".to_string()))
     }
 
@@ -1996,7 +2027,7 @@ enum SupervisorCommand {
         reply: oneshot::Sender<SupervisorReply>,
     },
     Discard {
-        name: InstanceId,
+        lab: LabId,
     },
     PinIngressBackend {
         instance_id: Uuid,
@@ -2180,7 +2211,11 @@ fn handle_supervisor_command(
             pins.close(&name);
             let _ = reply.send(SupervisorReply::Pending);
         }
-        SupervisorCommand::Discard { name } => pins.close(&name),
+        SupervisorCommand::Discard { lab } => {
+            if let Some(name) = supervisor.forget_ended_lab(lab) {
+                pins.close(&name);
+            }
+        }
         SupervisorCommand::PinIngressBackend {
             instance_id,
             instance_incarnation,
@@ -2762,9 +2797,7 @@ mod tests {
         assert!(handle_supervisor_command(
             &mut thread.supervisor,
             &mut thread.pins,
-            SupervisorCommand::Discard {
-                name: spec.instance_id()
-            }
+            SupervisorCommand::Discard { lab: spec.lab }
         ));
         assert!(matches!(
             thread.next_event(),

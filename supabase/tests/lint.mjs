@@ -2,16 +2,17 @@
 // the suites; a violation names the helper to use instead.
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { modules } from "../scripts/projects.mjs";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 
 // The catalog-wide invariants read privileges and RLS flags straight from the
 // catalogs by design, and load no fixtures.
-const catalogInvariants = "21_database_security_invariants.test.sql";
+const catalogInvariants = "core_21_database_security_invariants.test.sql";
 // The toolkit's own test inspects the request context the helpers set.
-const toolkitTest = "16_toolkit.test.sql";
+const toolkitTest = "core_16_toolkit.test.sql";
 // The policy manifest reads the catalogs to find policies no role can use.
-const policyManifest = "29_policy_manifest.test.sql";
+const policyManifest = "core_29_policy_manifest.test.sql";
 
 const rules = [
   {
@@ -60,10 +61,18 @@ const rules = [
   },
 ];
 
+// A suite's name starts with the schema module it tests. Every project runs the
+// core suites; Ainigma's also runs the teaching ones. The suites share one
+// folder because the test runner mounts only the folder of the files it runs.
+const suiteModules = Object.keys(modules);
+
 const violations = [];
 for (const file of readdirSync(directory)
   .filter((name) => name.endsWith(".test.sql"))
   .sort()) {
+  if (!suiteModules.some((module) => file.startsWith(`${module}_`))) {
+    violations.push(`${file}: name does not start with a module (${suiteModules.join(", ")})`);
+  }
   const lines = readFileSync(`${directory}/${file}`, "utf8").split("\n");
   if (file !== catalogInvariants && !lines.includes("\\ir fixtures/toolkit.sql")) {
     violations.push(`${file}: does not load fixtures/toolkit.sql`);

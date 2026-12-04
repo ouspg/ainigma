@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cloneDatabase, committedPrefix, psql, psqlCommand } from "./harness.mjs";
+import { cloneDatabase, committedPrefix, psql, psqlCommand, sqlWithIncludes } from "./harness.mjs";
 
 const database = `ainigma_task_concurrency_${process.pid}`;
 const ownerLogin = `task_owner_test_${process.pid}`;
@@ -83,7 +83,7 @@ const sessions = [];
 try {
   clone = cloneDatabase(database);
   const setup = sql(
-    committedPrefix("./18_task_worker_delivery.test.sql", "-- CONCURRENCY_INSTANCE_READY"),
+    committedPrefix("./core_18_task_worker_delivery.test.sql", "-- CONCURRENCY_INSTANCE_READY"),
   );
   assert(!setup.includes("not ok"), "instance setup assertions must pass");
   const instance = JSON.parse(
@@ -677,10 +677,14 @@ try {
   const replay = request("delivery-download", "delivery-download-only");
   const timesOut = (query, description) =>
     assert.throws(() => sql(`set lock_timeout = '300ms'; ${query}`), /lock timeout/, description);
-  const offering = sql(`select route_key || ' ' || enrollment_mode from public.offerings
-    where id='${instance.offering_id}'`)
-    .trim()
-    .split(" ");
+  const instructorProfile = profileOf("instructor");
+  const membership = (status) =>
+    `select private.transition_offering_membership('${instance.offering_id}', '${otherProfile}',
+      'participant', '${status}', '${instructorProfile}', 'concurrency test ${status}');`;
+  const hasTeaching =
+    sql(
+      `${sqlWithIncludes("fixtures/modules.sql")}\nselect :'teaching_module'::boolean;`,
+    ).trim() === "t";
 
   const participantWork = connection(`begin; ${participant} ${replay} \\echo participant-held\n`);
   sessions.push(participantWork);
@@ -693,10 +697,20 @@ try {
     "one participant's work runs one transaction at a time",
   );
   timesOut(
-    `begin; ${actingAs("instructor")}
-    select public.set_offering_enrollment_mode('${offering[0]}', '${offering[1]}'); commit;`,
-    "a course-wide change waits for participant work in flight",
+    `begin; set local role ainigma_maintenance; ${membership("suspended")} commit;`,
+    "changing another membership waits for participant work in the same offering",
   );
+  if (hasTeaching) {
+    const [route, mode] = sql(`select route_key || ' ' || enrollment_mode from public.offerings
+      where id='${instance.offering_id}'`)
+      .trim()
+      .split(" ");
+    timesOut(
+      `begin; ${actingAs("instructor")}
+      select public.set_offering_enrollment_mode('${route}', '${mode}'); commit;`,
+      "an enrollment change waits for participant work in flight",
+    );
+  }
   participantWork.child.stdin.end("commit;\n");
   await participantWork.done;
   console.log(
@@ -704,9 +718,6 @@ try {
   );
 
   // A participant's work that waits behind a membership change sees it once it runs.
-  const membership = (status) =>
-    `select private.transition_offering_membership('${instance.offering_id}', '${otherProfile}',
-      'participant', '${status}', '${profileOf("instructor")}', 'concurrency test ${status}');`;
   const suspension = connection(`begin; ${membership("suspended")} \\echo suspended\n`);
   sessions.push(suspension);
   await suspension.marker("suspended");

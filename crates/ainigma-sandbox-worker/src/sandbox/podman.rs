@@ -190,8 +190,8 @@ fn native_linux() -> Result<()> {
     if cfg!(target_os = "linux") {
         Ok(())
     } else {
-        Err(podman_error(
-            "the production Podman backend requires a native Linux host",
+        Err(WorkerError::InvalidSpec(
+            "the production Podman backend requires a native Linux host".into(),
         ))
     }
 }

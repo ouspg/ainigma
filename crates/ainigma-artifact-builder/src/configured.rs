@@ -882,6 +882,7 @@ kind = { resource = "starter.txt" }
         let expected: Vec<BuildableVersion> = contract
             .tasks()
             .iter()
+            .filter(|task| task.build().is_some())
             .map(|task| BuildableVersion {
                 track_key: contract.track_key().to_owned(),
                 task_key: task.key().to_owned(),

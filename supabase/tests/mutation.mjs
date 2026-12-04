@@ -38,8 +38,8 @@ const mutations = (
   .map((line) => line.split("\t"));
 
 const suites = {
-  grants: sqlWithIncludes("./25_grant_manifest.test.sql"),
-  invariants: sqlWithIncludes("./21_database_security_invariants.test.sql"),
+  grants: sqlWithIncludes("./core_25_grant_manifest.test.sql"),
+  invariants: sqlWithIncludes("./core_21_database_security_invariants.test.sql"),
 };
 for (const [name, sql] of Object.entries(suites)) {
   if (!sql.startsWith("begin;")) throw new Error(`${name} suite must start with begin;`);

@@ -26,7 +26,10 @@ describe("course identifier grammar", () => {
   });
 
   it("keeps frontend identifier patterns aligned with the database domains", () => {
-    const workflowTypes = readFileSync(schemaPath("01_offering_workflow_types.sql"), "utf8");
+    const workflowTypes = readFileSync(
+      schemaPath("core", "01_offering_workflow_types.sql"),
+      "utf8",
+    );
     const domainPattern = (domain: string) =>
       new RegExp(
         `create domain private\\.${domain} as text\\s+check \\(\\s+value ~ '([^']+)'`,

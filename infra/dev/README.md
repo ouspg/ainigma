@@ -30,6 +30,7 @@ docker compose down               # keeps caches and credentials; `down -v` remo
 | `AINIGMA_DEV_OFFERING`                            | required                                             | Route key (survives a reseed) or ID of the offering the worker serves                                                  |
 | `AINIGMA_DEV_PUBLIC_HOST`                         | `challenge.local.test`                               | Host participants are told to connect to; never loopback                                                               |
 | `AINIGMA_DEV_INGRESS_PORT`                        | `31337`                                              | Published and advertised ingress port                                                                                  |
+| `AINIGMA_DEV_GUEST_PORT`                          | `1337`                                               | TCP port the service listens on inside the sandbox image                                                               |
 | `AINIGMA_DEV_INGRESS_BIND`                        | `127.0.0.1`                                          | Host address ingress is published on; `0.0.0.0` exposes it                                                             |
 | `AINIGMA_DEV_ARTIFACTS`                           | volume `artifacts`                                   | Host directory of `file://` challenge archives, mounted at `/var/lib/ainigma-artifacts` (files must be world-readable) |
 | `AINIGMA_DEV_WORKER_CPUS` / `_MEMORY`             | `4` / `4g`                                           | Cap on the whole sandbox-worker container                                                                              |
@@ -40,6 +41,26 @@ docker compose down               # keeps caches and credentials; `down -v` remo
 
 The sandbox profile is fixed in `compose.yaml`: four sandboxes of 1 CPU, 512 MiB
 and 2 + 2 GiB.
+
+To serve the cyber range's database (`cyber-range/supabase/`, started with
+`vp run range:supabase:start`) instead, run a second Compose project with its own
+`.env`, beside or instead of Ainigma's:
+
+```sh
+AINIGMA_DEV_PROJECT=ainigma-range-dev
+AINIGMA_DEV_SUPABASE_NETWORK=supabase_network_ainigma-range
+AINIGMA_DEV_DATABASE_HOST=supabase_db_ainigma-range
+AINIGMA_DEV_OFFERING=test-course-a-test-course-a-local
+AINIGMA_DEV_INGRESS_PORT=31338
+```
+
+The range API and its workers use this range database for both core and evaluation
+records. The range API, operator web client and agent harness are planned as
+[separate workspace packages](../../cyber-range/docs/specs/README.md#where-the-pieces-live).
+Compose currently starts the sandbox and ingress workers. Its four-target host
+limit is the effective local capacity. The range's ten-target host default is
+the evaluation policy for a host with sufficient capacity. For a local image
+that listens on port 8080, set `AINIGMA_DEV_GUEST_PORT=8080` on its worker.
 
 ## How it works
 

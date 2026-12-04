@@ -184,8 +184,15 @@ fn vm_pid(pid: Option<i32>) -> Option<u32> {
 }
 
 /// Whether a process of the engine-reported VM PID exists.
-fn is_pid_alive(pid: u32) -> bool {
-    unsafe { libc::kill(pid as i32, 0) == 0 }
+fn is_pid_alive(pid: u32) -> Option<bool> {
+    if unsafe { libc::kill(pid as i32, 0) } == 0 {
+        return Some(true);
+    }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => Some(false),
+        Some(libc::EPERM) => Some(true),
+        _ => None,
+    }
 }
 
 /// Whether the machine's VM process runs: `None` when the engine reports a
@@ -194,7 +201,7 @@ fn liveness(machine: &smolmachines::MachineSummary) -> Option<bool> {
     match machine.state {
         MachineState::Stopped | MachineState::Deleted => Some(false),
         MachineState::Unknown => None,
-        _ => vm_pid(machine.pid).map(is_pid_alive),
+        _ => vm_pid(machine.pid).and_then(is_pid_alive),
     }
 }
 
@@ -207,12 +214,13 @@ fn idempotent(result: smolmachines::Result<()>, done: &[ErrorKind]) -> Result<()
     }
 }
 
-/// Whether this worker's machine of that name runs, as the engine reports it.
-fn machine_alive(instance_id: &InstanceId) -> Option<bool> {
-    match managed_machine(instance_id).ok()? {
-        Some(machine) => liveness(&machine),
-        None => Some(false),
-    }
+fn listed_sandbox(machine: smolmachines::MachineSummary) -> ListedSandbox {
+    let running = liveness(&machine);
+    ListedSandbox::new(
+        machine.name,
+        machine.labels.get(SPEC_LABEL).map(String::as_str),
+        running,
+    )
 }
 
 impl SandboxBackend for SmolVmBackend {
@@ -229,13 +237,7 @@ impl SandboxBackend for SmolVmBackend {
     fn list(&self) -> Result<Vec<ListedSandbox>> {
         Ok(Machine::list(&ConnectOptions::local(), &[MANAGED_LABEL])?
             .into_iter()
-            .map(|machine| {
-                ListedSandbox::new(
-                    machine.name.clone(),
-                    machine.labels.get(SPEC_LABEL).map(String::as_str),
-                    liveness(&machine),
-                )
-            })
+            .map(listed_sandbox)
             .collect())
     }
 }
@@ -260,29 +262,8 @@ impl SmolVmInstance {
         }
     }
 
-    /// The specification recorded on this sandbox's machine.
-    fn recorded_spec(&self) -> Result<Option<SandboxSpec>> {
-        Ok(managed_machine(&self.instance_id)?.and_then(|machine| {
-            ListedSandbox::new(
-                machine.name.clone(),
-                machine.labels.get(SPEC_LABEL).map(String::as_str),
-                None,
-            )
-            .spec
-        }))
-    }
-
-    /// Release an OCI image view, once no VM process can read it.
-    fn release_oci(&self, image: &ImageRef) -> Result<()> {
-        if let ImageRef::Oci(reference) = image {
-            if machine_alive(&self.instance_id) != Some(false) {
-                return Err(WorkerError::Image(
-                    "SmolVM process is not confirmed absent; retaining Podman mount".into(),
-                ));
-            }
-            image::release(&self.instance_id, reference)?;
-        }
-        Ok(())
+    fn listed(&self) -> Result<Option<ListedSandbox>> {
+        Ok(managed_machine(&self.instance_id)?.map(listed_sandbox))
     }
 }
 
@@ -295,7 +276,7 @@ impl SandboxInstance for SmolVmInstance {
     }
 
     fn validate_reuse(&self, spec: &SandboxSpec) -> Result<()> {
-        if self.recorded_spec()?.as_ref() != Some(spec) {
+        if self.listed()?.and_then(|sandbox| sandbox.spec).as_ref() != Some(spec) {
             return Err(WorkerError::InvalidSpec(format!(
                 "SmolVM {} was not created from this specification",
                 self.instance_id
@@ -314,8 +295,7 @@ impl SandboxInstance for SmolVmInstance {
         let machine = match create_machine(spec, &image) {
             Ok(machine) => machine,
             Err(error) => {
-                // No machine records the image, so release its view here.
-                if let Err(release) = self.release_oci(&spec.image) {
+                if let Err(release) = self.release_image() {
                     tracing::warn!(%release, "could not release the image of a machine that was never created");
                 }
                 return Err(error);
@@ -347,12 +327,22 @@ impl SandboxInstance for SmolVmInstance {
     }
 
     fn release_image(&self) -> Result<()> {
-        // The VM reads the mounted root until its process is gone; the machine
-        // records which image that is until it is deleted.
-        match self.recorded_spec()? {
-            Some(spec) => self.release_oci(&spec.image),
-            None => Ok(()),
+        let sandbox = self.listed()?;
+        let spec = sandbox.as_ref().and_then(|item| item.spec.as_ref());
+        let reference = match spec.map(|spec| &spec.image) {
+            Some(ImageRef::Oci(reference)) => Some(reference.as_str()),
+            Some(_) => return Ok(()),
+            None => None,
+        };
+        if sandbox
+            .as_ref()
+            .is_some_and(|item| item.running != Some(false))
+        {
+            return Err(WorkerError::Image(
+                "SmolVM process is not confirmed absent; retaining Podman mount".into(),
+            ));
         }
+        image::release(&self.instance_id, reference)
     }
 
     fn cleanup_storage(&self) -> Result<()> {

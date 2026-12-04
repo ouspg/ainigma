@@ -65,7 +65,7 @@
           # The fetcher version must match `npmDepsFetcherVersion` in
           # infra/nix/packages/web.nix, and one hash serves every system because
           # the v2 cache holds the dependencies of all platforms.
-          npmDepsHash = "sha256-S5AryNpMNA/9aoFpTRQedplhGyPVO71Uq2tNQpnVx9I=";
+          npmDepsHash = "sha256-hYf8QMdbGvWwwU9/jtXt/A0ooysVIPCqnSkyRiq7N8M=";
         };
       };
       stablePackages = nixpkgs.lib.genAttrs developmentSystems (

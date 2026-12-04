@@ -31,8 +31,8 @@ ingress destination of a lab.
 - **The engine is the only local record.** Every sandbox carries the
   `io.ainigma.sandbox.managed=v1` label and its full specification, lab and
   incarnation included, as JSON under `io.ainigma.sandbox.spec`. The worker
-  writes no state file of its own: one engine list tells a restarted worker
-  everything it needs, and nothing else can disagree with it.
+  writes no state file of its own. On restart it compares the engine list with
+  the ready labs PostgreSQL assigns to this host.
 - **Ready means reachable:** a start reports success only after the selected
   runtime is running and a declared service accepts a connection through the
   exact worker-owned loopback forward used by ingress.
@@ -114,10 +114,11 @@ means the worker verified readiness during provisioning. A delayed durable
 the cleanup immediately visible. The one health event is loss: every 15
 seconds the worker lists the engine once, and a sandbox the engine no longer
 runs or lists (it died, or did not survive a host restart) is reported with
-`report_task_instance_lost`, as is every stopped sandbox found at
-startup. A ready lab's cleanup then runs at once, freeing the participant's
-capacity. When the report says no open lab owns the sandbox, the worker removes
-it itself, so no sandbox outlives its lab. An unknown liveness answer reports
+`report_task_instance_lost`. On startup the worker also reports ready labs
+absent from a successful engine listing. A same-name sandbox with conflicting
+or unreadable identity is rechecked on later passes. A confirmed loss makes
+cleanup run at once, freeing the participant's capacity. When the report says no
+open lab owns a dead sandbox, the worker removes that incarnation. An unknown liveness answer reports
 nothing. The worker stores the public ingress
 descriptor in the database, never its private loopback forward.
 
@@ -241,16 +242,17 @@ the worker, which keeps no VM process or PID file of its own.
 The worker owns only machines labelled `io.ainigma.sandbox.managed=v1`; it
 never adopts, stops or deletes any other. Each machine also records the
 specification it was created from (`io.ainigma.sandbox.spec`), so a running
-machine is reused only when its resources, ports and image match, and an OCI
-machine's image view is released from that record after the VM stops.
+machine is reused only when its resources, ports and image match.
 
 The backend retains the host-side OCI preparation path. Podman creates a
 never-started image holder, and the merged root is exposed through a read-only
 bind view that the engine boots without seeing registry credentials. Local
 archives and unpacked roots must be absolute paths: the engine treats any other
 value as a registry reference. Image-holder mounts are released only after
-confirmed VM termination. The SDK's types stay inside the backend and never
-leak into the shared supervisor contract.
+confirmed VM termination. If preparation was interrupted before the VM was
+recorded, cleanup finds this worker's holder by its lab and image labels.
+It removes the holder last so an interrupted cleanup can resume.
+The SDK's types stay inside the backend.
 
 ## Validation and local SmolVM smoke test
 
@@ -288,11 +290,15 @@ separate worker-to-ingress connection protocol.
 
 On a Linux worker, the same example accepts
 `--image registry.example/course/echo@sha256:<digest>` instead of a tar path.
-The ignored `real_podman_mount_is_read_only_and_recoverable` test exercises real
-Podman preparation, read-only enforcement, reuse, and cleanup without a VMM:
+The ignored `real_podman_mount_is_read_only_and_recoverable` test prepares a
+real Podman mount, checks read-only access and reuse, then runs the worker's
+stop operation twice before any VM has been created. It checks that the worker
+removes the holder and mount directory and keeps the cached image.
 
-    AINIGMA_PODMAN_TEST_IMAGE=registry.example/course/echo@sha256:<digest> \
-      cargo test -p ainigma-sandbox-worker \
+    scratch=$(mktemp -d)
+    AINIGMA_SANDBOX_STATE_DIR="$scratch/worker" SMOLVM_DATA_DIR="$scratch/engine" \
+      AINIGMA_PODMAN_TEST_IMAGE='registry.example/course/echo@sha256:<digest>' \
+      cargo test -p ainigma-sandbox-worker --features smolvm \
       real_podman_mount_is_read_only_and_recoverable -- --ignored
 
 Run it with the same mount privileges and Podman configuration as the worker.

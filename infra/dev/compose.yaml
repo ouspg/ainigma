@@ -67,6 +67,7 @@ services:
       AINIGMA_SANDBOX_ARTIFACT_ROOT: /var/lib/ainigma-artifacts
       AINIGMA_SANDBOX_INGRESS_HOST: ${AINIGMA_DEV_PUBLIC_HOST:-challenge.local.test}
       AINIGMA_SANDBOX_INGRESS_PORT: ${AINIGMA_DEV_INGRESS_PORT:-31337}
+      AINIGMA_SANDBOX_GUEST_PORT: ${AINIGMA_DEV_GUEST_PORT:-1337}
       # Fixed per-sandbox profile and its host budget, as the NixOS module sets.
       AINIGMA_SANDBOX_MAX_SANDBOXES: 4
       AINIGMA_SANDBOX_CPUS: 1

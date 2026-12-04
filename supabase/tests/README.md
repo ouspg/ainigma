@@ -5,6 +5,8 @@ Run `vp run supabase:test` against the local database. It runs, in order:
 - `supabase:test:drift`: fails when `supabase/schemas` and the migrations
   differ. The CLI writes the difference as a migration; review it and apply it
   locally with `vp exec supabase migration up --local`.
+- `supabase:permissions -- --check` fails when a module's generated permission defaults are stale.
+- `supabase:sync-range -- --check` verifies the generated range roles.
 - `supabase:test:contract`: `error-contract.mjs` checks that every database
   error a client branches on, listed in `error-contract.json`, is still raised
   with the SQLSTATE the client expects and still used by that client. When a
@@ -15,25 +17,44 @@ Run `vp run supabase:test` against the local database. It runs, in order:
 
 Run one file with `vp exec supabase test db --local <test-file>`.
 
+A suite's name starts with the schema module it tests: `core_` or `teaching_`.
+Ainigma's database runs both. `vp run range:supabase:test` runs the shared `core_`
+suites and the range project's own suites in `cyber-range/supabase/tests/`. Its schema check
+verifies the range roles file and compares the shared core declarations with the range migrations.
+The range boundary suite checks the core track registry and the absence of teaching
+tables, the provisioning role and development course releases. On the range database the shared
+test toolkit loads `fixtures/core.sql` inside each suite's transaction. The suite rolls back its
+users, offerings and memberships when it finishes. Teaching loads the same fixture on local reset.
+
+`fixtures/modules.sql` sets `teaching_module` from the database itself. A core
+scenario that also checks a teaching reaction, such as a participant activity
+event, guards that check with `\if :teaching_module`; a teaching-only scenario
+is a `teaching_` suite and loads `fixtures/teaching.sql` for its helpers.
+
 Four suites state the security contract as data, and are where a change to it
 must be made:
 
-- `21_database_security_invariants` scans the catalogs: RLS, role attributes
+- `core_21_database_security_invariants` scans the catalogs: RLS, role attributes
   and function hardening for every object.
-- `25_grant_manifest` lists every privilege each audited role holds on the
+- `core_25_grant_manifest` lists every privilege each audited role holds on the
   application's schemas, routines and tables. Anything more or less fails.
-- `26_rpc_access_matrix` has a row for every public routine: its output
+- `core_26_rpc_access_matrix` has a row for every public routine: its output
   columns, and either a call with the actors it must succeed for or the suites
   that cover it. A public routine without a row fails.
-- `29_policy_manifest` lists every row-level security policy except the
+- `core_29_policy_manifest` lists every row-level security policy except the
   generated `<table>_function_access` rule, with its command, roles and
   conditions as the database prints them. It also fails when a policy names a
   role that lacks the privilege the policy's command needs, which marks it dead.
 
+These manifests describe a whole database, so they run in both projects. Their
+rows are grouped by module: core rows always, teaching rows inside
+`\if :teaching_module`. A grant, routine or policy changes in the rows of the
+module that owns the object.
+
 Supabase grants `anon` and `authenticated` full table privileges on
 `realtime.messages` and `storage.objects`, so their policies are the only
-barrier. `28_realtime_boundary` and the download block of
-`18_task_worker_delivery` run those policies as every actor, setting
+barrier. `teaching_28_realtime_boundary` and the download block of
+`core_18_task_worker_delivery` run those policies as every actor, setting
 `realtime.topic` and `storage.operation` the way Realtime and Storage do. These
 two settings are the only ones the lint lets a suite pass to `set_config`.
 
@@ -41,7 +62,7 @@ two settings are the only ones the lint lets a suite pass to `set_config`.
 It grants each table and routine to a browser role and switches RLS off on
 each table, one at a time and rolled back, and fails if a suite stays green.
 
-Add a suite directly under `supabase/tests/` with the `.test.sql` suffix:
+Add a suite directly under `supabase/tests/`, named `<module>_<number>_<topic>.test.sql`:
 
 ```sql
 begin;
@@ -67,7 +88,7 @@ rollback;
 
 `fixtures/toolkit.sql` creates the schema `t` inside the test transaction, so
 it disappears with the rollback. It loads the world and then one file per
-concern: names, actors, assertions, grants and setup. `16_toolkit.test.sql` proves each helper fails
+concern: names, actors, assertions, grants and setup. `core_16_toolkit.test.sql` proves each helper fails
 when the boundary it guards is broken.
 
 - **World.** `fixtures/world.sql` is the only place that names seeded courses,
@@ -130,6 +151,8 @@ database into a disposable one and never write to the development database.
   the Rust artifact builder against the clone, then grades the downloads.
 - `vp run supabase:test:concurrency` drives separate, restricted database
   logins to check lock ordering and lease renewal across real connections.
+  Run it with `SUPABASE_DB_CONTAINER=supabase_db_ainigma-range` to exercise the
+  same core contract on range. The enrollment-mode check runs on Ainigma.
   It proves the lock order in `24_task_operations.sql`: participants in one
   course run in parallel, while one participant's work and course-wide changes
   wait for each other.
@@ -138,7 +161,7 @@ database into a disposable one and never write to the development database.
   rules are tested here. Suite 18 covers the session-closing triggers, which do
   not depend on the login.
 
-Both reuse `18_task_worker_delivery.test.sql` as committed setup, up to a
+Both reuse `core_18_task_worker_delivery.test.sql` as committed setup, up to a
 named marker comment in that suite (`-- STORAGE_E2E_BUILD_CLAIM_READY`,
 `-- CONCURRENCY_INSTANCE_READY`). `harness.mjs` inlines `\ir` includes and
 drops the toolkit schema before each commit. Keep those markers when editing

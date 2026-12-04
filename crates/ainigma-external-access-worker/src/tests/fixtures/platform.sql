@@ -125,6 +125,9 @@ for v_offering in
            email_domain, template_owner, template_name
   order by offering_key
 loop
+  insert into private.tracks (track_key)
+  values (v_offering.offering_key || '-definition');
+
   insert into private.track_external_groups (
     track_key,
     provider_kind,

@@ -18,6 +18,14 @@
 create extension if not exists pgtap with schema extensions;
 create schema t;
 grant usage on schema t to public;
+\ir modules.sql
+\if :teaching_module
+  -- The teaching project already loaded the development fixtures on reset.
+\else
+  \o /dev/null
+  \ir core.sql
+  \o
+\endif
 \ir world.sql
 \ir names.sql
 \ir actors.sql

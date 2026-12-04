@@ -1,0 +1,376 @@
+-- Stable offering states are database types so every write path shares one
+-- definition. Provider-specific values remain text for extensibility.
+create type private.offering_status as enum (
+  'draft',
+  'published',
+  'archived'
+);
+
+-- Public contract types are also authoritative for private storage. Keeping
+-- one enum lets PostgREST decode typed RPC arguments without granting browser
+-- roles access to the private schema.
+create type public.offering_enrollment_mode as enum (
+  'approval_required',
+  'allowlist_auto',
+  'closed'
+);
+
+-- Controls whether an approved request still needs a membership proof from
+-- the configured external platform. First-party SSO uses the approval-only
+-- path; the default preserves the existing external-membership gate.
+create type private.offering_membership_verification as enum (
+  'external_membership',
+  'approval_only'
+);
+
+create type private.offering_membership_status as enum (
+  'active',
+  'suspended',
+  'revoked'
+);
+
+-- Who ended a revoked membership. Offering staff decided, so only they can
+-- restore it; a lapsed external group membership is a fact the participant can
+-- correct by requesting access again.
+create type private.offering_membership_revocation_source as enum (
+  'offering_staff',
+  'external_provider'
+);
+
+create type private.offering_membership_role as enum (
+  'owner',
+  'instructor',
+  'participant'
+);
+
+create domain private.track_key as text
+check (
+  value ~ '^[a-z][a-z0-9-]{2,63}$'
+);
+
+create domain private.offering_key as text
+check (
+  value ~ '^[a-z][a-z0-9-]{2,127}$'
+);
+
+create domain private.external_provider_issuer as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+  and value !~ '[[:space:]]'
+);
+
+create domain private.external_provider_opaque_id as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+);
+
+-- Free-text audit reasons and terminal explanations share one bound.
+create domain private.reason_text as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 2000
+);
+
+create domain private.normalized_identifier_value as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 512
+);
+
+-- A 32-byte SHA-256 or HMAC-SHA-256 digest.
+create domain private.sha256_digest as bytea
+check (octet_length(value) = 32);
+
+-- An operator label for a registered host.
+create domain private.host_label as text
+check (value = btrim(value) and char_length(value) between 1 and 128);
+
+-- The database LOGIN role a registered host connects as.
+create domain private.database_login_role as name
+check (
+  value::text = btrim(value::text)
+  and value::text !~ '[[:space:]]'
+  and char_length(value::text) between 1 and 63
+);
+
+-- A Unix user id, as reported by a peer credential check.
+create domain private.unix_uid as bigint
+check (value between 0 and 4294967295);
+
+-- A host name or address a client connects to: no whitespace or control characters.
+create domain private.network_host as text
+check (
+  value = btrim(value)
+  and char_length(value) between 1 and 255
+  and value !~ '[[:cntrl:][:space:]]'
+);
+
+create domain private.network_port as integer
+check (value between 1 and 65535);
+
+-- A PGMQ message id; its receipt is the message's read count, a positive integer.
+create domain private.queue_message_id as bigint
+check (value > 0);
+
+create domain private.positive_integer as integer
+check (value > 0);
+
+create domain private.nonnegative_integer as integer
+check (value >= 0);
+
+-- Authored score fractions stay deliberately small at the boundary. Derived
+-- fractions use arbitrary-precision numeric components so summing unrelated
+-- denominators never introduces floating-point rounding or bigint overflow.
+create domain private.exact_fraction_numerator as integer
+check (value between 0 and 1000000000);
+
+create domain private.exact_fraction_denominator as integer
+check (value between 1 and 1000000000);
+
+create domain private.task_weight as integer
+check (value between 0 and 1000000);
+
+create type private.exact_fraction_input as (
+  numerator private.exact_fraction_numerator,
+  denominator private.exact_fraction_denominator
+);
+
+create type private.rational_value as (
+  numerator numeric,
+  denominator numeric
+);
+
+-- The answer byte bound is shared by publication input and stored contracts.
+create domain private.task_answer_byte_limit as integer
+check (value between 1 and 65536);
+
+create type private.task_progress_status as enum (
+  'not_started', 'in_progress', 'completed'
+);
+
+create domain private.task_key as text
+check (
+  value = btrim(value)
+  and value ~ '^[a-z][a-z0-9_-]{2,127}$'
+);
+
+create domain private.category_key as text
+check (
+  value = btrim(value)
+  and value ~ '^[a-z][a-z0-9_-]{1,63}$'
+);
+
+create domain private.task_stage_key as text
+check (
+  value = btrim(value)
+  and value ~ '^[a-z][a-z0-9_-]{0,63}$'
+);
+
+-- Participant-visible download metadata is validated independently from private
+-- object locators. Names are one safe filename segment; media types are plain
+-- type/subtype values without parameters.
+create domain private.task_download_name as text
+check (
+  value = btrim(value)
+  and octet_length(value) between 1 and 255
+  and value not in ('.', '..')
+  and position('/' in value) = 0
+  and position(chr(92) in value) = 0
+  and value !~ '[[:cntrl:]]'
+);
+
+create domain private.task_download_media_type as text
+check (
+  value = btrim(value)
+  and octet_length(value) between 3 and 255
+  and value ~ '^[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*/[A-Za-z0-9][A-Za-z0-9!#$%&''*+.^_`|~-]*$'
+);
+
+-- Task versions are plain MAJOR.MINOR.PATCH so compatibility is a
+-- numeric comparison; see private.task_version_compatible.
+create function private.valid_task_semver(p_value text)
+returns boolean
+language sql immutable set search_path = ''
+as $function$
+  select coalesce(
+    p_value = pg_catalog.btrim(p_value)
+    and pg_catalog.char_length(p_value) between 5 and 255
+    and p_value ~ '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$',
+    false
+  );
+$function$;
+
+create function private.valid_sha256_hex(p_value text)
+returns boolean
+language sql immutable set search_path = ''
+as $function$
+  select coalesce(p_value ~ '^[0-9a-f]{64}$', false);
+$function$;
+
+create domain private.sha256_hex as text
+check (value is null or private.valid_sha256_hex(value));
+
+create domain private.task_semver as text
+check (
+  value is null or private.valid_task_semver(value)
+);
+
+create domain private.task_capability as text
+check (
+  value = btrim(value)
+  and value ~ '^[a-z][a-z0-9:_-]{0,63}$'
+);
+
+create domain private.task_idempotency_key as text
+check (
+  value = btrim(value)
+  and char_length(value) between 8 and 128
+  and value !~ '[[:space:]]'
+);
+
+create type private.task_backend as enum (
+  'static',
+  'artifact',
+  'instance'
+);
+
+create type private.task_stage_type as enum (
+  'generated_answer',
+  'shared_answer',
+  'bookmark'
+);
+
+create type private.task_verifier_kind as enum (
+  'shared',
+  'generated'
+);
+
+create type private.task_scoring_mode as enum (
+  'automatic',
+  'manual'
+);
+
+create type private.task_normalizer as enum (
+  'exact-v1',
+  'trim-v1'
+);
+
+create type private.task_availability as enum (
+  'draft',
+  'enabled',
+  'disabled'
+);
+
+create type private.worker_kind as enum (
+  'artifact_builder',
+  'instance_worker'
+);
+
+create type private.worker_host_status as enum (
+  'active',
+  'draining',
+  'disabled'
+);
+
+create type private.task_generation_status as enum (
+  'pending',
+  'ready',
+  'failed',
+  'cancelled',
+  'superseded'
+);
+
+create type private.task_generation_slot as enum (
+  'current',
+  'pending'
+);
+
+create type private.task_verifier_algorithm as enum (
+  'hmac-sha256-v1'
+);
+
+create type private.task_verifier_pepper_status as enum (
+  'active',
+  'retired'
+);
+
+create type private.task_submission_verdict as enum (
+  'correct',
+  'incorrect',
+  'invalid_format',
+  'verifier_error',
+  'submitted_for_review'
+);
+
+create type private.task_score_event_kind as enum (
+  'solve',
+  'revoke',
+  'restore',
+  'review'
+);
+
+create type private.task_progress_source as enum (
+  'solve',
+  'review'
+);
+
+-- API projections include bookmark completion, but durable scoring progress
+-- deliberately cannot: bookmark state has its own table and evidence model.
+create type private.task_completion_source as enum (
+  'bookmark',
+  'solve',
+  'review'
+);
+
+create type private.task_generation_operation_kind as enum (
+  'build_task_artifact',
+  'provision_instance'
+);
+
+create type private.task_generation_operation_status as enum (
+  'queued',
+  'claimed',
+  'completed',
+  'failed',
+  'cancelled'
+);
+
+create type private.task_generation_output_kind as enum (
+  'download',
+  'instruction_data'
+);
+
+create type private.task_instance_state as enum (
+  'provisioning',
+  'ready',
+  'cleanup_pending',
+  'stopped'
+);
+
+-- Participant-facing projection shared by generated files and optional instance
+-- orchestration. This is a public contract type because browser RPCs return
+-- it; private worker states remain implementation details.
+create type public.task_workspace_state as enum (
+  'not_started',
+  'building',
+  'waiting_for_capacity',
+  'provisioning',
+  'ready',
+  'stopping',
+  'stopped',
+  'failed'
+);
+
+create type private.task_instance_control_kind as enum (
+  'stop',
+  'restart'
+);
+
+create type private.task_instance_control_status as enum (
+  'queued',
+  'claimed',
+  'completed',
+  'cancelled'
+);

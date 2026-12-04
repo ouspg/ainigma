@@ -26,9 +26,15 @@ pub(crate) fn prepare(instance: &InstanceId, reference: &str) -> Result<Prepared
     Store::production().prepare(instance, reference)
 }
 
-pub(crate) fn release(instance: &InstanceId, reference: &str) -> Result<()> {
+pub(crate) fn release(instance: &InstanceId, reference: Option<&str>) -> Result<()> {
+    let store = Store::production();
+    // prepare creates this directory before its first Podman call. A worker
+    // using only local archives or root filesystems needs no Podman installation.
+    if reference.is_none() && !store.root.try_exists()? {
+        return Ok(());
+    }
     native_host()?;
-    Store::production().release(instance, reference)
+    store.release(instance, reference)
 }
 
 fn native_host() -> Result<()> {
@@ -89,6 +95,10 @@ impl<H: Host> Store<H> {
         }
     }
 
+    fn lock_instance(&self, instance: &InstanceId) -> Result<File> {
+        self.lock(&format!("vm-{}", key(instance.as_str())))
+    }
+
     fn command(&self, args: &[&str]) -> Result<String> {
         self.host.run(args, COMMAND_TIMEOUT)?.success(args[0])
     }
@@ -137,7 +147,7 @@ impl<H: Host> Store<H> {
     fn prepare(&self, instance: &InstanceId, reference: &str) -> Result<PreparedImage> {
         validate_oci_reference(reference)?;
         let identity = self.identity(instance, reference);
-        let _owner_lock = self.lock(&format!("vm-{identity}"))?;
+        let _owner_lock = self.lock_instance(instance)?;
         let name = format!("ainigma-vm-{identity}");
         let container = match self.container(&name, instance, reference)? {
             Some(container) => container,
@@ -200,10 +210,43 @@ impl<H: Host> Store<H> {
         })
     }
 
-    fn release(&self, instance: &InstanceId, reference: &str) -> Result<()> {
+    fn release(&self, instance: &InstanceId, reference: Option<&str>) -> Result<()> {
+        let _owner_lock = self.lock_instance(instance)?;
+        if let Some(reference) = reference {
+            return self.release_holder(instance, reference);
+        }
+
+        // Preparation can create a holder before SmolVM records a machine.
+        // Filter by instance, then match the name derived from this store and
+        // the holder's source. Another worker store may share this Podman user.
+        let listed = self.command(&[
+            "container",
+            "ls",
+            "--all",
+            "--filter",
+            &format!("label={OWNER}={instance}"),
+            "--format",
+            "json",
+        ])?;
+        let holders: Vec<ListedHolder> = serde_json::from_str(&listed)
+            .map_err(|error| WorkerError::Image(format!("list Podman image holders: {error}")))?;
+        for holder in holders {
+            let reference = holder.labels.get(SOURCE).ok_or_else(|| {
+                WorkerError::Image(format!(
+                    "Podman image holder for {instance} has no source label"
+                ))
+            })?;
+            let name = format!("ainigma-vm-{}", self.identity(instance, reference));
+            if holder.names.contains(&name) {
+                self.release_holder(instance, reference)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn release_holder(&self, instance: &InstanceId, reference: &str) -> Result<()> {
         validate_oci_reference(reference)?;
         let identity = self.identity(instance, reference);
-        let _owner_lock = self.lock(&format!("vm-{identity}"))?;
         let name = format!("ainigma-vm-{identity}");
         // Verify ownership before changing either a mount or a container.
         let container = self.container(&name, instance, reference)?;
@@ -213,12 +256,6 @@ impl<H: Host> Store<H> {
         self.host.unmount(&view.join("rootfs"))?;
         self.host.unmount(&view)?;
         self.host.unmount(&layers.join("rootfs"))?;
-        if let Some(container) = container {
-            if self.mounted(&container.id)?.is_some() {
-                self.command(&["unmount", &container.id])?;
-            }
-            self.command(&["rm", &container.id])?;
-        }
         // Never recurse through a mount, and never prune shared Podman images.
         for dir in [view, layers.join("rootfs"), layers, instance_dir] {
             match fs::remove_dir(dir) {
@@ -227,8 +264,23 @@ impl<H: Host> Store<H> {
                 Err(e) => return Err(e.into()),
             }
         }
+        // The labels are the recovery record. Keep them until every per-VM
+        // mount and directory is gone, including after a partial cleanup.
+        if let Some(container) = container {
+            if self.mounted(&container.id)?.is_some() {
+                self.command(&["unmount", &container.id])?;
+            }
+            self.command(&["rm", &container.id])?;
+        }
         Ok(())
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ListedHolder {
+    names: Vec<String>,
+    labels: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -355,7 +407,7 @@ mod mounts {
             .map_err(|_| WorkerError::Image("mount path contains NUL".into()))
     }
     fn mounted(path: &Path) -> Result<Option<bool>> {
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(None);
         }
         let canonical = path.canonicalize()?;

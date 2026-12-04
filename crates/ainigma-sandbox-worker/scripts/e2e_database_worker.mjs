@@ -563,6 +563,37 @@ try {
   assertEngineMatchesDatabase("the stop");
   pass("a stopped lab is destroyed and its capacity goes to the waiting participant");
 
+  // Lose a VM while the worker is down. Its row is still ready on startup.
+  const survivorPid = vmOf(visited.instance_id).pid;
+  await crash(current());
+  engine("machine", "delete", "--name", vmName(admitted.instance_id), "--force");
+  assert.equal(vmOf(admitted.instance_id), undefined);
+  assert.equal(instanceState(admitted.instance_id), "ready");
+  await listening(startWorker());
+  await until(
+    () => instanceState(admitted.instance_id) === "stopped",
+    "cleanup of the offline loss",
+    60_000,
+  );
+  await crash(current());
+  await listening(startWorker());
+  assert.equal(
+    sql(`select count(*) from private.task_instance_control_operations
+      where instance_id = '${admitted.instance_id}' and status = 'completed'`).trim(),
+    "1",
+    "repeated recovery completes exactly one cleanup",
+  );
+  assert.equal(vmOf(visited.instance_id).pid, survivorPid);
+  assert((await throughIngress(ticket)).echoed, "the surviving VM still serves its participant");
+  as(
+    waiting.userId,
+    `select public.request_task_instance_restart('${admitted.instance_id}', 'after-offline-loss-${run}');`,
+  );
+  assert.equal(completeBuilds(), 1);
+  await until(() => readyInstance(waiting), "a replacement using the released capacity");
+  assertEngineMatchesDatabase("recovery from an offline loss");
+  pass("a restart cleans up an offline loss once, preserves the survivor and releases capacity");
+
   // 4. A participant's membership is revoked: their lab ends with it.
   const revoked = readyInstance(ready[1]);
   sql(`select private.transition_offering_membership('${world.offeringId}', '${ready[1].profileId}',

@@ -260,9 +260,9 @@ try {
   `);
 
   for (const test of [
-    "./13_task_artifact_builder_authorization.test.sql",
-    "./18_task_worker_delivery.test.sql",
-    "./21_database_security_invariants.test.sql",
+    "./core_13_task_artifact_builder_authorization.test.sql",
+    "./core_18_task_worker_delivery.test.sql",
+    "./core_21_database_security_invariants.test.sql",
   ]) {
     const output = psql(sqlWithIncludes(test));
     assert(!output.includes("not ok"), `${test} failed:\n${output}`);
@@ -270,7 +270,7 @@ try {
   console.log("PASS: focused SQL authorization and output-shape tests");
 
   const setupOutput = psql(
-    committedPrefix("./18_task_worker_delivery.test.sql", "-- STORAGE_E2E_BUILD_CLAIM_READY"),
+    committedPrefix("./core_18_task_worker_delivery.test.sql", "-- STORAGE_E2E_BUILD_CLAIM_READY"),
   );
   assert(!setupOutput.includes("not ok"), `Storage setup failed:\n${setupOutput}`);
 

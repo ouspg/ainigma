@@ -1,27 +1,36 @@
 # Supabase schemas
 
-These ordered files are the declarative source of truth for the application database:
+These files are the declarative source of truth for the application databases. They are grouped
+into schema modules, one directory each:
+
+- `core/` — execution shared by every deployment: identity, tracks, tasks, offerings,
+  memberships, generations, scoring, instances, ingress and worker delivery.
+- `teaching/` — Ainigma's teaching layer: GitHub groups, access requests and rosters, repository
+  provisioning, announcements, webhooks, participant activity and the learning workspace.
+
+Ainigma's Supabase project loads `core` and `teaching`. The cyber range's separate project
+(`cyber-range/supabase/`) points its `declarative_schema_path` directly at `supabase/schemas/core/`.
+Edit shared SQL here and generate a migration for each project. Teaching and range may depend on core.
+Core stays independent of both. The range suite exercises it in a database without teaching.
+pg-delta orders statements itself; the numeric prefixes only group related files.
+
+Core (`core/`):
 
 - `00_identity_foundation.sql` — profiles, Auth-account links, and verified external identifiers.
-- `01_offering_workflow_types.sql` — stable workflow enums and the extensible provider domain.
+- `01_offering_workflow_types.sql` — stable workflow enums and shared domains.
 - `02_worker_queues.sql` — private PGMQ transport helpers; domain RPCs own authorization and outcomes.
-- `04_track_external_groups.sql` — trusted external provider group per reusable track.
+- `03_tracks.sql` — the registry of reusable tracks that releases, tasks and offerings belong to.
 - `05_track_releases.sql` — immutable compiler-built track releases.
+- `05_task_contracts.sql` — the reusable publication grammar and stage invariants for JSON task contracts.
 - `06_task_catalog.sql` — immutable task definitions, exact versions, stages, release mappings, and worker support registration.
 - `10_offerings.sql` — operational offerings and their lifecycle fields.
 - `11_categories.sql` — offering-specific categories, deadlines, participant extensions, and deadline audit events.
 - `12_tasks.sql` — stable offering task identities and current published contract pointers.
+- `20_offering_memberships.sql` — offering memberships, immutable audit events, and membership operations.
 - `23_task_generation_state.sql` — participant-task serialization, durable generations, and bookmark state.
 - `24_task_operations.sql` — fenced generation operations, worker compatibility matching, artifact provenance, and PGMQ enqueueing.
-- `20_offering_memberships.sql` — offering memberships, immutable audit events, and membership operations.
-- `21_offering_access_requests.sql` — participant access requests and trusted roster allowlists.
-- `22_external_offering_access.sql` — provider invitations, membership reconciliation, and access activation.
-- `23_offering_repository_provisioning.sql` — durable, explicitly requested repository jobs.
-- `24_offering_announcements.sql` — append-only, offering-scoped operational announcements.
 - `24_offering_operations.sql` — compiler-controlled release and offering lifecycle operations.
-- `25_offering_member_api.sql` — published-offering discovery plus authenticated offering, roster, access, and repository self-service RPCs.
-- `26_offering_staff_api.sql` — authenticated access-request administration RPCs.
-- `27_external_platform_webhooks.sql` — durable, deduplicated provider webhook inbox.
+- `28_task_abuse_limits.sql` — small rolling request windows for generation requests and non-correct submissions.
 - `28_task_staff_api.sql` — audited offering-scoped task deadline extensions.
 - `29_task_participant_api.sql` — participant generation summaries, generation requests, and bookmark updates.
 - `31_task_scoring.sql` — Vault-backed verifier references, immutable submissions, scoring evidence, and progress projections.
@@ -31,19 +40,38 @@ These ordered files are the declarative source of truth for the application data
 - `35_task_artifact_builder.sql` — session-bound artifact-builder leases, generated verifiers, provenance completion, and failure fencing.
 - `36_task_instance_orchestration.sql` — instance capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
 - `37_task_instance_lifecycle.sql` — participant stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
+- `38_ingress.sql` — durable ingress authorization, policy, routing, and session state.
 - `39_task_worker_delivery.sql` — capability-filtered PGMQ delivery that claims one artifact, provision, or cleanup event at a time.
 - `40_task_generation_outputs.sql` — immutable participant-visible output metadata for ready generations.
 - `40_task_storage.sql` — private Storage upload and participant-download authorization.
+- `42_task_publication.sql` — one publisher call for a complete task contract and one offering, fenced by the expected release.
+- `42_task_workspace_api.sql` — one participant-safe lifecycle for generated downloads and optional remote instances.
+
+Teaching (`teaching/`):
+
+- `01_teaching_types.sql` — types for access requests, rosters, external groups and repository templates.
+- `04_track_external_groups.sql` — trusted external provider group per track, and `configure_github_track`, which registers the core track first.
+- `21_offering_access_requests.sql` — participant access requests and trusted roster allowlists; it rejects open requests when staff deactivate a membership.
+- `22_external_offering_access.sql` — provider invitations, membership reconciliation, and access activation.
+- `23_offering_repository_provisioning.sql` — durable, explicitly requested repository jobs.
+- `24_offering_announcements.sql` — append-only, offering-scoped operational announcements.
+- `25_offering_member_api.sql` — published-offering discovery plus authenticated offering, roster, access, and repository self-service RPCs.
+- `26_offering_staff_api.sql` — authenticated access-request administration RPCs.
+- `27_external_platform_webhooks.sql` — durable, deduplicated provider webhook inbox.
+- `30_cron_jobs.sql` — pg_cron and the scheduled terminal-webhook retention.
 - `41_participant_activity.sql` — durable task and repository readiness history, clear cursor, bounded RPCs, and private Broadcast signals.
 - `43_learning_workspace_api.sql` — bounded authenticated enrollment, progress, and announcement projection for the web app.
-- `30_cron_jobs.sql` — scheduled terminal-webhook retention.
-- `98_permission_defaults.sql` — generated deny-by-default baseline: forced RLS and a
-  function-owner policy on every table, no PUBLIC or API-role access to any table, view or
-  function, and function ownership. Regenerate with `vp run supabase:permissions` after adding or
-  renaming a table, view or function; `vp run supabase:test` fails while it is stale. Mark a
-  function that must stay owned by `postgres` with `-- @owner postgres: <reason>` directly above it.
+
+Each module also has:
+
+- `98_permission_defaults.sql` — generated deny-by-default baseline for that module's objects:
+  forced RLS and a function-owner policy on every table, no PUBLIC or API-role access to any
+  table, view or function, and function ownership. Regenerate with `vp run supabase:permissions`
+  after adding or renaming a table, view or function; `vp run supabase:test` fails while it is
+  stale. Mark a function that must stay owned by `postgres` with
+  `-- @owner postgres: <reason>` directly above it.
 - `99_application_permissions.sql` — the reviewed explicit grants and the policies for roles other
-  than the function owner.
+  than the function owner, on that module's objects.
 
 `roles.sql` and the first schema file enable `plpgsql.extra_errors = 'all'`. This makes ambiguous
 names, mismatched strict tasks, and similar compiler-detectable PL/pgSQL hazards fail both

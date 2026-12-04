@@ -200,12 +200,19 @@ enum Completion {
     },
 }
 
+/// A ready lab from the startup database snapshot, awaiting adoption or cleanup.
+struct UnadoptedLab {
+    lab: LabId,
+    missing: bool,
+}
+
 /// The fleet manager.
 pub struct SandboxSupervisor {
     backend: Arc<dyn SandboxBackend>,
     config: SupervisorConfig,
     ports: PortAllocator,
     sandboxes: BTreeMap<InstanceId, Entry>,
+    unadopted: HashMap<InstanceId, UnadoptedLab>,
     abandoned: HashMap<u64, Abandoned>,
     observing: bool,
     seq: u64,
@@ -218,6 +225,14 @@ impl SandboxSupervisor {
     /// It fails when the engine cannot be listed: a worker that does not know
     /// what exists must not start new sandboxes.
     pub fn new(backend: Arc<dyn SandboxBackend>, config: SupervisorConfig) -> Result<Self> {
+        Self::recover(backend, config, &[])
+    }
+
+    pub(crate) fn recover(
+        backend: Arc<dyn SandboxBackend>,
+        config: SupervisorConfig,
+        ready: &[LabId],
+    ) -> Result<Self> {
         config.capacity.validate()?;
         if backend.runtime() != config.runtime {
             return Err(WorkerError::InvalidSpec(format!(
@@ -243,21 +258,60 @@ impl SandboxSupervisor {
             backend,
             config,
             sandboxes: BTreeMap::new(),
+            unadopted: ready
+                .iter()
+                .map(|&lab| {
+                    (
+                        InstanceId::for_lab(lab.instance),
+                        UnadoptedLab { lab, missing: true },
+                    )
+                })
+                .collect(),
             abandoned: HashMap::new(),
             observing: false,
             seq: 0,
             ops_tx,
             ops_rx,
         };
-        for sandbox in listed {
-            supervisor.adopt(sandbox);
-        }
+        supervisor.read_inventory(listed, true);
         Ok(supervisor)
     }
 
     /// The production supervisor for the runtime its config selects.
     pub fn production(config: SupervisorConfig) -> Result<Self> {
         Self::new(backend_for(config.runtime), config)
+    }
+
+    /// Only a successful, complete listing proves absence. A same-name sandbox
+    /// with an unreadable or conflicting identity is rechecked on the next pass.
+    fn read_inventory(
+        &mut self,
+        listed: Vec<ListedSandbox>,
+        startup: bool,
+    ) -> HashMap<InstanceId, Option<bool>> {
+        for expected in self.unadopted.values_mut() {
+            expected.missing = true;
+        }
+        let mut running = HashMap::with_capacity(listed.len());
+        for sandbox in listed {
+            running.insert(sandbox.name.clone(), sandbox.running);
+            if let Some(expected) = self.unadopted.get_mut(&sandbox.name) {
+                if !sandbox.spec.as_ref().is_some_and(|spec| {
+                    spec.lab == expected.lab && spec.runtime == self.config.runtime
+                }) {
+                    if startup {
+                        tracing::warn!(sandbox = %sandbox.name, "ready lab has a conflicting or unreadable sandbox identity; rechecking on liveness passes");
+                    }
+                    expected.missing = false;
+                    continue;
+                }
+                self.unadopted.remove(&sandbox.name);
+                self.adopt(sandbox);
+            } else if startup {
+                self.adopt(sandbox);
+            }
+        }
+        running
     }
 
     fn adopt(&mut self, listed: ListedSandbox) {
@@ -304,7 +358,7 @@ impl SandboxSupervisor {
         self.sandboxes.get(name).and_then(Entry::spec)
     }
 
-    /// The labs whose sandbox is dead and not yet removed.
+    /// Labs whose sandbox has died or was confirmed absent after restart.
     pub fn dead_labs(&self) -> Vec<LabId> {
         self.sandboxes
             .values()
@@ -312,7 +366,27 @@ impl SandboxSupervisor {
                 Entry::Died { spec } => Some(spec.lab),
                 _ => None,
             })
+            .chain(
+                self.unadopted
+                    .values()
+                    .filter(|entry| entry.missing)
+                    .map(|entry| entry.lab),
+            )
             .collect()
+    }
+
+    /// A stale loss report for a missing lab has no local resource to remove.
+    pub(crate) fn forget_ended_lab(&mut self, lab: LabId) -> Option<InstanceId> {
+        let name = InstanceId::for_lab(lab.instance);
+        if self
+            .unadopted
+            .get(&name)
+            .is_some_and(|entry| entry.lab == lab)
+        {
+            self.unadopted.remove(&name);
+        }
+        matches!(self.sandboxes.get(&name), Some(Entry::Died { spec }) if spec.lab == lab)
+            .then_some(name)
     }
 
     /// The live status of one sandbox. It asks the engine (one list call)
@@ -423,6 +497,7 @@ impl SandboxSupervisor {
     /// never depends on this process having seen the sandbox.
     pub fn remove(&mut self, name: &InstanceId) -> Result<()> {
         self.ensure_idle(name)?;
+        self.unadopted.remove(name);
         let known = match self.sandboxes.remove(name) {
             None => None,
             Some(Entry::Running { spec, .. }) => Some((spec, Settled::Running)),
@@ -595,10 +670,7 @@ impl SandboxSupervisor {
                 return;
             }
         };
-        let running: HashMap<InstanceId, Option<bool>> = listed
-            .into_iter()
-            .map(|sandbox| (sandbox.name, sandbox.running))
-            .collect();
+        let running = self.read_inventory(listed, false);
         let dead: Vec<InstanceId> = self
             .sandboxes
             .iter()
@@ -933,6 +1005,56 @@ mod tests {
                 .allocate_port(&stopped.instance_id(), Some(40051))
                 .unwrap(),
             40051
+        );
+    }
+
+    #[test]
+    fn restart_reports_only_confirmed_absences_and_rechecks_conflicting_identity() {
+        let engine = FakeEngine::default();
+        let survivor = lab_spec(1);
+        let missing = lab_spec(2);
+        let unreadable = lab_spec(3);
+        let conflicting = lab_spec(4);
+        let mut other = conflicting.clone();
+        other.lab.incarnation = missing.lab.incarnation;
+        engine.insert(&survivor, true);
+        engine.hide_liveness(&survivor.instance_id());
+        engine.insert_labelled(unreadable.instance_id().as_str(), None, true);
+        engine.insert(&other, false);
+        let ready = [survivor.lab, missing.lab, unreadable.lab, conflicting.lab];
+        let recover = || SandboxSupervisor::recover(Arc::new(engine.clone()), config(), &ready);
+        engine.fail_lists(true);
+        assert!(recover().is_err());
+        engine.fail_lists(false);
+        let mut supervisor = recover().unwrap();
+        assert_eq!(supervisor.dead_labs(), [missing.lab]);
+        assert_eq!(
+            supervisor.state(&survivor.instance_id()),
+            Some(SandboxState::Running)
+        );
+        assert_eq!(supervisor.state(&conflicting.instance_id()), None);
+        assert_eq!(supervisor.forget_ended_lab(missing.lab), None);
+
+        engine.insert(&unreadable, true);
+        engine.delete(&conflicting.instance_id());
+        engine.fail_lists(true);
+        supervisor.apply_observation(10, engine.list());
+        assert!(
+            supervisor.dead_labs().is_empty(),
+            "a failed listing proves no new losses"
+        );
+        engine.fail_lists(false);
+        supervisor.apply_observation(11, engine.list());
+        assert_eq!(
+            supervisor.spec(&unreadable.instance_id()),
+            Some(&unreadable)
+        );
+        assert_eq!(supervisor.dead_labs(), [conflicting.lab]);
+        supervisor.apply_observation(12, engine.list());
+        assert_eq!(
+            supervisor.dead_labs(),
+            [conflicting.lab],
+            "a failed loss report can be retried"
         );
     }
 

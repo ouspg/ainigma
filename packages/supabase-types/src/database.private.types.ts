@@ -446,10 +446,10 @@ isOneToOne: false
                   }
                   Relationships: [
                     {
-      foreignKeyName: "task_definitions_external_group_fkey"
+      foreignKeyName: "task_definitions_track_fkey"
       columns: ["track_key"]
 isOneToOne: false
-      referencedRelation: "track_external_groups"
+      referencedRelation: "tracks"
       referencedColumns: ["track_key"]
     }
                   ]
@@ -1071,7 +1071,13 @@ isOneToOne: false
                     "created_at"?: string,"email_domain_enforced"?: boolean,"external_group_handle"?: string,"external_group_id"?: string,"invitation_retention_days"?: number,"provider_issuer"?: string,"provider_kind"?: string,"repository_template_name"?: string,"repository_template_owner"?: string,"track_key"?: string
                   }
                   Relationships: [
-                    
+                    {
+      foreignKeyName: "track_external_groups_track_key_fkey"
+      columns: ["track_key"]
+isOneToOne: true
+      referencedRelation: "tracks"
+      referencedColumns: ["track_key"]
+    }
                   ]
                 },"track_release_tasks": {
                   Row: {
@@ -1118,12 +1124,26 @@ isOneToOne: false
                   }
                   Relationships: [
                     {
-      foreignKeyName: "track_releases_external_group_fkey"
+      foreignKeyName: "track_releases_track_fkey"
       columns: ["track_key"]
 isOneToOne: false
-      referencedRelation: "track_external_groups"
+      referencedRelation: "tracks"
       referencedColumns: ["track_key"]
     }
+                  ]
+                },"tracks": {
+                  Row: {
+                    "created_at": string,"track_key": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"track_key": string
+                  }
+                  Update: {
+                    "created_at"?: string,"track_key"?: string
+                  }
+                  Relationships: [
+                    
                   ]
                 },"worker_hosts": {
                   Row: {
@@ -1184,14 +1204,14 @@ isOneToOne: false
           Views: {
             "active_participants": {
                   Row: {
-                    "created_from_access_request_id": string | null,"offering_id": string,"profile_id": string
+                    "offering_id": string,"profile_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                           "created_from_access_request_id"?: string | null,"offering_id"?: string | null,"profile_id"?: string | null
+                           "offering_id"?: string | null,"profile_id"?: string | null
                          }
                         Update: {
-                           "created_from_access_request_id"?: string | null,"offering_id"?: string | null,"profile_id"?: string | null
+                           "offering_id"?: string | null,"profile_id"?: string | null
                          }
                         Relationships: [
                     
@@ -1454,6 +1474,11 @@ isOneToOne: false
               "access_request_id": string,"expected_external_group_handle": unknown,"expected_external_group_id": unknown,"external_email": unknown,"external_invitation_id": unknown,"external_user_handle": string,"external_user_id": unknown,"invitation_expired": boolean,"invitation_method": Database["private"]['Enums']["external_invitation_method"],"invitation_target": unknown,"offering_id": string,"offering_key": string,"profile_id": string,"provider_issuer": unknown,"provider_kind": string,"state": Database["private"]['Enums']["external_offering_access_state"]
             }[]
                            },
+"list_ready_task_instances":
+{ Args: { "p_process_generation": string }; Returns: {
+              "instance_id": string,"instance_incarnation": string
+            }[]
+                           },
 "lock_active_participant":
 { Args: { "p_offering_id": string,"p_profile_id": string }; Returns: undefined
                            },
@@ -1605,6 +1630,9 @@ isOneToOne: false
                            },
 "register_task_version_stage":
 { Args: { "p_allow_generated_answer_reuse"?: boolean,"p_is_required"?: boolean,"p_max_answer_bytes"?: number,"p_normalizer"?: Database["private"]['Enums']["task_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"p_stage_key": string,"p_stage_type": Database["private"]['Enums']["task_stage_type"],"p_task_version_id": string,"p_verifier_kind"?: Database["private"]['Enums']["task_verifier_kind"],"p_weight"?: number }; Returns: string
+                           },
+"register_track":
+{ Args: { "p_track_key": string }; Returns: undefined
                            },
 "register_track_release":
 { Args: { "p_artifact_ref": string,"p_source_commit_sha": string,"p_track_key": string,"p_track_release_digest": string }; Returns: string

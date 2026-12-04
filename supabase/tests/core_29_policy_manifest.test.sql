@@ -13,10 +13,10 @@ create table t.reviewed_policies (
   check_expression text, primary key (table_name, policy_name)
 );
 insert into t.reviewed_policies values
-  ('storage.objects', 'task_downloads_participant_download', 'SELECT', '{authenticated}', $q$((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text, 'object.sign'::text]) AND private.can_download_task_object(bucket_id, name))$q$,
+  ('storage.objects', 'task_downloads_participant_download', 'SELECT', '{authenticated}', $q$((bucket_id = 'task-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text, 'object.sign'::text]) AND private.can_download_task_object(bucket_id, name))$q$,
     null),
   ('storage.objects', 'task_downloads_worker_upload', 'INSERT', '{ainigma_artifact_storage_uploader}', null,
-    $q$((bucket_id = 'assignment-downloads'::text) AND private.can_upload_task_download_object(bucket_id, name))$q$);
+    $q$((bucket_id = 'task-downloads'::text) AND private.can_upload_task_download_object(bucket_id, name))$q$);
 \if :teaching_module
 insert into t.reviewed_policies values
   ('private.offering_access_requests', 'offering_access_requests_maintenance_access', 'ALL', '{ainigma_maintenance}', $q$true$q$,

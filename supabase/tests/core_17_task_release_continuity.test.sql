@@ -7,7 +7,7 @@ select t.remember('pepper',
   vault.create_secret('release-continuity-pepper', null, 'Regression test', null)
 )::text);
 select t.remember('definition',
-  t.value('ainigma_publisher', $$select private.register_task_definition((t.offering_row('a')).definition_key, 'release-continuity')::text$$));
+  t.value('ainigma_publisher', $$select private.register_task_definition((t.offering_row('a')).track_key, 'release-continuity')::text$$));
 select t.remember('v1',
   t.value('ainigma_publisher', $$select private.register_task_version(t.id('definition'), '1.0.0', 'static', 5)::text$$));
 select t.act('ainigma_publisher',
@@ -71,7 +71,7 @@ select t.act('ainigma_publisher',
   t.id('v2'), 'answer', 'answer-v2', t.id('pepper'))$$);
 select t.remember('r2',
   t.value('ainigma_maintenance', $$select private.register_track_release(
-    (t.offering_row('a')).definition_key, repeat('2',40), repeat('2',64), 'artifact://release-two')::text$$));
+    (t.offering_row('a')).track_key, repeat('2',40), repeat('2',64), 'artifact://release-two')::text$$));
 select t.act('ainigma_publisher',
   $$select private.publish_track_release_tasks(t.id('r2'),
   '[{"task_key":"release-continuity","task_version":"1.1.0"}]')$$);
@@ -133,7 +133,7 @@ select t.act('ainigma_publisher',
   t.id('v3'), 'extra', 'extra-answer', t.id('pepper'))$$);
 select t.remember('r3',
   t.value('ainigma_maintenance', $$select private.register_track_release(
-    (t.offering_row('a')).definition_key, repeat('3',40), repeat('3',64), 'artifact://release-three')::text$$));
+    (t.offering_row('a')).track_key, repeat('3',40), repeat('3',64), 'artifact://release-three')::text$$));
 select t.act('ainigma_publisher',
   $$select private.publish_track_release_tasks(t.id('r3'),
   '[{"task_key":"release-continuity","task_version":"1.2.0"}]')$$);
@@ -183,7 +183,7 @@ select t.is('owner',
   11, 'staff and participant current grades agree');
 select t.remember('r4',
   t.value('ainigma_maintenance', $$select private.register_track_release(
-    (t.offering_row('a')).definition_key, repeat('4',40), repeat('4',64), 'artifact://release-four')::text$$));
+    (t.offering_row('a')).track_key, repeat('4',40), repeat('4',64), 'artifact://release-four')::text$$));
 select t.act('ainigma_maintenance',
   $$select private.advance_open_offerings_to_release(t.id('r4'))$$);
 select t.is('memberCourseA',
@@ -193,7 +193,7 @@ select t.is('memberCourseA',
   '11/1:11/1',
   'omitting a task from a later release does not erase offering availability or totals');
 select t.remember('new_definition',
-  t.value('ainigma_publisher', $$select private.register_task_definition((t.offering_row('a')).definition_key, 'release-added')::text$$));
+  t.value('ainigma_publisher', $$select private.register_task_definition((t.offering_row('a')).track_key, 'release-added')::text$$));
 select t.remember('new_version',
   t.value('ainigma_publisher', $$select private.register_task_version(
     t.id('new_definition'), '1.0.0', 'static', 2)::text$$));
@@ -219,7 +219,7 @@ select t.act('ainigma_publisher',
   t.id('v5'), 'bookmark', 'bookmark', 0, false)$$);
 select t.remember('r5',
   t.value('ainigma_maintenance', $$select private.register_track_release(
-    (t.offering_row('a')).definition_key, repeat('5',40), repeat('5',64), 'artifact://release-five')::text$$));
+    (t.offering_row('a')).track_key, repeat('5',40), repeat('5',64), 'artifact://release-five')::text$$));
 select t.act('ainigma_publisher',
   $$select private.publish_track_release_tasks(t.id('r5'),
     '[{"task_key":"release-continuity","task_version":"1.3.0"},

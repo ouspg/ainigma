@@ -45,7 +45,7 @@ enabled = true
 file_size_limit = "50MiB"
 
 # The core task storage functions authorise this bucket by name.
-[storage.buckets.assignment-downloads]
+[storage.buckets.task-downloads]
 public = false
 file_size_limit = "50MiB"
 

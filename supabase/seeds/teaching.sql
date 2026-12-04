@@ -96,24 +96,24 @@ select set_config(
     ]
   },
   {
-    "key": "instructor",
-    "label": "Instructor",
-    "description": "Has instructor access to test course A.",
-    "email": "instructor@local.ainigma",
+    "key": "staff",
+    "label": "Staff",
+    "description": "Has staff access to test course A.",
+    "email": "staff@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000005",
     "identityId": "51000000-0000-0000-0000-000000000005",
     "providerId": "90000005",
-    "profileLabel": "Course Instructor",
+    "profileLabel": "Course Staff",
     "memberships": [
       {
         "offeringKey": "test-course-a-local",
-        "role": "instructor"
+        "role": "staff"
       }
     ],
     "courseSeedMemberships": [
       {
         "offeringKey": "local",
-        "role": "instructor"
+        "role": "staff"
       }
     ]
   },

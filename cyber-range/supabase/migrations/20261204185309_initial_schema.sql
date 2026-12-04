@@ -1080,13 +1080,13 @@ CREATE TYPE "private"."offering_membership_event_kind" AS ENUM (
 );
 
 CREATE TYPE "private"."offering_membership_revocation_source" AS ENUM (
-  'offering_staff',
-  'external_provider'
+  'staff',
+  'eligibility_check'
 );
 
 CREATE TYPE "private"."offering_membership_role" AS ENUM (
   'owner',
-  'instructor',
+  'staff',
   'participant'
 );
 
@@ -1142,11 +1142,6 @@ ALTER TABLE "public"."offering_memberships"
 ALTER TABLE "public"."offering_memberships"
   ADD COLUMN "revocation_source" private.offering_membership_revocation_source;
 
-CREATE TYPE "private"."offering_membership_verification" AS ENUM (
-  'external_membership',
-  'approval_only'
-);
-
 CREATE TYPE "private"."offering_status" AS ENUM (
   'draft',
   'published',
@@ -1164,9 +1159,6 @@ ALTER TABLE "public"."offerings"
 
 ALTER TABLE "public"."offerings"
   ADD COLUMN "external_url" text;
-
-ALTER TABLE "public"."offerings"
-  ADD COLUMN "membership_verification" private.offering_membership_verification NOT NULL DEFAULT 'external_membership'::private.offering_membership_verification;
 
 ALTER TABLE "public"."offerings"
   ADD COLUMN "route_key" text GENERATED ALWAYS AS ((((track_key)::text || '-'::text) || (offering_key)::text)) STORED NOT NULL;
@@ -1821,15 +1813,6 @@ ALTER TABLE "private"."worker_hosts"
 ALTER TABLE "private"."worker_hosts"
   ADD COLUMN "updated_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
 
-CREATE TYPE "public"."offering_enrollment_mode" AS ENUM (
-  'approval_required',
-  'allowlist_auto',
-  'closed'
-);
-
-ALTER TABLE "public"."offerings"
-  ADD COLUMN "enrollment_mode" public.offering_enrollment_mode NOT NULL DEFAULT 'approval_required'::public.offering_enrollment_mode;
-
 CREATE TYPE "public"."task_workspace_state" AS ENUM (
   'not_started',
   'building',
@@ -1856,7 +1839,7 @@ CREATE OR REPLACE FUNCTION private.add_offering_membership (
 declare
   v_actor_role private.offering_membership_role;
 begin
-  if p_role is null or p_role not in ('instructor', 'participant') then
+  if p_role is null or p_role not in ('staff', 'participant') then
     if p_role = 'owner' then
       raise object_not_in_prerequisite_state using message = 'offering_owner_transfer_required';
     end if;
@@ -1877,8 +1860,8 @@ begin
   for share;
 
   if v_actor_role is null
-    or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
-    or (p_role = 'participant' and v_actor_role not in ('owner', 'instructor'))
+    or (p_role in ('owner', 'staff') and v_actor_role <> 'owner')
+    or (p_role = 'participant' and v_actor_role not in ('owner', 'staff'))
   then
     raise insufficient_privilege using message = 'offering_membership_admin_required';
   end if;
@@ -2488,14 +2471,13 @@ $function$;
 ALTER FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.branch_offering (
-  p_offering_key            text,
-  p_track_release_id        uuid,
-  p_code                    text,
-  p_owner_profile_id        uuid,
-  p_starts_at               timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
-  p_ends_at                 timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
-  p_external_url            text                                     DEFAULT NULL::text,
-  p_membership_verification private.offering_membership_verification DEFAULT 'external_membership'::private.offering_membership_verification
+  p_offering_key     text,
+  p_track_release_id uuid,
+  p_code             text,
+  p_owner_profile_id uuid,
+  p_starts_at        timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
+  p_ends_at          timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
+  p_external_url     text                     DEFAULT NULL::text
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -2526,7 +2508,6 @@ begin
     track_key,
     track_release_id,
     code,
-    membership_verification,
     starts_at,
     ends_at,
     external_url
@@ -2536,7 +2517,6 @@ begin
     v_track_key,
     p_track_release_id,
     p_code,
-    p_membership_verification,
     p_starts_at,
     p_ends_at,
     p_external_url
@@ -2555,8 +2535,7 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp
-  WITH time zone, text, private.offering_membership_verification) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.cancel_task_instance_generation (
   p_generation_id uuid,
@@ -2627,6 +2606,12 @@ begin
   end if;
   if v_host.current_process_generation is distinct from p_process_generation then
     raise sqlstate 'PT409' using message = 'worker_process_fenced';
+  end if;
+
+  -- A static-only contract has no builds. Its authenticated poll can finish
+  -- without scanning the queue or taking a lease.
+  if p_buildable = '[]'::jsonb then
+    return;
   end if;
 
   for v_candidate in
@@ -4921,6 +4906,33 @@ $function$;
 
 ALTER FUNCTION "private"."jsonb_matches_object_shape"(jsonb, jsonb, jsonb) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.list_ready_task_instances (
+  p_process_generation uuid
+)
+  RETURNS TABLE (
+    instance_id          uuid,
+    instance_incarnation uuid
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts;
+begin
+  if p_process_generation is null then
+    raise sqlstate 'PT400' using message = 'worker_process_generation_required';
+  end if;
+  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  return query select instance.instance_id, instance.instance_incarnation
+    from private.task_instances as instance
+    where instance.worker_host_id = v_host.worker_host_id and instance.state = 'ready';
+end
+$function$;
+
+ALTER FUNCTION "private"."list_ready_task_instances"(uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.lock_active_participant (
   p_offering_id uuid,
   p_profile_id  uuid
@@ -4937,6 +4949,21 @@ end
 $function$;
 
 ALTER FUNCTION "private"."lock_active_participant"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.lock_offering_key (
+  p_track_key    text,
+  p_offering_key text
+)
+  RETURNS void
+  LANGUAGE sql
+  SET search_path TO ''
+  AS $function$
+  select pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('offering:' || p_track_key || ':' || p_offering_key, 0)
+  );
+$function$;
+
+ALTER FUNCTION "private"."lock_offering_key"(text, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.lock_participant (
   p_offering_id uuid,
@@ -5135,15 +5162,14 @@ $function$;
 ALTER FUNCTION "private"."parse_task_stage_input"(jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.provision_live_offering (
-  p_offering_key            text,
-  p_track_key               text,
-  p_code                    text,
-  p_owner_auth_user_id      uuid,
-  p_starts_at               timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
-  p_ends_at                 timestamp with time zone                 DEFAULT NULL::timestamp WITH time zone,
-  p_external_url            text                                     DEFAULT NULL::text,
-  p_membership_verification private.offering_membership_verification DEFAULT 'approval_only'::private.offering_membership_verification,
-  p_status                  private.offering_status                  DEFAULT 'published'::private.offering_status
+  p_offering_key       text,
+  p_track_key          text,
+  p_code               text,
+  p_owner_auth_user_id uuid,
+  p_starts_at          timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
+  p_ends_at            timestamp with time zone DEFAULT NULL::timestamp WITH time zone,
+  p_external_url       text                     DEFAULT NULL::text,
+  p_status             private.offering_status  DEFAULT 'published'::private.offering_status
 )
   RETURNS uuid
   LANGUAGE plpgsql
@@ -5168,10 +5194,8 @@ begin
     raise sqlstate 'PT400' using message = 'owner_auth_user_id_required';
   end if;
 
-  -- Serialize retries for one definition and offering pair before checking and inserting the row.
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('offering:' || p_track_key || ':' || p_offering_key, 0)
-  );
+  -- Serialize retries for one track and offering pair before checking and inserting the row.
+  perform private.lock_offering_key(p_track_key, p_offering_key);
 
   if not exists (
     select 1
@@ -5217,8 +5241,7 @@ begin
     status,
     starts_at,
     ends_at,
-    external_url,
-    membership_verification
+    external_url
   )
   values (
     p_offering_key,
@@ -5228,8 +5251,7 @@ begin
     p_status,
     p_starts_at,
     p_ends_at,
-    p_external_url,
-    p_membership_verification
+    p_external_url
   )
   returning id into v_offering_id;
 
@@ -5246,7 +5268,7 @@ end
 $function$;
 
 ALTER FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
-  WITH time zone, text, private.offering_membership_verification, private.offering_status) OWNER TO "ainigma_function_owner";
+  WITH time zone, text, private.offering_status) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.publish_offering_tasks (
   p_offering_route_key text,
@@ -8080,8 +8102,8 @@ CREATE OR REPLACE FUNCTION private.can_upload_task_download_object (
   SET search_path TO ''
 BEGIN ATOMIC
  SELECT
-   COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (p_object_name ~
-   '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z][a-z0-9_-]{0,63}/[0-9a-f]{64}$'::text) AND (EXISTS ( SELECT 1
+   COALESCE(((p_bucket_id = 'task-downloads'::text) AND (p_object_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z][a-z0-9_-]{0,63}/[0-9a-f]{64}$'::text)
+   AND (EXISTS ( SELECT 1
             FROM ((private.task_generation_operations operation
               JOIN private.task_generations generation
                 ON
@@ -8542,19 +8564,19 @@ begin
     raise no_data_found using message = 'offering_owner_target_membership_not_found';
   end if;
 
-  if v_target_membership.role <> 'instructor' then
-    raise object_not_in_prerequisite_state using message = 'offering_owner_target_must_be_instructor';
+  if v_target_membership.role <> 'staff' then
+    raise object_not_in_prerequisite_state using message = 'offering_owner_target_must_be_staff';
   end if;
 
   -- Demote first so the partial unique index can enforce one active owner
-  -- throughout the transaction, then promote the selected instructor.
+  -- throughout the transaction, then promote the selected staff member.
   update public.offering_memberships
-  set role = 'instructor'
+  set role = 'staff'
   where offering_id = p_offering_id
     and profile_id = v_current_owner_profile_id;
 
   perform private.record_offering_membership_event(
-    p_offering_id, v_current_owner_profile_id, 'owner', 'active', 'instructor', 'active',
+    p_offering_id, v_current_owner_profile_id, 'owner', 'active', 'staff', 'active',
     p_actor_profile_id, p_reason
   );
 
@@ -8590,7 +8612,7 @@ declare
   v_actor_role private.offering_membership_role;
   v_active_owner_count integer;
 begin
-  if p_new_role is null or p_new_role not in ('owner', 'instructor', 'participant') then
+  if p_new_role is null or p_new_role not in ('owner', 'staff', 'participant') then
     raise invalid_parameter_value using message = 'invalid_offering_membership_role';
   end if;
 
@@ -8613,12 +8635,12 @@ begin
 
   if v_actor_role is null
     or (
-      p_new_role in ('owner', 'instructor')
+      p_new_role in ('owner', 'staff')
       and v_actor_role <> 'owner'
     )
     or (
       p_new_role = 'participant'
-      and v_actor_role not in ('owner', 'instructor')
+      and v_actor_role not in ('owner', 'staff')
     )
   then
     raise insufficient_privilege using message = 'offering_membership_admin_required';
@@ -8635,14 +8657,14 @@ begin
     raise no_data_found using message = 'offering_membership_not_found';
   end if;
 
-  if v_actor_role = 'instructor' and v_membership.role <> 'participant' then
+  if v_actor_role = 'staff' and v_membership.role <> 'participant' then
     raise insufficient_privilege using message = 'offering_staff_admin_required';
   end if;
 
-  -- Revoking a membership the external group already ended still changes it:
+  -- Revoking a membership an eligibility check already ended still changes it:
   -- the revocation becomes the staff's decision, which a request cannot undo.
   if v_membership.role = p_new_role and v_membership.status = p_new_status
-    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'offering_staff')
+    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'staff')
   then
     return;
   end if;
@@ -8668,8 +8690,8 @@ begin
       status = p_new_status,
       suspended_at = case when p_new_status = 'suspended' then clock_timestamp() else null end,
       revoked_at = case when p_new_status = 'revoked' then clock_timestamp() else null end,
-      -- Every caller acts for an active owner or instructor of the offering.
-      revocation_source = case when p_new_status = 'revoked' then 'offering_staff'::private.offering_membership_revocation_source end
+      -- Every caller acts for an active owner or staff member of the offering.
+      revocation_source = case when p_new_status = 'revoked' then 'staff'::private.offering_membership_revocation_source end
   where offering_id = p_offering_id
     and profile_id = p_profile_id;
 
@@ -8968,7 +8990,7 @@ BEGIN ATOMIC
  SELECT
          CASE
              WHEN (jsonb_typeof(p_buildable) IS DISTINCT FROM 'array'::text) THEN false
-             ELSE ((jsonb_array_length(p_buildable) >= 1) AND (jsonb_array_length(p_buildable) <= 256) AND (NOT (EXISTS ( SELECT 1
+             ELSE ((jsonb_array_length(p_buildable) <= 256) AND (NOT (EXISTS ( SELECT 1
                 FROM jsonb_array_elements(valid_task_buildable.p_buildable) declared(VALUE)
                WHERE
                  ((NOT private.jsonb_matches_object_shape(declared.value, '{"version": "string", "task_key": "string", "track_key": "string"}'::jsonb)) OR (NOT
@@ -9138,7 +9160,7 @@ begin
 
   if not found
     or v_reviewer_status <> 'active'
-    or v_reviewer_role not in ('owner', 'instructor')
+    or v_reviewer_role not in ('owner', 'staff')
     or new.reviewer_role <> v_reviewer_role
     or v_offering_status = 'archived'
   then
@@ -9349,7 +9371,7 @@ begin
   if v_offering_id is null
     or not private.has_offering_role(
       v_offering_id,
-      array['owner', 'instructor']::private.offering_membership_role[]
+      array['owner', 'staff']::private.offering_membership_role[]
     )
   then
     raise sqlstate 'PT404' using message = 'offering_not_found';
@@ -10412,7 +10434,7 @@ CREATE OR REPLACE FUNCTION public.get_offering_task_submission (
 declare
   v_offering_id uuid;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   return query
   select detail.submission_id,
@@ -10662,7 +10684,7 @@ declare
   v_offering_id uuid;
   v_limit integer;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -10785,7 +10807,7 @@ declare
   v_offering_id uuid;
   v_limit integer;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -11391,7 +11413,7 @@ begin
     on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
    and membership.status = 'active'
-   and membership.role in ('owner', 'instructor')
+   and membership.role in ('owner', 'staff')
   where offering.id = v_offering_id;
 
   if not found then
@@ -12123,7 +12145,7 @@ begin
   /*
    * Manual review is authoritative once present. A later automatic retry may
    * still record its immutable verdict, but it cannot silently replace the
-   * instructor's current projection.
+   * staff member's current projection.
    */
   select exists (
     select 1
@@ -12667,7 +12689,7 @@ ALTER TABLE "private"."task_score_events"
 ALTER TABLE "private"."task_score_events"
   ADD CONSTRAINT "task_score_events_review_shape_check" CHECK ((((event_kind = 'review'::private.task_score_event_kind) AND (source_submission_id IS
     NOT NULL) AND (reviewer_profile_id IS
-    NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.offering_membership_role, 'instructor'::private.offering_membership_role])) AND (review_completed IS
+    NOT NULL) AND (reviewer_role = ANY (ARRAY['owner'::private.offering_membership_role, 'staff'::private.offering_membership_role])) AND (review_completed IS
     NOT NULL) AND (idempotency_key IS
     NOT NULL) AND (reason IS NULL)) OR
     ((event_kind <> 'review'::private.task_score_event_kind) AND (reviewer_profile_id IS NULL) AND (reviewer_role IS NULL) AND (review_completed IS NULL) AND (feedback IS NULL) AND
@@ -12856,7 +12878,7 @@ ALTER TABLE "private"."track_releases"
   ADD CONSTRAINT "track_releases_artifact_ref_check" CHECK (((artifact_ref = btrim(artifact_ref)) AND ((char_length(artifact_ref) >= 1) AND (char_length(artifact_ref) <= 2048))));
 
 ALTER TABLE "private"."track_releases"
-  ADD CONSTRAINT "track_releases_id_definition_key_unique" UNIQUE (id, track_key);
+  ADD CONSTRAINT "track_releases_id_track_key_unique" UNIQUE (id, track_key);
 
 ALTER TABLE "private"."tasks"
   ADD CONSTRAINT "tasks_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
@@ -12968,13 +12990,10 @@ ALTER TABLE "public"."offerings"
   ADD CONSTRAINT "offerings_code_check" CHECK (((code = btrim(code)) AND ((char_length(code) >= 1) AND (char_length(code) <= 32))));
 
 ALTER TABLE "public"."offerings"
-  ADD CONSTRAINT "offerings_definition_offering_unique" UNIQUE (track_key, offering_key);
-
-ALTER TABLE "public"."offerings"
   ADD CONSTRAINT "offerings_external_url_check" CHECK (((external_url IS NULL) OR ((char_length(external_url) <= 2048) AND (external_url ~ '^https?://'::text))));
 
 ALTER TABLE "public"."offerings"
-  ADD CONSTRAINT "offerings_id_definition_key_unique" UNIQUE (id, track_key);
+  ADD CONSTRAINT "offerings_id_track_key_unique" UNIQUE (id, track_key);
 
 ALTER TABLE "private"."tasks"
   ADD CONSTRAINT "tasks_offering_fkey" FOREIGN KEY (offering_id, track_key) REFERENCES public.offerings(id, track_key) ON DELETE RESTRICT;
@@ -12999,6 +13018,9 @@ ALTER TABLE "public"."offerings"
 
 ALTER TABLE "public"."offerings"
   ADD CONSTRAINT "offerings_track_fkey" FOREIGN KEY (track_key) REFERENCES private.tracks(track_key) ON DELETE RESTRICT;
+
+ALTER TABLE "public"."offerings"
+  ADD CONSTRAINT "offerings_track_offering_unique" UNIQUE (track_key, offering_key);
 
 ALTER TABLE "public"."offerings"
   ADD CONSTRAINT "offerings_track_release_fkey" FOREIGN KEY (track_release_id, track_key) REFERENCES private.track_releases(id, track_key) ON DELETE RESTRICT;
@@ -13048,7 +13070,7 @@ CREATE OR REPLACE FUNCTION private.can_download_task_object (
   SECURITY DEFINER
   SET search_path TO ''
 BEGIN ATOMIC
- SELECT COALESCE(((p_bucket_id = 'assignment-downloads'::text) AND (EXISTS ( SELECT 1
+ SELECT COALESCE(((p_bucket_id = 'task-downloads'::text) AND (EXISTS ( SELECT 1
             FROM ((((((private.task_generation_outputs output
               JOIN private.task_generations generation
                 ON
@@ -13773,17 +13795,15 @@ CREATE POLICY "task_downloads_participant_download" ON "storage"."objects"
   FOR SELECT
   TO "authenticated"
   USING
-    (((bucket_id = 'assignment-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text,
-    'object.sign'::text]) AND private.can_download_task_object(bucket_id, name)));
+    (((bucket_id = 'task-downloads'::text) AND storage.allow_any_operation(ARRAY['object.get_authenticated_info'::text, 'object.get_authenticated'::text, 'object.sign'::text]) AND
+    private.can_download_task_object(bucket_id, name)));
 
 CREATE POLICY "task_downloads_worker_upload" ON "storage"."objects"
   FOR INSERT
   TO "ainigma_artifact_storage_uploader"
-  WITH CHECK (((bucket_id = 'assignment-downloads'::text) AND private.can_upload_task_download_object(bucket_id, name)));
+  WITH CHECK (((bucket_id = 'task-downloads'::text) AND private.can_upload_task_download_object(bucket_id, name)));
 
 COMMENT ON COLUMN "private"."track_releases"."artifact_ref" IS 'Immutable deployable artifact reference resolved by the compiler and deployment system.';
-
-COMMENT ON COLUMN "public"."offerings"."membership_verification" IS 'Post-approval offering membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 
 COMMENT ON COLUMN "public"."offerings"."offering_key" IS 'Immutable term or cohort key, unique within a track. Web routes append it to the track key; the stored value stays separate.';
 
@@ -13822,7 +13842,7 @@ COMMENT ON FUNCTION "private"."fail_task_artifact_build"(uuid, uuid, text) IS 'F
 COMMENT ON FUNCTION "private"."fail_task_instance_provision"(uuid, uuid, uuid, uuid, text) IS 'Record a terminal provisioning failure; a later event trigger queues cleanup.';
 
 COMMENT ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp with time zone, timestamp
-  with time zone, text, private.offering_membership_verification, private.offering_status) IS 'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and task publication remains release-backed.';
+  with time zone, text, private.offering_status) IS 'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and task publication remains release-backed.';
 
 COMMENT ON FUNCTION "private"."publish_offering_tasks"(text, jsonb) IS 'Publisher-only idempotent publication of release tasks into one offering.';
 
@@ -13854,7 +13874,7 @@ COMMENT ON FUNCTION "private"."unique_active_profile_identifier"(uuid, private.p
 
 COMMENT ON FUNCTION "private"."validate_task_bookmark_stage"() IS 'Defensive trigger validation preventing answer stages from being stored as bookmarks.';
 
-COMMENT ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp with time zone, text, text, uuid) IS 'Owner/instructor-only audited deadline extension; caller identity is derived from Auth.';
+COMMENT ON FUNCTION "public"."extend_category_deadline"(text, text, timestamp with time zone, text, text, uuid) IS 'Owner/staff-only audited deadline extension; caller identity is derived from Auth.';
 
 COMMENT ON FUNCTION "public"."get_my_offering_progress"(text) IS 'Return current offering totals, repricing stable completed stages using published points without rewriting award history.';
 
@@ -13870,15 +13890,15 @@ COMMENT ON FUNCTION "public"."get_my_task_submission"(uuid) IS 'Return one activ
 
 COMMENT ON FUNCTION "public"."get_my_task_workspace_status"(uuid) IS 'Return the authenticated participant lifecycle for generated files and an optional remote instance without exposing worker errors.';
 
-COMMENT ON FUNCTION "public"."get_offering_task_submission"(text, uuid) IS 'Return one retained answer and latest review to an active owner/instructor of the same offering.';
+COMMENT ON FUNCTION "public"."get_offering_task_submission"(text, uuid) IS 'Return one retained answer and latest review to an active owner/staff of the same offering.';
 
 COMMENT ON FUNCTION "public"."list_my_task_instances"(text, text) IS 'List participant-owned instance records and their non-secret connection descriptors.';
 
 COMMENT ON FUNCTION "public"."list_my_task_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'List the active participant own submission outcomes and latest review metadata without returning answer payloads.';
 
-COMMENT ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) IS 'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
+COMMENT ON FUNCTION "public"."list_offering_task_scores"(text, text, bigint, integer) IS 'Owner/staff offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
 
-COMMENT ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
+COMMENT ON FUNCTION "public"."list_offering_task_submissions"(text, text, timestamp with time zone, uuid, integer) IS 'Owner/staff offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
 
 COMMENT ON FUNCTION "public"."request_task_generation"(uuid, text, text) IS 'Participant-owned generation request with exact-version, deadline, lock, and idempotency enforcement.';
 
@@ -13886,7 +13906,7 @@ COMMENT ON FUNCTION "public"."request_task_instance_restart"(uuid, text) IS 'Per
 
 COMMENT ON FUNCTION "public"."request_task_instance_stop"(uuid, text) IS 'Persist an immediate stop event and release any scheduled cleanup delivery.';
 
-COMMENT ON FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) IS 'Append one offering-scoped owner/instructor review and atomically replace the current score/completion projection.';
+COMMENT ON FUNCTION "public"."review_task_submission"(text, uuid, boolean, integer, integer, text, text) IS 'Append one offering-scoped owner/staff review and atomically replace the current score/completion projection.';
 
 COMMENT ON FUNCTION "public"."set_my_task_bookmark"(text, text, text, text, boolean) IS 'Set one authenticated participant bookmark without affecting scoring or generation locks.';
 
@@ -13994,13 +14014,9 @@ REVOKE ALL ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) FRO
 
 GRANT EXECUTE ON FUNCTION "private"."bind_instance_worker_offering"(uuid, uuid) TO "ainigma_maintenance";
 
-REVOKE ALL
-  ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_membership_verification)
-  FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text) FROM PUBLIC;
 
-GRANT EXECUTE
-  ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_membership_verification)
-  TO "ainigma_maintenance";
+GRANT EXECUTE ON FUNCTION "private"."branch_offering"(text, uuid, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text) TO "ainigma_maintenance";
 
 REVOKE ALL ON FUNCTION "private"."can_download_task_object"(text, text) FROM PUBLIC;
 
@@ -14122,7 +14138,13 @@ REVOKE ALL ON FUNCTION "private"."jsonb_is_nonnegative_integer"(jsonb) FROM PUBL
 
 REVOKE ALL ON FUNCTION "private"."jsonb_matches_object_shape"(jsonb, jsonb, jsonb) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."list_ready_task_instances"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."list_ready_task_instances"(uuid) TO "ainigma_instance_worker";
+
 REVOKE ALL ON FUNCTION "private"."lock_active_participant"(uuid, uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."lock_offering_key"(text, text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."lock_participant"(uuid, uuid) FROM PUBLIC;
 
@@ -14140,14 +14162,10 @@ REVOKE ALL ON FUNCTION "private"."parse_exact_fraction_input"(jsonb) FROM PUBLIC
 
 REVOKE ALL ON FUNCTION "private"."parse_task_stage_input"(jsonb) FROM PUBLIC;
 
-REVOKE ALL
-  ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
-    WITH time zone, text, private.offering_membership_verification, private.offering_status)
-  FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_status) FROM PUBLIC;
 
 GRANT EXECUTE
-  ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp
-    WITH time zone, text, private.offering_membership_verification, private.offering_status)
+  ON FUNCTION "private"."provision_live_offering"(text, text, text, uuid, timestamp WITH time zone, timestamp WITH time zone, text, private.offering_status)
   TO "ainigma_publisher";
 
 REVOKE ALL ON FUNCTION "private"."publish_offering_tasks"(text, jsonb) FROM PUBLIC;
@@ -14883,4 +14901,4 @@ ALTER TABLE "private"."task_versions"
   ADD CONSTRAINT "task_versions_points_check" CHECK (private.valid_reduced_fraction((points_numerator)::integer, (points_denominator)::integer));
 
 ALTER TABLE "private"."track_releases"
-  ADD CONSTRAINT "track_releases_definition_digest_unique" UNIQUE (track_key, track_release_digest);
+  ADD CONSTRAINT "track_releases_track_digest_unique" UNIQUE (track_key, track_release_digest);

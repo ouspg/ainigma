@@ -26,11 +26,12 @@ as $function$
     offering.track_key,
     offering.track_release_id,
     offering.code,
-    offering.enrollment_mode,
+    settings.enrollment_mode,
     offering.starts_at,
     offering.ends_at,
     offering.external_url
   from public.offerings as offering
+  join private.offering_access_settings as settings on settings.offering_id = offering.id
   where offering.status = 'published';
 $function$;
 
@@ -71,7 +72,7 @@ begin atomic
             offering.status in ('published', 'archived')
             or (
               offering.status = 'draft'
-              and membership.role in ('owner', 'instructor')
+              and membership.role in ('owner', 'staff')
             )
           )
       ),
@@ -102,7 +103,7 @@ begin atomic
               offering.status in ('published', 'archived')
               or (
                 offering.status = 'draft'
-                and membership.role in ('owner', 'instructor')
+                and membership.role in ('owner', 'staff')
               )
             )
           )
@@ -137,7 +138,7 @@ begin
     and offering.route_key = p_offering_route_key
     and (
       offering.status in ('published', 'archived')
-      or (offering.status = 'draft' and membership.role in ('owner', 'instructor'))
+      or (offering.status = 'draft' and membership.role in ('owner', 'staff'))
     );
 end
 $function$;
@@ -160,7 +161,7 @@ as $function$
 declare
   v_offering_id uuid;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   return query
   select
@@ -190,10 +191,13 @@ set search_path = ''
 as $function$
 declare
   v_offering public.offerings%rowtype;
+  v_settings private.offering_access_settings%rowtype;
   v_membership public.offering_memberships%rowtype;
   v_request private.offering_access_requests%rowtype;
 begin
   select offering.* into strict v_offering from public.offerings as offering where offering.id = p_offering_id;
+  select settings.* into strict v_settings
+  from private.offering_access_settings as settings where settings.offering_id = p_offering_id;
 
   select membership.* into v_membership
   from public.offering_memberships as membership
@@ -203,7 +207,7 @@ begin
     return 'active'::public.offering_access_state;
   elsif v_membership.status = 'suspended' then
     return 'suspended'::public.offering_access_state;
-  elsif v_membership.revocation_source = 'offering_staff' then
+  elsif v_membership.revocation_source = 'staff' then
     return 'revoked'::public.offering_access_state;
   end if;
 
@@ -220,7 +224,7 @@ begin
   -- An approved request waits for the external group until that membership
   -- lapses or the invitation expires; then the participant may ask again.
   if v_request.status = 'approved'
-    and v_offering.membership_verification = 'external_membership'
+    and v_settings.membership_verification = 'external_membership'
     and v_membership.status is distinct from 'revoked'
     and not exists (
       select 1 from private.external_offering_access as access_row
@@ -231,7 +235,7 @@ begin
     return 'awaiting_external_access'::public.offering_access_state;
   end if;
 
-  if v_offering.status <> 'published' or v_offering.enrollment_mode = 'closed' then
+  if v_offering.status <> 'published' or v_settings.enrollment_mode = 'closed' then
     return 'enrollment_closed'::public.offering_access_state;
   end if;
   return 'requestable'::public.offering_access_state;
@@ -254,7 +258,7 @@ begin
   select offering.* into v_offering from public.offerings as offering where offering.route_key = p_offering_route_key;
   if v_offering.id is null or (
     v_offering.status = 'draft'
-    and not private.has_offering_role(v_offering.id, array['owner', 'instructor']::private.offering_membership_role[])
+    and not private.has_offering_role(v_offering.id, array['owner', 'staff']::private.offering_membership_role[])
   ) then
     raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
@@ -273,6 +277,7 @@ as $function$
 declare
   v_profile_id uuid := private.current_profile_id();
   v_offering public.offerings%rowtype;
+  v_settings private.offering_access_settings%rowtype;
   v_state public.offering_access_state;
   v_auto_approved boolean;
   v_request private.offering_access_requests%rowtype;
@@ -290,6 +295,9 @@ begin
   if v_offering.id is null then
     raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
+
+  select settings.* into strict v_settings
+  from private.offering_access_settings as settings where settings.offering_id = v_offering.id;
 
   v_state := private.offering_access_state(v_offering.id, v_profile_id);
   case v_state
@@ -319,7 +327,7 @@ begin
   -- A requestable caller has no membership, or one the external group ended;
   -- a participant whose external access lapsed waits for staff, not the allowlist.
   select
-      v_offering.enrollment_mode = 'allowlist_auto'
+      v_settings.enrollment_mode = 'allowlist_auto'
     and not exists (
       select 1 from public.offering_memberships as membership
       where membership.offering_id = v_offering.id and membership.profile_id = v_profile_id
@@ -363,7 +371,7 @@ begin
   returning * into v_request;
 
   if v_auto_approved then
-    if v_offering.membership_verification = 'approval_only' then
+    if v_settings.membership_verification = 'approval_only' then
       perform private.activate_offering_membership_from_request(
         v_request.id,
         'Offering access request approved from allowlist'

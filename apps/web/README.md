@@ -85,7 +85,7 @@ narrowly granted RPCs. The public front page deliberately reads no learner progr
 
 For local front-end development, set `PUBLIC_AUTH_MODE=local` in `apps/web/.env.local`. The login
 page then shows the seven personas defined by `supabase/dev-personas.json`, covering empty, pending,
-single-course, multi-course, instructor, and owner states. Choosing one posts to the loopback-only
+single-course, multi-course, staff, and owner states. Choosing one posts to the loopback-only
 `/auth/local` endpoint, which uses the server-only
 Supabase Auth Admin key to generate a one-time magic-link token and redeems it in that same
 development-only route, writing the same httpOnly session cookies as the GitHub callback. The

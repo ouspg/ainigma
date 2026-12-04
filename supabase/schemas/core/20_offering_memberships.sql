@@ -178,7 +178,7 @@ begin
 end
 $function$;
 
--- Staff authority is asymmetric: instructors may admit participants, while only owners may add staff.
+-- Staff authority is asymmetric: staff members may admit participants, while only owners may add staff.
 create function private.add_offering_membership(
   p_offering_id uuid,
   p_profile_id uuid,
@@ -194,7 +194,7 @@ as $function$
 declare
   v_actor_role private.offering_membership_role;
 begin
-  if p_role is null or p_role not in ('instructor', 'participant') then
+  if p_role is null or p_role not in ('staff', 'participant') then
     if p_role = 'owner' then
       raise object_not_in_prerequisite_state using message = 'offering_owner_transfer_required';
     end if;
@@ -215,8 +215,8 @@ begin
   for share;
 
   if v_actor_role is null
-    or (p_role in ('owner', 'instructor') and v_actor_role <> 'owner')
-    or (p_role = 'participant' and v_actor_role not in ('owner', 'instructor'))
+    or (p_role in ('owner', 'staff') and v_actor_role <> 'owner')
+    or (p_role = 'participant' and v_actor_role not in ('owner', 'staff'))
   then
     raise insufficient_privilege using message = 'offering_membership_admin_required';
   end if;
@@ -249,7 +249,7 @@ declare
   v_actor_role private.offering_membership_role;
   v_active_owner_count integer;
 begin
-  if p_new_role is null or p_new_role not in ('owner', 'instructor', 'participant') then
+  if p_new_role is null or p_new_role not in ('owner', 'staff', 'participant') then
     raise invalid_parameter_value using message = 'invalid_offering_membership_role';
   end if;
 
@@ -272,12 +272,12 @@ begin
 
   if v_actor_role is null
     or (
-      p_new_role in ('owner', 'instructor')
+      p_new_role in ('owner', 'staff')
       and v_actor_role <> 'owner'
     )
     or (
       p_new_role = 'participant'
-      and v_actor_role not in ('owner', 'instructor')
+      and v_actor_role not in ('owner', 'staff')
     )
   then
     raise insufficient_privilege using message = 'offering_membership_admin_required';
@@ -294,14 +294,14 @@ begin
     raise no_data_found using message = 'offering_membership_not_found';
   end if;
 
-  if v_actor_role = 'instructor' and v_membership.role <> 'participant' then
+  if v_actor_role = 'staff' and v_membership.role <> 'participant' then
     raise insufficient_privilege using message = 'offering_staff_admin_required';
   end if;
 
-  -- Revoking a membership the external group already ended still changes it:
+  -- Revoking a membership an eligibility check already ended still changes it:
   -- the revocation becomes the staff's decision, which a request cannot undo.
   if v_membership.role = p_new_role and v_membership.status = p_new_status
-    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'offering_staff')
+    and (p_new_status <> 'revoked' or v_membership.revocation_source = 'staff')
   then
     return;
   end if;
@@ -327,8 +327,8 @@ begin
       status = p_new_status,
       suspended_at = case when p_new_status = 'suspended' then clock_timestamp() else null end,
       revoked_at = case when p_new_status = 'revoked' then clock_timestamp() else null end,
-      -- Every caller acts for an active owner or instructor of the offering.
-      revocation_source = case when p_new_status = 'revoked' then 'offering_staff'::private.offering_membership_revocation_source end
+      -- Every caller acts for an active owner or staff member of the offering.
+      revocation_source = case when p_new_status = 'revoked' then 'staff'::private.offering_membership_revocation_source end
   where offering_id = p_offering_id
     and profile_id = p_profile_id;
 
@@ -339,7 +339,7 @@ begin
 end
 $function$;
 
--- Ownership transfer preserves exactly one active owner and accepts only an active instructor as successor.
+-- Ownership transfer preserves exactly one active owner and accepts only an active staff member as successor.
 create function private.transfer_offering_ownership(
   p_offering_id uuid,
   p_new_owner_profile_id uuid,
@@ -406,19 +406,19 @@ begin
     raise no_data_found using message = 'offering_owner_target_membership_not_found';
   end if;
 
-  if v_target_membership.role <> 'instructor' then
-    raise object_not_in_prerequisite_state using message = 'offering_owner_target_must_be_instructor';
+  if v_target_membership.role <> 'staff' then
+    raise object_not_in_prerequisite_state using message = 'offering_owner_target_must_be_staff';
   end if;
 
   -- Demote first so the partial unique index can enforce one active owner
-  -- throughout the transaction, then promote the selected instructor.
+  -- throughout the transaction, then promote the selected staff member.
   update public.offering_memberships
-  set role = 'instructor'
+  set role = 'staff'
   where offering_id = p_offering_id
     and profile_id = v_current_owner_profile_id;
 
   perform private.record_offering_membership_event(
-    p_offering_id, v_current_owner_profile_id, 'owner', 'active', 'instructor', 'active',
+    p_offering_id, v_current_owner_profile_id, 'owner', 'active', 'staff', 'active',
     p_actor_profile_id, p_reason
   );
 

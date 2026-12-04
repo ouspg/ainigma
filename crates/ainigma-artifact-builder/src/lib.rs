@@ -47,7 +47,7 @@ const JOB_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 const STORAGE_REQUEST_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const STORAGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const STORAGE_UPLOAD_ATTEMPTS: usize = 3;
-const DOWNLOAD_BUCKET: &str = "assignment-downloads";
+const DOWNLOAD_BUCKET: &str = "task-downloads";
 pub const MAX_INSTRUCTION_OUTPUT_BYTES: usize = 65_536;
 
 /// Engine configuration; a strategy keeps its own extra settings.
@@ -903,7 +903,7 @@ mod tests {
             for attempt in 0..2 {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let (headers, body) = read_request(&mut stream).await;
-                assert!(headers.starts_with("POST /storage/v1/object/assignment-downloads/"));
+                assert!(headers.starts_with("POST /storage/v1/object/task-downloads/"));
                 assert!(
                     headers
                         .to_ascii_lowercase()

@@ -62,7 +62,7 @@ create unique index track_external_groups_github_org_uidx
 -- remain provider-neutral because the external-access workflow consumes them through its adapter
 -- contract. The provider target is immutable through this bootstrap operation: an exact replay
 -- is a no-op, while a mismatch requires a future explicit reconfiguration workflow. An optional
--- invitation domain is an additive allowlist entry in the definition's separate domain set.
+-- invitation domain is an additive allowlist entry in the track's separate domain set.
 create function private.configure_github_track(
   p_track_key text,
   p_external_group_id text,
@@ -77,7 +77,7 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_definition private.track_external_groups%rowtype;
+  v_external_group private.track_external_groups%rowtype;
 begin
   perform private.register_track(p_track_key);
 
@@ -114,17 +114,17 @@ begin
   )
   on conflict (track_key) do nothing;
 
-  select definition.*
-  into strict v_definition
-  from private.track_external_groups as definition
-  where definition.track_key = p_track_key;
+  select external_group.*
+  into strict v_external_group
+  from private.track_external_groups as external_group
+  where external_group.track_key = p_track_key;
 
-  if v_definition.provider_kind <> 'github'
-    or v_definition.provider_issuer <> 'https://api.github.com'
-    or v_definition.external_group_id <> p_external_group_id
-    or v_definition.external_group_handle <> p_external_group_handle
-    or v_definition.repository_template_owner <> p_repository_template_owner
-    or v_definition.repository_template_name <> p_repository_template_name
+  if v_external_group.provider_kind <> 'github'
+    or v_external_group.provider_issuer <> 'https://api.github.com'
+    or v_external_group.external_group_id <> p_external_group_id
+    or v_external_group.external_group_handle <> p_external_group_handle
+    or v_external_group.repository_template_owner <> p_repository_template_owner
+    or v_external_group.repository_template_name <> p_repository_template_name
   then
     raise sqlstate 'PT409' using message = 'track_external_configuration_conflict';
   end if;
@@ -144,4 +144,4 @@ end
 $function$;
 
 comment on function private.configure_github_track(text, text, text, text, text, text) is
-  'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral track target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing definition.';
+  'Publisher-only, retry-safe admission of GitHub adapter configuration into the provider-neutral track target. The identity issuer is the exact Supabase GitHub issuer https://api.github.com. Exact retries are no-ops and this operation never retargets an existing configuration.';

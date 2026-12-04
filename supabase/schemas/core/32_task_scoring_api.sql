@@ -283,7 +283,7 @@ begin
   /*
    * Manual review is authoritative once present. A later automatic retry may
    * still record its immutable verdict, but it cannot silently replace the
-   * instructor's current projection.
+   * staff member's current projection.
    */
   select exists (
     select 1

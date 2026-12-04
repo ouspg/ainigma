@@ -63,7 +63,7 @@ describe("offering bootstrap statement", () => {
   });
 
   it("calls only the rolling bootstrap and never the release-backed branch", () => {
-    expect(bootstrapStatement).toContain("private.provision_live_offering");
+    expect(bootstrapStatement).toContain("private.provision_teaching_offering");
     expect(bootstrapStatement).not.toContain("branch_offering");
   });
 
@@ -106,7 +106,7 @@ describe("offering bootstrap statement", () => {
     ]);
   });
 
-  it("passes one complete GitHub definition configuration", () => {
+  it("passes one complete GitHub track configuration", () => {
     const configured = request({
       githubTrackConfiguration: {
         externalGroupId: "320458245",
@@ -136,10 +136,19 @@ describe("offering bootstrap failures", () => {
     expect(failure.message).toContain("must sign in at least once");
   });
 
-  it("names the missing prerequisite for an unadmitted definition", () => {
+  it("names the missing prerequisite for an unregistered track", () => {
     expect(describeBootstrapFailure({ code: "PT404", message: "track_not_found" }).code).toBe(
-      "offering.definition.unknown",
+      "offering.track.unknown",
     );
+  });
+
+  it("refuses to change the membership verification of an existing offering", () => {
+    expect(
+      describeBootstrapFailure({
+        code: "PT409",
+        message: "offering_membership_verification_conflict",
+      }).code,
+    ).toBe("offering.membership_verification.conflict");
   });
 
   it("refuses to reassign an offering that already has an owner", () => {

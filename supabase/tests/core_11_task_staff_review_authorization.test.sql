@@ -54,7 +54,7 @@ select t.remember('task_id', t.task_id('staff-review-one')::text);
 select t.remember('offering_id', t.offering_id('a')::text);
 select t.remember('participant_profile_id', t.profile('memberCourseA')::text);
 select t.remember('owner_profile_id', t.profile('owner')::text);
-select t.remember('instructor_profile_id', t.profile('instructor')::text);
+select t.remember('staff_profile_id', t.profile('staff')::text);
 select t.act('memberCourseA',
   $$select public.request_task_generation(
     t.id('task_id'), t.task_version('staff-review-one'), 'staff-generation-1'
@@ -119,16 +119,16 @@ select t.is('owner',
 select t.denied('owner',
   $$select * from public.list_offering_task_submissions(t.offering('a'), null, null, null, 0)$$,
   'PT400', 'invalid_page_limit', 'staff submission review enforces a bounded page size');
-select t.is('instructor',
+select t.is('staff',
   $$select count(*)::integer
   from public.list_offering_task_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
-  1, 'an instructor can review grades in the same offering');
-select t.is('instructor',
+  1, 'a staff member can review grades in the same offering');
+select t.is('staff',
   $$select count(*)::integer
   from public.list_offering_task_submissions(
     t.offering('a'), 'staff-review-one', null, null, 10
   )$$,
-  2, 'an instructor can review submissions in the same offering');
+  2, 'a staff member can review submissions in the same offering');
 select t.denied('memberCourseA',
   $$select * from public.list_offering_task_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
   'PT404', 'offering_not_found', 'participants cannot use the staff grade review boundary');
@@ -142,10 +142,10 @@ select t.denied('memberCourseB',
   'PT404', 'offering_not_found', 'staff review cannot cross an offering boundary');
 select t.act('ainigma_maintenance',
   $$select private.transition_offering_membership(
-    t.id('offering_id'), t.id('instructor_profile_id'), 'instructor', 'revoked',
+    t.id('offering_id'), t.id('staff_profile_id'), 'staff', 'revoked',
     t.id('owner_profile_id'), 'staff review authorization test revoke'
   )$$);
-select t.denied('instructor',
+select t.denied('staff',
   $$select * from public.list_offering_task_scores(t.offering('a'), 'staff-review-one', null, 10)$$,
   'PT404', 'offering_not_found', 'revoked staff membership cannot continue reviewing grades');
 

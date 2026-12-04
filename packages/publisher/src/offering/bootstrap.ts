@@ -11,8 +11,9 @@ import type {
   OfferingTimestamp,
 } from "../domain/offering-create.ts";
 
-type ProvisionLiveOffering = PrivateDatabase["private"]["Functions"]["provision_live_offering"];
-type ProvisionLiveOfferingArgs = ProvisionLiveOffering["Args"];
+type ProvisionTeachingOffering =
+  PrivateDatabase["private"]["Functions"]["provision_teaching_offering"];
+type ProvisionTeachingOfferingArgs = ProvisionTeachingOffering["Args"];
 type ConfigureGithubTrack = PrivateDatabase["private"]["Functions"]["configure_github_track"];
 type ConfigureGithubTrackArgs = ConfigureGithubTrack["Args"];
 
@@ -30,7 +31,7 @@ const bootstrapParameterPosition = {
   p_external_url: 7,
   p_membership_verification: 8,
   p_status: 9,
-} as const satisfies Readonly<Record<keyof ProvisionLiveOfferingArgs, number>>;
+} as const satisfies Readonly<Record<keyof ProvisionTeachingOfferingArgs, number>>;
 
 const githubConfigurationParameterPosition = {
   p_track_key: 1,
@@ -48,15 +49,17 @@ const githubConfigurationParameterPosition = {
 export const bootstrapResultColumn = "offering_id";
 
 /**
- * `private.provision_live_offering` resolves the Auth user to a profile,
+ * `private.provision_teaching_offering` resolves the Auth user to a profile,
  * creates the rolling offering plus its initial owner membership and audit
- * event, and serializes retries so re-running is a no-op rather than a duplicate.
+ * event, sets its membership verification, and serializes retries so
+ * re-running is a no-op rather than a duplicate. A retry that asks for a
+ * different owner or membership verification fails instead.
  *
  * A new offering deliberately starts without a synthetic release. Once a real
  * compiler release is published, the same offering advances while this retry-safe
  * registration call continues to resolve it.
  */
-export const bootstrapStatement = `select private.provision_live_offering(
+export const bootstrapStatement = `select private.provision_teaching_offering(
   p_offering_key => $${bootstrapParameterPosition.p_offering_key}::text,
   p_track_key => $${bootstrapParameterPosition.p_track_key}::text,
   p_code => $${bootstrapParameterPosition.p_code}::text,
@@ -83,7 +86,7 @@ export const githubConfigurationStatement = `select private.configure_github_tra
 
 /** Generated return contract before the UUID is validated and branded. */
 export type OfferingBootstrapRow = Readonly<{
-  [bootstrapResultColumn]: ProvisionLiveOffering["Returns"];
+  [bootstrapResultColumn]: ProvisionTeachingOffering["Returns"];
 }>;
 
 /** The exact element types of {@link bootstrapStatement}'s placeholders, in order. */
@@ -151,9 +154,10 @@ export type OfferingBootstrapFailureCode =
   | "offering.database.denied"
   | "offering.database.rejected"
   | "offering.owner.unknown"
-  | "offering.definition.unknown"
+  | "offering.track.unknown"
   | "offering.owner.missing"
   | "offering.owner.conflict"
+  | "offering.membership_verification.conflict"
   | "offering.external.configuration_conflict";
 
 export type OfferingBootstrapFailure = Readonly<{
@@ -180,9 +184,9 @@ const bootstrapRejections = [
   {
     sqlState: "PT404",
     token: "track_not_found",
-    code: "offering.definition.unknown",
+    code: "offering.track.unknown",
     message:
-      "No admitted track matches that key. Admit the definition before creating an offering for it.",
+      "No registered track matches that key. Register the track before creating an offering for it.",
   },
   {
     sqlState: "PT409",
@@ -197,6 +201,13 @@ const bootstrapRejections = [
     code: "offering.owner.conflict",
     message:
       "That offering already exists with a different owner. Ownership is transferred, never reassigned silently.",
+  },
+  {
+    sqlState: "PT409",
+    token: "offering_membership_verification_conflict",
+    code: "offering.membership_verification.conflict",
+    message:
+      "That offering already exists with a different membership verification. Offering creation never changes it.",
   },
 ] as const satisfies readonly {
   readonly sqlState: string;

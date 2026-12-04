@@ -65,7 +65,7 @@ select t.remember('manual_task_id', t.task_id('manual-review-task')::text);
 select t.remember('automatic_task_id', t.task_id('automatic-review-task')::text);
 select t.remember('offering_id', t.offering_id('a')::text);
 select t.remember('owner_profile_id', t.profile('owner')::text);
-select t.remember('instructor_profile_id', t.profile('instructor')::text);
+select t.remember('staff_profile_id', t.profile('staff')::text);
 select extensions.is(
   (
     select count(*)::integer
@@ -110,18 +110,18 @@ select t.denied('memberCourseA',
     'participant-review-attempt'
   ),
   'PT404', 'offering_not_found', 'participants cannot review their own offering submissions');
-select t.is('instructor',
+select t.is('staff',
   $$select submitted_answer
   from public.get_offering_task_submission(t.offering('a'), t.id('manual_submission_id'))$$,
-  'A participant-written explanation.', 'an instructor can read a retained answer in their own offering');
-select t.denied('instructor',
+  'A participant-written explanation.', 'a staff member can read a retained answer in their own offering');
+select t.denied('staff',
   format(
     'select * from public.get_offering_task_submission(%L, %L::uuid)',
     (t.offering_row('b')).offering_key,
     t.ref('manual_submission_id')
   ),
-  'PT404', 'offering_not_found', 'an instructor cannot read answers through another offering');
-select t.denied('instructor',
+  'PT404', 'offering_not_found', 'a staff member cannot read answers through another offering');
+select t.denied('staff',
   format(
     'select * from public.review_task_submission(%L, %L::uuid, true, 11, 1, null, %L)',
     t.offering('a'),
@@ -130,30 +130,30 @@ select t.denied('instructor',
   ),
   'PT400', 'task_review_points_exceed_maximum',
   'manual points cannot exceed the current stage maximum');
-select t.remember('instructor_event_id',
-  t.value('instructor', $$select score_event_id::text
+select t.remember('staff_event_id',
+  t.value('staff', $$select score_event_id::text
   from public.review_task_submission(
     t.offering('a'), t.id('manual_submission_id'), true, 7, 1,
-    'Good reasoning; clarify the final step.', 'manual-review-instructor-one'
+    'Good reasoning; clarify the final step.', 'manual-review-staff-one'
   )$$));
-select t.is('instructor',
+select t.is('staff',
   $$select earned_points_numerator || '/' || earned_points_denominator
   from public.list_offering_task_scores(t.offering('a'), 'manual-review-task', null, 10)$$,
-  '7/1', 'the instructor review becomes the current score projection');
-select t.is('instructor',
+  '7/1', 'the staff review becomes the current score projection');
+select t.is('staff',
   $$select score_event_id::text
   from public.review_task_submission(
     t.offering('a'), t.id('manual_submission_id'), true, 7, 1,
-    'Good reasoning; clarify the final step.', 'manual-review-instructor-one'
+    'Good reasoning; clarify the final step.', 'manual-review-staff-one'
   )$$,
-  t.ref('instructor_event_id'), 'an exact review retry returns the original event');
-select t.denied('instructor',
+  t.ref('staff_event_id'), 'an exact review retry returns the original event');
+select t.denied('staff',
   format(
     'select * from public.review_task_submission(%L, %L::uuid, true, 8, 1, %L, %L)',
     t.offering('a'),
     t.ref('manual_submission_id'),
     'changed retry',
-    'manual-review-instructor-one'
+    'manual-review-staff-one'
   ),
   'PT409', 'task_review_idempotency_conflict', 'a changed review retry is rejected');
 select t.is('owner',
@@ -178,7 +178,7 @@ select t.is('memberCourseA',
   $$select earned_points_numerator || '/' || earned_points_denominator
   from public.get_my_task_progress(t.offering('a'), 'automatic-review-task')$$,
   '5/1', 'automatic scoring initially awards the published points');
-select t.is('instructor',
+select t.is('staff',
   $$select points_awarded_numerator || '/' || points_awarded_denominator || ':'
     || credit_numerator || '/' || credit_denominator
   from public.review_task_submission(
@@ -206,7 +206,7 @@ select t.is('memberCourseA',
   $$select earned_points_numerator || '/' || earned_points_denominator
   from public.get_my_task_progress(t.offering('a'), 'automatic-review-task')$$,
   '10/3', 'the staff override remains authoritative after an automatic retry');
-select t.denied('instructor',
+select t.denied('staff',
   format(
     'select * from public.review_task_submission(%L, %L::uuid, false, 1, 1, null, %L)',
     t.offering('a'),
@@ -214,7 +214,7 @@ select t.denied('instructor',
     'automatic-review-invalid-incomplete'
   ),
   'PT400', 'invalid_task_review_points', 'an incomplete review must award zero points');
-select t.act('instructor',
+select t.act('staff',
   $$select public.review_task_submission(
     t.offering('a'), t.id('automatic_retry_submission_id'), false, 0, 1,
     'Please revise and resubmit.', 'automatic-review-incomplete'
@@ -269,14 +269,14 @@ select extensions.throws_ok(
   format(
     'update private.task_score_events set feedback = %L where score_event_id = %s',
     'rewritten feedback',
-    t.ref('instructor_event_id')
+    t.ref('staff_event_id')
   ),
   '55000', 'private.task_score_events is append-only', 'review evidence is append-only');
 
 update public.offerings
 set status = 'archived'
 where offering_key = (t.offering_row('a')).offering_key;
-select t.denied('instructor',
+select t.denied('staff',
   format(
     'select * from public.review_task_submission(%L, %L::uuid, true, 6, 1, null, %L)',
     t.offering('a'),
@@ -284,29 +284,29 @@ select t.denied('instructor',
     'archived-review-attempt'
   ),
   'PT409', 'offering_archived_read_only', 'archived offerings reject new scoring changes');
-select t.is('instructor',
+select t.is('staff',
   $$select score_event_id::text
   from public.review_task_submission(
     t.offering('a'), t.id('manual_submission_id'), true, 7, 1,
-    'Good reasoning; clarify the final step.', 'manual-review-instructor-one'
+    'Good reasoning; clarify the final step.', 'manual-review-staff-one'
   )$$,
-  t.ref('instructor_event_id'), 'an exact pre-archive review retry remains idempotent');
-select t.is('instructor',
+  t.ref('staff_event_id'), 'an exact pre-archive review retry remains idempotent');
+select t.is('staff',
   $$select submitted_answer
   from public.get_offering_task_submission(t.offering('a'), t.id('unreviewed_submission_id'))$$,
   'This answer still needs a human review.',
   'archived offerings remain readable to their active staff');
 select t.act('ainigma_maintenance',
   $$select private.transition_offering_membership(
-    t.id('offering_id'), t.id('instructor_profile_id'), 'instructor', 'revoked',
+    t.id('offering_id'), t.id('staff_profile_id'), 'staff', 'revoked',
     t.id('owner_profile_id'), 'manual review authorization regression'
   )$$);
-select t.denied('instructor',
+select t.denied('staff',
   format(
     'select * from public.get_offering_task_submission(%L, %L::uuid)',
     (t.offering_row('a')).offering_key,
     t.ref('manual_submission_id')
   ),
-  'PT404', 'offering_not_found', 'revoked instructors immediately lose review and answer access');
+  'PT404', 'offering_not_found', 'revoked staff immediately lose review and answer access');
 select * from extensions.finish();
 rollback;

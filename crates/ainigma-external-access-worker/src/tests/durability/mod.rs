@@ -284,7 +284,7 @@ async fn participant(h: &Harness) -> (Uuid, Uuid, Uuid) {
 
 /// The fixture offering's offering route key.
 fn offering_route_key() -> String {
-    format!("{OFFERING_KEY}-definition-{OFFERING_KEY}")
+    format!("{OFFERING_KEY}-track-{OFFERING_KEY}")
 }
 
 /// Act as a signed-in participant for the rest of the transaction.

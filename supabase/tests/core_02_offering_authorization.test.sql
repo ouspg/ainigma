@@ -1,9 +1,9 @@
 begin;
 \ir fixtures/toolkit.sql
 
-select extensions.plan(30);
+select extensions.plan(29);
 
--- Offering authorization on the world's offering A: its owner, instructor and
+-- Offering authorization on the world's offering A: its owner, staff member and
 -- participant, and memberCourseB as a member of another offering. Expectations that
 -- depend on how large the world is are read from the tables, not hard-coded.
 
@@ -21,7 +21,7 @@ select extensions.ok(
 
 -- A track is registered once; releases, task definitions and offerings need it.
 select extensions.lives_ok(
-  $$select private.register_track((t.offering_row('a')).definition_key)$$,
+  $$select private.register_track((t.offering_row('a')).track_key)$$,
   'registering an existing track again is a no-op');
 select extensions.throws_ok(
   $$select private.register_track('')$$, 'PT400', 'track_key_required',
@@ -38,20 +38,16 @@ select extensions.throws_ok(
 -- open offering to a new release and leaves an archived one where it branched.
 select t.act('ainigma_maintenance',
   $$select private.branch_offering(
-    'archived-offering', t.release_id('a'), 'A-ARCHIVE', t.profile('memberCourseB'),
-    null, null, null, 'approval_only'
+    'archived-offering', t.release_id('a'), 'A-ARCHIVE', t.profile('memberCourseB')
   )$$);
-select t.remember('archived_route', (t.offering_row('a')).definition_key || '-archived-offering');
+select t.remember('archived_route', (t.offering_row('a')).track_key || '-archived-offering');
 select t.row_count('public.offerings',
-  jsonb_build_object('track_key', (t.offering_row('a')).definition_key), 2,
+  jsonb_build_object('track_key', (t.offering_row('a')).track_key), 2,
   'multiple offerings may share one authored track');
-select t.row_count('public.offerings',
-  jsonb_build_object('offering_key', 'archived-offering', 'membership_verification', 'approval_only'), 1,
-  'branching an offering can select approval-only membership verification');
 update public.offerings set status = 'archived' where offering_key = 'archived-offering';
 select t.remember('next_release_id',
   t.value('ainigma_maintenance', $$select private.register_track_release(
-      (t.offering_row('a')).definition_key, repeat('3', 40), repeat('3', 64), 'test:course-a:release-2'
+      (t.offering_row('a')).track_key, repeat('3', 40), repeat('3', 64), 'test:course-a:release-2'
     )::text$$));
 select extensions.is(
   t.value('ainigma_maintenance',
@@ -59,7 +55,7 @@ select extensions.is(
   1, 'the compiler advances only the open offering of a track');
 select t.row_count('public.offerings',
   jsonb_build_object('id', t.offering_id('a'), 'track_release_id', t.id('next_release_id')), 1,
-  'an open offering follows the newly published definition release');
+  'an open offering follows the newly published track release');
 select t.row_count('public.offerings',
   jsonb_build_object('offering_key', 'archived-offering', 'track_release_id', t.release_id('a')), 1,
   'an archived offering retains the release from which it branched');
@@ -85,11 +81,11 @@ select t.remember('events_before',
   (select count(*)::text from private.offering_membership_events where offering_id = t.offering_id('a')));
 select t.act('ainigma_maintenance',
   $$select private.transition_offering_membership(
-    t.offering_id('a'), t.profile('instructor'), 'instructor', 'suspended', t.profile('owner'), 'test suspension'
+    t.offering_id('a'), t.profile('staff'), 'staff', 'suspended', t.profile('owner'), 'test suspension'
   )$$);
 select t.denied('ainigma_maintenance',
   $$select private.transition_offering_membership(
-    t.offering_id('a'), t.profile('owner'), 'instructor', 'active', t.profile('owner'),
+    t.offering_id('a'), t.profile('owner'), 'staff', 'active', t.profile('owner'),
     'invalid final-owner demotion'
   )$$,
   '55000', null, 'the final active owner cannot be demoted');
@@ -101,19 +97,19 @@ select t.denied('ainigma_maintenance',
   '55000', null, 'owner membership creation requires the ownership transfer function');
 select t.act('ainigma_maintenance',
   $$select private.transition_offering_membership(
-    t.offering_id('a'), t.profile('instructor'), 'instructor', 'active', t.profile('owner'),
-    'reactivate instructor for ownership transfer'
+    t.offering_id('a'), t.profile('staff'), 'staff', 'active', t.profile('owner'),
+    'reactivate staff member for ownership transfer'
   )$$);
 select t.act('ainigma_maintenance',
   $$select private.transfer_offering_ownership(
-    t.offering_id('a'), t.profile('instructor'), t.profile('owner'), 'test ownership transfer'
+    t.offering_id('a'), t.profile('staff'), t.profile('owner'), 'test ownership transfer'
   )$$);
 select t.denied('ainigma_maintenance',
   $$select private.transition_offering_membership(
-    t.offering_id('a'), t.profile('instructor'), 'participant', 'active', t.profile('owner'),
-    'instructor cannot administer staff'
+    t.offering_id('a'), t.profile('staff'), 'participant', 'active', t.profile('owner'),
+    'staff member cannot administer staff'
   )$$,
-  '42501', null, 'an instructor cannot administer staff memberships');
+  '42501', null, 'a staff member cannot administer staff memberships');
 select t.denied('ainigma_maintenance',
   $$select private.transfer_offering_ownership(
     t.offering_id('a'), t.profile('owner'), t.profile('owner'), 'invalid transfer actor'
@@ -123,11 +119,11 @@ select t.row_count('public.offering_memberships',
   jsonb_build_object('offering_id', t.offering_id('a'), 'role', 'owner', 'status', 'active'), 1,
   'ownership transfer leaves one active owner');
 select t.row_count('public.offering_memberships',
-  jsonb_build_object('offering_id', t.offering_id('a'), 'profile_id', t.profile('owner'), 'role', 'instructor'), 1,
-  'ownership transfer demotes the previous owner to instructor');
+  jsonb_build_object('offering_id', t.offering_id('a'), 'profile_id', t.profile('owner'), 'role', 'staff'), 1,
+  'ownership transfer demotes the previous owner to staff');
 select t.row_count('public.offering_memberships',
-  jsonb_build_object('offering_id', t.offering_id('a'), 'profile_id', t.profile('instructor'), 'role', 'owner'), 1,
-  'ownership transfer promotes the selected instructor to owner');
+  jsonb_build_object('offering_id', t.offering_id('a'), 'profile_id', t.profile('staff'), 'role', 'owner'), 1,
+  'ownership transfer promotes the selected staff member to owner');
 select extensions.is(
   (select count(*)::integer from private.offering_membership_events where offering_id = t.offering_id('a')),
   t.ref('events_before')::integer + 4,

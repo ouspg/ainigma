@@ -677,10 +677,10 @@ try {
   const replay = request("delivery-download", "delivery-download-only");
   const timesOut = (query, description) =>
     assert.throws(() => sql(`set lock_timeout = '300ms'; ${query}`), /lock timeout/, description);
-  const instructorProfile = profileOf("instructor");
+  const staffProfile = profileOf("staff");
   const membership = (status) =>
     `select private.transition_offering_membership('${instance.offering_id}', '${otherProfile}',
-      'participant', '${status}', '${instructorProfile}', 'concurrency test ${status}');`;
+      'participant', '${status}', '${staffProfile}', 'concurrency test ${status}');`;
   const hasTeaching =
     sql(
       `${sqlWithIncludes("fixtures/modules.sql")}\nselect :'teaching_module'::boolean;`,
@@ -701,12 +701,14 @@ try {
     "changing another membership waits for participant work in the same offering",
   );
   if (hasTeaching) {
-    const [route, mode] = sql(`select route_key || ' ' || enrollment_mode from public.offerings
-      where id='${instance.offering_id}'`)
+    const [route, mode] = sql(`select offering.route_key || ' ' || settings.enrollment_mode
+      from public.offerings as offering
+      join private.offering_access_settings as settings on settings.offering_id = offering.id
+      where offering.id='${instance.offering_id}'`)
       .trim()
       .split(" ");
     timesOut(
-      `begin; ${actingAs("instructor")}
+      `begin; ${actingAs("staff")}
       select public.set_offering_enrollment_mode('${route}', '${mode}'); commit;`,
       "an enrollment change waits for participant work in flight",
     );

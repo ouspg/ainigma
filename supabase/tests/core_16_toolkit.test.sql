@@ -181,7 +181,7 @@ select t.passes(
   'only passes when the listed actor succeeds and each other kind gets its own SQLSTATE'
 );
 select t.fails(
-  t.only($$select t.owner_only()$$, array['owner', 'instructor'], 'x'),
+  t.only($$select t.owner_only()$$, array['owner', 'staff'], 'x'),
   'only fails when a listed actor is denied'
 );
 select t.fails(
@@ -244,7 +244,7 @@ select t.passes(t.visible_only($$select * from t.owner_rows()$$, array['owner'],
   'visible_only passes when only the listed actor sees rows');
 select t.fails(t.visible_only($$select * from t.owner_rows()$$, '{}', 'x'),
   'visible_only fails when an unlisted actor sees a row');
-select t.fails(t.visible_only($$select * from t.owner_rows()$$, array['owner', 'instructor'], 'x'),
+select t.fails(t.visible_only($$select * from t.owner_rows()$$, array['owner', 'staff'], 'x'),
   'visible_only fails when a listed actor sees nothing');
 select t.fails(t.visible_only($$select 1 / 0$$, '{}', 'x'),
   'visible_only does not count an unrelated error as a refusal');
@@ -255,7 +255,7 @@ select extensions.is((select count(*)::integer from t.probe_rows), 1, 'a visibil
 
 -- Tenant isolation.
 create table t.owned_rows (owner_key text, id integer);
-insert into t.owned_rows values ('owner', 1), ('instructor', 2);
+insert into t.owned_rows values ('owner', 1), ('staff', 2);
 grant select on t.owned_rows to authenticated;
 create function t.my_rows() returns setof t.owned_rows language sql security invoker set search_path = ''
 as $$ select * from t.owned_rows where t.user_id(owner_key) = auth.uid() $$;

@@ -136,7 +136,8 @@ begin
     perform 1 from public.offerings where id = (v_work.payload->>'offering_id')::uuid for no key update;
     select a.* into v_access from private.external_offering_access a
       join private.offering_access_requests r on r.id = a.access_request_id and r.status = 'approved'
-      join public.offerings c on c.id = a.offering_id and c.status = 'published' and c.membership_verification = 'external_membership'
+      join public.offerings c on c.id = a.offering_id and c.status = 'published'
+      join private.offering_access_settings s on s.offering_id = c.id and s.membership_verification = 'external_membership'
       where a.work_message_id = v_work.message_id
         and a.state in ('not_started', 'failed') and a.external_invitation_id is null
         and not exists (select 1 from public.offering_memberships m where m.offering_id = a.offering_id
@@ -247,6 +248,7 @@ begin atomic
    and request_row.offering_id = access_row.offering_id
    and request_row.requester_profile_id = access_row.profile_id
   join public.offerings as offering on offering.id = access_row.offering_id
+  join private.offering_access_settings as settings on settings.offering_id = offering.id
   join private.track_external_groups as organization
     on organization.track_key = offering.track_key
   left join lateral (
@@ -258,7 +260,7 @@ begin atomic
   ) as email on true
   where request_row.status = 'approved'
     and offering.status = 'published'
-    and offering.membership_verification = 'external_membership'
+    and settings.membership_verification = 'external_membership'
     and access_row.state <> 'revoked'
     and access_row.failure_code is distinct from 'invitation_expired'
     and not exists (select 1 from public.offering_memberships m
@@ -331,11 +333,12 @@ begin
     end if;
   end if;
 
-  select offering.membership_verification
+  select settings.membership_verification
   into v_membership_verification
   from public.offerings as offering
+  join private.offering_access_settings as settings on settings.offering_id = offering.id
   where offering.id = p_offering_id
-  for no key update;
+  for no key update of offering;
 
   if not found then
     raise no_data_found using message = 'offering_not_found';
@@ -520,7 +523,7 @@ begin
     set status = 'revoked',
         revoked_at = clock_timestamp(),
         suspended_at = null,
-        revocation_source = 'external_provider'
+        revocation_source = 'eligibility_check'
     where offering_id = p_offering_id
       and profile_id = p_profile_id
       and created_from_access_request_id = v_request.id
@@ -686,12 +689,13 @@ begin
   select organization.external_group_id,
          organization.external_group_handle,
          organization.provider_issuer,
-         offering.membership_verification
+         settings.membership_verification
   into v_expected_external_group_id,
        v_expected_external_group_handle,
        v_provider_issuer,
        v_membership_verification
   from public.offerings as offering
+  join private.offering_access_settings as settings on settings.offering_id = offering.id
   join private.track_external_groups as organization
     on organization.track_key = offering.track_key
   where offering.id = p_offering_id

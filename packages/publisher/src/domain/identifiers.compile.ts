@@ -19,7 +19,7 @@ export function offeringKeyFromParsedKey(key: OfferingKey): OfferingKey {
   return key;
 }
 
-export function definitionKeyFromParsedKey(key: TrackKey): TrackKey {
+export function trackKeyFromParsedKey(key: TrackKey): TrackKey {
   return key;
 }
 
@@ -32,7 +32,7 @@ export function authUserIdFromParsedId(id: AuthUserId): AuthUserId {
 }
 
 /** Identities that happen to share a representation are still not interchangeable. */
-export function offeringKeyFromDefinitionKey(key: TrackKey): OfferingKey {
+export function offeringKeyFromTrackKey(key: TrackKey): OfferingKey {
   // @ts-expect-error - a track key is not an offering key
   return key;
 }
@@ -60,7 +60,7 @@ export function authUserIdFromString(value: string): AuthUserId {
 
 /** The schemas are the only way across that boundary. */
 export const parsedOfferingKey: OfferingKey = offeringKeySchema.parse("test-course-a");
-export const parsedDefinitionKey: TrackKey = trackKeySchema.parse("test-course-a");
+export const parsedTrackKey: TrackKey = trackKeySchema.parse("test-course-a");
 export const parsedOfferingId: OfferingId = offeringIdSchema.parse(
   "70000000-0000-0000-0000-000000000001",
 );

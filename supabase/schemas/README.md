@@ -5,7 +5,7 @@ into schema modules, one directory each:
 
 - `core/` — execution shared by every deployment: identity, tracks, tasks, offerings,
   memberships, generations, scoring, instances, ingress and worker delivery.
-- `teaching/` — Ainigma's teaching layer: GitHub groups, access requests and rosters, repository
+- `teaching/` — Ainigma's teaching layer: offering access settings, GitHub groups, access requests and rosters, repository
   provisioning, announcements, webhooks, participant activity and the learning workspace.
 
 Ainigma's Supabase project loads `core` and `teaching`. The cyber range's separate project
@@ -49,8 +49,9 @@ Core (`core/`):
 
 Teaching (`teaching/`):
 
-- `01_teaching_types.sql` — types for access requests, rosters, external groups and repository templates.
+- `01_teaching_types.sql` — types for offering access settings, access requests, rosters, external groups and repository templates.
 - `04_track_external_groups.sql` — trusted external provider group per track, and `configure_github_track`, which registers the core track first.
+- `11_offering_access_settings.sql` — enrollment mode and membership verification per offering, created with each offering, and `provision_teaching_offering`, the publisher's way to create a course offering.
 - `21_offering_access_requests.sql` — participant access requests and trusted roster allowlists; it rejects open requests when staff deactivate a membership.
 - `22_external_offering_access.sql` — provider invitations, membership reconciliation, and access activation.
 - `23_offering_repository_provisioning.sql` — durable, explicitly requested repository jobs.
@@ -162,12 +163,12 @@ typed stage input, stage contract predicate, and progress-status enum centralize
 publication and progress validation.
 
 Manual answers are stored as immutable `submitted_for_review` submissions and do not
-complete progress until an active owner or instructor reviews them. A review may also
+complete progress until an active owner or staff member reviews them. A review may also
 override an automatically graded submission, including exact fractional points and whether the stage
 is complete. Reviews are append-only; the newest review replaces only the mutable progress
 projection. Review writes are restricted to the caller's own non-archived offering, while
 read APIs remain available for archived offerings. Participants can list their own submissions
-and read one retained answer/review; owners and instructors use the corresponding
+and read one retained answer/review; owners and staff use the corresponding
 offering-scoped APIs. Unreviewed manual answers are not purged, and each review extends the
 raw-answer retention window by 90 days.
 
@@ -227,7 +228,7 @@ There is no independent acknowledgement RPC.
 
 Download objects use the canonical immutable name
 `<generation UUID>/<output key>/<lowercase SHA-256>` in the private
-`assignment-downloads` bucket. A separate `ainigma_artifact_storage_uploader`
+`task-downloads` bucket. A separate `ainigma_artifact_storage_uploader`
 JWT role can insert only while its signed `worker_login` claim identifies the
 active builder host holding that generation's unexpired build lease. It has no
 object read, update, or delete policy. The builder's database credential and
@@ -307,8 +308,8 @@ may bind the provider user ID only after that invitation is accepted; user-ID in
 the pre-linked identity. Browser clients
 cannot read or write these tables directly.
 
-Offerings may set `membership_verification` to `approval_only` when first-party SSO or a trusted
-allowlist is the access authority. The participant must still create an access request, and owner
+An offering's access settings may set `membership_verification` to `approval_only` when first-party SSO or a trusted
+allowlist is the access authority. It is chosen when the publisher creates the offering, and a retry cannot change it. The participant must still create an access request, and owner
 approval or allowlist auto-approval creates the local membership without an external invitation or
 membership snapshot. The configured provider group remains available as the repository target; a
 repository job still requires a verified identity for that provider.

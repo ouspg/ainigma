@@ -323,7 +323,7 @@ export function useBehaviorHarness(): void {
     });
     dependencies.createSignedUrl.mockResolvedValue({
       data: {
-        signedUrl: `${origin}/storage/v1/object/sign/assignment-downloads/signed`,
+        signedUrl: `${origin}/storage/v1/object/sign/task-downloads/signed`,
       },
       error: null,
     });

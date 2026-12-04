@@ -21,7 +21,7 @@ describe("offering CLI", () => {
     expect(captured.out()).toContain("requests approve");
     expect(captured.out()).toContain("allowlist import");
     expect(captured.out()).toContain("--request-id UUID");
-    expect(captured.out()).toContain("--definition KEY");
+    expect(captured.out()).toContain("--track KEY");
     expect(captured.err()).toBe("");
   });
 
@@ -38,7 +38,7 @@ describe("offering CLI", () => {
         [
           "mode",
           "set",
-          "--definition",
+          "--track",
           "security-fundamentals",
           "--offering",
           "security-2026",
@@ -66,14 +66,7 @@ describe("offering CLI", () => {
     const captured = recordingIo();
     await expect(
       run(
-        [
-          "requests",
-          "approve",
-          "--definition",
-          "security-fundamentals",
-          "--offering",
-          "security-2026",
-        ],
+        ["requests", "approve", "--track", "security-fundamentals", "--offering", "security-2026"],
         captured.io,
       ),
     ).resolves.toBe(2);
@@ -81,7 +74,7 @@ describe("offering CLI", () => {
     expect(captured.err()).toContain("--request-id UUID");
   });
 
-  it("requires the definition and distinguishes identical offering keys", async () => {
+  it("requires the track and distinguishes identical offering keys", async () => {
     const captured = recordingIo();
     const calls: string[] = [];
     const operations = createOfferingOperationsFromRpc(async (_name, args) => {
@@ -94,10 +87,10 @@ describe("offering CLI", () => {
     ).resolves.toBe(2);
     expect(calls).toEqual([]);
 
-    for (const definition of ["software-hardware-security", "network-security"]) {
+    for (const track of ["software-hardware-security", "network-security"]) {
       await expect(
         run(
-          ["requests", "list", "--definition", definition, "--offering", "autumn-2026"],
+          ["requests", "list", "--track", track, "--offering", "autumn-2026"],
           recordingIo().io,
           operations,
         ),
@@ -135,7 +128,7 @@ describe("offering CLI", () => {
         [
           "allowlist",
           "import",
-          "--definition",
+          "--track",
           "security-fundamentals",
           "--offering",
           "security-2026",

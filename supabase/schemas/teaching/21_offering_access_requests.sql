@@ -186,7 +186,7 @@ begin
   -- external group ended. Replaying an old GitHub confirmation or approving a
   -- request must never undo offering staff's revocation.
   where offering_memberships.status = 'revoked'
-    and offering_memberships.revocation_source = 'external_provider'
+    and offering_memberships.revocation_source = 'eligibility_check'
     and offering_memberships.created_from_access_request_id is distinct from excluded.created_from_access_request_id;
 
   if not found then

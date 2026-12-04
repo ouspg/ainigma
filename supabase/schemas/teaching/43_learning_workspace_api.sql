@@ -28,7 +28,7 @@ begin
      and membership.profile_id = v_profile_id
      and membership.status = 'active'
     where offering.status in ('published', 'archived')
-      or membership.role in ('owner', 'instructor')
+      or membership.role in ('owner', 'staff')
   ),
   stage_scores as (
     select offering.id as offering_id, score.*

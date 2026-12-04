@@ -14,7 +14,7 @@
 begin;
 set local role ainigma_publisher;
 
-select private.provision_live_offering(
+select private.provision_teaching_offering(
   p_offering_key => :'offering_key',
   p_track_key => :'track_key',
   p_code => :'offering_code',

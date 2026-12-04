@@ -49,7 +49,7 @@ end
 $function$;
 
 -- The Ainigma publisher calls this after admitting and deploying a release. Every non-archived
--- offering follows the definition's releases, including the transition from no release to the
+-- offering follows the track's releases, including the transition from no release to the
 -- first real one. Archived offerings deliberately retain their final release pointer.
 create function private.advance_open_offerings_to_release(
   p_track_release_id uuid
@@ -93,6 +93,18 @@ begin
 end
 $function$;
 
+-- Serializes every provisioning attempt for one track and offering pair, so a
+-- module that wraps provisioning can check its own state under the same lock.
+create function private.lock_offering_key(p_track_key text, p_offering_key text)
+returns void
+language sql
+set search_path = ''
+as $function$
+  select pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('offering:' || p_track_key || ':' || p_offering_key, 0)
+  );
+$function$;
+
 -- Bootstrap an offering that follows the deployed web content and future compiler releases.
 -- Auth owns user creation; this function only resolves an already-existing Auth user to the
 -- application profile and creates the offering plus its initial owner atomically. It is private
@@ -105,7 +117,6 @@ create function private.provision_live_offering(
   p_starts_at timestamptz default null,
   p_ends_at timestamptz default null,
   p_external_url text default null,
-  p_membership_verification private.offering_membership_verification default 'approval_only',
   p_status private.offering_status default 'published'
 )
 returns uuid
@@ -131,10 +142,8 @@ begin
     raise sqlstate 'PT400' using message = 'owner_auth_user_id_required';
   end if;
 
-  -- Serialize retries for one definition and offering pair before checking and inserting the row.
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('offering:' || p_track_key || ':' || p_offering_key, 0)
-  );
+  -- Serialize retries for one track and offering pair before checking and inserting the row.
+  perform private.lock_offering_key(p_track_key, p_offering_key);
 
   if not exists (
     select 1
@@ -180,8 +189,7 @@ begin
     status,
     starts_at,
     ends_at,
-    external_url,
-    membership_verification
+    external_url
   )
   values (
     p_offering_key,
@@ -191,8 +199,7 @@ begin
     p_status,
     p_starts_at,
     p_ends_at,
-    p_external_url,
-    p_membership_verification
+    p_external_url
   )
   returning id into v_offering_id;
 
@@ -208,11 +215,11 @@ begin
 end
 $function$;
 
-comment on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) is
+comment on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_status) is
   'Publisher-only, retry-safe registration of a rolling offering and its initial owner. A new offering starts without a synthetic release, follows deployed web content, and advances when a real compiler release is published. Auth user creation remains outside SQL, and task publication remains release-backed.';
 
 -- Branching is a compiler/control-plane operation. It creates a new operational space and owner
--- membership from an exact existing definition release; it never copies the source directory.
+-- membership from an exact existing track release; it never copies the source directory.
 create function private.branch_offering(
   p_offering_key text,
   p_track_release_id uuid,
@@ -220,8 +227,7 @@ create function private.branch_offering(
   p_owner_profile_id uuid,
   p_starts_at timestamptz default null,
   p_ends_at timestamptz default null,
-  p_external_url text default null,
-  p_membership_verification private.offering_membership_verification default 'external_membership'
+  p_external_url text default null
 )
 returns uuid
 language plpgsql
@@ -252,7 +258,6 @@ begin
     track_key,
     track_release_id,
     code,
-    membership_verification,
     starts_at,
     ends_at,
     external_url
@@ -262,7 +267,6 @@ begin
     v_track_key,
     p_track_release_id,
     p_code,
-    p_membership_verification,
     p_starts_at,
     p_ends_at,
     p_external_url

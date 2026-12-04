@@ -96,6 +96,11 @@
       "message": "offering_owner_conflict"
     },
     {
+      "client": "packages/publisher/src/offering/bootstrap.ts",
+      "sqlstate": "PT409",
+      "message": "offering_membership_verification_conflict"
+    },
+    {
       "client": "crates/ainigma-sandbox-worker/src/database_worker.rs",
       "message": "worker_process_fenced"
     },

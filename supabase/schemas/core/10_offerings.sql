@@ -12,12 +12,11 @@ create table public.offerings (
   starts_at timestamptz,
   ends_at timestamptz,
   external_url text,
-  membership_verification private.offering_membership_verification not null default 'external_membership',
   route_key text not null generated always as (track_key || '-' || offering_key) stored
     constraint offerings_route_key_unique unique,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
-  constraint offerings_definition_offering_unique unique (track_key, offering_key),
+  constraint offerings_track_offering_unique unique (track_key, offering_key),
   constraint offerings_track_fkey foreign key (
     track_key
   ) references private.tracks (track_key) on delete restrict,
@@ -25,7 +24,7 @@ create table public.offerings (
     track_release_id,
     track_key
   ) references private.track_releases (id, track_key) on delete restrict,
-  constraint offerings_id_definition_key_unique unique (id, track_key),
+  constraint offerings_id_track_key_unique unique (id, track_key),
   constraint offerings_code_check check (
     code = btrim(code) and char_length(code) between 1 and 32
   ),
@@ -46,8 +45,6 @@ comment on column public.offerings.track_key is
   'Immutable key of the reusable Git-authored track rendered for this offering.';
 comment on column public.offerings.track_release_id is
   'Latest compiler release reached by this rolling offering. NULL means no compiler release has been published since the offering was created, so the web app follows deployed content by track_key. Non-archived offerings advance from NULL and between releases; archived offerings retain their final pointer. Task publication and scoring require a non-null value.';
-comment on column public.offerings.membership_verification is
-  'Post-approval offering membership gate: external_membership requires the configured provider group; approval_only relies on first-party identity and request approval.';
 
 create index offerings_track_key_idx
   on public.offerings (track_key);
@@ -56,9 +53,6 @@ create index offerings_track_release_id_idx
 
 create index offerings_status_window_idx
   on public.offerings (status, starts_at, ends_at);
-alter table public.offerings
-  add column enrollment_mode public.offering_enrollment_mode not null default 'approval_required';
-
 create trigger offerings_set_updated_at
 before update on public.offerings
 for each row execute function private.set_updated_at();

@@ -84,9 +84,9 @@ type OfferingCommand =
 const packageVersion = packageMetadata.version;
 const placeholderRequestId = "00000000-0000-4000-8000-000000000000";
 
-function definitionOption() {
+function trackOption() {
   return option(
-    "--definition",
+    "--track",
     zod(trackKeySchema, { metavar: "KEY", placeholder: "software-hardware-security" }),
     { description: message`Target track key.` },
   );
@@ -110,7 +110,7 @@ function requestIdOption() {
 
 const modeSetParser = map(
   object({
-    definitionKey: definitionOption(),
+    trackKey: trackOption(),
     offeringKey: offeringOption(),
     enrollmentMode: option(
       "--mode",
@@ -121,16 +121,16 @@ const modeSetParser = map(
       { description: message`Set the participant enrollment mode.` },
     ),
   }),
-  ({ definitionKey, offeringKey, enrollmentMode }): OfferingCommand => ({
+  ({ trackKey, offeringKey, enrollmentMode }): OfferingCommand => ({
     kind: "mode.set",
-    offeringRouteKey: `${definitionKey}-${offeringKey}`,
+    offeringRouteKey: `${trackKey}-${offeringKey}`,
     enrollmentMode,
   }),
 );
 
 const allowlistAddParser = map(
   object({
-    definitionKey: definitionOption(),
+    trackKey: trackOption(),
     offeringKey: offeringOption(),
     identifierKind: option(
       "--kind",
@@ -146,9 +146,9 @@ const allowlistAddParser = map(
       { description: message`Allowlist identifier value.` },
     ),
   }),
-  ({ definitionKey, offeringKey, identifierKind, identifierValue }): OfferingCommand => ({
+  ({ trackKey, offeringKey, identifierKind, identifierValue }): OfferingCommand => ({
     kind: "allowlist.add",
-    offeringRouteKey: `${definitionKey}-${offeringKey}`,
+    offeringRouteKey: `${trackKey}-${offeringKey}`,
     identifierKind,
     identifierValue,
   }),
@@ -156,7 +156,7 @@ const allowlistAddParser = map(
 
 const allowlistImportParser = map(
   object({
-    definitionKey: definitionOption(),
+    trackKey: trackOption(),
     offeringKey: offeringOption(),
     provider: option(
       "--provider",
@@ -172,9 +172,9 @@ const allowlistImportParser = map(
       { description: message`Read allowlist identifiers from a JSON file.` },
     ),
   }),
-  ({ definitionKey, offeringKey, provider, path }): OfferingCommand => ({
+  ({ trackKey, offeringKey, provider, path }): OfferingCommand => ({
     kind: "allowlist.import",
-    offeringRouteKey: `${definitionKey}-${offeringKey}`,
+    offeringRouteKey: `${trackKey}-${offeringKey}`,
     provider,
     path,
   }),
@@ -198,7 +198,7 @@ const requestSelectionParser = or(allSelectionParser, selectedSelectionParser);
 
 const requestListParser = map(
   object({
-    definitionKey: definitionOption(),
+    trackKey: trackOption(),
     offeringKey: offeringOption(),
     status: optional(
       option(
@@ -221,34 +221,34 @@ const requestListParser = map(
       ),
     ),
   }),
-  ({ definitionKey, offeringKey, status, authorization }): OfferingCommand => {
+  ({ trackKey, offeringKey, status, authorization }): OfferingCommand => {
     if (status === undefined && authorization === undefined) {
-      return { kind: "requests.list", offeringRouteKey: `${definitionKey}-${offeringKey}` };
+      return { kind: "requests.list", offeringRouteKey: `${trackKey}-${offeringKey}` };
     }
     const filters: AccessRequestFilters = {
       ...(status === undefined ? {} : { status }),
       ...(authorization === undefined ? {} : { authorizationStatus: authorization }),
     };
-    return { kind: "requests.list", offeringRouteKey: `${definitionKey}-${offeringKey}`, filters };
+    return { kind: "requests.list", offeringRouteKey: `${trackKey}-${offeringKey}`, filters };
   },
 );
 
 const requestApproveParser = map(
   object({
-    definitionKey: definitionOption(),
+    trackKey: trackOption(),
     offeringKey: offeringOption(),
     selection: requestSelectionParser,
   }),
-  ({ definitionKey, offeringKey, selection }): OfferingCommand => ({
+  ({ trackKey, offeringKey, selection }): OfferingCommand => ({
     kind: "requests.approve",
-    offeringRouteKey: `${definitionKey}-${offeringKey}`,
+    offeringRouteKey: `${trackKey}-${offeringKey}`,
     selection,
   }),
 );
 
 const requestRejectParser = map(
   object({
-    definitionKey: definitionOption(),
+    trackKey: trackOption(),
     offeringKey: offeringOption(),
     selection: requestSelectionParser,
     decisionReason: optional(
@@ -262,9 +262,9 @@ const requestRejectParser = map(
       ),
     ),
   }),
-  ({ definitionKey, offeringKey, selection, decisionReason }): OfferingCommand => ({
+  ({ trackKey, offeringKey, selection, decisionReason }): OfferingCommand => ({
     kind: "requests.reject",
-    offeringRouteKey: `${definitionKey}-${offeringKey}`,
+    offeringRouteKey: `${trackKey}-${offeringKey}`,
     selection,
     ...(decisionReason === undefined ? {} : { decisionReason }),
   }),

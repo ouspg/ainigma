@@ -68,7 +68,7 @@ begin
   if v_offering_id is null
     or not private.has_offering_role(
       v_offering_id,
-      array['owner', 'instructor']::private.offering_membership_role[]
+      array['owner', 'staff']::private.offering_membership_role[]
     )
   then
     raise sqlstate 'PT404' using message = 'offering_not_found';
@@ -226,4 +226,4 @@ end
 $function$;
 
 comment on function public.extend_category_deadline(text, text, timestamptz, text, text, uuid) is
-  'Owner/instructor-only audited deadline extension; caller identity is derived from Auth.';
+  'Owner/staff-only audited deadline extension; caller identity is derived from Auth.';

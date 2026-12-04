@@ -483,7 +483,7 @@ create table private.task_score_events (
       event_kind = 'review'
       and source_submission_id is not null
       and reviewer_profile_id is not null
-      and reviewer_role in ('owner', 'instructor')
+      and reviewer_role in ('owner', 'staff')
       and review_completed is not null
       and idempotency_key is not null
       and reason is null
@@ -614,7 +614,7 @@ begin
 
   if not found
     or v_reviewer_status <> 'active'
-    or v_reviewer_role not in ('owner', 'instructor')
+    or v_reviewer_role not in ('owner', 'staff')
     or new.reviewer_role <> v_reviewer_role
     or v_offering_status = 'archived'
   then

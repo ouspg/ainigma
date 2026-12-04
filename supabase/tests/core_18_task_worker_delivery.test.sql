@@ -144,7 +144,7 @@ select t.returns('ainigma_artifact_builder',
   $$select source_ref is not null and image_ref is null as value_1,
     track_key
   from private.get_task_work_input(t.id('build_op'), t.id('build_token'))$$,
-  jsonb_build_object('value_1', true, 'track_key', (t.offering_row('a')).definition_key),
+  jsonb_build_object('value_1', true, 'track_key', (t.offering_row('a')).track_key),
   'builder loads compiler source from the pinned release; leased builder input identifies the authored track');
 select t.denied('ainigma_artifact_builder',
   $$select private.register_task_generation_output(
@@ -207,17 +207,17 @@ select t.denied('ainigma_artifact_builder',
   'the database independently enforces the per-generation total size limit');
 select t.is('uploaderForLeaseHost',
   $$select private.can_upload_task_download_object(
-    'assignment-downloads', t.ref('generation') || '/binary/' || repeat('a',64)
+    'task-downloads', t.ref('generation') || '/binary/' || repeat('a',64)
   )$$,
   true, 'scoped Storage worker may upload for its actively claimed generation');
 select t.is('uploaderForLeaseHost',
   $$select not private.can_upload_task_download_object(
-    'assignment-downloads', t.ref('download_generation') || '/binary/' || repeat('a',64)
+    'task-downloads', t.ref('download_generation') || '/binary/' || repeat('a',64)
   )$$,
   true, 'Storage worker cannot upload for a generation it has not claimed');
 select t.is('uploaderForOtherHost',
   $$select not private.can_upload_task_download_object(
-    'assignment-downloads', t.ref('generation') || '/binary/' || repeat('a',64)
+    'task-downloads', t.ref('generation') || '/binary/' || repeat('a',64)
   )$$,
   true, 'signed worker identity must match the host that owns the build lease');
 -- STORAGE_E2E_BUILD_CLAIM_READY
@@ -318,24 +318,24 @@ end;
 $function$;
 select t.remember('download_object',
   private.task_download_object_name(t.id('download_generation'), 'archive', repeat('e', 64)));
-insert into storage.objects (bucket_id, name) values ('assignment-downloads', t.ref('download_object'));
+insert into storage.objects (bucket_id, name) values ('task-downloads', t.ref('download_object'));
 -- Browsers cannot call the check themselves (no USAGE on private); they reach
 -- it only through the Storage policy, so every probe reads through the policy.
 select t.visible_only(
-  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  $$select * from t.read_object('object.get_authenticated', 'task-downloads', t.ref('download_object'))$$,
   array['memberCourseA', 'service_role'], 'the Storage read policy admits only the owning participant');
 select t.visible_only(
-  $$select 1 where private.can_download_task_object('assignment-downloads', t.ref('download_object'))$$,
+  $$select 1 where private.can_download_task_object('task-downloads', t.ref('download_object'))$$,
   '{}', 'no browser or worker role can call the download check directly');
 select t.visible_only(
-  $$select * from t.read_object(null, 'assignment-downloads', t.ref('download_object'))$$,
+  $$select * from t.read_object(null, 'task-downloads', t.ref('download_object'))$$,
   array['service_role'], 'outside a Storage read operation the object is invisible to browsers');
 select t.visible_only(
-  $$select * from t.read_object('object.list', 'assignment-downloads', t.ref('download_object'))$$,
+  $$select * from t.read_object('object.list', 'task-downloads', t.ref('download_object'))$$,
   array['service_role'], 'listing is not a download operation');
 insert into storage.buckets (id, name, public) values ('download-boundary-other', 'download-boundary-other', false);
 insert into storage.objects (bucket_id, name)
-select 'assignment-downloads', variant
+select 'task-downloads', variant
 from unnest(array[upper(t.ref('download_object')), t.ref('download_object') || '/',
   './' || t.ref('download_object'), replace(t.ref('download_object'), '/archive/', '/notes/'),
   split_part(t.ref('download_object'), '/', 1) || '/archive/' || repeat('0', 64)]) as variant
@@ -343,7 +343,7 @@ union all select 'download-boundary-other', t.ref('download_object');
 select t.visible_only(
   $$select object.* from storage.objects as source
     cross join lateral t.read_object('object.get_authenticated', source.bucket_id, source.name) as object
-    where source.name <> t.ref('download_object') and source.bucket_id = 'assignment-downloads'
+    where source.name <> t.ref('download_object') and source.bucket_id = 'task-downloads'
       and split_part(source.name, '/', 1) ilike split_part(t.ref('download_object'), '/', 1)$$,
   array['service_role'], 'no altered object name, not even the sibling download, is served');
 select t.visible_only(
@@ -351,11 +351,11 @@ select t.visible_only(
   array['service_role'], 'the same object name in another bucket is not a download');
 select t.visible_only(
   $$update storage.objects set name = name || '.copy'
-    where bucket_id = 'assignment-downloads' and name = t.ref('download_object') returning id$$,
+    where bucket_id = 'task-downloads' and name = t.ref('download_object') returning id$$,
   array['service_role'], 'no browser or worker role can rename a download');
 select t.visible_only(
   $$insert into storage.objects (bucket_id, name)
-    values ('assignment-downloads', split_part(t.ref('download_object'), '/', 1) || '/forged/' || repeat('1', 64))
+    values ('task-downloads', split_part(t.ref('download_object'), '/', 1) || '/forged/' || repeat('1', 64))
     returning id$$,
   array['service_role'], 'only the service role can place an object outside an active build lease');
 -- Each loss of standing ends the download.
@@ -363,17 +363,17 @@ savepoint download_standing;
 select t.act('ainigma_maintenance', $$select private.transition_offering_membership(t.offering_id('a'),
   t.profile('memberCourseA'), 'participant', 'suspended', t.profile('owner'), 'download boundary')$$);
 select t.visible_only(
-  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  $$select * from t.read_object('object.get_authenticated', 'task-downloads', t.ref('download_object'))$$,
   array['service_role'], 'a suspended participant can no longer download');
 rollback to savepoint download_standing;
 update public.offerings set status = 'archived' where id = t.offering_id('a');
 select t.visible_only(
-  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  $$select * from t.read_object('object.get_authenticated', 'task-downloads', t.ref('download_object'))$$,
   array['service_role'], 'an archived offering serves no downloads');
 rollback to savepoint download_standing;
 update private.tasks set availability = 'disabled' where id = t.id('download_task');
 select t.visible_only(
-  $$select * from t.read_object('object.get_authenticated', 'assignment-downloads', t.ref('download_object'))$$,
+  $$select * from t.read_object('object.get_authenticated', 'task-downloads', t.ref('download_object'))$$,
   array['service_role'], 'a disabled task serves no downloads');
 rollback to savepoint storage_download_boundary;
 release savepoint storage_download_boundary;
@@ -387,7 +387,7 @@ select extensions.is(
   1, 'builder completion archives its delivery');
 select t.is('uploaderForLeaseHost',
   $$select not private.can_upload_task_download_object(
-    'assignment-downloads', t.ref('generation') || '/binary/' || repeat('a',64)
+    'task-downloads', t.ref('generation') || '/binary/' || repeat('a',64)
   )$$,
   true, 'Storage upload authority ends when the build lease is completed');
 select t.denied('ainigma_artifact_builder',
@@ -856,7 +856,7 @@ select extensions.is(t.ingress_session_states(array['finished', 'live_active', '
 rollback to savepoint closing_path;
 
 select t.act('ainigma_maintenance', $$select private.transition_offering_membership(t.offering_id('a'),
-  t.profile('instructor'), 'instructor', 'suspended', t.profile('owner'), 'unrelated change')$$);
+  t.profile('staff'), 'staff', 'suspended', t.profile('owner'), 'unrelated change')$$);
 select extensions.is(t.ingress_session_states(array['finished', 'live_active', 'live_reserved']),
   'finished=closed/relay_closed live_active=active/- live_reserved=reserved/-',
   'another person''s membership change leaves the participant''s sessions running');

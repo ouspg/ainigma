@@ -24,7 +24,7 @@
 // delivery.
 
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
   chownSync,
@@ -539,8 +539,8 @@ try {
     "the ingress session closing",
     30_000,
   );
-  const forged = `${ticket.slice(0, -1)}${ticket.endsWith("A") ? "B" : "A"}`;
-  const refused = await throughIngress(forged);
+  const unissuedTicket = `ain1_${randomBytes(32).toString("base64url")}`;
+  const refused = await throughIngress(unissuedTicket);
   assert.match(refused.greeting ?? "", /^ERR unauthorized/, "a wrong ticket is refused");
   assert(!refused.echoed);
   pass(

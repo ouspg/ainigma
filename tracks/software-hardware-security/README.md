@@ -3,7 +3,7 @@
 ```sh
 vp -C packages/publisher run ainigma offering create \
   --offering software-hardware-security-autumn-2026 \
-  --definition software-hardware-security \
+  --track software-hardware-security \
   --code IC00AJ74 \
   --owner <AUTH_USER_UUID> \
   --verification external_membership \

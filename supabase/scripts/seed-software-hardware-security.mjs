@@ -54,7 +54,7 @@ if (import.meta.main) {
     !personas.some((persona) => persona?.key === "owner") ||
     !personas.some((persona) =>
       persona?.courseSeedMemberships?.some(
-        (membership) => membership.offeringKey === "local" && membership.role === "instructor",
+        (membership) => membership.offeringKey === "local" && membership.role === "staff",
       ),
     ) ||
     !personas.some((persona) =>
@@ -64,7 +64,7 @@ if (import.meta.main) {
     )
   ) {
     throw new Error(
-      "dev-personas.json must define the owner, local instructor, and local participant offering memberships.",
+      "dev-personas.json must define the owner, local staff member, and local participant offering memberships.",
     );
   }
 

@@ -114,8 +114,11 @@ select t.act('ainigma_maintenance',
     t.id('owner_profile_id')
   )$$);
 update public.offerings
-set status = 'published', enrollment_mode = 'allowlist_auto'
+set status = 'published'
 where offering_key = 'access-gate-auto-course-test';
+update private.offering_access_settings
+set enrollment_mode = 'allowlist_auto'
+where offering_id = (select id from public.offerings where offering_key = 'access-gate-auto-course-test');
 select t.remember('auto_offering_id',
   (select id::text from public.offerings where offering_key = 'access-gate-auto-course-test'));
 
@@ -657,7 +660,7 @@ select t.remember('forged_approval', t.value('ainigma_maintenance',
 select t.act('ainigma_maintenance',
   $$select private.activate_offering_membership_from_request(t.id('forged_approval'), 'forged approval')$$);
 select t.row_count('public.offering_memberships', jsonb_build_object('offering_id', t.id('auto_offering_id'),
-    'profile_id', t.id('requester_profile_id'), 'status', 'revoked', 'revocation_source', 'offering_staff'),
+    'profile_id', t.id('requester_profile_id'), 'status', 'revoked', 'revocation_source', 'staff'),
   1, 'neither a replayed GitHub confirmation nor an approved request reopens a staff revocation');
 select extensions.throws_ok(
   $$update public.offering_memberships set revocation_source = null

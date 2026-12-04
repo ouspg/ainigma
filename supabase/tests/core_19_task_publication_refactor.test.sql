@@ -6,16 +6,16 @@ select t.remember('pepper',
   vault.create_secret('publication-refactor-pepper', null, 'Publication test', null))::text);
 select t.remember('r1',
   private.register_track_release(
-  (t.offering_row('a')).definition_key, repeat('6',40), repeat('6',64), 'artifact://publication-one')::text);
+  (t.offering_row('a')).track_key, repeat('6',40), repeat('6',64), 'artifact://publication-one')::text);
 select t.remember('r2',
   private.register_track_release(
-  (t.offering_row('a')).definition_key, repeat('7',40), repeat('7',64), 'artifact://publication-two')::text);
+  (t.offering_row('a')).track_key, repeat('7',40), repeat('7',64), 'artifact://publication-two')::text);
 select t.remember('r3',
   private.register_track_release(
-  (t.offering_row('a')).definition_key, repeat('8',40), repeat('8',64), 'artifact://publication-three')::text);
+  (t.offering_row('a')).track_key, repeat('8',40), repeat('8',64), 'artifact://publication-three')::text);
 select t.remember('rolling',
   private.register_track_release(
-  (t.offering_row('a')).definition_key, repeat('5',40), repeat('5',64), 'artifact://publication-rolling')::text);
+  (t.offering_row('a')).track_key, repeat('5',40), repeat('5',64), 'artifact://publication-rolling')::text);
 
 create function pg_temp.publication_manifest(p_version text, p_points integer, p_extra boolean default false)
 returns jsonb language sql as $$
@@ -137,15 +137,13 @@ insert into public.offerings (
   offering_key,
   track_key,
   code,
-  status,
-  membership_verification
+  status
 )
 values (
   'test-course-a-rolling-publication',
-  (t.offering_row('a')).definition_key,
+  (t.offering_row('a')).track_key,
   'ROLLING-PUB',
-  'published',
-  'approval_only'
+  'published'
 );
 select t.is('ainigma_publisher',
   $$select private.publish_task_release(
@@ -280,7 +278,7 @@ select extensions.ok(
   'duplicate lookup indexes have been removed');
 select t.denied('ainigma_publisher',
   $$select private.register_task_version_stage(
-  private.register_task_version(private.register_task_definition((t.offering_row('a')).definition_key,'invalid-contract'), '1.0.0', 'static', 5),
+  private.register_task_version(private.register_task_definition((t.offering_row('a')).track_key,'invalid-contract'), '1.0.0', 'static', 5),
   'answer', 'generated_answer', 5, true, 'trim-v1', 'shared', null)$$,
   '23514', null, 'stored contract enforces answer bounds even through the lower-level API');
 select t.denied('ainigma_publisher',
@@ -299,7 +297,7 @@ select t.denied('ainigma_publisher',
   'duplicate stage keys cannot create ambiguous contracts');
 select t.remember('reusable_release',
   t.value('ainigma_publisher', $$select private.register_track_release(
-    (t.offering_row('a')).definition_key, repeat('9',40), repeat('9',64), 'artifact://publication-reusable')::text$$));
+    (t.offering_row('a')).track_key, repeat('9',40), repeat('9',64), 'artifact://publication-reusable')::text$$));
 select t.is('ainigma_publisher',
   $$select private.publish_task_release(
     t.offering('a'), t.id('reusable_release'),
@@ -325,14 +323,14 @@ select extensions.ok(
 select t.denied('ainigma_publisher',
   $$select private.register_task_version_stage(
   private.register_task_version(
-    private.register_task_definition((t.offering_row('a')).definition_key, 'publication-reusable-indicator'),
+    private.register_task_definition((t.offering_row('a')).track_key, 'publication-reusable-indicator'),
     '1.1.0', 'artifact', 1),
   'indicator', 'generated_answer', 1, true, 'exact-v1', 'generated', 128)$$,
   'PT409', 'task_stage_identity_conflict',
   'an existing indicator key cannot silently change its reuse policy');
 select t.remember('structured_release',
   t.value('ainigma_publisher', $$select private.register_track_release(
-    (t.offering_row('a')).definition_key, repeat('d',40), repeat('d',64), 'artifact://publication-structured')::text$$));
+    (t.offering_row('a')).track_key, repeat('d',40), repeat('d',64), 'artifact://publication-structured')::text$$));
 select t.is('ainigma_publisher',
   $$select private.publish_task_release(
     t.offering('a'), t.id('structured_release'),

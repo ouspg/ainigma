@@ -44,6 +44,7 @@ using (
 -- This NOLOGIN role receives only the relation privileges required by the SECURITY DEFINER functions it owns.
 grant select, insert on private.track_external_groups to ainigma_function_owner;
 grant select, insert on private.track_external_email_domains to ainigma_function_owner;
+grant select, insert, update on private.offering_access_settings to ainigma_function_owner;
 grant select, insert, update on private.offering_access_requests to ainigma_function_owner, ainigma_maintenance;
 grant select, insert, update on private.offering_roster_allowlist to ainigma_function_owner, ainigma_maintenance;
 grant select, insert, update on private.external_offering_access to ainigma_function_owner, ainigma_maintenance;
@@ -82,6 +83,7 @@ grant execute on function private.complete_offering_repository_provisioning(uuid
 grant execute on function private.record_offering_repository_provisioning_failure(uuid, uuid, uuid, text, boolean) to ainigma_maintenance;
 grant execute on function private.confirm_external_offering_access(uuid, uuid, text, text, text, text, text) to ainigma_maintenance;
 grant execute on function private.configure_github_track(text, text, text, text, text, text) to ainigma_publisher;
+grant execute on function private.provision_teaching_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) to ainigma_publisher;
 
 -- ============================================================================
 -- EXTERNAL PROVISIONING WORKER API

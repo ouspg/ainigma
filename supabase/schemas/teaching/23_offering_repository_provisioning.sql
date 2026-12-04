@@ -142,6 +142,7 @@ begin
     v_repository_template_owner,
     v_repository_template_name
   from public.offerings as offering
+  join private.offering_access_settings as settings on settings.offering_id = offering.id
   join private.active_participants as participant
     on participant.offering_id = offering.id
    and participant.profile_id = p_profile_id
@@ -158,7 +159,7 @@ begin
   where offering.id = p_offering_id
     and offering.status = 'published'
     and (
-      offering.membership_verification = 'approval_only'
+      settings.membership_verification = 'approval_only'
       or exists (
         select 1
         from private.external_offering_access as access_row
@@ -297,18 +298,19 @@ begin
       continue;
     end if;
 
-    select c.offering_key, c.status as offering_status, c.membership_verification,
+    select c.offering_key, c.status as offering_status, s.membership_verification,
       g.provider_kind, g.provider_issuer,
       m.status as membership_status, a.state as access_state,
       a.failure_code, a.last_checked_at,
-      case when c.membership_verification = 'external_membership' then a.external_user_id
+      case when s.membership_verification = 'external_membership' then a.external_user_id
         else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_id', g.provider_issuer)
       end as user_id,
-      case when c.membership_verification = 'external_membership' then a.external_user_handle
+      case when s.membership_verification = 'external_membership' then a.external_user_handle
         else private.unique_active_profile_identifier(v_job.profile_id, 'external_user_handle', g.provider_issuer)
       end as user_handle
     into v_context
     from public.offerings c
+    join private.offering_access_settings s on s.offering_id = c.id
     join private.track_external_groups g on g.track_key = c.track_key
     join private.offering_access_requests r on r.id = v_job.access_request_id and r.status = 'approved'
     join public.offering_memberships m on m.offering_id = c.id and m.profile_id = v_job.profile_id
@@ -372,6 +374,7 @@ begin atomic
   select private.unique_active_profile_identifier(p_profile_id, 'external_user_id', g.provider_issuer)::text
   from private.offering_repository_provisioning j
   join public.offerings c on c.id = j.offering_id and c.status = 'published'
+  join private.offering_access_settings s on s.offering_id = c.id
   join private.track_external_groups g on g.track_key = c.track_key
   join public.offering_memberships m on m.offering_id = j.offering_id and m.profile_id = j.profile_id
     and m.status = 'active' and m.created_from_access_request_id = j.access_request_id
@@ -379,7 +382,7 @@ begin atomic
   where j.offering_id = p_offering_id and j.profile_id = p_profile_id
     and j.state = 'provisioning' and j.lease_token = p_lease_token
     and private.lock_work('offering_repositories', j.work_message_id, j.work_receipt)
-    and (c.membership_verification = 'approval_only' or exists (
+    and (s.membership_verification = 'approval_only' or exists (
       select 1 from private.external_offering_access a where a.offering_id = j.offering_id and a.profile_id = j.profile_id
         and a.access_request_id = j.access_request_id and a.state = 'active' and a.failure_code is null));
 end;

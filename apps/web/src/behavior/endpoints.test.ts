@@ -253,7 +253,7 @@ describe("endpoint behavior baseline", () => {
     dependencies.createSignedUrl.mockResolvedValue({
       data: {
         signedUrl:
-          "http://127.0.0.1:54321/storage/v1/object/sign/assignment-downloads/signed?token=signed-token&download=starter-files.zip",
+          "http://127.0.0.1:54321/storage/v1/object/sign/task-downloads/signed?token=signed-token&download=starter-files.zip",
       },
       error: null,
     });
@@ -271,7 +271,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe(
-      "http://127.0.0.1:8000/storage/v1/object/sign/assignment-downloads/signed?token=signed-token&download=starter-files.zip",
+      "http://127.0.0.1:8000/storage/v1/object/sign/task-downloads/signed?token=signed-token&download=starter-files.zip",
     );
     expectPrivate(response);
     expect(dependencies.loadTaskProgress).toHaveBeenCalledWith(
@@ -284,7 +284,7 @@ describe("endpoint behavior baseline", () => {
       taskProgress.taskId,
       outputId,
     );
-    expect(supabase.storage.from).toHaveBeenCalledWith("assignment-downloads");
+    expect(supabase.storage.from).toHaveBeenCalledWith("task-downloads");
     expect(dependencies.createSignedUrl).toHaveBeenCalledWith(
       `90000000-0000-0000-0000-000000000003/starter/${"a".repeat(64)}`,
       60,
@@ -299,7 +299,7 @@ describe("endpoint behavior baseline", () => {
     dependencies.createSignedUrl.mockResolvedValue({
       data: {
         signedUrl:
-          "http://127.0.0.1:54321/storage/v1/object/sign/assignment-downloads/signed?token=signed-token",
+          "http://127.0.0.1:54321/storage/v1/object/sign/task-downloads/signed?token=signed-token",
       },
       error: null,
     });
@@ -317,7 +317,7 @@ describe("endpoint behavior baseline", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe(
-      "https://api.example.test/storage/v1/object/sign/assignment-downloads/signed?token=signed-token",
+      "https://api.example.test/storage/v1/object/sign/task-downloads/signed?token=signed-token",
     );
     expectPrivate(response);
   });

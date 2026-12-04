@@ -101,12 +101,13 @@ Then create an offering using the seeded owner:
 ```sh
 vp -C packages/publisher run ainigma offering create \
   --offering cli \
-  --definition test-course-a \
+  --track test-course-a \
   --code CLI-A \
   --owner 50000000-0000-0000-0000-000000000001
 ```
 
-Re-running the same command returns the existing offering.
+Re-running the same command returns the existing offering. A re-run with a different
+owner or `--verification` is rejected; offering creation never changes either.
 
 For a real external-membership offering, admit the GitHub configuration in the
 same atomic command:
@@ -114,7 +115,7 @@ same atomic command:
 ```sh
 vp -C packages/publisher run ainigma offering create \
   --offering autumn-2026 \
-  --definition software-hardware-security \
+  --track software-hardware-security \
   --code IC00AJ74 \
   --owner fab35edb-c88b-4208-9828-8ff0ffd4ccdb \
   --verification external_membership \
@@ -125,7 +126,7 @@ vp -C packages/publisher run ainigma offering create \
   --github-email-domain oulu.fi
 ```
 
-Offering keys are immutable and definition-prefixed: `<track-key>-<instance>`.
+Offering keys are immutable and track-prefixed: `<track-key>-<instance>`.
 The instance portion may describe a term, cohort, or long-running space, such as `autumn-2026`
 or `continuous`.
 
@@ -177,7 +178,7 @@ vp run supabase:seed:software-hardware-security
 ```
 
 This creates the `local` offering, whose participant route is
-`software-hardware-security-local`, adds the seeded participant and instructor to
+`software-hardware-security-local`, adds the seeded participant and staff member to
 their track roles under the seeded owner, and publishes the six task
 records from the worker contract against fake local release metadata. The
 Week 4 release leaves existing Week 3 task rows on their original
@@ -201,7 +202,7 @@ the remote artifact builder:
 ```sh
 vp -C packages/publisher run ainigma track publish-bootstrap-task \
   --offering cli \
-  --definition test-course-a \
+  --track test-course-a \
   --task buffer-overflow \
   --deadline 2026-12-31T23:59:59Z \
   --source-commit 0123456789abcdef0123456789abcdef01234567 \

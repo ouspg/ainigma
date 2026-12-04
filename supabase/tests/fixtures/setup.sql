@@ -13,7 +13,7 @@ begin
   from t.task_fixtures as fixture
   where fixture.task_key = p_task_key;
   definition_id := private.register_task_definition(
-    (t.offering_row(v_fixture.offering)).definition_key, v_fixture.task_key
+    (t.offering_row(v_fixture.offering)).track_key, v_fixture.task_key
   );
   version_id := private.register_task_version(
     definition_id, v_fixture.task_version, v_fixture.backend,

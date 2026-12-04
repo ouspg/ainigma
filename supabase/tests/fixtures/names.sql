@@ -90,7 +90,7 @@ $function$;
 create function t.offering(p_offering text)
 returns text language sql stable security invoker set search_path = ''
 as $function$
-  select (t.offering_row(p_offering)).definition_key || '-' || (t.offering_row(p_offering)).offering_key;
+  select (t.offering_row(p_offering)).track_key || '-' || (t.offering_row(p_offering)).offering_key;
 $function$;
 
 create function t.offering_id(p_offering text)
@@ -101,7 +101,7 @@ declare
 begin
   select offering.id into strict v_offering_id
   from public.offerings as offering
-  where offering.track_key = (t.offering_row(p_offering)).definition_key
+  where offering.track_key = (t.offering_row(p_offering)).track_key
     and offering.offering_key = (t.offering_row(p_offering)).offering_key;
   return v_offering_id;
 end;
@@ -112,7 +112,7 @@ create table t.seed_releases as
 select offering.name, live.track_release_id as release_id
 from t.offerings as offering
 join public.offerings as live
-  on live.track_key = offering.definition_key
+  on live.track_key = offering.track_key
   and live.offering_key = offering.offering_key;
 
 create function t.release_id(p_offering text)

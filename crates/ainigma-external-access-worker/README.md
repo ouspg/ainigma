@@ -52,7 +52,7 @@ vp exec supabase functions deploy github-webhook
   and repository permissions this worker needs, including repository
   Administration: write and Contents: read for template generation.
 - A public GitHub repository marked as a template. Configure its owner and name
-  on each course definition; the template may belong to a different
+  on each track; the template may belong to a different
   organization than the target course organization.
 - `DATABASE_URL`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_INSTALLATION_ID`, and either
   `GITHUB_APP_PRIVATE_KEY_PATH` or `GITHUB_APP_PRIVATE_KEY`. Set

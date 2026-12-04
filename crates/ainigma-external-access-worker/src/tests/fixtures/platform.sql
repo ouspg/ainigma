@@ -44,7 +44,7 @@
 --   'fake-durability-orch-N'  one offering for each webhook orchestration test
 --   'fake-durability-multi-N' two offerings for one student (one group)
 --
--- The fixture derives the definition key (offering key + '-definition'), the
+-- The fixture derives the track key (offering key + '-track'), the
 -- release, and the offering code from the offering key.
 --
 -- After you apply this fixture, run the ignored tests one at a time:
@@ -116,7 +116,7 @@ select link.profile_id
 from private.auth_user_links as link
 where link.auth_user_id = (select owner_auth_user_id from fake_defaults);
 
--- One definition, release, and published offering for each JSON offering.
+-- One track, release, and published offering for each JSON offering.
 for v_offering in
   select offering_key, provider_kind, provider_issuer, group_id, group_handle,
          email_domain, template_owner, template_name
@@ -126,7 +126,7 @@ for v_offering in
   order by offering_key
 loop
   insert into private.tracks (track_key)
-  values (v_offering.offering_key || '-definition');
+  values (v_offering.offering_key || '-track');
 
   insert into private.track_external_groups (
     track_key,
@@ -138,7 +138,7 @@ loop
     repository_template_name,
     email_domain_enforced
   ) values (
-    v_offering.offering_key || '-definition',
+    v_offering.offering_key || '-track',
     v_offering.provider_kind,
     v_offering.provider_issuer,
     v_offering.group_id,
@@ -151,11 +151,11 @@ loop
   insert into private.track_external_email_domains (
     track_key, domain_suffix
   ) values (
-    v_offering.offering_key || '-definition', v_offering.email_domain
+    v_offering.offering_key || '-track', v_offering.email_domain
   ) on conflict (track_key, domain_suffix) do nothing;
 
   v_release_id := private.register_track_release(
-    v_offering.offering_key || '-definition',
+    v_offering.offering_key || '-track',
     left(encode(extensions.digest(v_offering.offering_key, 'sha256'), 'hex'), 40),
     encode(extensions.digest(v_offering.offering_key || ':digest', 'sha256'), 'hex'),
     v_offering.offering_key

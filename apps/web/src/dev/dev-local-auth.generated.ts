@@ -26,9 +26,9 @@ export const localAuthPersonas = [
     "description": "Has active participant access to multiple seeded courses, including hardware security."
   },
   {
-    "key": "instructor",
-    "label": "Instructor",
-    "description": "Has instructor access to test course A."
+    "key": "staff",
+    "label": "Staff",
+    "description": "Has staff access to test course A."
   },
   {
     "key": "owner",
@@ -62,8 +62,8 @@ export const localAuthPersonaRecords: Record<LocalAuthPersona, LocalAuthPersonaR
     "email": "learner-multi@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000007"
   },
-  "instructor": {
-    "email": "instructor@local.ainigma",
+  "staff": {
+    "email": "staff@local.ainigma",
     "userId": "50000000-0000-0000-0000-000000000005"
   },
   "owner": {

@@ -16,7 +16,7 @@ select extensions.throws_ok(
   $$select '1.2'::private.task_semver$$, '23514', null,
   'task versions require exact three-component SemVer');
 select t.remember('definition_id',
-  t.value('ainigma_publisher', $$select private.register_task_definition((t.offering_row('a')).definition_key, 'shellcode-one')::text$$));
+  t.value('ainigma_publisher', $$select private.register_task_definition((t.offering_row('a')).track_key, 'shellcode-one')::text$$));
 select t.remember('version_id',
   t.value('ainigma_publisher', $$select private.register_task_version(
       t.id('definition_id'), '1.0.0', 'instance', 5, 1,
@@ -137,18 +137,18 @@ select t.denied('owner',
   )$$,
   'PT409', 'deadline_extension_idempotency_conflict',
   'reusing a deadline-extension key with different input is rejected');
-select t.is('instructor',
+select t.is('staff',
   $$select effective_deadline
   from public.extend_category_deadline(
-    t.offering('a'), 'week-1', '2099-01-04T00:00:00Z', 'participant extension', 'instructor-participant-1',
+    t.offering('a'), 'week-1', '2099-01-04T00:00:00Z', 'participant extension', 'staff-participant-1',
     t.id('member_a_profile_id')
   )$$,
   '2099-01-04T00:00:00Z'::timestamptz,
-  'an instructor can extend an active participant in the same offering');
-select t.denied('instructor',
+  'a staff member can extend an active participant in the same offering');
+select t.denied('staff',
   $$select * from public.extend_category_deadline(
       t.offering('a'), 'week-1', '2099-01-05T00:00:00Z', 'wrong offering target',
-      'instructor-cross-offering-1', t.id('member_b_profile_id')
+      'staff-cross-offering-1', t.id('member_b_profile_id')
   )$$,
   'PT404', 'offering_not_found', 'staff cannot extend a profile outside the offering');
 select t.denied('memberCourseA',
@@ -162,9 +162,9 @@ select t.act('ainigma_maintenance',
     t.id('offering_id'), t.id('member_a_profile_id'), 'participant', 'revoked', t.id('owner_profile_id'),
     'task deadline security test'
   )$$);
-select t.denied('instructor',
+select t.denied('staff',
   $$select * from public.extend_category_deadline(
-      t.offering('a'), 'week-1', '2099-01-06T00:00:00Z', 'revoked target', 'instructor-revoked-1',
+      t.offering('a'), 'week-1', '2099-01-06T00:00:00Z', 'revoked target', 'staff-revoked-1',
       t.id('member_a_profile_id')
   )$$,
   'PT404', 'offering_not_found', 'staff cannot extend a revoked participant');

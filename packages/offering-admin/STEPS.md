@@ -28,7 +28,7 @@ unset DB_PASSWORD SUPABASE_DB_URL
 
 ## Configure offering-admin authentication
 
-Sign in to production as an owner or instructor. In that signed-in browser
+Sign in to production as an owner or staff member. In that signed-in browser
 session, get the short-lived access token from the browser console:
 
 ```js
@@ -48,7 +48,7 @@ short-lived and must not be saved in this file or shell history.
 ```sh
 export SUPABASE_URL='https://api.ainigma.ouspg.org'
 export SUPABASE_PUBLISHABLE_KEY='sb_publishable_9QZ_mkK3SdjlppwbXukDU8_piqnwH_j'
-printf 'Production instructor access token: '
+printf 'Production staff access token: '
 read -r -s SUPABASE_ACCESS_TOKEN
 printf '\n'
 export SUPABASE_ACCESS_TOKEN
@@ -58,11 +58,11 @@ export SUPABASE_ACCESS_TOKEN
 
 ```sh
 vp -C packages/offering-admin run offering-admin mode set \
-  --definition software-hardware-security --offering autumn-2026 \
+  --track software-hardware-security --offering autumn-2026 \
   --mode allowlist_auto
 
 vp -C packages/offering-admin run offering-admin allowlist add \
-  --definition software-hardware-security --offering autumn-2026 \
+  --track software-hardware-security --offering autumn-2026 \
   --kind external_user_id --value 324234567
 ```
 
@@ -81,7 +81,7 @@ gh api --paginate --slurp '/orgs/IC00AJ74/members?filter=all&per_page=100' \
 
 jq 'length' "$members_file" # review the number of users before importing
 vp -C packages/offering-admin run offering-admin allowlist import \
-  --definition software-hardware-security --offering autumn-2026 \
+  --track software-hardware-security --offering autumn-2026 \
   --provider github --file "$members_file"
 ```
 

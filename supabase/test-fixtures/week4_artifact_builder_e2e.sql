@@ -8,7 +8,7 @@ select t.remember('pepper_id', private.register_task_verifier_pepper(
   vault.create_secret('week4-artifact-e2e-pepper', null, 'Temporary artifact E2E', null)
 )::text);
 select t.remember('release_id', private.register_track_release(
-  (t.offering_row('a')).definition_key, repeat('4', 40), repeat('4', 64), 'artifact://week4-artifact-e2e'
+  (t.offering_row('a')).track_key, repeat('4', 40), repeat('4', 64), 'artifact://week4-artifact-e2e'
 )::text);
 select t.act(
   'ainigma_publisher',
@@ -40,7 +40,7 @@ select t.remember('task1_task_id', (
   from private.tasks as task
   join public.offerings as offering on offering.id = task.offering_id
   where task.task_key = 'week4-malware-task-1'
-    and offering.track_key = (t.offering_row('a')).definition_key
+    and offering.track_key = (t.offering_row('a')).track_key
     and offering.offering_key = (t.offering_row('a')).offering_key
     and task.availability = 'enabled'
 ));

@@ -121,8 +121,7 @@ begin
       current_setting('ainigma_seed.owner_profile_id')::uuid,
       '2026-08-24 00:00:00+03'::timestamptz,
       '2026-12-13 23:59:59+02'::timestamptz,
-      null,
-      'approval_only'
+      null
     );
   end if;
 end
@@ -134,6 +133,15 @@ update public.offerings
 set status = 'published'
 where track_key = 'software-hardware-security'
   and offering_key = 'local';
+
+-- A new local offering admits approved requests without a GitHub membership proof.
+update private.offering_access_settings as settings
+set membership_verification = 'approval_only'
+from public.offerings as offering
+where settings.offering_id = offering.id
+  and offering.track_key = 'software-hardware-security'
+  and offering.offering_key = 'local'
+  and not current_setting('ainigma_seed.offering_exists')::boolean;
 
 \o /dev/null
 select set_config(

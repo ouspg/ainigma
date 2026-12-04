@@ -75,7 +75,7 @@ begin;
 
 \if :test_offering_exists
 \else
-  -- Create a disposable definition/release/offering when the clean database
+  -- Create a disposable track/release/offering when the clean database
   -- does not contain the configured offering yet.
   insert into private.tracks (track_key)
   values (:'test_track_key');

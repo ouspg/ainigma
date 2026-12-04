@@ -129,7 +129,7 @@ values
 
 -- The software-hardware-security release is intentionally not seeded.
 -- Publisher bootstrap registers that track with its external-provider
--- definition and creates the offering in this local workflow.
+-- configuration and creates the offering in this local workflow.
 -- (
 --   '60000000-0000-0000-0000-000000000003',
 --   'software-hardware-security',

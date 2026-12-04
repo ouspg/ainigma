@@ -5,7 +5,7 @@ begin;
 select extensions.plan(26);
 
 -- Offering access through the member API on the world's offering A: its owner,
--- instructor and participant, and memberCourseB as a member of another offering.
+-- staff member and participant, and memberCourseB as a member of another offering.
 -- Expectations that depend on how large the world is are read from the tables.
 
 -- The provider adapter key is opaque: a non-GitHub provider and its own
@@ -13,11 +13,11 @@ select extensions.plan(26);
 savepoint provider_identity;
 update private.track_external_groups
 set provider_kind = 'forgejo', provider_issuer = 'https://forgejo.example.test'
-where track_key = (t.offering_row('a')).definition_key;
+where track_key = (t.offering_row('a')).track_key;
 select extensions.is(
   (select jsonb_build_object('provider_kind', provider_kind::text, 'provider_issuer', provider_issuer::text)
   from private.track_external_groups
-  where track_key = (t.offering_row('a')).definition_key),
+  where track_key = (t.offering_row('a')).track_key),
   jsonb_build_object('provider_kind', 'forgejo'::text, 'provider_issuer', 'https://forgejo.example.test'::text),
   'a track stores an opaque provider adapter key and its identity namespace');
 rollback to savepoint provider_identity;
@@ -38,10 +38,12 @@ select extensions.ok(
 -- memberCourseB owns an archived offering of track A, branched from its first release.
 select t.act('ainigma_maintenance',
   $$select private.branch_offering(
-    'archived-offering', t.release_id('a'), 'A-ARCHIVE', t.profile('memberCourseB'),
-    null, null, null, 'approval_only'
+    'archived-offering', t.release_id('a'), 'A-ARCHIVE', t.profile('memberCourseB')
   )$$);
-select t.remember('archived_route', (t.offering_row('a')).definition_key || '-archived-offering');
+update private.offering_access_settings
+set membership_verification = 'approval_only'
+where offering_id = (select id from public.offerings where offering_key = 'archived-offering');
+select t.remember('archived_route', (t.offering_row('a')).track_key || '-archived-offering');
 update public.offerings set status = 'archived' where offering_key = 'archived-offering';
 
 -- A draft offering exists only for its staff.
@@ -105,15 +107,15 @@ select t.is('memberCourseB',
     and offering->>'track_release_id' = t.release_id('a')::text$$,
   1::bigint, 'a member retains access to an archived offering at its retained release');
 
-select t.is('instructor',
+select t.is('staff',
   $$select count(*)::bigint from public.list_offering_roster(t.offering('a'))$$,
   (select count(*)::bigint from public.offering_memberships where offering_id = t.offering_id('a')),
-  'an active instructor sees their offering roster profiles');
-select t.is('instructor',
+  'an active staff member sees their offering roster profiles');
+select t.is('staff',
   $$select count(*) from public.list_offering_access_requests(t.offering('a'), 'pending', null)$$,
   (select count(*) from private.offering_access_requests where offering_id = t.offering_id('a') and status = 'pending'),
-  'an active instructor can administer the offering access-request queue');
-select t.is('instructor',
+  'an active staff member can administer the offering access-request queue');
+select t.is('staff',
   $$select public.set_offering_enrollment_mode(
     t.offering('a'),
     (
@@ -123,28 +125,28 @@ select t.is('instructor',
     )
   )::text$$,
   'approval_required'::text,
-  'an authenticated instructor can pass JSON-decoded enrollment mode to the RPC');
+  'an authenticated staff member can pass JSON-decoded enrollment mode to the RPC');
 
 -- A suspended staff member loses the offering in the member API.
 select t.act('ainigma_maintenance',
   $$select private.transition_offering_membership(
-    t.offering_id('a'), t.profile('instructor'), 'instructor', 'suspended', t.profile('owner'), 'test suspension'
+    t.offering_id('a'), t.profile('staff'), 'staff', 'suspended', t.profile('owner'), 'test suspension'
   )$$);
-select t.is('instructor',
+select t.is('staff',
   $$select count(*)::bigint from jsonb_array_elements(public.list_my_offerings()->'offerings') as offering
   where offering->>'offering_key' = (t.offering_row('a')).offering_key$$,
-  0::bigint, 'a suspended instructor loses access to that offering');
-select t.is('instructor',
+  0::bigint, 'a suspended staff member loses access to that offering');
+select t.is('staff',
   $$select count(*) from public.get_my_offering_membership(t.offering('a'))$$,
   0::bigint, 'the preflight rejects suspended membership');
-select t.is('instructor',
+select t.is('staff',
   $$select count(*)::bigint
   from jsonb_array_elements(public.list_my_offerings()->'inactive_memberships') as membership
   where membership->>'membership_status' = 'suspended'$$,
-  1::bigint, 'a suspended instructor sees their inactive membership status');
-select t.denied('instructor',
+  1::bigint, 'a suspended staff member sees their inactive membership status');
+select t.denied('staff',
   $$select * from public.list_offering_roster(t.offering('a'))$$,
-  'PT404', null, 'a suspended instructor loses roster profile access');
+  'PT404', null, 'a suspended staff member loses roster profile access');
 select t.denied('authenticated_without_subject',
   $$select * from public.get_my_offering_membership('unknown-course-unknown-offering')$$, 'PT401',
   'authentication_required', 'the preflight verifies identity even when the offering does not exist');

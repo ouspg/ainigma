@@ -76,7 +76,7 @@ select t.executable_only_by(
 );
 select t.only(
   $$select * from public.list_offering_roster(t.offering('a'))$$,
-  array['owner', 'instructor'],
+  array['owner', 'staff'],
   'only course staff can read the roster'
 );
 

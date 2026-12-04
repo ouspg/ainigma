@@ -23,7 +23,7 @@ select extensions.ok(
 \if :teaching_module
 select t.denied('ainigma_publisher',
   $$select private.configure_github_track(
-    p_track_key => 'invalid-github-definition-test',
+    p_track_key => 'invalid-github-track-test',
     p_external_group_id => 'not-numeric', p_external_group_handle => 'ainigma-test',
     p_repository_template_owner => 'ouspg',
     p_repository_template_name => 'SoftwareHardwareSec-template'
@@ -33,7 +33,7 @@ select t.denied('ainigma_publisher',
 
 select t.act('ainigma_publisher',
   $$select private.configure_github_track(
-      p_track_key => 'github-configured-definition-test',
+      p_track_key => 'github-configured-track-test',
       p_external_group_id => '320458245', p_external_group_handle => 'ainigma-test',
       p_repository_template_owner => 'ouspg',
       p_repository_template_name => 'SoftwareHardwareSec-template',
@@ -41,7 +41,7 @@ select t.act('ainigma_publisher',
   )$$);
 select t.act('ainigma_publisher',
   $$select private.configure_github_track(
-      p_track_key => 'github-configured-definition-test',
+      p_track_key => 'github-configured-track-test',
       p_external_group_id => '320458245', p_external_group_handle => 'ainigma-test',
       p_repository_template_owner => 'ouspg',
       p_repository_template_name => 'SoftwareHardwareSec-template',
@@ -50,7 +50,7 @@ select t.act('ainigma_publisher',
 
 select t.denied('ainigma_publisher',
   $$select private.configure_github_track(
-    p_track_key => 'github-configured-definition-test',
+    p_track_key => 'github-configured-track-test',
     p_external_group_id => '320458245', p_external_group_handle => 'different-organization',
     p_repository_template_owner => 'ouspg',
     p_repository_template_name => 'SoftwareHardwareSec-template'
@@ -67,32 +67,62 @@ select t.denied('ainigma_publisher',
   )$$,
   '23505', null,
   'a different track cannot reuse a GitHub organization ID even with another handle');
-\else
-select private.register_track('github-configured-definition-test');
-\endif
 
 select t.remember('github_offering_id',
-  t.value('ainigma_publisher', $$select private.provision_live_offering(
-      p_offering_key => 'github-configured-definition-test-offering-test',
-      p_track_key => 'github-configured-definition-test', p_code => 'GH-CONFIG',
+  t.value('ainigma_publisher', $$select private.provision_teaching_offering(
+      p_offering_key => 'github-configured-track-test-offering-test',
+      p_track_key => 'github-configured-track-test', p_code => 'GH-CONFIG',
       p_owner_auth_user_id => t.user_id('owner'), p_membership_verification => 'external_membership'
     )::text$$));
+select extensions.is(
+  (
+    select settings.membership_verification::text
+    from private.offering_access_settings as settings
+    where settings.offering_id = t.id('github_offering_id')
+  ),
+  'external_membership', 'the configured offering can require external GitHub membership');
+select extensions.is(
+  t.value('ainigma_publisher', $$select private.provision_teaching_offering(
+      p_offering_key => 'github-configured-track-test-offering-test',
+      p_track_key => 'github-configured-track-test', p_code => 'GH-CONFIG',
+      p_owner_auth_user_id => t.user_id('owner'), p_membership_verification => 'external_membership'
+    )::text$$),
+  t.ref('github_offering_id'), 'a matching teaching provisioning retry returns the original offering');
+select t.denied('ainigma_publisher',
+  $$select private.provision_teaching_offering(
+    p_offering_key => 'github-configured-track-test-offering-test',
+    p_track_key => 'github-configured-track-test', p_code => 'GH-CONFIG',
+    p_owner_auth_user_id => t.user_id('owner'), p_membership_verification => 'approval_only'
+  )$$,
+  'PT409', 'offering_membership_verification_conflict',
+  'a provisioning retry cannot change the membership verification');
+select t.denied('ainigma_publisher',
+  $$select private.provision_teaching_offering(
+    p_offering_key => 'github-configured-track-test-offering-test',
+    p_track_key => 'github-configured-track-test', p_code => 'GH-CONFIG',
+    p_owner_auth_user_id => t.user_id('owner'), p_membership_verification => null
+  )$$,
+  'PT400', 'membership_verification_required',
+  'teaching provisioning requires an explicit membership verification');
+\else
+select private.register_track('github-configured-track-test');
+\endif
 
 select t.remember('short_key_offering_id',
   t.value('ainigma_publisher', $$select private.provision_live_offering(
       p_offering_key => 'autumn-2026',
-      p_track_key => 'github-configured-definition-test', p_code => 'SHORT-KEY',
+      p_track_key => 'github-configured-track-test', p_code => 'SHORT-KEY',
       p_owner_auth_user_id => t.user_id('owner')
     )::text$$));
 select t.remember('same_short_key_offering_id',
   t.value('ainigma_publisher', $$select private.provision_live_offering(
-      p_offering_key => 'autumn-2026', p_track_key => (t.offering_row('a')).definition_key,
+      p_offering_key => 'autumn-2026', p_track_key => (t.offering_row('a')).track_key,
       p_code => 'SAME-KEY', p_owner_auth_user_id => t.user_id('owner')
     )::text$$));
 select extensions.is(
   (select offering.offering_key from public.offerings as offering
   where offering.id = t.id('short_key_offering_id')),
-  'autumn-2026', 'the database stores the offering key without the definition prefix');
+  'autumn-2026', 'the database stores the offering key without the track prefix');
 select t.row_count('public.offerings',
   jsonb_build_object('offering_key', 'autumn-2026'), 2,
   'two tracks may own the same short offering key');
@@ -106,33 +136,33 @@ select extensions.is(
   'repository naming uses the offering key alone');
 select t.is('owner',
   $$select public.set_offering_enrollment_mode('test-course-a-autumn-2026', 'closed')::text$$,
-  'closed', 'staff administration resolves the definition and offering pair');
+  'closed', 'staff administration resolves the track and offering pair');
 select extensions.is(
-  (select enrollment_mode::text from public.offerings
-  where id = t.id('short_key_offering_id')),
+  (select enrollment_mode::text from private.offering_access_settings
+  where offering_id = t.id('short_key_offering_id')),
   'approval_required',
   'changing one offering does not change another with the same short offering key');
 \endif
 
 select t.denied('ainigma_publisher',
   $$select private.provision_live_offering(
-    'test-course-a-missing-owner-test', (t.offering_row('a')).definition_key, 'LIVE-MISSING',
+    'test-course-a-missing-owner-test', (t.offering_row('a')).track_key, 'LIVE-MISSING',
     t.id('unknown_auth_user')
   )$$,
   'P0002', 'auth_user_not_found',
   'provisioning fails before creating an owner placeholder for an unknown Auth user');
 select t.remember('offering_id',
   t.value('ainigma_publisher', $$select private.provision_live_offering(
-      'test-course-a-live-web-test', (t.offering_row('a')).definition_key, 'LIVE-A', t.user_id('owner')
+      'test-course-a-live-web-test', (t.offering_row('a')).track_key, 'LIVE-A', t.user_id('owner')
     )::text$$));
 select t.remember('replayed_offering_id',
   t.value('ainigma_publisher', $$select private.provision_live_offering(
-      'test-course-a-live-web-test', (t.offering_row('a')).definition_key, 'LIVE-A', t.user_id('owner')
+      'test-course-a-live-web-test', (t.offering_row('a')).track_key, 'LIVE-A', t.user_id('owner')
     )::text$$));
 
 select t.denied('ainigma_publisher',
   $$select private.provision_live_offering(
-    'test-course-a-live-web-test', (t.offering_row('a')).definition_key, 'LIVE-A', t.user_id('instructor')
+    'test-course-a-live-web-test', (t.offering_row('a')).track_key, 'LIVE-A', t.user_id('staff')
   )$$,
   'PT409', 'offering_owner_conflict',
   'a provisioning retry cannot replace the existing owner');
@@ -141,15 +171,15 @@ select t.denied('ainigma_publisher',
 select extensions.is(
   (
     select concat_ws(':',
-      definition.provider_kind,
-      definition.provider_issuer,
-      definition.external_group_id,
-      definition.external_group_handle,
-      definition.repository_template_owner,
-      definition.repository_template_name
+      external_group.provider_kind,
+      external_group.provider_issuer,
+      external_group.external_group_id,
+      external_group.external_group_handle,
+      external_group.repository_template_owner,
+      external_group.repository_template_name
     )
-    from private.track_external_groups as definition
-    where definition.track_key = 'github-configured-definition-test'
+    from private.track_external_groups as external_group
+    where external_group.track_key = 'github-configured-track-test'
   ),
   'github:https://api.github.com:320458245:ainigma-test:ouspg:SoftwareHardwareSec-template',
   'GitHub configuration records the external group and repository template');
@@ -157,30 +187,33 @@ select extensions.is(
   (
     select domain.domain_suffix
     from private.track_external_email_domains as domain
-    where domain.track_key = 'github-configured-definition-test'
+    where domain.track_key = 'github-configured-track-test'
   ),
   'nicce.dev', 'GitHub configuration records the optional invitation email domain');
 select t.row_count(
   'private.track_external_email_domains',
-  jsonb_build_object('track_key', 'github-configured-definition-test'), 1,
+  jsonb_build_object('track_key', 'github-configured-track-test'), 1,
   'an exact GitHub configuration retry does not duplicate the invitation domain');
-\endif
+-- Core provisioning knows no admission policy; the teaching module gives the
+-- offering its strict defaults.
 select extensions.is(
   (
-    select offering.membership_verification::text
-    from public.offerings as offering
-    where offering.id = t.id('github_offering_id')
+    select settings.enrollment_mode::text || ':' || settings.membership_verification::text
+    from private.offering_access_settings as settings
+    where settings.offering_id = t.id('offering_id')
   ),
-  'external_membership', 'the configured offering can require external GitHub membership');
+  'approval_required:external_membership',
+  'an offering created without the teaching provisioning gets the strict access defaults');
+\endif
 
 select extensions.is(t.ref('replayed_offering_id'),
   t.ref('offering_id'), 'matching provisioning retries return the original offering');
 select extensions.is(
-  (select jsonb_build_object('track_release_id', offering.track_release_id, 'value_2', offering.status::text || ':' || offering.membership_verification::text)
+  (select jsonb_build_object('track_release_id', offering.track_release_id, 'status', offering.status::text)
   from public.offerings as offering
    where offering.id = t.id('offering_id')),
-  jsonb_build_object('track_release_id', null::uuid, 'value_2', 'published:approval_only'),
-  'a new rolling offering has no synthetic release; the bootstrap defaults to a published approval-only offering');
+  jsonb_build_object('track_release_id', null::uuid, 'status', 'published'),
+  'a new rolling offering has no synthetic release; the bootstrap defaults to a published offering');
 select extensions.is(
   (
     select membership.profile_id
@@ -201,7 +234,7 @@ select extensions.is(
     where offering.offering_key = 'test-course-a-live-web-test'
       and offering.track_release_id is null
   ),
-  1::bigint, 'the published catalog exposes the unreleased rolling offering by definition key');
+  1::bigint, 'the published catalog exposes the unreleased rolling offering by track key');
 \endif
 select t.denied('ainigma_publisher',
   $$select private.publish_offering_tasks(
@@ -211,7 +244,7 @@ select t.denied('ainigma_publisher',
   'task publication fails explicitly until the offering has a release');
 select t.remember('release_id',
   t.value('ainigma_maintenance', $$select private.register_track_release(
-      (t.offering_row('a')).definition_key, repeat('d', 40), repeat('d', 64),
+      (t.offering_row('a')).track_key, repeat('d', 40), repeat('d', 64),
       'test:test-course-a:rolling-release-one'
     )::text$$));
 select t.act('ainigma_maintenance',
@@ -226,7 +259,7 @@ select extensions.is(
   t.id('release_id'), 'the first real release advances a rolling offering from its null pointer');
 select t.remember('replayed_released_offering_id',
   t.value('ainigma_publisher', $$select private.provision_live_offering(
-      'test-course-a-live-web-test', (t.offering_row('a')).definition_key, 'LIVE-A', t.user_id('owner')
+      'test-course-a-live-web-test', (t.offering_row('a')).track_key, 'LIVE-A', t.user_id('owner')
     )::text$$));
 
 select extensions.is(t.ref('replayed_released_offering_id'),
@@ -237,7 +270,7 @@ set status = 'archived'
 where id = t.id('offering_id');
 select t.remember('next_release_id',
   t.value('ainigma_maintenance', $$select private.register_track_release(
-      (t.offering_row('a')).definition_key, repeat('e', 40), repeat('e', 64),
+      (t.offering_row('a')).track_key, repeat('e', 40), repeat('e', 64),
       'test:test-course-a:rolling-release-two'
     )::text$$));
 select t.act('ainigma_maintenance',

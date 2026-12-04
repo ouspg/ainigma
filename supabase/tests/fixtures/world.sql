@@ -9,7 +9,7 @@
 -- API takes; `t.offering_id(name)` is the row identity.
 create table t.offerings (
   name text primary key,
-  definition_key text not null,
+  track_key text not null,
   offering_key text not null
 );
 insert into t.offerings values

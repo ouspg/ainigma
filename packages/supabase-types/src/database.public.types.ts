@@ -7,14 +7,14 @@ export type Database = {
           Tables: {
             "offering_memberships": {
                   Row: {
-                    "created_at": string,"created_from_access_request_id": string | null,"offering_id": string,"profile_id": string,"revocation_source": "offering_staff"|"external_provider" | null,"revoked_at": string | null,"role": "owner"|"instructor"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string | null
+                    "created_at": string,"created_from_access_request_id": string | null,"offering_id": string,"profile_id": string,"revocation_source": "staff"|"eligibility_check" | null,"revoked_at": string | null,"role": "owner"|"staff"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id": string,"profile_id": string,"revocation_source"?: "offering_staff"|"external_provider" | null,"revoked_at"?: string | null,"role": "owner"|"instructor"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
+                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id": string,"profile_id": string,"revocation_source"?: "staff"|"eligibility_check" | null,"revoked_at"?: string | null,"role": "owner"|"staff"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
                   }
                   Update: {
-                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id"?: string,"profile_id"?: string,"revocation_source"?: "offering_staff"|"external_provider" | null,"revoked_at"?: string | null,"role"?: "owner"|"instructor"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
+                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id"?: string,"profile_id"?: string,"revocation_source"?: "staff"|"eligibility_check" | null,"revoked_at"?: string | null,"role"?: "owner"|"staff"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
                   }
                   Relationships: [
                     {
@@ -33,14 +33,14 @@ isOneToOne: false
                   ]
                 },"offerings": {
                   Row: {
-                    "code": string,"created_at": string,"ends_at": string | null,"enrollment_mode": Database["public"]['Enums']["offering_enrollment_mode"],"external_url": string | null,"id": string,"membership_verification": "external_membership"|"approval_only","offering_key": string,"route_key": string,"starts_at": string | null,"status": "draft"|"published"|"archived","track_key": string,"track_release_id": string | null,"updated_at": string
+                    "code": string,"created_at": string,"ends_at": string | null,"external_url": string | null,"id": string,"offering_key": string,"route_key": string,"starts_at": string | null,"status": "draft"|"published"|"archived","track_key": string,"track_release_id": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "code": string,"created_at"?: string,"ends_at"?: string | null,"enrollment_mode"?: Database["public"]['Enums']["offering_enrollment_mode"],"external_url"?: string | null,"id"?: string,"membership_verification"?: "external_membership"|"approval_only","offering_key": string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","track_key": string,"track_release_id"?: string | null,"updated_at"?: string
+                    "code": string,"created_at"?: string,"ends_at"?: string | null,"external_url"?: string | null,"id"?: string,"offering_key": string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","track_key": string,"track_release_id"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "code"?: string,"created_at"?: string,"ends_at"?: string | null,"enrollment_mode"?: Database["public"]['Enums']["offering_enrollment_mode"],"external_url"?: string | null,"id"?: string,"membership_verification"?: "external_membership"|"approval_only","offering_key"?: string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","track_key"?: string,"track_release_id"?: string | null,"updated_at"?: string
+                    "code"?: string,"created_at"?: string,"ends_at"?: string | null,"external_url"?: string | null,"id"?: string,"offering_key"?: string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","track_key"?: string,"track_release_id"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     
@@ -140,7 +140,7 @@ isOneToOne: false
                            },
 "get_my_task_submission":
 { Args: { "p_submission_id": string }; Returns: {
-              "answer_available": boolean,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_role": "owner"|"instructor"|"participant","scoring_mode": "automatic"|"manual","stage_key": string,"submission_id": string,"submitted_answer": string,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
+              "answer_available": boolean,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_role": "owner"|"staff"|"participant","scoring_mode": "automatic"|"manual","stage_key": string,"submission_id": string,"submitted_answer": string,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
             }[]
                            },
 "get_my_task_workspace_status":
@@ -150,7 +150,7 @@ isOneToOne: false
                            },
 "get_offering_task_submission":
 { Args: { "p_offering_route_key": string,"p_submission_id": string }; Returns: {
-              "answer_available": boolean,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"participant_display_name": string,"profile_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_display_name": string,"reviewer_profile_id": string,"reviewer_role": "owner"|"instructor"|"participant","scoring_mode": "automatic"|"manual","stage_key": string,"submission_id": string,"submitted_answer": string,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
+              "answer_available": boolean,"attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"participant_display_name": string,"profile_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_display_name": string,"reviewer_profile_id": string,"reviewer_role": "owner"|"staff"|"participant","scoring_mode": "automatic"|"manual","stage_key": string,"submission_id": string,"submitted_answer": string,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
             }[]
                            },
 "list_available_offerings":
@@ -178,7 +178,7 @@ isOneToOne: false
                            },
 "list_my_task_submissions":
 { Args: { "p_cursor_submission_id"?: string,"p_cursor_submitted_at"?: string,"p_limit"?: number,"p_offering_route_key": string,"p_task_key": string }; Returns: {
-              "attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_role": "owner"|"instructor"|"participant","scoring_mode": "automatic"|"manual","stage_key": string,"submission_id": string,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
+              "attempt_number": number,"automatic_points_awarded_denominator": string,"automatic_points_awarded_numerator": string,"completion_source": "bookmark"|"solve"|"review","current_completed": boolean,"current_points_awarded_denominator": string,"current_points_awarded_numerator": string,"generation_id": string,"review_completed": boolean,"review_credit_denominator": string,"review_credit_numerator": string,"review_event_id": number,"review_feedback": string,"review_points_awarded_denominator": string,"review_points_awarded_numerator": string,"reviewed_at": string,"reviewer_role": "owner"|"staff"|"participant","scoring_mode": "automatic"|"manual","stage_key": string,"submission_id": string,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review"
             }[]
                            },
 "list_offering_access_requests":
@@ -188,7 +188,7 @@ isOneToOne: false
                            },
 "list_offering_roster":
 { Args: { "p_offering_route_key": string }; Returns: {
-              "created_at": string,"display_name": string,"revoked_at": string,"role": "owner"|"instructor"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string
+              "created_at": string,"display_name": string,"revoked_at": string,"role": "owner"|"staff"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string
             }[]
                            },
 "list_offering_task_scores":
@@ -230,7 +230,7 @@ isOneToOne: false
                            },
 "review_task_submission":
 { Args: { "p_completed": boolean,"p_feedback": string,"p_idempotency_key": string,"p_offering_route_key": string,"p_points_awarded_denominator": number,"p_points_awarded_numerator": number,"p_submission_id": string }; Returns: {
-              "completed": boolean,"credit_denominator": string,"credit_numerator": string,"feedback": string,"points_awarded_denominator": string,"points_awarded_numerator": string,"profile_id": string,"reviewed_at": string,"reviewer_profile_id": string,"reviewer_role": "owner"|"instructor"|"participant","score_event_id": number,"stage_key": string,"submission_id": string,"task_id": string
+              "completed": boolean,"credit_denominator": string,"credit_numerator": string,"feedback": string,"points_awarded_denominator": string,"points_awarded_numerator": string,"profile_id": string,"reviewed_at": string,"reviewer_profile_id": string,"reviewer_role": "owner"|"staff"|"participant","score_event_id": number,"stage_key": string,"submission_id": string,"task_id": string
             }[]
                            },
 "rotate_my_ingress_ticket":

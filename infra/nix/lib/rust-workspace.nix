@@ -9,6 +9,11 @@
   crateVersion = crate:
     (builtins.fromTOML (builtins.readFile (root + "/crates/${crate}/Cargo.toml"))).package.version;
 
+  artifactBuilderTestInputs = lib.fileset.unions [
+    (root + "/tracks/software-hardware-security/track.toml")
+    (root + "/crates/ainigma-artifact-builder/src/snapshots/ainigma_artifact_builder__contract__tests__repository_track_contract_snapshot.snap")
+  ];
+
   # Workspace-wide source for the shared dependency build and checks: manifests,
   # lock file, offline sqlx data, test fixtures and crate sources.
   rustSource = lib.fileset.toSource {
@@ -19,6 +24,7 @@
         (root + "/crates/ainigma"))
       (root + "/.sqlx")
       (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
+      artifactBuilderTestInputs
     ];
   };
 
@@ -64,6 +70,7 @@
     inherit root;
     fileset = lib.fileset.unions (
       [ workspaceManifests workspaceTargetRoots (crateSources crate) ]
+      ++ lib.optional (crate == "ainigma-artifact-builder") artifactBuilderTestInputs
       ++ lib.optional (crate == "ainigma-sandbox-worker")
         (crateSources "ainigma-ingress-worker")
       ++ lib.optional (crate == "ainigma-external-access-worker")

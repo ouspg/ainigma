@@ -93,7 +93,7 @@ personas:
 - `memberCourseA` — active participant membership for `test-course-a-local` only
 - `memberCourseB` — active participant membership for `test-course-b-local` only
 - `multiCourseParticipant` — active participant membership for both test courses; the course-specific seed adds hardware security access
-- `instructor` — instructor membership for `test-course-a-local`; the course-specific seed adds the hardware security offering
+- `staff` — staff membership for `test-course-a-local`; the course-specific seed adds the hardware security offering
 - `owner` — owner of the two base test courses and, after its course seed, the hardware security offering
 
 The picker does not accept arbitrary user IDs or email addresses. The server maps the fixed persona
@@ -129,7 +129,7 @@ access with:
 vp run supabase:seed:software-hardware-security
 ```
 
-The course seed creates the local offering, owner, standalone instructor, multi-course participant, and
+The course seed creates the local offering, owner, standalone staff member, multi-course participant, and
 the six runnable tasks from the worker contract. Its Week 4-only release preserves existing
 Week 3 task rows and generations. Run the course seed on an existing local database without
 resetting it. Its fake release provenance is for local sample data only. The generated base seeds
@@ -296,7 +296,7 @@ PostgreSQL connection. The same command can admit the course definition's GitHub
 export AINIGMA_DATABASE_URL='postgresql://<publisher-login>@127.0.0.1:15432/postgres?sslmode=disable'
 vp -C packages/publisher run ainigma offering create \
   --offering software-hardware-security-staging \
-  --definition software-hardware-security \
+  --track software-hardware-security \
   --code IC00AJ74 \
   --owner 00000000-0000-0000-0000-000000000000 \
   --verification external_membership \

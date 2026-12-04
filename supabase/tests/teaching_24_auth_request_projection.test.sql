@@ -5,7 +5,7 @@ select extensions.plan(10);
 select t.new_person('projectionParticipant', 'projection@auth-refactor.example.test');
 select t.remember('projection_profile', t.profile('projectionParticipant')::text);
 select t.remember('projection_offering',
-  (select id::text from public.offerings where track_key = (t.offering_row('a')).definition_key and offering_key = (t.offering_row('a')).offering_key));
+  (select id::text from public.offerings where track_key = (t.offering_row('a')).track_key and offering_key = (t.offering_row('a')).offering_key));
 select t.remember('projection_owner',
   (select profile_id::text from public.offering_memberships where offering_id = t.id('projection_offering') and role = 'owner'));
 select t.is('projectionParticipant',

@@ -213,7 +213,7 @@ select extensions.is(
   (
     select bucket.public::text || '/' || bucket.file_size_limit::text
     from storage.buckets as bucket
-    where bucket.id = 'assignment-downloads'
+    where bucket.id = 'task-downloads'
   ),
   'false/52428800',
   'task downloads use the declared private 50 MiB bucket'

@@ -272,10 +272,10 @@ An offering object has these fields: `provider_kind`, `group_id`,
 `provider_issuer`, `email_domain`, `template_owner`, and `template_name`
 fields override the defaults.
 
-The SQL fixture derives the definition key, the release, and the offering
+The SQL fixture derives the track key, the release, and the offering
 code from the JSON key. For example, the key `fake-durability-orch-1` becomes
-the offering `fake-durability-orch-1` with the definition
-`fake-durability-orch-1-definition`.
+the offering `fake-durability-orch-1` with the track
+`fake-durability-orch-1-track`.
 
 The tests read fixture values only through the helpers in
 `durability/mod.rs`: `fixture_scenario`, `fixture_invitation_target`,

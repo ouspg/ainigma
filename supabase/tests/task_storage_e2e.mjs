@@ -254,7 +254,7 @@ try {
   assert(lookupIndexPresent, "current schema must contain the download object lookup index");
   psql(`
     insert into storage.buckets (id, name, public, file_size_limit)
-    values ('assignment-downloads', 'assignment-downloads', false, 52428800)
+    values ('task-downloads', 'task-downloads', false, 52428800)
     on conflict (id) do update
       set public = excluded.public, file_size_limit = excluded.file_size_limit;
   `);
@@ -442,9 +442,9 @@ try {
   const digest = createHash("sha256").update(body).digest("hex");
   const outputKey = "e2e-download";
   const objectName = `${context.generation_id}/${outputKey}/${digest}`;
-  const objectUrl = `${origin}/object/assignment-downloads/${objectName}`;
-  const signObjectUrl = `${origin}/object/sign/assignment-downloads/${objectName}`;
-  const unregisteredObjectUrl = `${origin}/object/assignment-downloads/${context.generation_id}/unregistered/${digest}`;
+  const objectUrl = `${origin}/object/task-downloads/${objectName}`;
+  const signObjectUrl = `${origin}/object/sign/task-downloads/${objectName}`;
+  const unregisteredObjectUrl = `${origin}/object/task-downloads/${context.generation_id}/unregistered/${digest}`;
   const upload = () =>
     fetch(objectUrl, {
       method: "POST",
@@ -464,7 +464,7 @@ try {
     });
 
   let response = await fetch(
-    `${origin}/object/assignment-downloads/${context.generation_id}/wrong/${digest}`,
+    `${origin}/object/task-downloads/${context.generation_id}/wrong/${digest}`,
     {
       method: "POST",
       headers: authHeaders(apiKey, wrongWorkerToken, {
@@ -523,7 +523,7 @@ try {
   `);
 
   response = await fetch(
-    `${origin}/object/assignment-downloads/${context.generation_id}/after-complete/${digest}`,
+    `${origin}/object/task-downloads/${context.generation_id}/after-complete/${digest}`,
     {
       method: "POST",
       headers: authHeaders(apiKey, workerToken, {
@@ -613,7 +613,7 @@ try {
   response = await fetch(objectUrl, { headers: { apikey: apiKey } });
   assert(!response.ok, "anonymous caller must not download the object");
 
-  response = await fetch(`${origin}/object/list/assignment-downloads`, {
+  response = await fetch(`${origin}/object/list/task-downloads`, {
     method: "POST",
     headers: authHeaders(apiKey, ownerToken, {
       "content-type": "application/json",
@@ -623,7 +623,7 @@ try {
   assert(response.ok, `list endpoint failed unexpectedly: ${response.status}`);
   assert.deepEqual(await response.json(), [], "participant must not list bucket contents");
   response = await fetch(
-    `${origin}/object/assignment-downloads/${context.generation_id}/participant-write/${digest}`,
+    `${origin}/object/task-downloads/${context.generation_id}/participant-write/${digest}`,
     {
       method: "POST",
       headers: authHeaders(apiKey, ownerToken, {
@@ -787,12 +787,9 @@ try {
           p_output_id: output.output_id,
         });
         assert.equal(download.output_id, output.output_id);
-        const response = await fetch(
-          `${origin}/object/assignment-downloads/${download.object_ref}`,
-          {
-            headers: authHeaders(apiKey, participantToken),
-          },
-        );
+        const response = await fetch(`${origin}/object/task-downloads/${download.object_ref}`, {
+          headers: authHeaders(apiKey, participantToken),
+        });
         assert(
           response.ok,
           `participant download failed for ${output.download_name}: ${response.status}`,

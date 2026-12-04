@@ -29,7 +29,7 @@ export AINIGMA_DATABASE_URL="postgresql://ainigma_publisher_local:${AINIGMA_LOCA
 
 vp -C packages/publisher run ainigma offering create \
   --offering autumn-2026 \
-  --definition software-hardware-security \
+  --track software-hardware-security \
   --code IC00AJ74 \
   --owner 50000000-0000-0000-0000-000000000001 \
   --verification external_membership \

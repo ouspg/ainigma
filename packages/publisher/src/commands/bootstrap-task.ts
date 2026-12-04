@@ -29,7 +29,7 @@ export const bootstrapTaskCommandParser = map(
       { description: message`Offering that should expose the task.` },
     ),
     trackKey: option(
-      "--definition",
+      "--track",
       zod(trackKeySchema, {
         metavar: "KEY",
         placeholder: "security-fundamentals",

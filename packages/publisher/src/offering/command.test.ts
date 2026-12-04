@@ -95,7 +95,7 @@ describe("offering create command", () => {
     expect(captured.out()).not.toContain("approval_required");
     expect(captured.err()).toContain("approval_required");
     expect(captured.err()).toContain(
-      "ainigma-offering-admin mode set --definition test-course-a --offering test-course-a-live",
+      "ainigma-offering-admin mode set --track test-course-a --offering test-course-a-live",
     );
   });
 
@@ -171,7 +171,7 @@ describe("offering database configuration", () => {
     expect(offeringDatabaseUrl({ AINIGMA_DATABASE_URL: "https://example.test" }).ok).toBe(false);
   });
 
-  it("configures the definition and creates the offering in one transaction", async () => {
+  it("configures the track and creates the offering in one transaction", async () => {
     const statements: string[] = [];
     const configuredRequest = offeringCreateRequestSchema.parse({
       ...request,
@@ -187,7 +187,7 @@ describe("offering database configuration", () => {
       async connect() {},
       async query<Row>(statement: string) {
         statements.push(statement);
-        const rows = statement.includes("provision_live_offering")
+        const rows = statement.includes("provision_teaching_offering")
           ? [{ offering_id: offeringId }]
           : [];
         return { rows: rows as Row[] };
@@ -199,11 +199,11 @@ describe("offering database configuration", () => {
     expect(statements).toHaveLength(4);
     expect(statements[0]).toBe("begin");
     expect(statements[1]).toContain("configure_github_track");
-    expect(statements[2]).toContain("provision_live_offering");
+    expect(statements[2]).toContain("provision_teaching_offering");
     expect(statements[3]).toBe("commit");
   });
 
-  it("rolls back without creating an offering when definition configuration fails", async () => {
+  it("rolls back without creating an offering when track configuration fails", async () => {
     const statements: string[] = [];
     const configuredRequest = offeringCreateRequestSchema.parse({
       ...request,

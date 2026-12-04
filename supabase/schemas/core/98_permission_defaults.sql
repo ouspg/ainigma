@@ -198,8 +198,9 @@ alter function private.transfer_offering_ownership(uuid, uuid, uuid, text) owner
 alter function private.validate_task_bookmark_stage() owner to ainigma_function_owner;
 alter function private.register_track_release(text, text, text, text) owner to ainigma_function_owner;
 alter function private.advance_open_offerings_to_release(uuid) owner to ainigma_function_owner;
-alter function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) owner to ainigma_function_owner;
-alter function private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification) owner to ainigma_function_owner;
+alter function private.lock_offering_key(text, text) owner to ainigma_function_owner;
+alter function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_status) owner to ainigma_function_owner;
+alter function private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text) owner to ainigma_function_owner;
 alter function private.lock_participant(uuid, uuid) owner to ainigma_function_owner;
 alter function private.lock_active_participant(uuid, uuid) owner to ainigma_function_owner;
 alter function private.try_lock_participant(uuid, uuid) owner to ainigma_function_owner;
@@ -370,8 +371,9 @@ revoke all on function
   private.validate_task_bookmark_stage(),
   private.register_track_release(text, text, text, text),
   private.advance_open_offerings_to_release(uuid),
-  private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status),
-  private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification),
+  private.lock_offering_key(text, text),
+  private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_status),
+  private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text),
   private.lock_participant(uuid, uuid),
   private.lock_active_participant(uuid, uuid),
   private.try_lock_participant(uuid, uuid),

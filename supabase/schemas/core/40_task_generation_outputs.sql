@@ -1,5 +1,5 @@
 -- Private output manifest. Download object names are immutable and
--- content-addressed inside the assignment-downloads bucket. The listing RPC
+-- content-addressed inside the task-downloads bucket. The listing RPC
 -- omits locators; the download RPC and Storage RLS each independently
 -- re-authorize the participant and current ready generation.
 create function private.task_download_object_name(

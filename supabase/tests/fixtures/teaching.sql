@@ -10,7 +10,7 @@ declare
 begin
   select external_group.* into strict v_group
   from private.track_external_groups as external_group
-  where external_group.track_key = (t.offering_row(p_offering)).definition_key;
+  where external_group.track_key = (t.offering_row(p_offering)).track_key;
   return v_group;
 end;
 $function$;

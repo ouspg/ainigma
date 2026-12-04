@@ -50,7 +50,7 @@ for (const persona of personas) {
       !membership ||
       typeof membership !== "object" ||
       typeof membership.offeringKey !== "string" ||
-      !["instructor", "participant"].includes(membership.role)
+      !["staff", "participant"].includes(membership.role)
     ) {
       throw new Error(`Invalid course seed membership for local auth persona ${persona.key}`);
     }

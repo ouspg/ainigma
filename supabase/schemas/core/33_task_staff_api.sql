@@ -97,7 +97,7 @@ begin
     on membership.offering_id = offering.id
    and membership.profile_id = v_actor_profile_id
    and membership.status = 'active'
-   and membership.role in ('owner', 'instructor')
+   and membership.role in ('owner', 'staff')
   where offering.id = v_offering_id;
 
   if not found then
@@ -379,7 +379,7 @@ declare
   v_offering_id uuid;
   v_limit integer;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -498,7 +498,7 @@ declare
   v_offering_id uuid;
   v_limit integer;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   v_limit := coalesce(p_limit, 50);
   if v_limit < 1 or v_limit > 100 then
@@ -597,7 +597,7 @@ as $function$
 declare
   v_offering_id uuid;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   return query
   select detail.submission_id,
@@ -644,10 +644,10 @@ end
 $function$;
 
 comment on function public.review_task_submission(text, uuid, boolean, integer, integer, text, text) is
-  'Append one offering-scoped owner/instructor review and atomically replace the current score/completion projection.';
+  'Append one offering-scoped owner/staff review and atomically replace the current score/completion projection.';
 comment on function public.list_offering_task_scores(text, text, bigint, integer) is
-  'Owner/instructor offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
+  'Owner/staff offering-scoped progress review with an event-id keyset cursor; no answer or verifier material.';
 comment on function public.list_offering_task_submissions(text, text, timestamptz, uuid, integer) is
-  'Owner/instructor offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
+  'Owner/staff offering-scoped submission verdict review with a timestamp/UUID keyset cursor; no answer payload.';
 comment on function public.get_offering_task_submission(text, uuid) is
-  'Return one retained answer and latest review to an active owner/instructor of the same offering.';
+  'Return one retained answer and latest review to an active owner/staff of the same offering.';

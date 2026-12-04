@@ -15,7 +15,7 @@ returns boolean
 language sql stable security definer set search_path = ''
 begin atomic
   select coalesce(
-    p_bucket_id = 'assignment-downloads'
+    p_bucket_id = 'task-downloads'
     and p_object_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z][a-z0-9_-]{0,63}/[0-9a-f]{64}$'
     and exists (
       select 1
@@ -54,7 +54,7 @@ returns boolean
 language sql stable security definer set search_path = ''
 begin atomic
   select coalesce(
-    p_bucket_id = 'assignment-downloads'
+    p_bucket_id = 'task-downloads'
     and exists (
       select 1
       from private.task_generation_outputs as output
@@ -95,7 +95,7 @@ on storage.objects
 for insert
 to ainigma_artifact_storage_uploader
 with check (
-  bucket_id = 'assignment-downloads'
+  bucket_id = 'task-downloads'
   and private.can_upload_task_download_object(bucket_id, name)
 );
 
@@ -104,7 +104,7 @@ on storage.objects
 for select
 to authenticated
 using (
-  bucket_id = 'assignment-downloads'
+  bucket_id = 'task-downloads'
   and storage.allow_any_operation(
     array['object.get_authenticated_info', 'object.get_authenticated', 'object.sign']
   )

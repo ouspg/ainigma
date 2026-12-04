@@ -9,8 +9,9 @@ import {
 } from "./identifiers.ts";
 import { err, ok, type Result } from "./result.ts";
 
-type ProvisionLiveOffering = PrivateDatabase["private"]["Functions"]["provision_live_offering"];
-type ProvisionLiveOfferingArgs = ProvisionLiveOffering["Args"];
+type ProvisionTeachingOffering =
+  PrivateDatabase["private"]["Functions"]["provision_teaching_offering"];
+type ProvisionTeachingOfferingArgs = ProvisionTeachingOffering["Args"];
 
 /**
  * The database remains the authority for every constraint below; these schemas
@@ -19,7 +20,7 @@ type ProvisionLiveOfferingArgs = ProvisionLiveOffering["Args"];
 
 /** Mirrors public.offerings_code_check. */
 export const offeringCodeSchema = z.string().trim().min(1).max(32) satisfies z.ZodType<
-  ProvisionLiveOfferingArgs["p_code"]
+  ProvisionTeachingOfferingArgs["p_code"]
 >;
 
 export type OfferingCode = z.output<typeof offeringCodeSchema>;
@@ -29,14 +30,14 @@ export const offeringExternalUrlSchema = z
   .string()
   .max(2048)
   .regex(/^https?:\/\//) satisfies z.ZodType<
-  NonNullable<ProvisionLiveOfferingArgs["p_external_url"]>
+  NonNullable<ProvisionTeachingOfferingArgs["p_external_url"]>
 >;
 
 export type OfferingExternalUrl = z.output<typeof offeringExternalUrlSchema>;
 
 /** Mirrors the timestamp form accepted by public.offerings_time_window_check. */
 export const offeringTimestampSchema = z.iso.datetime({ offset: true }) satisfies z.ZodType<
-  NonNullable<ProvisionLiveOfferingArgs["p_starts_at"]>
+  NonNullable<ProvisionTeachingOfferingArgs["p_starts_at"]>
 >;
 
 export type OfferingTimestamp = z.output<typeof offeringTimestampSchema>;
@@ -46,7 +47,7 @@ export type OfferingTimestamp = z.output<typeof offeringTimestampSchema>;
  * `archived` is reachable through the lifecycle, never through creation.
  */
 type OfferingCreateStatusContract = Extract<
-  NonNullable<ProvisionLiveOfferingArgs["p_status"]>,
+  NonNullable<ProvisionTeachingOfferingArgs["p_status"]>,
   "draft" | "published"
 >;
 
@@ -61,7 +62,7 @@ export type OfferingCreateStatus = z.output<typeof offeringCreateStatusSchema>;
 export const membershipVerificationSchema = z.enum([
   "external_membership",
   "approval_only",
-]) satisfies z.ZodType<NonNullable<ProvisionLiveOfferingArgs["p_membership_verification"]>>;
+]) satisfies z.ZodType<NonNullable<ProvisionTeachingOfferingArgs["p_membership_verification"]>>;
 
 export type MembershipVerification = z.output<typeof membershipVerificationSchema>;
 

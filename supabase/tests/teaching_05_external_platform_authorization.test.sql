@@ -235,9 +235,9 @@ select extensions.is(
 -- First-party SSO can use the same request/approval boundary without requiring
 -- a second organization membership check. The configured provider remains
 -- available for optional repository provisioning.
-update public.offerings
+update private.offering_access_settings
 set membership_verification = 'approval_only'
-where offering_key = (t.offering_row('b')).offering_key;
+where offering_id = t.offering_id('b');
 select t.is('emptyParticipant',
   $$select (public.request_offering_access(t.offering('b'), 'direct SSO request')->>'state')$$,
   'pending', 'approval-only access still requires an access request');
@@ -335,9 +335,9 @@ select extensions.is(
 
 -- Allowlist auto-approval still creates the request first, then activates the
 -- local membership without consulting the external provider.
-update public.offerings
+update private.offering_access_settings
 set enrollment_mode = 'allowlist_auto'
-where offering_key = (t.offering_row('b')).offering_key;
+where offering_id = t.offering_id('b');
 insert into private.offering_roster_allowlist (
   offering_id,
   identifier_kind,

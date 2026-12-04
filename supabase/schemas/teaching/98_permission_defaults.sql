@@ -10,6 +10,8 @@ alter table private.track_external_groups enable row level security, force row l
 create policy track_external_groups_function_access on private.track_external_groups for all to ainigma_function_owner using (true) with check (true);
 alter table private.track_external_email_domains enable row level security, force row level security;
 create policy track_external_email_domains_function_access on private.track_external_email_domains for all to ainigma_function_owner using (true) with check (true);
+alter table private.offering_access_settings enable row level security, force row level security;
+create policy offering_access_settings_function_access on private.offering_access_settings for all to ainigma_function_owner using (true) with check (true);
 alter table private.offering_access_requests enable row level security, force row level security;
 create policy offering_access_requests_function_access on private.offering_access_requests for all to ainigma_function_owner using (true) with check (true);
 alter table private.offering_roster_allowlist enable row level security, force row level security;
@@ -30,6 +32,7 @@ create policy participant_activity_inbox_states_function_access on private.parti
 revoke all on
   private.track_external_groups,
   private.track_external_email_domains,
+  private.offering_access_settings,
   private.offering_access_requests,
   private.offering_roster_allowlist,
   private.external_offering_access,
@@ -42,6 +45,8 @@ from public, anon, authenticated, service_role;
 
 -- Function ownership. The installer keeps only the functions marked `@owner postgres`.
 alter function private.configure_github_track(text, text, text, text, text, text) owner to ainigma_function_owner;
+alter function private.create_offering_access_settings() owner to ainigma_function_owner;
+alter function private.provision_teaching_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) owner to ainigma_function_owner;
 alter function private.reject_pending_access_requests() owner to ainigma_function_owner;
 alter function private.activate_offering_membership_from_request(uuid, text) owner to ainigma_function_owner;
 alter function private.start_external_offering_access(uuid) owner to ainigma_function_owner;
@@ -90,6 +95,8 @@ alter function public.get_my_learning_workspace() owner to ainigma_function_owne
 
 revoke all on function
   private.configure_github_track(text, text, text, text, text, text),
+  private.create_offering_access_settings(),
+  private.provision_teaching_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status),
   private.reject_pending_access_requests(),
   private.activate_offering_membership_from_request(uuid, text),
   private.start_external_offering_access(uuid),

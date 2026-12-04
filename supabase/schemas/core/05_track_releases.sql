@@ -16,9 +16,9 @@ create table private.track_releases (
     artifact_ref = btrim(artifact_ref)
     and char_length(artifact_ref) between 1 and 2048
   ),
-  constraint track_releases_id_definition_key_unique
+  constraint track_releases_id_track_key_unique
     unique (id, track_key),
-  constraint track_releases_definition_digest_unique
+  constraint track_releases_track_digest_unique
     unique (track_key, track_release_digest)
 );
 

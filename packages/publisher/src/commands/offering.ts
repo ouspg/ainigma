@@ -29,11 +29,11 @@ export const offeringCreateCommandParser = map(
       "--offering",
       zod(offeringKeySchema, { metavar: "KEY", placeholder: "security-fundamentals-2026" }),
       {
-        description: message`Definition-prefixed offering key for the new operational track space.`,
+        description: message`Track-prefixed offering key for the new operational track space.`,
       },
     ),
     trackKey: option(
-      "--definition",
+      "--track",
       zod(trackKeySchema, {
         metavar: "KEY",
         placeholder: "security-fundamentals",
@@ -68,7 +68,7 @@ export const offeringCreateCommandParser = map(
           placeholder: membershipVerificationSchema.parse("approval_only"),
         }),
         {
-          description: message`Post-approval membership gate; external_membership needs the definition's provider group.`,
+          description: message`Post-approval membership gate; external_membership needs the track's provider group.`,
         },
       ),
     ),
@@ -193,7 +193,7 @@ export const offeringCreateCommandParser = map(
             },
     });
     // The grammar validates fields individually; the request schema owns
-    // cross-field invariants such as the offering's definition namespace.
+    // cross-field invariants such as the offering's track namespace.
     if (!request.success) {
       return {
         kind: "offering.create.invalid",

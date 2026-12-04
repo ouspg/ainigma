@@ -119,7 +119,7 @@ enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB").
 file_size_limit = "50MiB"
 
-[storage.buckets.assignment-downloads]
+[storage.buckets.task-downloads]
 public = false
 file_size_limit = "50MiB"
 

@@ -158,7 +158,7 @@ void test(
         if (worker.profile === "publisher") {
           assert.equal(
             query(
-              "select has_function_privilege(current_user, 'private.provision_live_offering(text,text,text,uuid,timestamp with time zone,timestamp with time zone,text,private.offering_membership_verification,private.offering_status)', 'EXECUTE')",
+              "select has_function_privilege(current_user, 'private.provision_teaching_offering(text,text,text,uuid,timestamp with time zone,timestamp with time zone,text,private.offering_membership_verification,private.offering_status)', 'EXECUTE')",
               worker,
             ),
             "t",

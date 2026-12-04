@@ -1,7 +1,7 @@
 -- Authenticated offering administration RPCs.
 
 -- Enrollment policy is mutable offering state, not compiler-authored offering
--- content. Owner and instructor membership is checked inside the RPC so the
+-- content. Owner and staff membership is checked inside the RPC so the
 -- internet-facing client never needs direct table access.
 create function public.set_offering_enrollment_mode(
   p_offering_route_key text,
@@ -28,15 +28,16 @@ begin
   if v_offering_id is null
     or not private.has_offering_role(
       v_offering_id,
-      array['owner', 'instructor']::private.offering_membership_role[]
+      array['owner', 'staff']::private.offering_membership_role[]
     )
   then
     raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
-  update public.offerings as offering
+  -- The offering row lock above orders this change with access requests.
+  update private.offering_access_settings as settings
   set enrollment_mode = p_enrollment_mode
-  where offering.id = v_offering_id;
+  where settings.offering_id = v_offering_id;
 
   return p_enrollment_mode;
 end
@@ -79,7 +80,7 @@ begin
     on organization.track_key = offering.track_key
   where offering.route_key = p_offering_route_key;
 
-  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'staff']::private.offering_membership_role[]) then
     raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
@@ -202,13 +203,14 @@ begin
 
   select offering.id,
          organization.provider_issuer,
-         offering.enrollment_mode,
-         offering.membership_verification
+         settings.enrollment_mode,
+         settings.membership_verification
   into v_offering_id,
        v_provider_issuer,
        v_enrollment_mode,
        v_membership_verification
   from public.offerings as offering
+  join private.offering_access_settings as settings on settings.offering_id = offering.id
   join private.track_external_groups as organization
     on organization.track_key = offering.track_key
   where offering.route_key = p_offering_route_key
@@ -217,7 +219,7 @@ begin
   if v_offering_id is null
     or not private.has_offering_role(
       v_offering_id,
-      array['owner', 'instructor']::private.offering_membership_role[]
+      array['owner', 'staff']::private.offering_membership_role[]
     )
   then
     raise sqlstate 'PT404' using message = 'offering_not_found';
@@ -352,14 +354,15 @@ declare
   v_changed_request_ids uuid[];
   v_request_id uuid;
 begin
-  select offering.id, organization.provider_issuer, offering.membership_verification
+  select offering.id, organization.provider_issuer, settings.membership_verification
   into v_offering_id, v_provider_issuer, v_membership_verification
   from public.offerings as offering
+  join private.offering_access_settings as settings on settings.offering_id = offering.id
   join private.track_external_groups as organization
     on organization.track_key = offering.track_key
   where offering.route_key = p_offering_route_key
   for no key update of offering;
-  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'instructor']::private.offering_membership_role[]) then
+  if v_offering_id is null or not private.has_offering_role(v_offering_id, array['owner', 'staff']::private.offering_membership_role[]) then
     raise sqlstate 'PT404' using message = 'offering_not_found';
   end if;
 
@@ -447,7 +450,7 @@ declare
   v_actor_profile_id uuid := private.current_profile_id();
   v_count integer;
 begin
-  v_offering_id := private.require_offering(p_offering_route_key, '{owner,instructor}');
+  v_offering_id := private.require_offering(p_offering_route_key, '{owner,staff}');
 
   if p_request_ids is not null and exists (
     select 1

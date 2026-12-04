@@ -30,7 +30,7 @@ export const GET: APIRoute = async (context) => {
     const progress = await loadTaskProgress(authorized.supabase, courseRouteKey, taskKey.data);
     const download = await resolveTaskDownload(authorized.supabase, progress.taskId, outputId.data);
     const { data, error } = await authorized.supabase.storage
-      .from("assignment-downloads")
+      .from("task-downloads")
       .createSignedUrl(download.objectRef, SIGNED_DOWNLOAD_TTL_SECONDS, {
         download: download.downloadName,
       });

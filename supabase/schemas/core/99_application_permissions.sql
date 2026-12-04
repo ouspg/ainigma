@@ -124,7 +124,7 @@ grant execute on function private.reconcile_auth_identities() to ainigma_mainten
 grant execute on function private.report_identity_anomalies() to ainigma_maintenance;
 grant execute on function private.register_track_release(text, text, text, text) to ainigma_maintenance;
 grant execute on function private.advance_open_offerings_to_release(uuid) to ainigma_maintenance;
-grant execute on function private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification) to ainigma_maintenance;
+grant execute on function private.branch_offering(text, uuid, text, uuid, timestamptz, timestamptz, text) to ainigma_maintenance;
 grant execute on function private.add_offering_membership(uuid, uuid, private.offering_membership_role, uuid, text) to ainigma_maintenance;
 grant execute on function private.transition_offering_membership(uuid, uuid, private.offering_membership_role, private.offering_membership_status, uuid, text) to ainigma_maintenance;
 grant execute on function private.transfer_offering_ownership(uuid, uuid, uuid, text) to ainigma_maintenance;
@@ -132,7 +132,7 @@ grant execute on function private.register_task_verifier_pepper(uuid) to ainigma
 grant execute on function private.purge_task_submission_answers(integer) to ainigma_maintenance;
 grant execute on function private.configure_task_instance_capacity(integer, integer, integer, integer, integer) to ainigma_maintenance;
 grant usage on schema private to ainigma_publisher;
-grant execute on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_membership_verification, private.offering_status) to ainigma_publisher;
+grant execute on function private.provision_live_offering(text, text, text, uuid, timestamptz, timestamptz, text, private.offering_status) to ainigma_publisher;
 grant execute on function private.register_track_release(text, text, text, text) to ainigma_publisher;
 grant execute on function private.register_task_definition(text, text) to ainigma_publisher;
 grant execute on function private.register_task_version(uuid, text, private.task_backend, integer, integer, private.task_capability[], jsonb, text) to ainigma_publisher;

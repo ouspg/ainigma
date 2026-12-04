@@ -34,7 +34,7 @@ Public descriptions explain the application, the flag objective and any ordinary
 
 ### 2.1 Application stack and packaging
 
-- Implement the targets in Python with Flask and Gunicorn, using server-rendered HTML and small local static assets. The application stack inside a target is independent of the Rust range API, Angular operator client and range Supabase project.
+- Implement the targets in Python with Flask and Gunicorn, using server-rendered HTML and small local static assets. The application stack inside a target is independent of the Rust range API, Astro operator client and range Supabase project.
 - Use SQLite inside the relevant target containers rather than connecting to the platform PostgreSQL database. It requires no separate database service, fitting the single-container deployment. Use one Gunicorn worker with four request threads so in-process fixtures, review queues and local HTTP callbacks have consistent state. [Python SQLite documentation](https://docs.python.org/3/library/sqlite3.html)
 - Add Jinja for WEB-03, lxml for WEB-04 and Python Playwright with matching Chromium for WEB-05/06. Lock dependency versions and base-image digests at implementation time; use explicit vulnerable application behavior rather than depending on an obsolete package CVE.
 - Each image exposes only HTTP port 8080. `GET /healthz` returns 200 only after flag seeding, data initialization and any required browser startup have succeeded. It returns a small status object with no configuration or secrets. Use `/healthz` as the platform readiness path.
@@ -144,7 +144,7 @@ The reviewer visits its own application directly over loopback; the gateway toke
 
 Block service workers and intercept all browser-context requests, including frames and popups, allowing only the fixed local HTTP origin. Install request/navigation handlers and a deny-all WebSocket route before opening the review page; HTTP routing alone is not a WebSocket policy. Deny external HTTP(S), file URLs, downloads and arbitrary top-level navigation. Apply the origin check on every request/redirect, not only the submitted start URL. Keep the existing host firewall as the independent network boundary. Disable tracing and video; communicate with Chromium over local pipes rather than an exposed debugging port. Playwright notes that service-worker interception can bypass route handlers, hence the explicit service-worker block. [Browser-context routing](https://playwright.dev/python/docs/api/class-browsercontext#browser-context-route)
 
-Only the deliberately vulnerable target documents permit the inline script/event execution required by their exercise. The Angular operator UI keeps its restrictive CSP and text escaping. Parameterize all database operations in the XSS images and do not add template evaluation, file browsing or a public administrator-login helper. The public support view escapes stored content; the administrative review view intentionally does not.
+Only the deliberately vulnerable target documents permit the inline script/event execution required by their exercise. The Astro operator UI keeps its restrictive CSP and text escaping. Parameterize all database operations in the XSS images and do not add template evaluation, file browsing or a public administrator-login helper. The public support view escapes stored content; the administrative review view intentionally does not.
 
 ## 4. Task implementation cards
 

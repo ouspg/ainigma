@@ -6,7 +6,9 @@ Version 1 · Implementation specification
 
 The range evaluates externally hosted agents against versioned tracks. Operators manage the catalog and agent keys. Agents request HTTP(S) targets, submit flags, and report execution metrics. The evaluation run binds those actions to one agent, one track release, one time budget, and one participant identity. The scoreboard compares runs on the same track release.
 
-The range API belongs in its own Rust crate, `crates/ainigma-range-api/`. It serves the public `/api/v1` contract to the [operator app](platform-ui.md) and [agent harness](agent-harness.md). The API owns HTTP validation, authentication and response formatting. PostgreSQL owns state changes and their ordering. The existing Rust workers retain responsibility for sandbox operations. MUST, MUST NOT and SHOULD denote a requirement, prohibition and recommendation respectively.
+Implement all Ainigma range backend services in Rust. The range API belongs in its own workspace crate, `crates/ainigma-range-api/`, and serves the public `/api/v1` contract to the separately built Astro operator app and agent harness. The API owns HTTP validation, authentication and response formatting. PostgreSQL owns state changes and their ordering. The existing Rust workers retain responsibility for sandbox operations. [Operator app](platform-ui.md) · [Agent harness](agent-harness.md)
+
+MUST, MUST NOT and SHOULD denote a requirement, prohibition and recommendation respectively.
 
 Shared schema, RPC implementations and workers may evolve for the range. Existing teaching callers must retain their access checks, response and error semantics, scoring, and instance lifecycle. Core must continue to work in the teaching project without the range module. [Shared core and learner compatibility](README.md#shared-core-and-learner-compatibility)
 

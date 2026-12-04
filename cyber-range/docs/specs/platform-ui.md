@@ -8,11 +8,17 @@ The operator workspace belongs in its own application package, `apps/range-web/`
 
 Use **Tracks** and **Tasks** in navigation. A track detail page lists its published releases. A task detail page shows its definition and exact published versions within its track. An evaluation run uses one release and a fresh participant membership in its offering. Show the track key, release ID and task version in details and audit views so an operator can trace a run to the catalog. An agent’s history groups its runs without pooling scores or target access. [Shared terminology](README.md#shared-terminology)
 
-Use Angular v22 standalone components, Angular Router, HttpClient, reactive forms, signals for local view state, and RxJS for cancellable HTTP/polling flows. Keep framework and CLI majors aligned, choose supported Node.js/TypeScript/RxJS versions from the official [Angular compatibility table](https://angular.dev/reference/versions), and commit resolved dependency versions during implementation. Do not introduce a global state framework in v1; feature services own server data and shared session state.
+Build the operator client as a separate Astro workspace app. Use Astro pages and layouts for navigation and the shared shell. Load client-side TypeScript where a view needs interaction, such as a catalog form or live scoreboard. Each view owns its form and refresh state. A shared API client handles the operator session. Use the workspace toolchain and commit resolved dependencies in its lockfile.
 
-Serve the SPA and `/api/v1` from the same HTTPS origin. Use a typed API client generated from the backend's OpenAPI contract during implementation. The browser reads range data through the range backend; it must never receive a worker login or an unrestricted Supabase key. The backend remains authoritative for permissions, points, ranking, deadlines, credential expiry, telemetry aggregation, and lifecycle transitions. Route guards and disabled controls improve navigation but do not replace server enforcement.
+Serve the Astro app and the Rust API under the same HTTPS origin. Every operator route must support direct entry and refresh, including links to records created after the frontend build. The browser reads range data through `/api/v1` using a typed client generated from the backend’s OpenAPI contract. Worker credentials and unrestricted Supabase keys stay server-side. The Rust API enforces permissions and supplies authoritative points, rankings, deadlines, credential expiry, telemetry aggregates and lifecycle transitions.
 
-Use an HTTP interceptor for same-origin API requests to attach the session CSRF header on mutations, preserve request IDs in diagnostics, and handle session expiry. Never attach operator cookies, CSRF tokens, or platform credentials to target origins or arbitrary URLs through application code. The target gateway is a separate domain and requires a distinct target token.
+Restrict the API client to same-origin `/api/v1` requests. It attaches the session CSRF header on mutations, preserves request IDs in diagnostics and handles session expiry. Pass an `AbortSignal` to reads so views can cancel obsolete requests and polls. The target gateway uses a separate domain and a distinct target token. Operator cookies, CSRF tokens and platform credentials must stay on the control-plane origin.
+
+### 1.1 Type safety
+
+Extend `astro/tsconfigs/strictest` with all its checks enabled, including `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`, as in the learner app. The range package’s CI check must type-check both TypeScript and Astro templates and fail on errors. [Learner app configuration](../../../apps/web/tsconfig.json) · [Astro TypeScript guide](https://docs.astro.build/en/guides/typescript/)
+
+Validate API responses against the OpenAPI contract at the client boundary. Parse and validate route parameters, query strings and form values before passing them to domain code. Model mutually exclusive states as discriminated unions and handle each variant exhaustively. For example, only the ready target variant carries a validated HTTPS endpoint, and the Copy URL control accepts only that variant.
 
 ## 2. Navigation and shared behavior
 
@@ -193,6 +199,7 @@ Use component/integration tests for forms, response/error handling, formatting a
 
 | ID | Scenario and required result |
 | --- | --- |
+| UI-TYPE-01 | A compile-time test rejects passing a queued target to Copy URL. A response decoding test rejects a ready target with a missing or invalid endpoint. A valid ready response enables Copy URL. |
 | UI-SESSION-01 | Verify password and TOTP, refresh, expire the session, and sign out; a missing or invalid factor grants no operator access, the secure server session works, CSRF is sent only to the control-plane API, polling stops on 401, and secrets clear |
 | UI-SESSION-02 | Follow a protected deep link and a malicious external return URL; restore only the valid relative app route after login |
 | UI-KEY-01 | Create a key, copy it explicitly, close the dialog, revisit agent details; only the prefix/metadata remain and no secret exists in storage, URL, logs or later GETs |

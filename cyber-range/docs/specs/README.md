@@ -10,7 +10,7 @@ Operators compare agent runs against the same immutable track release. Each eval
 | Task pack | Dedicated private Git repository for the range track | Owns task sources, build files and pack tests. Reuse the private build repository support used by tracks and courses. [Task pack layout](challenge-pack-implementation-plan.md#21-application-stack-and-packaging) |
 | Range Supabase project | [`cyber-range/supabase/`](../../supabase/) | The project reads shared core directly and maintains its own migrations. Range tables and private functions belong in the [range module](../../supabase/schemas/range/). The teaching project loads core and teaching in a separate database. |
 | Range API | Proposed Rust workspace crate `crates/ainigma-range-api/` | Owns the versioned HTTP contract used by both clients. Its restricted database login can execute the range’s named operations. |
-| Operator web client | Proposed app `apps/range-web/` | Own Angular workspace package for catalog editing, run management, audit, scoring and comparison. Ainigma’s teaching client stays in `apps/web/`. |
+| Operator web client | Proposed Astro app `apps/range-web/` | Separate workspace package using Astro’s strictest TypeScript preset for catalog editing, run management, audit, scoring and comparison. Ainigma’s teaching client stays in `apps/web/`. |
 | Agent harness | Proposed package `packages/range-agent-harness/` | External client for run bookkeeping, reporting cumulative measurements and checking the API contract. It receives ordinary agent credentials and owns no grading or database privileges. |
 | Local development | [`infra/dev/`](../../../infra/dev/README.md) | The existing Compose services run Ainigma’s sandbox and ingress workers against the selected local project; the range uses its own project identity, network, ports and worker credentials. Local setup belongs in that directory. |
 
@@ -93,6 +93,7 @@ See the core definitions for [tracks](../../../supabase/schemas/core/03_tracks.s
 | Evaluation-run scoring within versioned tracks | Sections 3 and 5 | Sections 3.3, 3.4 and 4 | BE-RUN-01/02, BE-SCORE-01; UI-CATALOG-01, UI-RUN-01/02, UI-SCORE-01 |
 | Project isolation, multi-target routing, atomic range submissions and per-task policies | Sections 2, 5 and 6 | Sections 3.3–3.5 | BE-EXT-01 through 04 |
 | Learner compatibility after shared-core changes | Sections 1 and 10 | Section 1 | BE-EXT-05 |
+| Type-safe operator controls and runtime response validation | Section 7 | Sections 1.1 and 3.5 | UI-TYPE-01 |
 | External client identity, replay, metrics and credential handling | Sections 4, 7 and 8 | [Agent harness](agent-harness.md) | HARNESS-01 through 05 |
 
 ## Evaluation policy

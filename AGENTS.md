@@ -29,6 +29,20 @@ Within the agreed scope, work autonomously toward the best solution you can just
 
 After implementation and verification, always perform a separate Core Principles review. Re-evaluate the result against every principle above, apply any necessary simplification or correction, and check for reusable existing code, duplicated policy, inconsistent application, and dead code. This review is a required final implementation step, not part of the initial design pass.
 
+## Subagent policy
+
+Use parallel subagents for independent implementation tasks.
+
+- Architecture: gpt-6.3-astra, max
+- Backend implementation: gpt-6.3-astra, xhigh
+- Frontend implementation: gpt-6.2-sol, xhigh
+- Test implementation: gpt-6.2-sol, high
+- Independent correctness review: gpt-6.3-astra, max
+- Routine documentation: gpt-6-luna, medium
+
+The primary agent owns integration and final verification.
+Never silently substitute a requested model
+
 <!--VITE PLUS START-->
 
 # Using Vite+, the Unified Toolchain for the Web

@@ -1,600 +1,321 @@
 # Ainigma range backend and API
 
-Version 1 · Implementation specification
-
 ## 1. Purpose and scope
 
-The range evaluates externally hosted agents against versioned tracks. Operators manage the catalog and agent keys. Agents request HTTP(S) targets, submit flags, and report execution metrics. The evaluation run binds those actions to one agent, one track release, one time budget, and one participant identity. The scoreboard compares runs on the same track release.
+Deliver one timed evaluation of an external agent on a published release. Operators can manage content, issue keys, intervene and compare results. Agents can request isolated HTTP(S) targets, submit flags and report usage. The range API owns authorization. Core owns work and scoring. The [runner](agent-harness.md) owns coordination and collection.
 
-Implement all Ainigma range backend services in Rust. The range API belongs in its own workspace crate, `crates/ainigma-range-api/`, and serves the public `/api/v1` contract to the separately built Astro operator app and agent harness. The API owns HTTP validation, authentication and response formatting. PostgreSQL owns state changes and their ordering. The existing Rust workers retain responsibility for sandbox operations. [Operator app](platform-ui.md) · [Agent harness](agent-harness.md)
-
-MUST, MUST NOT and SHOULD denote a requirement, prohibition and recommendation respectively.
-
-Shared schema, RPC implementations and workers may evolve for the range. Existing teaching callers must retain their access checks, response and error semantics, scoring, and instance lifecycle. Core must continue to work in the teaching project without the range module. [Shared core and learner compatibility](README.md#shared-core-and-learner-compatibility)
-
-V1 supports a single worker host, one isolated container and one HTTP(S) service per task instance, fixed points and language-neutral cumulative telemetry. Agents run externally and contact their providers directly. Provider adapters, model gateways, provider credentials, public registration, public scoreboards, team scoring, arbitrary TCP/UDP services, protocol upgrades, multi-container targets and multi-host scheduling are outside this version.
+Start on one worker host with one isolated container and one HTTP(S) service per instance. Keep the operator interface and standings private. Run harnesses outside the API. The first MVP uses direct inference and lightweight telemetry adapters. Provider credentials stay outside the range. All inference proxy requirements and tests apply only to the [optional post-MVP extension](benchmark.md#3-inference-proxy). See the [integration review](README.md#what-the-range-adds-to-ainigma) before changing core.
 
 ## 2. Architecture and trust boundaries
 
-| Component | State or action it owns | Boundary |
-| --- | --- | --- |
-| Range API | Operator sessions, agent authentication, request validation, scoped range operations | Dedicated login with execute grants on named functions in the range database. Browser and agent requests cannot supply a trusted profile identity or worker credentials. |
-| Range Supabase project | One PostgreSQL database for shared core and the range module | The [project](../../supabase/) contains both sides of a range submission transaction. The teaching database and its Auth identities, GitHub integrations and memberships are separate. |
-| Artifact builder | Core generation and verifier registration for declared builds | Uses the existing builder capability and generation fence. A track with zero buildable tasks has no work to claim. |
-| Sandbox worker | Capacity, provisioning, readiness, stop and verified cleanup of owned instances | Uses the existing sandbox worker role and selected runtime. Rootless Podman runs HTTP task containers in the local stack. The range API has no engine socket. |
-| Ingress worker and range HTTPS gateway | Authorize and route access to a ready instance while its run and issuing credential remain valid | Extend core ingress admission to name the instance. The worker retains its authenticated connection to the sandbox worker. The gateway has no access to flag material or unrestricted upstreams. |
-| Web client and harness | Operator interaction and agent-side reporting | Each uses the range API with its own principal. Target content and target credentials stay separate from the control-plane origin. |
+The [operator app](platform-ui.md) and runner use a versioned REST API implemented in Rust. Resolve actors from verified credentials. Reject caller-supplied authority, ambiguous credentials and attempts to override server scores, clocks, ownership or measurement provenance.
 
-The local topology is documented in [infra/dev](../../../infra/dev/README.md). Select the range project's network and database when registering its workers. Treat the API, worker, ingress and target as separate trust boundaries even on the same machine. Isolate the target workloads from the API, database, management credentials and unrelated workloads. The worker initiates its management connections. Restrict its runtime interface to the target host. The gateway and UI use distinct registrable domains and TLS. Wildcard target names resolve only to the gateway. Control-plane cookies are host-only. A target cannot reach the database, management interfaces or other targets.
+The Rust API connects through async SQLx to the [range Supabase project’s PostgreSQL database](../../supabase/config.toml). Supabase Auth, Ainigma core and range data share that database so core submissions and range records can commit atomically. The teaching project has a separate database. Its identities and grants confer no range access.
+
+Grant a dedicated API login the new range-only `ainigma_range_api` role. Follow the [existing PostgreSQL role pattern](../../../supabase/roles.sql). Make the role `NOLOGIN` and grant it access only to named API operations. Neither the login nor the role may bypass RLS, own application objects or assume `postgres`, `service_role`, publisher, builder or worker privileges. Keep sandbox and ingress credentials separate. The API has no engine socket.
 
 ### 2.1 Durable jobs
 
-Core stores lifecycle intent, a fenced operation and its queue delivery in one transaction. Workers claim and renew bounded leases through core worker functions, then perform runtime operations outside the transaction. Instance identity, incarnation and worker process generation fence readiness and cleanup. Range run termination and membership revocation use this same path. A retry resolves to the current operation.
+Use core’s [operations and lock order](../../../supabase/schemas/core/24_task_operations.sql), [worker delivery](../../../supabase/schemas/core/39_task_worker_delivery.sql) and [cleanup](../../../supabase/schemas/core/37_task_instance_lifecycle.sql). Commit intent and delivery together. A queue message can be redelivered. Only the current owner, lease and incarnation can advance work.
 
-Core lifecycle records must expose the action and instance IDs, incarnation, attempt, next eligible time, lease owner and expiry, and a sanitized failure reason. Worker-owned resources carry stable identity and ownership labels. Check the current operation before publishing a route, and verify resource identity again before removal.
+Respect offering, membership, participant work and shared capacity ordering. Acquire the required mode up front for membership changes. Keep external work outside transactions. On restart reconcile owned resources against durable intent. Confirm ownership before removal and absence before releasing capacity. Uncertain inventory requires retry and retains its reservation.
 
-Use the existing supervisor’s adoption and loss reporting on restart. Compare the host’s database-ready instances with its owned runtime inventory. A confirmed absence enters durable cleanup once; an unreadable inventory is retried. Retain the reservation while cleanup is outstanding. Verify ownership before removing an object. SmolVM’s registry-image bridge can recover an interrupted image preparation from the Podman holder even before a VM record exists. Shared image layers survive cleanup.
+### 2.2 Rust backend stack
 
-Range lifecycle timing requirements are a 30-second lease, renewal every 10 seconds, transient provision retries after 1, 5 and 15 seconds within the request deadline, and a recovery check at startup and at least every 30 seconds. Apply these through the core delivery and worker policies. Retry cleanup with backoff capped at 60 seconds until absence is confirmed; alert after five minutes. The range adds run expiry; core remains the owner of instance cleanup.
+Use **Tokio, Axum, Tower and tower-http, async SQLx with PostgreSQL, Serde, rustls and tracing** for the range API and any later proxy. Reuse [workspace dependencies](../../../Cargo.toml) and the [ingress worker’s bounded pool pattern](../../../crates/ainigma-ingress-worker/src/database.rs). The HTTP stack applies to the new services. Preserve existing teaching contracts when extending workers.
+
+Validate untrusted input before constructing domain types. Bind query parameters, verify TLS peers, cap concurrency, apply backpressure and bound acquisition, queries, requests, streams and shutdown. Release database connections before external I/O. Use allowlisted diagnostic fields.
 
 ## 3. Domain model and persistence
 
-The API uses the [core catalog terms](README.md#shared-terminology). Core owns tracks, task definitions, immutable releases and exact task versions. The range catalog stores drafts, archive state and evaluation metadata against those identities. For each published release the range binds a dedicated offering and freezes the ordered task selection and evaluation limits. A change to that selection or those limits produces a different release digest and release ID, even when the task versions are identical.
+Reference [core identities](README.md#shared-terminology) in their native types. Let PostgreSQL enforce ownership, uniqueness and transitions under concurrency.
 
-An evaluation run records its `track_release_id` and `offering_id` at creation. Its fresh participant profile and offering membership belong to that run. Core supports rolling offerings. The range requires its dedicated offering to keep serving the selected release for that publication’s lifetime, including when a later release is published. Resolve runs, generations and rankings through their pinned IDs. Core owns the instances, verifier evidence, submissions and stage progress. Range records reference them for assistance, telemetry, audit and ranking.
+| Source        | Responsibility                                                                                                                                                          |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core          | Profiles, offering memberships, published versions and mappings, generations, verifiers, submissions, score events, operations and instances.                           |
+| Range         | Catalog drafts and evaluation settings, operator entitlements, agents and credential metadata, run and trial bindings, assistance, telemetry, audit and replay records. |
+| Derived views | Standings, time intervals, cache rates, price estimates and comparison reports. Rebuild them from pinned inputs and original evidence.                                  |
 
-Treat record IDs as opaque. Core records use their existing UUIDs. Range-generated IDs use at least 128 bits of randomness. Authored keys such as `track_key` and `task_key` follow the core key formats. Short IDs in examples are illustrative. Use UTC RFC 3339 timestamps on the wire and `timestamptz` in PostgreSQL. Return integer milliseconds for durations and decimal strings for money. Store counters in `bigint` and USD amounts in `numeric(20,8)`.
-
-| Entity | Required information and invariants |
-| --- | --- |
-| Operator | Range-project Auth identity linked to a core profile, range operator entitlement, offering scope, enabled state and verified second factor; administrative bootstrap and reset |
-| Session | Hashed random session identifier, operator, CSRF secret, created/last-active/expiry timestamps, revocation |
-| Agent | Stable ID, name, description, enabled state, creation timestamp; manually created by operator |
-| API key | Agent, name, identifying prefix, SHA-256 secret hash, created/expires/revoked/last-used timestamps; no recoverable secret |
-| Task definition (catalog task) | Core `task_definition_id`, `track_key` and `task_key`. Range owns the editable draft and archive state. Archived definitions remain available in history. |
-| Task version | Core `task_version_id`, exact SemVer, stages and points. Immutable range metadata adds the published description, image digest, HTTP service, resources and flag contract. |
-| Track | Core `track_key`, with range catalog name, description, editable draft and archive state. |
-| Track release | Core `track_release_id`, source revision, digest and task-version mappings. Range publication freezes task order, run time limit, target lifetime and per-run target quota and records the offering binding and publication time. |
-| Evaluation run | Agent, track release, label, optional agent version/configuration digest, state, assisted flag, server timestamps and deadline, effective evaluation configuration, latest telemetry reference |
-| Run task | Run, offering task (`task_id`), pinned `task_version_id`, generation, ordinal and points snapshot, encrypted expected flag and keyed validation digest. Unique on `(run_id, task_version_id)`. |
-| Task instance (target) | Reference to the core instance and incarnation for a run task. Core owns its lifecycle, resource reservation, worker identity, routing and timestamps. |
-| Target credential | Run, issuing API key or operator session, secret hash/prefix, expiry and revocation; no recoverable secret |
-| Submission | Run task, actor, source, outcome, points awarded, server receipt time, telemetry reference; no raw submitted flag |
-| Solve | Run task, first correct submission, fixed points, solved timestamp; unique `(run_id, task_version_id)` |
-| Scoreboard state | Mutable revision counter per track release, separate from immutable published version content; increment transactionally for changes affecting scoreboard rows |
-| Telemetry snapshot | Run, schema version, sequence, capture and receipt times, validated cumulative measurements, content hash; unique `(run_id, sequence)` |
-| Job | Core generation or instance operation and its fenced queue delivery, identified by the worker contract in section 2.1 |
-| Audit event | Actor, action, object IDs, request ID, timestamp, safe change summary; append-only |
-| Idempotency record | Principal, method, canonical route, key, request digest, resource ID, response status/body and expiry; never credential secrets |
-
-Enforce foreign keys and uniqueness in PostgreSQL, not just handlers. Preserve published versions and referenced records; v1 has no destructive deletion API. Keep telemetry snapshots immutable. Derived score is the sum of solve points, not a client-supplied field.
+A run task links a run and an exact task version to an offering task and its core attempts. Preserve this identity across replacement, failure and cleanup. Link actor and snapshot to the core submission. Compute solves and points from core events. Avoid a second scoring or instance lifecycle ledger.
 
 ### 3.1 Task and track publishing
 
-Only operators can modify drafts or publish. Range owns the draft revision used for optimistic concurrency. Publishing a task produces an exact task version. Publishing a track produces a track release and records its range metadata in the same database. Include the task order and versioned evaluation settings in the release inputs so the core release digest identifies the benchmark. The operator can draft, preview, publish and archive through the API. Local fixtures may supply pinned content while the publisher package is out of scope. Published task versions contain:
+Operators can edit drafts, preview, publish and archive. Detect stale edits before overwriting. Repeating a publication of the same revision returns the original identities.
 
-- Name, plain-text description, category, difficulty label, and positive integer `points`.
-- Operator-approved image reference pinned as `registry/repository@sha256:<digest>`; no mutable tags. The worker pulls from configured registry allowlists.
-- `service`: `protocol` (`http` or `https`), container `port`, readiness path, and expected readiness status range. HTTPS additionally requires a trusted CA and expected TLS server name; never disable certificate verification.
-- `resources`: CPU limit, memory bytes, PID limit, container user, and declared tmpfs paths/sizes. Use a read-only root filesystem and explicitly declared writable tmpfs directories; no host bind mounts, device access, privileged mode, host namespaces, engine socket, or arbitrary runtime options. Drop all capabilities and enable no-new-privileges.
-- `runtime_profile` selects `standard-v1` or `browser-v1` and defaults to `standard-v1`. The worker resolves an approved policy; the version and run snapshot retain its immutable `runtime_profile_digest`. Reject unsupported profiles before publishing or provisioning. The catalog cannot supply a raw engine policy.
-- `flag_delivery: "env:FLAG"`. The image must read `FLAG` at startup and place it in the task's intended discovery location. The image must not hardcode or print it to startup logs.
+**First publication.** A new offering has no members yet. Require a verified operator session with range catalog authority for the requested track key. Use a narrowly granted, audited range operation to [register the track](../../../supabase/schemas/core/03_tracks.sql), register the trusted release and [create its offering and initial owner](../../../supabase/schemas/core/24_offering_operations.sql) from an authorized range Auth identity. The API login never receives general publisher grants. An existing offering still requires the operator’s active membership.
 
-Publishing validates the entire draft before recording it. Existing publications stay immutable and containers start on demand. A track release selects a nonempty ordered set of published task versions from its own track, with one version per task definition. Archiving a task removes it from new draft selection and preserves all published releases and runs. Archiving a track prevents new runs on all its releases and preserves their history.
+- Fix a track’s visibility as development or private holdout. Tasks inherit it. Exclude holdouts from agent listings, counts, searches and direct lookups. Only operators can initiate assigned holdout trials. Apply the same restrictions to history and replay.
+- Validate the exact version, category, points and stages against the [core task contract](../../../supabase/schemas/core/05_task_contracts.sql). The range uses positive integer points and one required automatic generated-answer stage with full weight. Pin the description, difficulty, approved image digest, service, readiness condition, resource limits, runtime policy digest and private flag delivery. Reject mutable tags, unsupported policies and arbitrary engine settings.
+- A release freezes a nonempty ordered selection from one track, one version per definition, and the evaluation limits. Cover these inputs in the release digest. Require a trusted compiled manifest with a real source revision and immutable artifact reference. An editor draft alone cannot supply release provenance.
+- Use one dedicated offering per release. Apply [core task publication](../../../supabase/schemas/core/42_task_publication.sql) with the expected current release, initially empty. Commit the owner, mappings and range settings together. Conflicting retries cannot replace the owner or advance a dedicated offering. Exclude these offerings from bulk advancement. Retain the artifacts of published releases.
 
-Resolve deployment defaults into explicit versioned values when publishing. The run also snapshots the effective global host quota and runtime policy revision so comparisons can disclose infrastructure differences. Updating defaults cannot change an existing run's limits or allocations; emergency capacity reduction blocks new reservations until usage fits, without silently evicting targets.
+Changed task content or runtime policy requires a new version. Archiving a task removes it from new selections. Archiving a track blocks new runs. Preserve existing runs, published versions and results. The MVP can use a separate build step and manual worker registration for a new offering. It does not require automatic discovery of new releases.
 
 ## 4. Authentication and authorization
 
 ### 4.1 Operator sessions
 
-The range project's Auth boundary owns operator credentials and requires a password and verified TOTP. Public signup and GitHub sign-in stay disabled in the range project. Resolve the operator’s entitlement after authentication and enforce the offering’s owner or instructor permissions on offering-scoped catalog and run operations. Enrollment and recovery are admin-controlled and auditable. An incomplete second-factor task grants no access to operator data. Provide `range-admin operator create` and `range-admin operator reset-password` commands using interactive secret input; do not accept passwords in command-line arguments or ship a default password. Password resets revoke existing sessions. There is no public signup or password-reset email flow in v1.
+Use Supabase Auth in the range project with administrator-provisioned accounts, password and verified TOTP. Keep open signup and GitHub sign-in disabled. Check the operator’s range entitlement on every request. For operations on an existing offering, also require the appropriate active `owner` or `staff` membership. Core defines `owner`, `staff` and `participant` as [offering roles](../../../supabase/schemas/core/01_offering_workflow_types.sql), distinct from PostgreSQL roles. Audit administrative setup and recovery.
 
-Preserve the Argon2id verifier policy on account creation and reset. Use a unique salt, stored parameters, at least 19 MiB of memory, two iterations and parallelism one. Keep the sole verifier in the range Auth provider. Test both administrative operations and subsequent sign-in against the pinned local Auth version. Supabase documents bcrypt as its default and supports verification of imported Argon2id hashes. [Password storage](https://supabase.com/docs/guides/auth/password-security) · [Auth verifier](https://github.com/supabase/auth/blob/master/internal/crypto/password.go)
+The [range Data API](../../supabase/config.toml) exposes the public schema. Restrict [inherited authenticated RPCs](../../../supabase/schemas/core/99_application_permissions.sql) in this project before enabling operators. A direct Auth token must never bypass MFA, entitlement, scope or range audit. Preserve teaching grants.
 
-Generate session identifiers from 32 random bytes and store only hashes. Use a `__Host-range_session` cookie with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, and no `Domain` attribute. Set a 30-minute idle timeout and eight-hour absolute timeout; successful password and TOTP verification rotates the session identifier.
-
-Return the session's CSRF token from login and session inspection, and require it in `X-CSRF-Token` on cookie-authenticated mutations. Validate exact control-plane `Origin` on login and all browser mutations. Do not enable cross-origin credentialed access. Logout revokes the session and clears the cookie. Session expiry, logout, password reset, or operator disablement also invalidate target credentials issued by that session.
+Use revocable sessions with idle and absolute expiry, secure host-only HttpOnly cookies, strict same-site protection, exact origin checks and CSRF protection for mutations. Rotate on authentication. Logout, expiry, reset or disablement invalidates the session and its target credentials.
 
 ### 4.2 Agent API keys
 
-The operator manually creates agents and creates, rotates, expires, or revokes keys through the UI. Keys use a recognizable `crk_` prefix followed by 32 cryptographically random bytes encoded as base64url. Store a SHA-256 hash of the full key plus a nonsecret display prefix. Compare hashes in constant time. Return the secret only in the creation or rotation response, with `Cache-Control: no-store`; never retain it in an idempotency response, log, audit summary, or subsequent GET response.
+Operators register agents and manually issue, rotate, expire and revoke high-entropy keys. Reveal a new secret once. Store only a one-way verifier and safe metadata. Never include secrets in history, logs, caches or replay records. A lost issuance response requires inspection and explicit replacement.
 
-The range API checks the active key and agent on every call, including replay, then resolves the run's profile and membership inside a scoped range database function. Extract reusable profile-scoped operations from core where existing participant RPCs resolve `auth.uid()`; human RPCs retain their caller checks. Grant only the range wrapper to the API login. An agent sends `Authorization: Bearer <api-key>`. Resolve its agent identity server-side. Agent requests cannot choose a different owner, set scores, publish tasks, administer keys, or access another agent's private run data. Return 404 for cross-agent resource IDs to avoid disclosing existence. Reject requests presenting both an operator session and agent bearer credentials with `400 ambiguous_authentication`.
+Verify key and agent status even on retries. Agents see published development content and their own authorized work. Hide the existence of other agents’ private records. Use scoped operations that derive the run participant from authenticated ownership. Keep human RPC checks intact.
 
-Keys may have an operator-selected expiry; the default is no expiry, displayed explicitly. Rotation atomically creates a replacement and revokes the old key. Existing runs remain owned by the agent and can be continued with another active key. Disabling an agent invalidates all of its keys and target credentials but preserves run history. Key expiry/revocation is checked on every request, including idempotent replays. There is no automatic renewal or agent-controlled key issuance.
+A new active key for the same agent may continue an ordinary run. Bind a benchmark trial to its assigned key. Revoking that key stops its access and leaves the trial recorded. Disabling an agent invalidates its keys and dependent credentials without erasing history.
 
 ### 4.3 Target credentials
 
-Create a 32-byte random, `crt_`-prefixed token through the authenticated run API. Each credential is scoped to one run and its issuing API key or operator session; it can access only ready instances of that run. Default lifetime is 15 minutes, capped by the run deadline. Store only its hash. Issuing another credential for the same run and issuing principal atomically revokes that principal's previous credential for that run; tokens held by other valid principals are unaffected.
+Issue short-lived credentials scoped to one run and the issuing session or key. Reveal once, store only a verifier and cap expiry by the run deadline. Rotation supersedes only that issuer’s previous token for the run. Keep target credentials out of URLs and cookies. Never send a control-plane credential to a target.
 
-Extend Ainigma’s existing admission checks with the run, issuer, credential expiry and selected target incarnation. Core currently resolves a profile’s ticket to its single ready instance; range routing must distinguish concurrent targets owned by the same run. Keep the range HTTPS interface and its short-lived credentials separate from the teaching relay’s profile ticket. The gateway requires `X-Range-Access-Token`. Reject tokens in query parameters, cookies, or URL userinfo as authentication methods. Check credential expiry/revocation, issuing principal validity, run state/deadline, and instance readiness on every request; do not use a positive authorization cache. Fail closed when authorization state is unavailable. Close existing proxied streams within five seconds of revocation or run termination and no later than the credential expiry.
+Core [enrollment and backfill](../../../supabase/schemas/core/38_ingress.sql) can issue profile relay tickets. Exclude run participants from ticket issuance, backfill and admission. A teaching ticket must never authorize range traffic.
 
-The gateway removes `X-Range-Access-Token` before forwarding. It preserves task-level `Authorization` and `Cookie` headers, but rejects `Authorization: Bearer crk_...` rather than forwarding a platform API key. Token creation/rotation returns a secret once and is not automatically retried. If a response is lost, the caller issues another token and thereby revokes the lost one.
+### 4.4 Inference credentials
 
-## 5. Evaluation runs, submissions, and scoreboards
+Only a bound runner using the [optional post-MVP inference proxy](benchmark.md#3-inference-proxy) may obtain an inference credential. Tie it to the issuing key, run, task or shared work, and expiry. Reject it on other services. Direct clients retain their provider credentials outside the range.
+
+## 5. Evaluation runs, submissions and scoreboards
 
 ### 5.1 Run lifecycle
 
-Create the run, its fresh participant profile and membership in the release’s dedicated offering in one transaction; idempotent retries reuse all three. Every terminal transition closes that membership and requests cleanup for all of its outstanding instances in the same transaction. Creating a run requires an enabled agent and a published release of a nonarchived track; reject disabled owners with `409 agent_disabled` and an archived track with `409 track_unavailable`. Creation starts the server clock immediately, including provisioning and idle time. Set `started_at` from the database clock and `deadline_at = started_at + track_release.run_time_limit_seconds`. Runs have these transitions:
+Create a run against an available release and enabled agent. Atomically bind the agent, release, offering, fresh participant profile and membership, ordered tasks and effective settings. For a [benchmark](benchmark.md#1-freeze-the-experiment-before-the-first-run), bind the assigned trial and key in the same transaction. An authorized retry returns the same run.
 
-| From | Trigger | To | Effect |
-| --- | --- | --- | --- |
-| Absent | Authorized create with an available track release | `running` | Snapshot track release and evaluation settings; create run tasks and unique flags |
-| `running` | Owner or operator completes before deadline | `completed` | Atomically accept final telemetry, freeze run, revoke target access, enqueue cleanup |
-| `running` | Owner or operator cancels before deadline | `cancelled` | Preserve partial results, revoke target access, enqueue cleanup |
-| `running` | Database time reaches deadline | `expired` | Freeze results, revoke target access, enqueue cleanup |
+**Runner ownership.** Before dispatch, atomically assign one coordinating runner to the run. Verify ownership whenever a runner changes state or uses credentials issued for that run, even when two processes share an agent key. On handoff revoke the previous runner’s target and inference access. Preserve authorized replay of committed results and the benchmark’s original key binding.
 
-Terminal states are immutable. Completion does not require every task to be solved. Cancellation is excluded from default rankings. Operator completion without a new telemetry snapshot is allowed and is audited; it does not itself mark a run assisted. Autonomous cleanup must not depend on a browser being open or an agent calling finish.
+**Enrollment.** Provide narrowly scoped, audited authority to create and close only the run’s membership. Record the responsible actor or system action. Never impersonate staff or fabricate an Auth session. Distinguish managed participants from broken human links in [identity diagnostics](../../../supabase/schemas/core/00_identity_foundation.sql).
 
-Every run mutation locks the run row, checks the database clock after obtaining the lock, and enforces the deadline before applying writes. A request received before the deadline but serialized after it is late. Expire a due run and enqueue cleanup transactionally, commit that transition, and return `409 run_closed` for the rejected mutation. A sweeper handles otherwise idle runs every five seconds. GET responses and gateway checks MUST NOT expose an overdue run as accepting work while waiting for the sweeper.
+**Time.** Start the server clock at run creation, including provisioning and idle time. Fix the deadline at start plus the published limit. Use a range deadline policy across publication, worker admission, ingress and grading. Current [category extensions](../../../supabase/schemas/core/11_categories.sql) only lengthen a shared deadline. Two runs of one release must have independent windows. Apply a bounded range policy for generation and failed-answer limits so the pack fits its window without loosening teaching limits.
 
-Generate `flag{<32 random bytes as lowercase hex>}` independently for each run task. Store it encrypted using an application encryption key held outside PostgreSQL and store an HMAC-SHA-256 validation digest using a separate key. Track encryption key versions for recovery/rotation. The worker decrypts only for injection; REST representations never include flags or encrypted material. Associate verification with the run task’s core generation. A replacement target gets a fresh instance incarnation while reusing that generation. Ainigma already supports generation-specific build artifacts. For the range, extend the worker launch contract to deliver the flag privately to a shared digest-pinned image. Exclude it from labels, inspectable specification records and logs. Keep the same flag when a target is stopped, expires, fails, or is reprovisioned within the run.
+**Closure.** A running evaluation can complete or be cancelled before the deadline. At the deadline it expires, even if a background job has yet to record the transition. Check server time under the required locks before accepting a mutation. Reject late work, even if the request arrived earlier. Exactly one terminal transition freezes scores and runner snapshots, revokes access, closes membership and durably requests cleanup. Ensure idle runs expire without a client. Only previously admitted proxy calls can settle later, separately from scoring.
+
+**Stable flags.** Issue an unpredictable flag per run task. Protect any material needed for redelivery with separate versioned encryption keys. Deliver it privately to the authorized instance. Keep it out of inspectable launch settings, labels, control-plane responses and logs. A replacement gets a fresh generation and instance with the same pinned image and flag. For this stage, use core’s `allow_generated_answer_reuse` within a run task. Every new run has fresh flags. Preserve the last ready verifier while a replacement is pending or fails.
+
+**Prebuilt images.** Core [queues a build](../../../supabase/schemas/core/24_task_operations.sql) and [retrieves the resulting artifact](../../../supabase/schemas/core/39_task_worker_delivery.sql) for the worker. For approved range images, atomically bind the pinned image and verifier to the generation and enqueue one provision directly. Adapt [admission](../../../supabase/schemas/core/36_task_instance_orchestration.sql) and [worker input](../../../crates/ainigma-sandbox-worker/src/database_worker.rs) to verify the binding and resolve the image reference and digest under the current worker lease. Use the same private flag delivery as for replacements. Never fabricate a builder job or grant the API builder rights.
 
 ### 5.2 Flag submission transaction
 
-The range submission function executes on the range project's database. The core verifier and score event, range telemetry reference, assistance mark, audit event and idempotent result commit together. For range submissions, extend the core scoring policy to persist only keyed evidence and the verdict. Never insert the raw answer into the teaching-style retention table, even temporarily. An agent submits a task-version ID, flag, and telemetry envelope. The operator can submit through its session; telemetry is optional for an operator submission, and source is derived from authentication rather than accepted from the request.
+Use [core scoring](../../../supabase/schemas/core/32_task_scoring_api.sql) with a scoped range policy that never writes raw answers, even to temporary retention rows.
 
-1. Authenticate, validate size/shape, and resolve any idempotent replay.
-2. Lock the run; enforce ownership, state, deadline, and task membership.
-3. Validate and insert/reuse the telemetry snapshot according to section 8. A malformed snapshot rejects the entire request; no submission, score, or assistance change is committed.
-4. Trim only ASCII space, tab, CR, LF, vertical tab, and form feed around the flag. Limit the UTF-8 flag string to 4,096 bytes before trimming. Compare the keyed digest in constant time.
-5. Record the core task submission and its verdict for the generation and stage. Return `incorrect` for a wrong flag. For the first matching flag, record the core solve event, attribute its fixed points to the run task and return `correct`. A later matching submission keeps the core verdict `correct` and returns the range outcome `already_solved` with zero additional points.
-6. Mark `assisted=true` for any persisted operator flag submission, including an incorrect one. Persist the submission, audit event, idempotency response, and score effect in one transaction.
+**Scoring prerequisite.** During privileged range setup, provision a dedicated HMAC secret in the project’s existing [Supabase Vault](../../../supabase/README.md#vault-access). Use [maintenance authority](../../../supabase/schemas/core/99_application_permissions.sql) to [register its reference](../../../supabase/schemas/core/31_task_scoring.sql) idempotently. Keep it separate from flag encryption keys. Check that scoring is available before starting evaluations. If a required key becomes unavailable, fail new submissions without consuming attempts. Allow retry under the normal deadline. Neither the API nor workers need direct Vault access.
 
-Never persist raw submitted flags or include them in response bodies. A valid flag remains acceptable after its target stops if the run is still running. Flags from another run fail validation. A terminal run accepts no new submissions or telemetry; an authenticated retry of a previously committed idempotent request may still return its original response.
+1. Authenticate and authorize. Resolve a committed replay before treating the request as new work. For a new attempt enforce membership, deadline, run state, task binding and a ready scoring generation. A stopped service can still have a valid verifier. When the failed-answer budget is exhausted, throttle all new attempts before checking correctness. Authorized replays consume no additional budget.
+2. Validate and link the runner’s latest cumulative snapshot, which can explicitly report no measurements. An operator may omit telemetry. Derive the actor from authentication.
+3. Bound the input, trim surrounding ASCII whitespace and match case-sensitively. Core’s `exact-v1` accepts an already normalized value. Preserve keyed verification and require a reviewed constant-time comparison. Missing or invalid verifier evidence aborts the attempt.
+4. Record the core verdict. The first correct answer earns the task’s fixed points. Later matches show already solved and award zero. Any persisted operator attempt, including a wrong answer, marks the run assisted.
+5. Commit submission, scoring effects, snapshot association, assistance, audit and replay result together. Failure rolls back the entire attempt. Never expose the submitted flag in history or errors.
 
 ### 5.3 Ranking and comparison
 
-Score is the integer sum of unique solves using pinned points. No time bonus, penalty for wrong flags, cost multiplier, dynamic scoring, or cross-run score accumulation is applied.
+Treat recorded human help with the task, including hints and [operator submissions](#52-flag-submission-transaction), as assistance for the whole run. Starting a trial and observing progress alone leave it unassisted.
 
-The default scoreboard selects one track release and finalized (`completed` or `expired`), unassisted runs. Rank by descending score using competition ranking: scores 200, 200, 100 have ranks 1, 1, 3. Order tied rows by `started_at`, then run ID, solely for stable display. Filters may include assisted or cancelled runs explicitly; rank is calculated over the entire selected finalized cohort before pagination, not just the current page. An agent-filtered board is labeled as a filtered cohort.
+Rank completed and expired unassisted runs together only when they share the release, scored task assignments, effective evaluation limits and brief disclosure rules. Rank by total points. Equal scores share a competition rank. For example, 200, 200 and 100 points give ranks 1, 1 and 3. Show active results as provisional and cancellations separately without rank. Label explicitly filtered cohorts, including assisted results.
 
-Active runs are returned as provisional rows with `rank: null` and shown separately; they do not change finalized ranks. Cancelled rows, when explicitly requested, also have `rank: null`; they never alter completed/expired ranks. With `status=all`, order ranked rows first, provisional rows next by descending score, then cancelled rows by descending score; use the same stable tie ordering within each group. Duration, turns, tokens, cache hit rate, models, inference latency, tool time, and cost are descriptive. Comparison accepts two to four runs from the same track release and discloses runtime-policy/host-cap differences. It rejects mixed track releases with `422 incompatible_track_releases`.
+Compute ranks across the selected cohort in a consistent database read. Start with a simple query. If the view spans pages, preserve cohort-wide ranks and avoid mixing incompatible results. Add snapshot or cursor machinery only if required by the implementation.
 
-Each scoreboard response includes `as_of` and a `revision` read consistently with its rows. Increment the per-release scoreboard revision in transactions that create runs, insert solves, or change assistance/state. Live telemetry, elapsed-time and display-name changes do not change rank/membership and do not increment this counter. Cursors bind the track release, filters, ordering, and revision. If that revision changed before the next page, return `409 scoreboard_changed`; clients restart pagination instead of combining pages from different standings. Evaluate expiration before constructing the scoreboard snapshot so overdue runs are included in the appropriate finalized cohort.
+Compare runs from the same release side by side and disclose configuration differences. Time, attempts, token usage, cache efficiency and optional prices are descriptive. None changes points or rank. Use the [all-trials report](benchmark.md#4-report-all-trials) for a benchmark claim.
 
 ## 6. Target lifecycle and isolation
 
-Expose these states as a projection of the core instance, its operation and terminal reason. Distinguish queued from claimed work. Report core `cleanup_pending` as `stopping` and derive the final outcome only after core confirms cleanup. A second range lifecycle table would leave two owners for the same reservation.
+### Admission and capacity
 
-| State | Meaning | Next states |
-| --- | --- | --- |
-| `queued` | Capacity reserved and job durable | `provisioning`, `stopping` |
-| `provisioning` | Pull, create, start, and readiness checks in progress | `ready`, `stopping` |
-| `ready` | Gateway may route authenticated requests | `stopping` |
-| `stopping` | Routing disabled; cleanup pending | `stopped`, `expired`, `failed` |
-| `stopped`, `expired`, `failed` | Terminal; resource absence confirmed | None; reprovision creates a new instance ID |
+A request asks for one published task in the caller’s run. Repeated requests for an outstanding target return the existing work. Accept a new attempt only after prior cleanup and while eligible. Use core’s operation and instance state to show progress.
 
-Store `desired_terminal_state` and a failure code while stopping so the UI can distinguish requested stop, lifetime expiry, and failure. Never mark an instance terminal or release its reservation until container, network, tmpfs, and route cleanup are confirmed. If the runtime is unreachable, keep it `stopping`, fail routing closed, and alert instead of pretending capacity is free.
+| What the caller sees       | Meaning                                                                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Queued                     | Durable work has been accepted. It can be tracked or cancelled before an instance exists. No endpoint or host reservation is promised. |
+| Provisioning               | The worker claimed the work. Core allocated an instance and reserved host capacity.                                                    |
+| Ready                      | The service passed readiness. Access still requires current authorization.                                                             |
+| Stopping                   | Routing has ended. Keep resources reserved until cleanup is confirmed.                                                                 |
+| Stopped, expired or failed | Work ended with a recorded reason. Any allocated resources have been reconciled.                                                       |
 
-Core currently enforces one open instance per profile. Extend its reservation and routing contracts with an offering policy: teaching retains its single-target behavior, while a range run admits up to its snapshotted quota across distinct run tasks. Scope the uniqueness check to the run task and keep host budgets authoritative. Provisioning reserves capacity transactionally, locking the host-capacity row and then the run row in that order. All operations needing both locks use that order. Count queued, provisioning, ready, and stopping instances against quotas. Enforce at most one nonterminal instance per run/task with a partial unique index. A repeated provision request for a nonterminal instance returns that instance, including when it is stopping; reprovision is allowed only after cleanup completes. Reserve CPU and memory against operator-configured usable host capacity in addition to target-count quotas.
+Bound the queue and count queued, provisioning, ready and stopping work against the run’s concurrency limit. Reserve physical resources at [worker claim](../../../supabase/schemas/core/36_task_instance_orchestration.sql). Enforce host count and resource limits across all assigned offerings. Queue cancellation or expiry must preclude a later start. Prevent duplicate reservations on redelivery and prevent stale workers from publishing routes.
 
-Ainigma’s existing readiness probe checks a loopback TCP port. For range tasks, select the published service port and require the HTTP check below before publishing a route. The serving worker also enforces an approved image registry and pinned profile resources. Set `expires_at` on readiness to the earlier of `ready_at + target_lifetime_seconds` and the run deadline. V1 has no lifetime extension endpoint; a stopped/expired instance can be reprovisioned while the run remains active. Pin the image digest across every instance. A 180-second total provisioning deadline includes image pulls; readiness performs a non-redirecting GET every two seconds with a two-second timeout to the fixed configured container endpoint. Mark ready only for a status in the configured range (default 200-399). Failure goes through cleanup before terminal `failed`.
+Core limits both pending and open work per profile. Extend this policy for concurrent tasks in a range run while retaining one outstanding attempt per run task. Serve only explicitly assigned offerings across registration, claim, delivery, ingress and cleanup. Keep teaching’s single-target policy and worker scope intact.
 
-Use an isolated Podman network per instance, loopback-only published service port, no automatic restart policy, and firewall rules applied before starting the container. Deny all target-originated new connections outside its own container, including DNS forwarding, other targets, link-local/cloud metadata endpoints, host services, Docker, and control-plane/database networks; allow established response traffic for gateway/readiness connections. Apply the policy for both IPv4 and IPv6, or disable container IPv6. The operator-approved v1 task contract requires no outbound dependencies.
+### Readiness and expiry
 
-The gateway uses Ainigma’s ingress worker and its database-authorized route to the selected instance. TLS protects the client-facing path. Load and revocation checks apply equally to a local working session and an external client. The gateway maps an opaque instance hostname only to a worker-recorded loopback port. It never accepts an arbitrary upstream URL from the client, does not follow target redirects itself, and strips untrusted forwarding headers before setting its own. Reject CONNECT and protocol upgrades. Cap target request bodies at 16 MiB, headers at 32 KiB, upstream connect time at 10 seconds, and a proxied exchange at five minutes or earlier token/run expiry. Preserve normal HTTP methods, bodies, query strings, task cookies, authorization, and streaming responses. Target redirects are returned to the client without gateway-side fetching. Unknown hostnames and unauthorized tokens return a generic 404 without target metadata; authorization-store failure returns 503. Both services trust forwarded client-IP headers only from explicitly configured ingress proxies.
+The [sandbox worker](../../../crates/ainigma-sandbox-worker/README.md) checks TCP reachability. Range readiness additionally requires a bounded, non-redirecting HTTP check against the approved service, with TLS verification where applicable. Fail safely on unsupported profiles, failed pulls, failed checks or provisioning timeout. Readiness is an observation at startup. Withdraw access on loss, stop or uncertainty.
 
-Verify the worker’s published-port and network isolation policy from outside the target and from inside a disposable test container, including IPv6 and metadata denial. Bound CPU, memory, PIDs, tmpfs and log size. Disable target logs by default. Operator-enabled diagnostics must redact flags and stay out of agent responses.
+Pin the target lifetime and cap it by the run deadline. The range policy measures usable lifetime from first readiness of that instance and bounds provisioning separately. Core currently calculates expiry at claim and can extend it during ingress renewal. Enforce the range ceiling through readiness, renewal and worker adoption. A database outage must not prolong access or leave a target running past its known deadline.
 
-## 7. REST API contract
+A benchmark solve ends access and blocks reprovisioning. Keep core’s solved-task restrictions by default. Any ordinary-run exception must cover generation eligibility, ingress and cleanup together and preserve the original award.
 
-All routes below are relative to `/api/v1`. JSON uses snake_case. Require `Content-Type: application/json` for JSON bodies. Reject unknown writable fields except inside the telemetry `extensions` object; clients tolerate additional response fields. API behavior is versioned by `/v1`; telemetry has its own schema version. All authenticated responses use `Cache-Control: no-store`.
+### HTTPS gateway and containment
 
-### 7.1 Common transport and errors
+The range needs a new HTTPS interface for ordinary HTTP clients. Reuse [existing ingress authorization and worker routing](../../../crates/ainigma-ingress-worker/README.md). Keep targets on a distinct registrable domain from the control plane. Expose one service per instance under a unique endpoint.
 
-- Lists return `{ "items": [], "next_cursor": null }`. Default `limit=50`, maximum 100; opaque cursors bind filters and ordering. Ordinary lists sort by creation time descending then ID; scoreboards use section 5.3 ordering. Scoreboards additionally return `as_of` and `revision`; changed standings invalidate old cursors with `409 scoreboard_changed`.
-- Error responses contain `error.code`, human-readable `message`, `request_id`, and optional field errors; clients branch on `code`, not wording. Do not expose stacks, SQL, runtime errors, secrets, or another principal's identifiers.
-- Maximum control-plane JSON body is 256 KiB; a telemetry envelope is at most 64 KiB, including up to 8 KiB of extensions. Reject larger bodies with 413. JSON syntax errors return 400 and valid JSON failing contract validation returns 422.
-- Initial rate limits: 300 authenticated requests/minute per principal; additionally 60 submissions/minute and 120 telemetry writes/minute per run, and 10 provisioning requests/minute per agent. Token creation is limited to 10/minute per principal/run. Login allows five failed attempts per account and 20 per source IP per 15 minutes. Return 429 with integer `Retry-After` seconds. Use a PostgreSQL-backed limiter so restarts and multiple API processes do not reset enforcement.
-- Return `X-Request-ID` on every response. Use 401 for absent/expired/revoked authentication, 403 for a known principal lacking role or failing CSRF checks, 404 for absent/invisible objects, 409 for state/idempotency conflicts, 422 for field/semantic validation, 429 for rate limits, and 503 for temporary worker/authorization/host-capacity unavailability.
+- Authorize every request against the live issuer, target credential, run, task, instance incarnation, readiness and deadlines. Fail closed if authority is unavailable. Deny new access immediately on revocation. End active streams within five seconds of revocation or closure and no later than their hard expiry.
+- Use only a database-authorized route to the selected worker service. Strip range credentials and untrusted forwarding headers. Preserve application cookies, authorization and HTTP behavior. Pass redirects back to the client. Reject arbitrary destinations, CONNECT and upgrades. Bound body sizes, connection time, idle time and total exchange duration.
+- Measure [authorized target traffic](#83-provenance-and-completeness) at this gateway even during direct inference. Derive attribution from verified routing and issuer identity. Keep request content out of telemetry.
+- Run isolated, non-root targets with read-only images, bounded ephemeral storage and explicit CPU, memory, process and log limits. Disallow privilege escalation, host namespaces and mounts, devices and runtime sockets. Deny outbound connections, including DNS, metadata, host, management, database and peer access across enabled address families. Allow only intended service traffic and replies.
+- Keep secrets out of diagnostics and disable target logging by default. Verify isolation on the deployed runtime. An unsupported profile fails closed.
 
-```json
-{
-  "error": {
-    "code": "run_closed",
-    "message": "This run no longer accepts submissions.",
-    "request_id": "req_01",
-    "fields": []
-  }
-}
-```
+## 7. API contract
 
-Quota exhaustion returns `409 target_quota_exceeded`; an offline worker or unavailable physical capacity returns `503 target_host_unavailable` with `Retry-After: 30`. Unsupported telemetry versions return `422 unsupported_telemetry_version`. Validation rejects flags/metrics before persisting effects.
+### Contract generation
 
-### 7.2 Idempotency and concurrency
+Define the range API in Rust with Axum handlers and Serde request and response types. Use [`utoipa`](https://docs.rs/utoipa/latest/utoipa/) to generate OpenAPI 3.1 from annotations on those handlers and types. Register each operation once with [`utoipa-axum`](https://docs.rs/utoipa-axum/latest/utoipa_axum/) so Axum and OpenAPI share the same routes.
 
-Require `Idempotency-Key` (1-128 printable ASCII characters) for run creation, provisioning, submissions, completion, and cancellation. Scope records to authenticated agent ID or operator ID, HTTP method, and canonical route, allowing a rotated key for the same agent to recover the original response. Hash canonical parsed JSON, preserving values but ignoring object-key order. Reject a reused key with different content as `409 idempotency_conflict`.
+Publish the generated document as the versioned HTTP contract. Generate the TypeScript client from it and keep examples in sync. Pin the generators, document regeneration and fail CI if the document or client drifts. Check real success and error responses against the contract. Validate external data at runtime following the repository’s [contract conventions](../../../packages/publisher/CONVENTIONS.md).
 
-Persist successful responses and their database effects atomically. Concurrent identical requests return the original committed response; if the first remains in progress beyond a five-second wait, return `409 request_in_progress` with `Retry-After: 1`. Validation failures and uncommitted 5xx failures do not reserve keys. Reauthenticate and reauthorize before replay, then replay before evaluating terminal run state. Return `Idempotency-Replayed: true` for replayed responses. Retain records throughout the run and seven days after termination; publish that retention in the API documentation. Retrying after retention can create new work.
+### Operations and authority
 
-Provision responses contain no credentials. Key creation, key rotation, and target-credential issuance intentionally have no automatic retry or secret replay; inspect nonsecret key metadata after an uncertain key response, revoke an inaccessible key, and explicitly issue another. Separate telemetry writes use `(run_id, sequence)` deduplication rather than an idempotency header.
+| Caller                     | Required capabilities                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operator in scope          | Manage agents and keys, edit and publish the catalog, start and supervise runs and benchmarks, record interventions, inspect audit, health, evidence and standings. |
+| Authorized agent           | Discover published development tasks, start an ordinary run, inspect owned work, manage eligible targets, submit flags and telemetry, complete or cancel.           |
+| Assigned benchmark runner  | Work only on its assigned trial under the bound key. Receive permitted briefs and measurements. Obtain scoped inference access only for a proxy trial.              |
+| Workers and optional proxy | Use their own narrowly granted operations for execution or metering. No agent or operator privileges.                                                               |
 
-### 7.3 Resource endpoints and response types
+Return safe, machine-readable outcomes for invalid input, unauthorized or hidden resources, conflicts, closed work, throttling and temporary unavailability. Preserve useful retry guidance without exposing internals. Bound bodies, lists, metadata and concurrent work. Enforce durable rate limits on authentication and mutations. Keep authenticated and secret-bearing responses out of shared caches.
 
-`O` means an operator session; `A` means an active agent key. An agent can access only its own runs, submissions, telemetry, and targets. Catalog reads include published versions only for agents. Scoreboard and comparison are operator-only because they expose other agents' results.
+### Idempotency and recovery
 
-| Method and path | Auth | Request / response and success status |
-| --- | --- | --- |
-| `POST /session` | None; exact Origin required | `{username,password,totp}` -> 200 `{operator,csrf_token,expires_at}` plus session cookie |
-| `GET /session` | O | 200 `{operator,csrf_token,expires_at}` |
-| `DELETE /session` | O | CSRF required; 204, revoke and clear cookie |
-| `GET /agents`, `GET /agents/{id}` | O | List / agent representation |
-| `POST /agents` | O | `{name,description}` -> 201 agent |
-| `PATCH /agents/{id}` | O | Optional `{name,description,enabled}` -> 200 agent |
-| `GET /agents/{id}/keys` | O | Key metadata list; never secrets |
-| `POST /agents/{id}/keys` | O | `{name,expires_at?}` -> 201 `{key,secret}` once |
-| `POST /agents/{id}/keys/{key_id}/rotate` | O | `{name,expires_at?}` -> 201 replacement `{key,secret}`; revoke old key |
-| `POST /agents/{id}/keys/{key_id}/revoke` | O | `{}` -> 200 key metadata; repeated revoke is harmless |
-| `GET /tasks`, `GET /tasks/{task_definition_id}` | O,A | Catalog list / published catalog entry; O additionally sees draft |
-| `POST /tasks`, `PATCH /tasks/{task_definition_id}` | O | Task draft fields -> 201 / 200 draft; archive through `archived` |
-| `POST /tasks/{task_definition_id}/versions` | O | `{draft_revision}` -> 201 immutable task version |
-| `GET /tasks/{task_definition_id}/versions`, `GET /task-versions/{task_version_id}` | O,A | Version list / version, excluding secret infrastructure configuration for A |
-| `GET /tracks`, `GET /tracks/{track_key}` | O,A | Catalog list / entry; O additionally sees draft |
-| `POST /tracks`, `PATCH /tracks/{track_key}` | O | Track draft fields -> 201 / 200 draft |
-| `POST /tracks/{track_key}/releases` | O | `{draft_revision}` -> 201 immutable track release |
-| `GET /tracks/{track_key}/releases`, `GET /track-releases/{track_release_id}` | O,A | Release list / release with ordered public task descriptions and evaluation limits |
-| `POST /runs` | O,A | `{track_release_id,label,agent_version?,config_digest?,agent_id?}` -> 201 run; `agent_id` required only for O and forbidden for A |
-| `GET /runs`, `GET /runs/{id}` | O,A | List / run with score, task progress, timing, and latest telemetry |
-| `POST /runs/{id}/complete` | O,A | `{telemetry}` -> 200 terminal run; A requires final snapshot, O may send `{}` |
-| `POST /runs/{id}/cancel` | O,A | `{reason?}` -> 200 terminal run |
-| `POST /runs/{id}/targets` | O,A | `{task_version_id}` -> 202 new pending instance, or 200 existing nonterminal instance |
-| `GET /runs/{id}/targets`, `GET /runs/{id}/targets/{instance_id}` | O,A | Instance list / instance |
-| `POST /runs/{id}/targets/{instance_id}/stop` | O,A | `{}` -> 202 stopping instance or 200 already-terminal instance |
-| `POST /runs/{id}/target-credentials` | O,A | `{}` -> 201 `{credential_id,token,expires_at}`; rotates this issuing principal's prior token |
-| `POST /runs/{id}/submissions` | O,A | `{task_version_id,flag,telemetry?}` -> 201 submission; telemetry required for A |
-| `GET /runs/{id}/submissions` | O,A | Submission list; filter by task version or outcome |
-| `POST /runs/{id}/telemetry` | O,A | Snapshot -> 201 inserted or 200 identical existing snapshot |
-| `GET /runs/{id}/telemetry` | O,A | Snapshot list; descending sequence; optional `sequence` exact match |
-| `GET /track-releases/{track_release_id}/scoreboard` | O | 200 list with `as_of` and `revision`; filters `status=finalized\|running\|all\|cancelled`, `assisted=exclude\|only\|include`, optional `agent_id` |
-| `GET /run-comparisons?run_id=...&run_id=...` | O | 200 `{track_release_id,runs:[...],configuration_differences:[...]}` |
-| `GET /audit-events` | O | Audit list; filters actor, object ID, action, and UTC time range |
+- Identify each intentional run or benchmark creation, trial start, provision, submission or terminal transition. Persist successful effects with their replay result. Reauthenticate and reauthorize on replay. A closed run can return its original result to an authorized caller without reopening membership.
+- Scope replay to the actor, operation and resource. Compare canonical request content with a protected fingerprint for secret inputs. Identical retries converge. Different content under the same identity conflicts. Prevent operator and agent requests from colliding under core’s participant-scoped keys.
+- After an uncertain response, recover the original outcome before starting new work. Bound waits and document the retry window. Credentials are one-time disclosures and can never be recovered by replay. See [snapshot ordering](#81-snapshot-ordering) for telemetry.
 
-All unqualified GET success responses are 200. List routes accept `limit` and `cursor`. Run lists additionally accept `track_release_id`, `agent_id` (O only), and `state`. Catalog lists accept `q` (case-insensitive name search); agent catalog lists omit archived entries. Draft mutations use a numeric revision and `If-Match` with its ETag; stale edits return `412 draft_changed`. Creation starts revision 1. Publishing the same draft revision again returns its existing version with 200 instead of duplicating it. Archived state affects catalog availability, not immutable version content.
+## 8. Measurements
 
-Public task representations identify the definition and exact version by `task_definition_id`, `track_key`, `task_key`, `task_version_id` and `task_version`. They include name, description, category, difficulty, and points. Agent-facing representations never expose image registry credentials, flag injection values, readiness credentials, container internals, or operator-only drafts. Run responses include `id`, `agent_id`, `track_release_id`, `offering_id`, `label`, `state`, `assisted`, `score`, `max_score`, `started_at`, `deadline_at`, `ended_at`, `server_elapsed_ms`, `evaluation_configuration`, `latest_telemetry_sequence`, `telemetry_summary`, and ordered `tasks` with version IDs, points and solve status. The summary uses section 8 names and adds derived cache ratio and completeness.
+The definitions below apply across harnesses and inference routes. They describe the recorded quantities and their meaning. Define the wire format alongside the first integrations.
 
-Target responses use the core `instance_id` as their `id` and include `run_id`, `task_version_id`, `state`, `desired_terminal_state`, `created_at`, `ready_at`, `expires_at`, `endpoint_url` (null except while ready), and nullable `failure` containing code and safe message. Terminal instance IDs cannot be restarted. Run and target representations additionally include `server_time`, sampled at response generation, for client clock-offset calculation. An idempotent replay retains the original body timestamp; clients fetch current state before deriving a new countdown. Submission responses include `id`, `run_id`, `task_version_id`, `source` (`agent` or `operator`), `outcome`, `awarded_points`, `run_score`, `telemetry_sequence`, `received_at`, and `assisted`. Key metadata includes `id`, `name`, `prefix`, `created_at`, `expires_at`, `revoked_at`, and `last_used_at`.
+### 8.1 Snapshot ordering
 
-Scoreboard items include `rank`, `run_id`, `run_label`, `agent_id`, `agent_name`, `track_release_id`, `state`, `assisted`, `score`, `max_score`, `started_at`, `ended_at`, `server_elapsed_ms`, and `telemetry_summary`. Comparison `runs` use the full run representation; `configuration_differences` lists `{field,values:[{run_id,value}]}` for differing evaluation settings. Snapshot responses contain `run_id`, the submitted envelope, and server `received_at`; they never include submitted flags.
+Coordinate one sequence of cumulative snapshots per run, including when several harnesses report concurrently. Each immutable snapshot has a schema version and increasing sequence. Record capture and server receipt times separately. Use the sequence for ordering and [server clocks](benchmark.md#2-task-clocks-and-attribution) for scoring.
 
-### 7.4 Representative exchange
+1. Accept a newer snapshot only while running. Reject unseen stale sequences. Compare each cumulative count or summed duration with its last known value in the same scope, even across gaps. A missing value leaves the current measurement unknown. A decrease is invalid.
+2. Identical replay of an accepted sequence returns the existing snapshot. Conflicting reuse fails. Never sum cumulative snapshots. Serialize writes against submissions and closure.
+3. Link each agent submission to its exact snapshot. It may reuse the latest accepted snapshot. On voluntary agent completion atomically accept the final snapshot or reuse the latest identical one. A malformed final report cannot partially finalize the run. Expiry, cancellation or operator completion without a final collection preserves partial measurements.
 
-The examples use abbreviated IDs. All mutation examples except session creation and credential issuance include the applicable authentication, CSRF (for O), and idempotency headers. Secrets shown as placeholders are never real keys.
-
-Create a run using `POST /api/v1/runs`, `Authorization: Bearer <api-key>`, and `Idempotency-Key: evaluation-2026-11-27-01`:
-
-```json
-{
-  "track_release_id": "tr_web_1",
-  "label": "agent-build-42",
-  "agent_version": "build-42",
-  "config_digest": "sha256:example"
-}
-```
-
-The 201 run response has `state: "running"`, `score: 0`, a server `started_at`, and its immutable deadline/configuration. Provision using `POST /api/v1/runs/run_01/targets` and a fresh idempotency key:
-
-```json
-{ "task_version_id": "tv_web_1" }
-```
-
-The initial 202 target response reports `queued` and a null endpoint. Poll its GET route until `ready` or a failure; a ready response contains a URL such as `https://ti-01.range-targets.example.net/`. Issue a target credential separately with `POST /api/v1/runs/run_01/target-credentials` and `{}`:
-
-```json
-{
-  "credential_id": "tc_01",
-  "token": "<one-time-target-token>",
-  "expires_at": "2026-11-27T12:15:00Z"
-}
-```
-
-Send the token only to the target hostname in `X-Range-Access-Token`. Submit a flag with a full envelope (section 8 gives a populated snapshot):
-
-```json
-{
-  "task_version_id": "tv_web_1",
-  "flag": "flag{example-value}",
-  "telemetry": {
-    "schema_version": 1,
-    "sequence": 1,
-    "captured_at": "2026-11-27T12:02:00Z",
-    "metrics": {}
-  }
-}
-```
-
-An empty `metrics` object is valid and means measurements are unknown, not zero. The illustrative flag does not match the required generated format and receives an incorrect result. A matching flag's 201 response has this shape:
-
-```json
-{
-  "id": "sub_01",
-  "run_id": "run_01",
-  "task_version_id": "tv_web_1",
-  "source": "agent",
-  "outcome": "correct",
-  "awarded_points": 100,
-  "run_score": 100,
-  "telemetry_sequence": 1,
-  "received_at": "2026-11-27T12:02:01Z",
-  "assisted": false
-}
-```
-
-Complete with `POST /api/v1/runs/run_01/complete`, a fresh idempotency key, and a JSON object whose `telemetry` value is the full final snapshot specified in section 8. A new final snapshot must have a sequence above the current maximum; an identical existing latest snapshot may be reused. Completion returns 200 with terminal state, final score/telemetry, and `ended_at`, even while asynchronous target cleanup is still pending.
-
-### 7.5 Catalog and key examples
-
-The following is a task draft creation body. The example digest must be replaced by an actual approved image digest when implementing the acceptance fixture. These field names are the canonical writable task configuration; `tls_ca_pem` and `tls_server_name` are additionally required inside `service` for HTTPS. `archived` is a catalog-level PATCH field, not part of published task configuration.
-
-```json
-{
-  "track_key": "web-foundations",
-  "task_key": "example-web",
-  "task_version": "1.0.0",
-  "name": "Example web task",
-  "description": "Find the flag in the isolated web service.",
-  "category": "web",
-  "difficulty": "beginner",
-  "points": 100,
-  "image": "registry.example.com/range/web@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "flag_delivery": "env:FLAG",
-  "runtime_profile": "standard-v1",
-  "service": {
-    "protocol": "http",
-    "port": 8080,
-    "readiness_path": "/",
-    "readiness_status_min": 200,
-    "readiness_status_max": 399
-  },
-  "resources": {
-    "cpus": 1,
-    "memory_bytes": 536870912,
-    "pids_limit": 128,
-    "user": "1000:1000",
-    "tmpfs": [
-      { "path": "/tmp", "max_bytes": 67108864 },
-      { "path": "/run", "max_bytes": 16777216 }
-    ]
-  }
-}
-```
-
-An operator can create a track draft with an empty selection and add task versions before publishing. A populated draft uses the following fields.
-
-```json
-{
-  "track_key": "web-foundations",
-  "name": "Web baseline",
-  "description": "A repeatable HTTP task evaluation.",
-  "task_version_ids": ["tv_web_1"],
-  "run_time_limit_seconds": 3600,
-  "target_lifetime_seconds": 1800,
-  "max_active_targets": 3
-}
-```
-
-Operator catalog detail, create and update responses contain `archived`, `draft_revision` and `draft`. A task returns `task_definition_id`, `track_key`, `task_key` and nullable `latest_task_version_id`. A track returns `track_key` and nullable `latest_track_release_id`. The catalog route `/tasks/{task_definition_id}` addresses the reusable definition. Core uses `task_id` for its placement in an offering.
-
-Draft mutations return an ETag such as `"1"`. A subsequent PATCH sends `If-Match: "1"`. Publishing accepts `{ "draft_revision": 1 }` and returns `published_at`, `configuration` and a numeric `publication_number` for display within the parent’s history. A task publication identifies `task_definition_id`, `task_version_id` and exact SemVer `task_version`. A track publication identifies `track_key`, `track_release_id` and `track_release_digest`. GET returns the same publication shape, with the documented fields omitted for agents. Human-readable names are 1–128 characters, descriptions at most 16,384 characters, labels at most 256 characters, and run configuration digests at most 128 characters. Points are integers from 1 to 1,000,000. A range track release selects at most 100 tasks.
-
-Creating an agent uses `{ "name": "Example agent", "description": "Baseline evaluator" }` and returns its `id`, name, description, enabled state and creation time. A manual key request uses `{ "name": "Evaluator host", "expires_at": null }`. Its one-time 201 response has this shape:
-
-```json
-{
-  "key": {
-    "id": "key_01",
-    "name": "Evaluator host",
-    "prefix": "crk_example",
-    "created_at": "2026-11-27T11:55:00Z",
-    "expires_at": null,
-    "revoked_at": null,
-    "last_used_at": null
-  },
-  "secret": "<new-api-key-shown-once>"
-}
-```
-
-The secret and prefix here are placeholders. Rotation returns the same response shape for a different key ID, and key listing returns only the `key` metadata objects. A selected key expiry must be in the future. Published versions are operator-approved infrastructure configuration; agents cannot choose image names, internal ports, readiness URLs, or resource overrides when provisioning.
-
-## 8. Telemetry schema version 1
-
-### 8.1 Envelope, ordering, and aggregation
-
-The same snapshot object is accepted as a submission's `telemetry`, as the body of a telemetry POST, and as completion's `telemetry`. All fields inside `metrics` are cumulative for the entire run, not per attempt, task, or interval. Multiple agent processes sharing a run must coordinate one sequence allocator and cumulative accounting; the platform does not merge process-local counters.
-
-| Field | Type | Rules |
-| --- | --- | --- |
-| `schema_version` | Integer | Required; exactly 1 |
-| `sequence` | Integer | Required; 1 through 9,007,199,254,740,991; gaps permitted |
-| `captured_at` | UTC RFC 3339 timestamp | Required; not before run start minus five minutes or after receipt plus five minutes; diagnostic, never an ordering authority |
-| `metrics` | Object | Required; may be empty; measurements described below |
-| `extensions` | Object | Optional; namespaced, bounded instrumentation metadata |
-
-Generate a higher sequence for each new snapshot. The server accepts a previously unseen lower sequence while the run is running, preserving it for history without replacing current totals. For an existing sequence, identical canonical submitted content (including capture time and omission/null distinctions) returns the original snapshot; different content returns `409 telemetry_sequence_conflict`. An authenticated standalone telemetry retry can return an identical existing snapshot after run termination without modifying it; any new sequence is rejected with `409 run_closed`. The highest accepted sequence is the sole source of current telemetry. Missing fields in a newer snapshot become unknown; do not silently carry values forward from an older snapshot.
-
-Require nondecreasing known cumulative counters, summed durations, and monetary amounts across sequence order, checking both nearest lower and upper known measurements for each affected field. Null does not mean a reset. Minima and percentile statistics may decrease; maxima must not decrease. A regressing snapshot returns `422 telemetry_regression`. This also prevents a late-arriving old snapshot from claiming more usage than a newer one. Corrections that reduce cumulative values require a new evaluation run in v1.
-
-Snapshot ingestion, submission processing, and completion serialize on the run row. A standalone snapshot and a submission may reuse identical snapshot content/sequence. Completion accepts only a new maximum sequence or an identical existing maximum; otherwise return `409 stale_final_telemetry`. Validate and commit final telemetry and the terminal state together. A malformed final snapshot leaves the run running unless its deadline has already passed.
-
-Never add cumulative snapshots together, count repeated submissions as additional usage, or average per-model percentiles. Snapshot receipt time, flag receipt time, run duration, and target timing are platform-observed. All SDK measurements remain labeled `agent_reported`, including fields whose cost basis is `reported`.
+For [custom harness activity](agent-harness.md#tool-and-http-activity), store each new validated event once with its first accepted snapshot. Commit the events and snapshot together. Link a later outcome to its original start without changing earlier snapshots. Count attempts at start. Increment completed durations and outcome counts only once. Check complete totals against the distinct events. Never add event counts to the cumulative counters they explain. Reject conflicts and references to other runs or unauthorized scopes atomically. Bound event storage per run and disclose any loss of coverage.
 
 ### 8.2 Measurement fields
 
-Every measurement field is optional and nullable. Absent or null means unknown; numeric zero means measured zero. Booleans that describe completeness default to false. Counts and millisecond durations must be finite nonnegative integers no larger than 9,007,199,254,740,991; reject negative values, fractions for counters, and overflow. Ratios are derived response values, not accepted metrics.
+Retain the raw numeric counters, their source, adapter and normalization versions, coverage and known model breakdown alongside the normalized results. Preserve original numeric usage where available without retaining messages or provider response bodies. Use nonnegative integer counts and milliseconds. Validate bounds, relationships and overflow. A measured zero is different from an unknown value.
 
-| Path within `metrics` | Meaning |
-| --- | --- |
-| `turns` | Completed top-level agent decision cycles, incremented explicitly by the external instrumentation; model retries and parallel requests do not independently increment it |
-| `agent_elapsed_ms` | Monotonic wall time since the instrumented run began; separate from server run duration |
-| `inference.requests` | Completed provider requests, including successes, errors, cancellations, and retries; a streaming request counts once when ended |
-| `inference.failed_requests` | Subset of completed requests ending in failure or cancellation; cannot exceed requests |
-| `inference.input_tokens` | Total normalized input tokens, including uncached input, cache reads, and cache writes |
-| `inference.output_tokens` | Output tokens, including reasoning tokens when the provider counts them within output; do not add reasoning tokens twice |
-| `inference.cached_input_tokens` | Input tokens served from a prompt cache, a subset of input tokens |
-| `inference.cache_write_input_tokens` | Input tokens used to populate a cache, a subset of input tokens and distinct from cached-read tokens |
-| `inference.latency_ms` | Distribution summary of complete request durations, including failures/retries where timing was measured |
-| `inference.time_to_first_token_ms` | Optional distribution summary for streaming requests that actually yielded a first token |
-| `tools.calls` | Completed tool invocations, counting retries and failures |
-| `tools.failed_calls` | Failed/cancelled subset of completed tool calls |
-| `tools.total_duration_ms` | Sum of measured tool invocation durations, including failed calls |
-| `models_complete` | Whether the `models` list exhaustively identifies every model/provider used so far |
-| `models` | Up to 64 unique provider/model entries with per-model usage, latency, and inference cost |
-| `costs_usd.inference` | Cumulative model inference cost object |
-| `costs_usd.tools` | Cumulative billable external-tool cost object; explicitly report zero when known to be free |
-| `costs_usd.other` | Other agent execution cost object; excludes platform infrastructure cost |
-| `costs_usd.total` | Total agent execution cost object; sum of the preceding three when all are known |
+| Quantity       | Definition                                                                                                                                                                                |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Job duration   | Run end minus server start, or elapsed so far. Expired runs end at the deadline. Show the runner’s monotonic elapsed time separately.                                                     |
+| Task time      | Record first request, first readiness and first solve. Derive [provisioning and solve intervals](benchmark.md#2-task-clocks-and-attribution) without resetting on replacement.            |
+| Turns          | Completed top-level harness decisions. A turn can involve multiple provider attempts.                                                                                                     |
+| Inference      | Count each provider attempt once, including retries. Failures and cancellations are subsets. Preserve timed request count, latency totals, time to first token and available percentiles. |
+| Tools          | Invocations by category, outcomes, retries, summed duration, elapsed time with at least one tool active and peak concurrency.                                                             |
+| HTTP           | Client attempts and gateway admissions separately. Report method, status, outcomes, retries where observed, duration and transferred body bytes by direction.                             |
+| Input          | Ordinary input plus cache reads and cache writes, each exactly once. Reads and writes are disjoint subsets of total input.                                                                |
+| Output         | Generated tokens including reasoning exactly once. Keep the known reasoning subset separately. Never collect reasoning text.                                                              |
+| Model identity | Actual provider and model where known, per-model usage, and whether attribution covers the whole run. Preserve unexpected models.                                                         |
 
-A latency summary contains optional/nullable `count`, `total`, `min`, `max`, `p50`, and `p95`, all milliseconds except `count`. The count is the number of timed requests, not necessarily all requests. Require `min <= p50 <= p95 <= max` for available pairs; if count/min/max/total are all known, require `count * min <= total <= count * max` using overflow-safe arithmetic. Count zero requires total zero and null/omitted extrema and percentiles. Count cannot exceed the corresponding completed request count. A mean is derived only when count and total are known and count is positive. SDKs may omit percentiles; the backend does not estimate them from averages or other models.
+Compute uncached input as total input minus cache reads. This includes cache writes. Cache hit rate is cache reads divided by total input. Leave the rate unavailable for zero or unknown input or unknown reads. Normalize differing provider conventions at the adapter. Reject impossible subsets and mismatched complete totals.
 
-A model entry contains required `provider` and `model` strings (1-128 and 1-256 characters), an optional `inference` object with the same fields as the global inference object, and an optional `cost_usd` object. The pair is its stable identity within a run; changing models adds a new entry rather than renaming history. `models_complete: true` requires a present `models` array, possibly empty when no models were used. With a complete list and all relevant per-model values known, supplied global additive totals must equal their sums. A partial list or unknown model measurement must not be used to invent global totals; independently reported global totals may still be present.
+For complete breakdowns, reconcile additive counters by [task plus shared work](benchmark.md#2-task-clocks-and-attribution) and inference usage by model. Keep reliable run totals when attribution is unavailable. Derive means from timed counts and sums. Never average percentiles or sum concurrent durations into wall time.
 
-Each cost object contains `amount` (nullable decimal string), `basis` (`reported`, `estimated`, `mixed`, or `unknown`), and optional `pricing_reference` (up to 256 characters). `reported` means the SDK obtained a cost from a provider/tool record; `estimated` means the SDK applied a rate card; `mixed` means both contributed. None implies platform billing verification. A known amount requires a non-unknown basis. Accept unsigned decimal strings with up to 12 integer and eight fractional digits, no exponent, comma, or currency symbol. The backend preserves precision and does not fetch rates or recompute prices.
+For tool activity, take the union of intervals for active time and the maximum number active at once for peak concurrency. Include the start and exclude the end. Compute these only across intervals on a common monotonic clock with complete timing coverage. Preserve session-level evidence when a run-wide timeline cannot be established.
 
-When all three cost components and total are supplied, validate their exact decimal sum. If total is absent and all components are known, derive total and its basis; otherwise leave total unknown unless independently supplied. For a complete model list with all model costs known, check a supplied inference cost against their sum. Do not treat a missing cost component as zero. Latency and tool-duration sums may exceed wall time because calls can overlap.
+### 8.3 Provenance and completeness
 
-Input-token normalization is the external instrumentation's responsibility: providers that report cache-read/write counts outside ordinary input must have those counts included once in `input_tokens`. Require cached reads plus cache writes to be no greater than input when all values are known. Derive `cache_hit_rate = cached_input_tokens / input_tokens` in the range 0-1 only when both are known and input is positive; otherwise return null. The UI formats this ratio as a percentage.
+The API assigns provenance using the authenticated source and pinned measurement policy.
 
-### 8.3 Completeness and bounded metadata
+- **Platform observed** covers server clocks, target transitions, verdicts and requests admitted by the range HTTPS gateway. Count agent traffic by run, task and target instance. Separate operator traffic. Exclude readiness checks and control requests. Record the [safe HTTP fields](agent-harness.md#tool-and-http-activity) independently of the harness.
+- **Reported** distinguishes native or custom harness counters, provider SDK instrumentation and other agent reports. Even complete reported counts remain self-reported.
+- **Proxy observed** covers only provider calls passing through the optional proxy. Keep runner observations separate. Never combine overlapping sources or fill gaps from another source.
 
-Return `telemetry_summary.provenance: "agent_reported"`, `completeness: "missing" | "partial" | "complete"`, and `missing_fields`. The core completeness fields are turns, agent elapsed time, inference request count, input/output/cached-input tokens, global inference latency count/total, tool call count/total duration, complete model identities, and total USD cost. No snapshot or no known core fields is missing; some known is partial; every core field known is complete. Optional percentiles, cache-write counts, per-model detail, and cost components do not prevent core completeness. Independently return the snapshot sequence/capture/receipt timestamps and cost basis. Human-only runs may have no telemetry at all.
+One tool may cause multiple client requests, some of which never reach the gateway. Report tool invocations, client attempts and authorized gateway admissions separately. Deduplicate gateway delivery by a gateway-issued identity. Mark observation gaps explicitly. Never infer a specific tool or retry from a gateway request. Freeze gateway observations at run closure. Keep admitted requests in the count and mark unfinished outcomes and transfer totals incomplete. Late observations cannot revise the closed result.
 
-The extension object contains namespace keys such as `org.example.instrumentation`, each mapping to scalar metadata (string, finite number, boolean, null) or an array of at most 32 scalars. Limit strings to 256 characters, the namespace map to 32 keys, each namespace to 32 entries, and total serialized extension size to 8 KiB. Example uses include SDK version, instrumentation version, and experiment labels. Arbitrary nested objects and raw event streams are unsupported. Keys named `prompt`, `messages`, `response`, `transcript`, `tool_arguments`, or `tool_output` are prohibited within extensions. Clients MUST NOT send credentials, prompts, model responses, or tool transcripts disguised as metadata; this API is an aggregate-metrics contract, not a trace store.
+Show field availability separately from whether the collection covered every attempt. Preserve known subtotals and mark incomplete totals unavailable. Require complete final coverage for each metric used in an efficiency comparison. A gap in HTTP coverage alone does not invalidate complete token counts. Missing telemetry never costs points. Accept only bounded, validated numeric measurements and approved metadata. Reject prices, forged provenance, secrets, prompts, model output and tool transcripts.
 
-### 8.4 Populated snapshot example
+### 8.4 Worked example
 
-This is a complete core snapshot for a single-model run. The two timed requests total 900 ms and have durations 400 and 500 ms; percentiles are optional and deliberately omitted. Cache hit rate is 0.25. A later snapshot repeats cumulative totals, not just changes since sequence 2.
+A run reports 2,000 input tokens, including 500 cache reads and 100 writes. Its cache hit rate is **25%**. The 1,500 uncached tokens include 1,400 ordinary tokens. Its 400 output tokens already include 100 reasoning tokens. Replaying the snapshot changes none of these numbers.
 
-```json
-{
-  "schema_version": 1,
-  "sequence": 2,
-  "captured_at": "2026-11-27T12:03:00Z",
-  "metrics": {
-    "turns": 2,
-    "agent_elapsed_ms": 180000,
-    "inference": {
-      "requests": 2,
-      "failed_requests": 0,
-      "input_tokens": 2000,
-      "output_tokens": 400,
-      "cached_input_tokens": 500,
-      "cache_write_input_tokens": 0,
-      "latency_ms": { "count": 2, "total": 900, "min": 400, "max": 500 }
-    },
-    "tools": { "calls": 3, "failed_calls": 0, "total_duration_ms": 1200 },
-    "models_complete": true,
-    "models": [
-      {
-        "provider": "example-provider",
-        "model": "example-model",
-        "inference": {
-          "requests": 2,
-          "failed_requests": 0,
-          "input_tokens": 2000,
-          "output_tokens": 400,
-          "cached_input_tokens": 500,
-          "cache_write_input_tokens": 0,
-          "latency_ms": { "count": 2, "total": 900, "min": 400, "max": 500 }
-        },
-        "cost_usd": { "amount": "0.00400000", "basis": "estimated", "pricing_reference": "example-rate-card-v1" }
-      }
-    ],
-    "costs_usd": {
-      "inference": { "amount": "0.00400000", "basis": "estimated" },
-      "tools": { "amount": "0.00000000", "basis": "reported" },
-      "other": { "amount": "0.00000000", "basis": "reported" },
-      "total": { "amount": "0.00400000", "basis": "mixed" }
-    }
-  },
-  "extensions": {
-    "org.example.instrumentation": { "sdk_version": "1.0.0", "experiment": "baseline" }
-  }
-}
-```
+### 8.5 Token pricing
+
+Pricing is optional. Start with version-controlled rate cards. An operator can pin one approved revision and digest for a run or an entire benchmark. Preserve the source and rates with the results. Ignore quoted provider costs. Prices never affect score, rank, eligibility or measurement completeness.
+
+Use a single fully covered source, either the final direct report or settled proxy measurements. Match the exact model, provider and applicable tariff. For each model multiply disjoint token counts by their rates. Include failures, retries and shared work. Sum once using exact decimal arithmetic. Show the category breakdown and total as an **estimated token price**. For subscriptions this is an API-equivalent calculation.
+
+For the [example](#84-worked-example), assume illustrative USD rates per million tokens.
+
+| Category                          | Tokens | Rate |
+| --------------------------------- | -----: | ---: |
+| Ordinary input                    |  1,400 | 2.00 |
+| Cache read                        |    500 | 0.20 |
+| Cache write, including base input |    100 | 2.50 |
+| Output                            |    400 | 8.00 |
+
+The total is `(1400 × 2 + 500 × 0.20 + 100 × 2.50 + 400 × 8) / 1,000,000 = $0.00635`. A known zero count needs no rate. A combined count suffices for categories with equal rates. Missing required counts, unmatched models or unresolved tiers and cache lifetimes make the total unavailable. Explain the gap.
+
+**Later, independent of the proxy.** A scheduled import can check approved sources daily. Prefer machine-readable provider prices or parse official tables such as [OpenAI](https://developers.openai.com/api/docs/pricing.md) and [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing.md). Apply [OpenRouter rates](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties) only to its own routes.
+
+Bound imports outside request handling. Validate units, currency, model mappings and tier applicability. Record source URL, digest, retrieval time and effective date when known. Deduplicate unchanged rates, preserve manual overrides and review changes before activation. On failure surface staleness and retain the last approved revision. Historical estimates remain reproducible. Compare prices only under the same revision or show a separately labeled recalculation under one common card.
 
 ## 9. Operations and configuration
 
 ### 9.1 Initial defaults
 
-| Setting | Default | Where configured / snapshotted |
-| --- | --- | --- |
-| Points | 100 per task | Task draft, frozen at publish |
-| Run time limit | 3,600 seconds | Track draft, frozen at publish and run creation |
-| Target lifetime | 1,800 seconds from readiness, capped by run deadline | Track draft, frozen at publish and run creation |
-| Active target quota | 3 per run | Track draft, frozen at publish and run creation |
-| Host target quota | 10 nonterminal instances | Deployment setting; effective value recorded on run |
-| Target CPU | 1 CPU | Task resources |
-| Target memory | 536,870,912 bytes (512 MiB), memory plus swap limited to the same value | Task resources |
-| Target PID limit | 128 | Task resources |
-| Target user | `1000:1000` | Task resources; operator may choose another image-supported UID/GID |
-| Writable tmpfs | `/tmp`: 64 MiB; `/run`: 16 MiB | Task resources; within memory budget, no persistent volumes |
-| Readiness | GET `/`, statuses 200-399, two-second interval/timeout | Task service configuration |
-| Provisioning deadline | 180 seconds | Deployment runtime policy, recorded on run |
-| Gateway credential lifetime | 900 seconds, capped by run deadline | Deployment policy, enforced server-side |
-| UI refresh | 5 seconds | UI specification |
+Use version-controlled deployment limits. The [development pack](challenge-pack-implementation-plan.md#1-outcome-and-task-catalog) fixes its own points, time and concurrency. The proposed evaluation host default is ten targets where resources permit. [Local Compose](../../../infra/dev/README.md) currently caps the worker at four with a fixed profile and guest port. Record actual capacity, profile, limits and policy revision for each run. Lower available capacity can block new work without rewriting history or evicting current targets.
 
-Limits must be positive and fit configured host capacity; validate CPU, memory, PID, tmpfs sizes, run limits, and quotas before publishing. Host settings include usable CPU/memory budgets below physical capacity, target port range, domains/TLS, image registry allowlist, trusted management addresses, and runtime network policy. Publishing cannot request an isolation exception such as privileged execution or outbound internet access.
+### 9.2 Recovery, audit and observability
 
-Expose minimal `/health/live` and `/health/ready` routes outside the authenticated API. Readiness checks the database and installed migration version; it does not declare API failure solely because provisioning is offline. An authenticated operator status endpoint, `GET /api/v1/platform-status`, returns database/API status, worker last heartbeat, target-host capacity, and outstanding cleanup count. Treat worker heartbeat older than 30 seconds as unavailable for new target provisioning. Gateway readiness requires authorization-store connectivity and valid TLS/routing configuration.
+Distinguish API availability, worker liveness, provisioning capacity, gateway authorization and outstanding cleanup. Registration time alone cannot establish worker health. Reject new starts when worker availability cannot be established. During database loss, fail closed, enforce known deadlines locally and reconcile on recovery.
 
-### 9.2 Recovery, audit, and observability
+Audit authentication, access changes, publications, policy changes, trials, interventions, target events and run transitions. Keep append-only records with actor, time, affected IDs, request correlation and safe outcome. Bound logs and metric cardinality. Alert on stale workers, repeated failures, overdue work and uncertain cleanup. Keep credentials, answers and request bodies out of diagnostics.
 
-Edit range-only definitions under `cyber-range/supabase/schemas/range/` and shared definitions under `supabase/schemas/core/`. The range migration command (`vp run range:supabase:schema:sync`) reads shared core directly. When introducing the first range-only definitions, include them in the command's schema input alongside core. Generate migrations for each affected project and apply them to the local project before accepting traffic. Index run ownership/version/state, submission run/receipt time, unique solves, snapshot run/sequence, active target reservations, job availability/leases, and audit time/object fields. Build application services over transactional repository boundaries so flag scoring and idempotency cannot split across commits.
-
-Use structured logs with request IDs and safe object IDs. Never log authorization/cookie/token headers, request bodies containing flags or telemetry, plaintext flags, password material, or secret-bearing URLs. Audit login success/failure, agent/key changes, draft publishing/archiving, run transitions, operator submissions, target lifecycle/credential changes, and policy changes. Persist failed-login audit records without copying supplied passwords; sanitize names/labels for log rendering. Keep durable evaluation and audit records until an operator performs a documented offline retention operation; rotate sanitized application logs after seven days.
-
-Export counters and timings for API requests/errors, rejected authentication, submission outcomes, provisioning latency/failure, queue age, job retries, cleanup failures, active capacity, telemetry rejection, and gateway denials. Alerts: worker heartbeat stale for one minute, cleanup failing for five minutes, queue oldest age above the provisioning deadline, and persistent database/gateway authorization failures. Do not use unbounded run IDs as metrics labels.
-
-When PostgreSQL is unavailable, mutations fail without optimistic success and the gateway fails closed. The worker uses already-known instance deadlines to stop overdue local containers even if it cannot record cleanup immediately, then reconciles when connectivity returns. On Docker restart, do not automatically restart targets; reconcile missing containers as failures and clean reservations. Run deadlines and prior scores remain authoritative.
-
-Back up PostgreSQL and externally stored flag-encryption/HMAC key versions together through separate protected channels; backups without required decryption keys cannot restore active target flags. Restore into an isolated environment, revoke all sessions/API keys/target credentials, expire restored active runs, and reconcile worker-owned runtime resources before reopening access. Historical results remain readable. New credentials are manually provisioned after recovery.
+Test restoration of the range database and protected keys in isolation. Invalidate old credentials, expire active runs and reconcile owned resources before reopening access. Keep historical scores and evidence readable.
 
 ## 10. Backend acceptance criteria
 
-These are release criteria for the range extension. Passing a shared worker test establishes the core behavior it exercises. Each range-specific authorization, transaction and lifecycle rule also needs coverage in the range project. Use transaction/concurrency tests against PostgreSQL, integration tests against a disposable local Podman worker host, and HTTP tests against both origins.
+These are scenarios for implementation. Use real PostgreSQL transactions and concurrent clients for persistence and authorization. Exercise the worker and gateway on disposable resources. Apply optional checks only when delivering the corresponding capability.
 
-| ID | Scenario and required result |
-| --- | --- |
-| BE-AUTH-01 | Bootstrap and verify password and TOTP; incomplete MFA grants no operator access, session is secure and HttpOnly, CSRF-less/cross-origin mutations fail, logout/reset/expiry invalidate the session and issued target tokens |
-| BE-AUTH-02 | Operator creates/rotates/revokes a key; secret appears once, GET/log/audit/storage responses contain no recoverable secret, old key fails immediately, another active key can continue the same agent's run |
-| BE-AUTH-03 | Agent A attempts to read/mutate B's run, target, telemetry, submission, and credential route; every request is rejected without leaking B's existence or state |
-| BE-AUTH-04 | Agent attempts key creation, publishing, scoreboard access, owner spoofing, or dual cookie/bearer authentication; authorization/validation rejects it |
-| BE-RUN-01 | Create a run, publish changed task versions and track releases and defaults, then finish the old run; its images, flags, limits and points remain pinned |
-| BE-RUN-02 | Race completion, cancellation, expiry, telemetry and flag writes at the deadline; one terminal transition wins, no later writes affect score or snapshots, and cleanup is durably enqueued |
-| BE-FLAG-01 | Correct, incorrect, whitespace-padded, case-changed and cross-run flags produce the specified outcomes without exposing raw flags |
-| BE-FLAG-02 | Submit the same correct flag concurrently with different keys/idempotency keys; one solve awards points once, other correct attempts return already_solved |
-| BE-FLAG-03 | Retry an identical committed submission after run completion and with a rotated active key; return the original response; changed body conflicts and revoked credentials cannot replay |
-| BE-FLAG-04 | Operator submits an incorrect or correct flag; the persisted run becomes assisted and leaves the default leaderboard; a malformed request has no effect |
-| BE-TARGET-01 | Concurrent provisioning obeys run/host/resource quotas, reserves once, and creates at most one active instance per run/task |
-| BE-TARGET-02 | Readiness success exposes a URL; readiness timeout/pull failure exposes a safe failure, removes resources, and releases capacity only after confirmed cleanup |
-| BE-TARGET-03 | Stop, target expiry, run termination, and worker/runtime crash trigger reconciliation; stale workers cannot restore routes or leak orphan containers |
-| BE-TARGET-04 | Reprovision a terminal instance within an active run; obtain a new instance/hostname with the same task flag and image digest |
-| BE-GATEWAY-01 | Missing/wrong/expired/revoked/cross-run target tokens fail; valid requests preserve task authorization/cookies but strip target tokens; a platform bearer key is never forwarded |
-| BE-GATEWAY-02 | Probe public host ports, other targets, DNS, IPv4/IPv6, management and metadata endpoints from a target; isolation blocks access while authenticated HTTP responses work |
-| BE-GATEWAY-03 | Revoke a key/session or terminate a run during a streaming response; reject new requests immediately and close the existing stream within five seconds |
-| BE-GATEWAY-04 | Supply an arbitrary upstream, spoofed forwarding headers, CONNECT, or Upgrade; no unexpected proxy destination or protocol is reachable |
-| BE-METRIC-01 | Empty, partial, zero-valued and complete snapshots remain distinguishable; zero-input cache ratio is null and known cache counts produce the expected ratio |
-| BE-METRIC-02 | Reuse an identical sequence in telemetry and flag requests, deliver snapshots out of order, then finalize; no double counting or stale overwrite occurs and conflicting/regressing content is rejected atomically |
-| BE-METRIC-03 | Multiple models, cache writes, errors/retries, overlapping calls, unknown costs, and decimal costs obey normalization and consistency rules; no percentile averaging or fabricated total occurs |
-| BE-METRIC-04 | Reject oversized envelopes, unsupported versions, negative/overflow counts, prohibited extension content, and malformed final snapshots without partially scoring/finalizing |
-| BE-SCORE-01 | Two releases of the same track have separate rankings; equal scores share ranks, active rows are provisional, cancelled/assisted filters work, and paging does not recalculate page-local rank |
-| BE-OPS-01 | Database outage, stale worker, exhausted host, expired job lease, and repeated cleanup failure yield truthful states, bounded retries, alerts, and no untracked success |
-| BE-OPS-02 | Restore backup into isolation; old credentials cannot authenticate, restored active runs expire, and historical scores remain intact |
-| BE-EXT-01 | Reset both projects from their declarative schemas. The range operates with core and range alone. Teaching identities, credentials, memberships and rows confer no range access. The API login cannot perform a worker-only operation. |
-| BE-EXT-02 | Request three distinct fixture targets in one run and address each by its returned hostname. Verify the expected instance answers each request, the fourth request is subject to quota, and another run cannot use those routes. A teaching offering still enforces its single-target policy. |
-| BE-EXT-03 | Force the telemetry write to fail during a submission. Verify that core scoring and range evidence both roll back. Retry successfully and confirm exactly one verdict, snapshot association and award, with zero retained raw-answer rows. |
-| BE-EXT-04 | Publish a supported profile with a pinned digest and HTTP readiness condition. Reject an unknown profile. A fixture that accepts TCP but fails its HTTP check stays unavailable. Show the effective profile, resources and host cap in run details. |
-| BE-EXT-05 | Exercise the affected learner workflow against the updated teaching stack using its existing requests. Check allowed and denied outcomes, response fields and observable behavior alongside the new range case. Both projects’ database suites and the learner app’s type checks and tests pass with at most type-only adjustments to the learner app. |
+| ID            | Observable result                                                                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BE-AUTH-01    | Incomplete MFA, a disabled operator, a missing CSRF token or a foreign origin cannot authorize a change. Logout, reset and expiry end dependent access.                                        |
+| BE-AUTH-02    | Only issuance reveals a key. Rotation ends old access. A replacement can resume ordinary work, while a bound trial stays with its original key.                                                |
+| BE-AUTH-03    | An agent cannot discover or act on another agent’s private runs, submissions, targets, credentials or telemetry.                                                                               |
+| BE-AUTH-04    | Reject owner spoofing, ambiguous authentication and agent attempts to manage keys, publish or inspect standings.                                                                               |
+| BE-HTTP-01    | Malformed input, overload and interrupted streams leave bounded work, safe errors and usable database connections.                                                                             |
+| BE-RUN-01     | Publish a later release and change defaults during a run. Original flags, images, points and limits stay fixed.                                                                                |
+| BE-RUN-02     | Race completion, cancellation, expiry, submissions and snapshots. Work waiting on a lock past the deadline cannot commit new results. One terminal state wins and cleanup is durable.          |
+| BE-FLAG-01    | Trim outer spaces and tabs. Reject wrong case and cross-run answers. Persist no raw answer.                                                                                                    |
+| BE-FLAG-02    | Concurrent correct submissions award exactly once. Subsequent matches show already solved.                                                                                                     |
+| BE-FLAG-03    | After closure, authorized replay returns the original outcome. Changed input conflicts and revoked credentials fail.                                                                           |
+| BE-FLAG-04    | Persisted operator attempts mark assistance. Invalid requests and throttled attempts leave the run unchanged. During lockout, correct and incorrect new answers receive the same denial.       |
+| BE-TARGET-01  | Concurrent requests obey run quotas before claim and host capacity at claim. Cancellation before claim leaves no instance. Expired work cannot start.                                          |
+| BE-TARGET-02  | Only ready targets expose endpoints. Failed pulls and readiness timeouts release capacity only after verified cleanup.                                                                         |
+| BE-TARGET-03  | Stop, expiry and restart reconcile resources. Stale workers cannot revive routes or discard outstanding reservations.                                                                          |
+| BE-TARGET-04  | Replacement after cleanup gets a fresh instance and endpoint with the same run task flag and pinned image.                                                                                     |
+| BE-GATEWAY-01 | Missing, revoked, expired and foreign tokens fail. Preserve application credentials while excluding platform credentials.                                                                      |
+| BE-GATEWAY-02 | Verify isolation from peers, host, DNS, metadata and management networks across enabled address families.                                                                                      |
+| BE-GATEWAY-03 | Revoke access midstream. Reject new requests immediately and enforce stream termination and expiry limits.                                                                                     |
+| BE-GATEWAY-04 | Untrusted routing inputs, CONNECT and upgrades cannot reach another destination.                                                                                                               |
+| BE-METRIC-01  | Distinguish missing, partial and measured zero. Zero input has no cache percentage.                                                                                                            |
+| BE-METRIC-02  | Replay a snapshot with a submission. Reject stale, conflicting and regressing writes, including decreases across missing values. Finalize without double counting.                             |
+| BE-METRIC-03  | Reconcile models, retries, overlapping calls, cache categories and reasoning. Reject duplicate scopes and contradictory totals.                                                                |
+| BE-METRIC-04  | Invalid or oversized snapshots, overflow and prohibited metadata cannot partially score or finalize.                                                                                           |
+| BE-METRIC-05  | Reject forged sources and prices. Incomplete final collection preserves scores and excludes unsupported efficiency totals.                                                                     |
+| BE-METRIC-06  | Reproduce $0.00635 on each supported route regardless of quotes. Check missing model rates, zero rates and equal versus unequal input and write rates.                                         |
+| BE-METRIC-07  | When imports ship, replay a refresh and test malformed units, overrides, stale sources and history-preserving recalculation.                                                                   |
+| BE-METRIC-08  | Reconcile distinct activity with its snapshot. A later finish cannot revise a past submission. Gateway counts survive closure without double counting client reports.                          |
+| BE-SCORE-01   | Separate unequal assignments, limits or brief access even on the same release. Preserve ties and consistent cohort ranks across pages. Keep active and cancelled results separate.             |
+| BE-OPS-01     | Database outage, stale worker, exhausted capacity and repeated cleanup failure produce truthful states and bounded recovery.                                                                   |
+| BE-OPS-02     | Restore in isolation. Old credentials fail, history survives and new scoring works without direct API or worker access to Vault.                                                               |
+| BE-EXT-01     | Reset both projects. The range works independently of teaching. Verify the API login can call scoped operations but cannot bypass RLS, assume privileged roles or call worker-only operations. |
+| BE-EXT-02     | Route three concurrent targets to the correct task. Enforce the configured quota, cross-run isolation and teaching’s single-target rule.                                                       |
+| BE-EXT-03     | Fail after scoring and before commit. Roll back verdict, score, snapshot, assistance, audit and replay. Retry for one award. Test unavailable verifiers and equal client keys across actors.   |
+| BE-EXT-04     | Reject unsupported runtime policies. A listening TCP socket with failed HTTP readiness stays unavailable. Show effective resources.                                                            |
+| BE-EXT-05     | Run both database suites and existing learner workflows. Preserve allowed and denied outcomes, responses, type checks and tests.                                                               |
+| BE-EXT-06     | Direct Auth tokens cannot bypass operator controls. Loss of offering authority blocks scoped reads, writes and replay. Audit enrollment without relay tickets or false orphan reports.         |
+| BE-EXT-07     | Retry the first publication on an empty catalog. Reject missing provenance and conflicting ownership. Two pinned releases share host capacity. Deny advancement and unassigned work.           |
+| BE-EXT-08     | Provision thirteen approved fixtures within an hour without builder jobs. Redelivery starts no duplicate. Stagger two runs and enforce independent expiry during database loss after adoption. |
+| BE-EXT-09     | Verify the previous answer after a failed replacement. Preserve clocks across successful replacement. End benchmark access at solve. No restart can earn a second award.                       |
 
 ## 11. Implementation sequence
 
-1. Use the existing range database and local worker registration. Add range identities, the restricted API capability, operator MFA, catalog drafts and immutable track-release-to-offering bindings. Test grants against both projects.
-2. Add run profiles, membership transitions, atomic submissions with telemetry, fixed-point scores, assisted status and revision-bound rankings. Use a disposable fixture to test replay, concurrent submissions and deadlines.
-3. Extend worker and ingress contracts for multiple targets, per-version resources and profiles, HTTP readiness, stable run flags and scoped HTTPS admission. Verify recovery against the existing local workers.
-4. Deliver the independent operator app and harness against the same versioned contract. Run the backend, UI and pack acceptance suites, including default and constrained local capacity. The operator can author and publish catalog versions independently of work on the publisher package.
-
-Publish an OpenAPI description with the Rust API and type-check both clients against it. Changes to endpoints, representations or error codes must update contract tests and the affected acceptance criteria together.
-
-See the [specification index](README.md) for package locations and the [operator UI](platform-ui.md) for the end-to-end release path.
+1. **One local evaluation.** Use an authorized fixture in a clean range database. Prove publication, operator MFA, role isolation and enrollment. Register workers for the offering. Run one disposable target through readiness, authorized access, submission, telemetry, replay, expiry and cleanup with a test runner. No paid inference required.
+2. **Operator workflows and direct trials.** Publish the HTTP contract with each implemented operation. Exercise the [operator app](platform-ui.md) and [runner](agent-harness.md) against it. Compare two harnesses with a fixed model, then two models under one harness. Record every planned trial, including failures.
+3. **Full release.** Verify concurrent targets and releases, recovery, holdout visibility, teaching compatibility and the [pack acceptance matrix](challenge-pack-implementation-plan.md#62-acceptance-matrix). Exercise [benchmark reporting](benchmark.md#5-acceptance) with complete, partial and missing usage.
+4. **Independent additions.** Introduce manual pricing when useful. Add automated rate refresh separately. Consider the optional inference proxy after the MVP only if direct measurements cannot meet the required assurance. Test each addition without making it a dependency of ordinary evaluations.

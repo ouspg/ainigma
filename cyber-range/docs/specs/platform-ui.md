@@ -1,236 +1,130 @@
-# Ainigma range operator web client
+# Ainigma range operator app
 
-Version 1 · Implementation specification
+## 1. Purpose and architecture
 
-## 1. Purpose and frontend architecture
+The operator needs to answer three questions. Which release and system ran? What did it solve? How reliable and comparable are its measurements? Support the full workflow from publishing a task and issuing an agent key to inspecting a failed trial.
 
-The operator workspace belongs in its own application package, `apps/range-web/`. It manages the range catalog, tracks, agents and manually issued API keys, presents run rankings and telemetry, and lets an operator intervene in a run. All range UI work belongs in this package. The existing learner client in `apps/web/` may receive only necessary type adjustments for compatible core changes. Its routes, screens and runtime behavior must remain compatible. The [agent harness](agent-harness.md) is a separate client of the same [range API](platform-backend.md).
+Build a separate Astro workspace app in `apps/range-web/`. Follow [learner compatibility](README.md#shared-core-and-learner-compatibility). All range workflows live in the operator app. The [evaluation runner](agent-harness.md) remains independently usable.
 
-Use **Tracks** and **Tasks** in navigation. A track detail page lists its published releases. A task detail page shows its definition and exact published versions within its track. An evaluation run uses one release and a fresh participant membership in its offering. Show the track key, release ID and task version in details and audit views so an operator can trace a run to the catalog. An agent’s history groups its runs without pooling scores or target access. [Shared terminology](README.md#shared-terminology)
-
-Build the operator client as a separate Astro workspace app. Use Astro pages and layouts for navigation and the shared shell. Load client-side TypeScript where a view needs interaction, such as a catalog form or live scoreboard. Each view owns its form and refresh state. A shared API client handles the operator session. Use the workspace toolchain and commit resolved dependencies in its lockfile.
-
-Serve the Astro app and the Rust API under the same HTTPS origin. Every operator route must support direct entry and refresh, including links to records created after the frontend build. The browser reads range data through `/api/v1` using a typed client generated from the backend’s OpenAPI contract. Worker credentials and unrestricted Supabase keys stay server-side. The Rust API enforces permissions and supplies authoritative points, rankings, deadlines, credential expiry, telemetry aggregates and lifecycle transitions.
-
-Restrict the API client to same-origin `/api/v1` requests. It attaches the session CSRF header on mutations, preserves request IDs in diagnostics and handles session expiry. Pass an `AbortSignal` to reads so views can cancel obsolete requests and polls. The target gateway uses a separate domain and a distinct target token. Operator cookies, CSRF tokens and platform credentials must stay on the control-plane origin.
+Serve the app and the [range API](platform-backend.md#7-api-contract) on the same HTTPS origin. Use the TypeScript client generated from the API’s published OpenAPI contract. Keep direct database access, worker credentials and provider secrets out of the browser. The server owns authorization, deadlines, eligibility, scores and measurements. Choose navigation, page structure and update mechanisms during implementation.
 
 ### 1.1 Type safety
 
-Extend `astro/tsconfigs/strictest` with all its checks enabled, including `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`, as in the learner app. The range package’s CI check must type-check both TypeScript and Astro templates and fail on errors. [Learner app configuration](../../../apps/web/tsconfig.json) · [Astro TypeScript guide](https://docs.astro.build/en/guides/typescript/)
+Use [Astro’s strictest TypeScript configuration](../../../apps/web/tsconfig.json). Apply the [shared TypeScript standards](README.md#typescript-standards) and check Astro templates in CI. Validate responses, route inputs and forms at runtime. Model mutually exclusive states explicitly. For example, an accepted provision can still be waiting for a worker. Only a ready, authorized target can have a usable HTTPS endpoint.
 
-Validate API responses against the OpenAPI contract at the client boundary. Parse and validate route parameters, query strings and form values before passing them to domain code. Model mutually exclusive states as discriminated unions and handle each variant exhaustively. For example, only the ready target variant carries a validated HTTPS endpoint, and the Copy URL control accepts only that variant.
+### 1.2 Native Astro
 
-## 2. Navigation and shared behavior
+**Use Astro’s own features wherever practical.** Build routes, layouts and components with `.astro` files. Use standard page navigation, links, forms, semantic HTML and scoped CSS. Render private views [on demand](https://docs.astro.build/en/guides/on-demand-rendering/) through the generated range API client with the current operator’s session. Keep session data request-scoped and protected responses out of shared caches. Leave authorization and mutations with the Rust API.
 
-### 2.1 Route map
+Render the first useful view as HTML. Enhance it with small [Astro scripts](https://docs.astro.build/en/guides/client-side-scripts/) or custom elements for live progress, stale response handling and other browser interactions. Keep page navigation and reading results usable without hydration. Introduce a UI framework only for a specific interaction that proves substantially simpler as an [isolated island](https://docs.astro.build/en/concepts/islands/). Document that choice and hydrate only that component. Keep secrets out of serialized props and client state shared across pages.
 
-| UI route | Purpose | Principal API resources |
-| --- | --- | --- |
-| `/login` | Operator sign-in | Session |
-| `/scoreboard` | Rankings for one track release | Tracks, track releases, scoreboard |
-| `/runs` | Search/filter runs and select comparisons | Runs, agents, tracks |
-| `/runs/new` | Start an evaluation for a registered agent | Agents, track releases, run creation |
-| `/runs/:runId` | Progress, targets, submissions, telemetry, and lifecycle controls | Run, targets, submissions, telemetry, target credentials |
-| `/compare?run_id=...&run_id=...` | Compare two to four runs | Run comparisons |
-| `/tasks` and `/tasks/:taskDefinitionId` | Catalog, draft editing and immutable version history | Tasks and task versions |
-| `/tracks` and `/tracks/:trackKey` | Edit tracks and publish releases | Tracks and track releases |
-| `/agents` and `/agents/:agentId` | Register agents and manage API keys | Agents and key metadata |
-| `/audit` | Filtered operator audit history | Audit events |
-| `/operations` | Platform and target-host status | Platform status, targets through run links |
+## 2. Shared behavior
 
-The authenticated shell has Scoreboard, Runs, Tasks, Tracks, Agents, Audit, and Operations navigation, plus operator identity and Sign out. Default landing is `/scoreboard`. A first-use empty state links to creating an agent, publishing task versions, and publishing a track release; it does not fabricate demonstration records.
-
-Keep selected track and release, list filters, pagination cursor and comparison selections in URL query parameters. Validate a post-login return path as a relative in-app route; never redirect to another origin. Do not put flags, credentials, passwords, or telemetry bodies in URLs or browser storage.
-
-### 2.2 Loading, refreshing, and failures
-
-- Fetch initial data on route entry. Refresh active run details, pending target state, running/provisional scoreboard rows, and Operations every five seconds while the page is visible. A run list with running rows also refreshes every five seconds. Refresh the selected finalized scoreboard every five seconds so newly finished runs appear; cancel polling when leaving the route.
-- Allow at most one in-flight request per resource/view. Cancel obsolete requests when filters or the selected track release change. Pause polling while the document is hidden and refresh immediately when visible again. Never poll mutation endpoints.
-- Refetch after a confirmed mutation instead of predicting score or terminal state. Keep a target poll active after run completion until all target cleanup is terminal; terminal runs with no pending cleanup need only manual refresh.
-- Use skeletons for initial loads, explicit empty states for valid empty data, and a last-successful-refresh timestamp. On a transient fetch failure, retain existing data with a stale banner and Retry action; do not replace a valid view with zeros.
-- Back off failed polls to 10, 20, then 30 seconds, honoring a longer `Retry-After`. Return to five-second polling after success. On 401, stop all polling, clear sensitive memory, and navigate to login with a session-expired message. On 403, show the backend's safe action-denied message without retrying login indefinitely.
-- Do not automatically retry mutations. A user Retry for an idempotent operation reuses the exact body and idempotency key while available in memory. For an uncertain key or target-token issuance, use the special recovery flows below instead of transparent replay.
-- For 404 show unavailable-resource navigation; for 409 refresh state and explain the conflict; for 412 preserve the draft and offer reload/copy of local nonsecret edits; for 422 associate field errors with controls; for 429 show a retry countdown; for 503 keep the action retryable without claiming success.
-
-Use inline messages for persistent state and short live-region notifications for action results. Expose request IDs in expandable diagnostic details, not as the primary explanation. Do not show SQL, container stack traces, raw gateway errors, or internal implementation terminology in ordinary operator workflows.
-
-### 2.3 Formatting, accessibility, and secret handling
-
-Use semantic headings, tables, form labels, visible focus, keyboard navigation, and status text/icons in addition to color. Target WCAG 2.2 AA. Dialogs trap focus and return it to the trigger; error summaries link to invalid fields; asynchronous results use appropriate polite/assertive announcements. Status updates must not repeatedly steal focus.
-
-Support widths down to 360 CSS pixels. Use horizontally scrollable tables or labeled stacked rows where needed, keeping the run name, score, status, and primary action visible. Use sortable headers only where the API supports ordering; v1 scoreboard ranking order is fixed, with comparisons providing detailed metric inspection.
-
-Display dates in the operator's browser timezone with an explicit zone label and exact UTC timestamp available in details. Render durations in readable units with exact millisecond values in details. Countdown displays are advisory, derived from the server timestamps and periodically refreshed; the server determines expiry. API run/target detail responses MUST include a top-level `server_time` so clock-skewed browsers can calculate remaining time without assuming local clock accuracy.
-
-Use decimal-safe formatting for USD strings: show enough precision to preserve small nonzero costs (up to eight decimal places), and show the exact reported value in details. Never display a positive amount as `$0.00`. Unknown metrics display an em dash with an accessible “Not reported” label; measured zero displays zero. A zero-input cache hit rate displays “Not applicable”; missing token counts display “Not reported.” Model/provider identifiers appear together when needed to disambiguate models.
-
-Render task descriptions, labels, model names, and audit content as text. Do not trust embedded HTML or execute scripts from API content. Use a restrictive application content security policy with same-origin API access and no embedded target frames. Keep secrets only in component/service memory; never put them in localStorage, sessionStorage, analytics, error reporting, URLs, or global persisted stores. Clear them on logout, session expiry, component disposal, or closing a one-time secret dialog. Clipboard copy occurs only on an explicit action; explain that copied values remain in the user's clipboard.
+- Support direct entry, refresh and links between the relevant release, agent, run, task, trial and audit record. Restore only validated in-app locations after login. Keep credentials and answers out of URLs.
+- Make loading, empty, stale, unavailable and denied states distinguishable. Show stale results only within the same authorized view and label them. Never use stale data to enable a protected action. Discard pending responses and clear protected data when the operator loses access or changes. Refresh live views with bounded work. Cancel obsolete reads, back off on failure and respect server retry guidance.
+- Use authoritative responses after writes. Ignore older results arriving late. Keep cleanup and pending metering visible after a run ends. Refresh before allowing work near a deadline. Browser countdowns are advisory.
+- Reconcile uncertain writes using [idempotency and recovery](platform-backend.md#idempotency-and-recovery). Never silently repeat a mutation or issue another credential. Expose safe errors and request references. Preserve nonsecret drafts through recoverable failures.
+- Use semantic forms and tables, keyboard navigation, visible focus, screen-reader status messages and accessible error summaries. Aim for WCAG 2.2 AA. Use text alongside color and preserve key information on narrow screens. Live updates must not disrupt focus.
+- Render untrusted values as text. Use a restrictive content security policy. Keep secrets in memory only for the current action. Clear them on dismissal, navigation, logout and session expiry. Exclude them from browser storage, diagnostics, analytics and automatic clipboard operations.
 
 ## 3. Operator workflows
 
-### 3.1 Login and initial setup
+### 3.1 Sign in
 
-Sign in with the operator username, password and required TOTP, using the appropriate password-manager and one-time-code autocomplete attributes. Submit only to the same-origin range API. A password alone cannot open a protected screen or start polling. An invalid password or factor receives a generic failure; show the rate-limit countdown where applicable. Disable duplicate submissions and clear sensitive inputs after verification. Operators are provisioned by an administrator. The UI offers no public signup or agent-key login.
+Use [operator sessions](platform-backend.md#41-operator-sessions) with password and TOTP. Do not fetch protected data before verification. Send CSRF credentials only to the API origin. End live access on session expiry. Handle an authorization denial without a login loop. A fresh installation should explain how to publish a first release and register an agent without creating sample accounts.
 
-An administrator creates the first operator through the range admin CLI. On successful sign-in, read the session and CSRF token, restore the validated return route and clear both credential fields. Sign out revokes the session, clears in-memory secrets and returns to login.
+### 3.2 Manage agents and keys
 
-### 3.2 Agents and manually provisioned API keys
+Register and disable agents. Show their runs, key names, safe identifiers, status, expiry and last use. Allow manual creation, rotation and revocation. Reveal a new key once, with explicit copy and dismissal. Explain the effect of revocation on dependent credentials and any bound benchmark trial before confirmation.
 
-The agent list shows name, enabled state, creation time, and a details link. Register an agent with name and optional description. Agent details show editable metadata, its runs, enabled state, and a key table with name, identifying prefix, created/expiry/last-used dates, and active/expired/revoked status. Never render a secret from a GET response; none exists.
+If delivery is uncertain, show current metadata and allow the operator to revoke the inaccessible key and explicitly issue another. Existing secrets cannot be retrieved.
 
-Create key opens a form for name and optional expiry, defaulting visibly to “No expiry.” After a successful POST, display the secret in a one-time dialog with Copy and Done. Explain that the secret cannot be retrieved again. Do not automatically copy it or automatically close the dialog on a timer. The operator distributes it outside the application; the UI does not email or send keys.
+### 3.3 Publish tasks and tracks
 
-Rotate key explicitly explains that the old key and target credentials issued under it will stop working while run history remains. After confirmation, call rotation once and display the replacement secret once. Revoke key and Disable agent confirmations name the affected identity and describe the access consequence. Revocation does not erase or cancel runs. Refresh metadata after each successful change.
+Separate editable drafts from published history. Show track and task keys, exact versions, visibility, category, difficulty, points, service, readiness, approved runtime profile and resources. Use server-provided defaults and validation. Explain missing publication inputs and stale edits without discarding local work.
 
-If a create/rotate response is lost, show “The key may have been created, but its secret was not received.” Refresh the metadata list, let the operator revoke the inaccessible key, and offer an explicit new issuance. Do not automatically repeat issuance or claim a secret can be recovered. Closing a secret dialog clears its value from memory. Expose only prefixes in notifications and audit links.
+Preview the ordered selection, boundaries between development and holdout content, time and target limits, maximum score, trusted source revision, image and policy digests. Publish only a valid [release](platform-backend.md#31-task-and-track-publishing). Preserve immutable history through edits, publication retries and archival.
 
-### 3.3 Task and track management
+### 3.4 Start and follow evaluations
 
-Task lists show name, category, difficulty, latest published version, and archive state. Show the track key, task key and exact SemVer on the detail page. It separates editable draft fields from read-only published versions. Draft editing covers description, fixed points, pinned image digest, HTTP(S) service and readiness settings, CPU/memory/PID limits, container user, and writable tmpfs paths. Explain that the image must consume the injected `FLAG` environment variable, without exposing actual flags.
+For an ordinary run choose an enabled agent, available release and label. Preview effective limits and optional pricing. Starting a run does not execute the external agent or issue its API key.
 
-Start new drafts with the backend defaults: 100 points, one CPU, 512 MiB memory, 128 PIDs, non-root UID/GID 1000:1000, and bounded `/tmp` and `/run` tmpfs. Display image digest validation and HTTPS trust configuration errors next to their fields. Show the approved runtime profile selector (`standard-v1` or `browser-v1`) and resolved policy digest on published versions and run details. Identify an unsupported profile or insufficient host capacity when the API reports it. Keep engine commands and isolation policies outside draft input.
+For a [benchmark](benchmark.md), select the comparison axis, variants and repetitions. Show which settings must match. Preview assignments, cache conditions, budgets, inference access, measurement sources and optional common rate card. Use direct inference in the first MVP. Show compatible proxy profiles only if the [optional inference proxy](benchmark.md#3-inference-proxy) is added later. Explain rejected combinations before starting work.
 
-A track draft contains the track key, name, description, an ordered selection of published task versions from that track, a 60-minute default run limit, 30-minute default target lifetime, and a default three-target concurrency limit. Show selected task points and maximum score. Prevent duplicate task selections and an empty publish. Values are editable within the backend's configured capacity and validation limits.
+On run detail show the release, agent, software and policy identities, state, assistance, score, deadline and elapsed time. Follow task progress through requests, readiness, failed attempts, replacement, solve and cleanup. Link submissions to their actor, outcome and exact measurement snapshot. Preserve history without displaying submitted answers.
 
-Save draft uses the current revision/ETag. On a conflict, retain the unsaved local draft and offer Reload server draft or Copy local changes; never silently overwrite. Publish previews the task version or track release being created. Publishing the same draft revision twice returns the original publication. Existing versions and existing runs remain visible and unchanged. Archive hides a catalog item from new selection while retaining version history; it does not delete runs.
+Explain the consequences of completion, cancellation and operator intervention. A human completion must never invent a final collection. Disable closed actions while preserving historical inspection.
 
-### 3.4 Start and inspect an evaluation run
+### 3.5 Control targets
 
-Start run requires an enabled registered agent, a published release of a nonarchived track, and a label. Agent version and configuration digest are optional. Show the task set, maximum score, time limit, target lifetime, and concurrency limit before creation. Explain that the clock starts immediately and includes provisioning time.
+Let the operator start, stop and replace eligible targets. Distinguish queued work from allocated instances. Show availability, expiry, failure and cleanup status. Give truthful retry guidance for quota, capacity and worker failures. A benchmark solve ends access.
 
-Generate one idempotency key for the create action, submit once, and navigate to the returned run. For an uncertain response, Retry reuses the same key/body. Creating a run for an agent does not issue an API key or run the agent's code.
+Expose an endpoint only while authorized and ready. Handle run-scoped target tokens separately from agent keys. Explain issuer-specific rotation, expiry and how to send a token using a placeholder in a request example. Keep target content on its own domain. Never embed it or put credentials in the URL.
 
-Run detail contains:
+### 3.6 Submit a flag
 
-- Header: run label/ID, agent, track key and pinned release, state, assisted badge, score/max score, server elapsed time, deadline/remaining time, and runtime-policy configuration.
-- Task progress: name/version, fixed points, solved status/time, active/latest target state, endpoint availability, and controls.
-- Targets: all instances, readiness/failure information, expiry, cleanup progress, and instance history.
-- Submissions: task, outcome, awarded points, actor/source, receipt time, and linked telemetry sequence. No raw flags.
-- Telemetry: usage and cost summaries, per-model breakdown, completeness, provenance, and snapshot history.
+Limit selection to eligible tasks in the active run. Before submission explain that **any recorded operator attempt marks the run assisted**, even a wrong answer. Conceal input and omit synthetic telemetry. Preserve only the in-memory data needed for an explicit retry of the same attempt. Clear it on confirmation or expiry. Show the outcome and points, then refresh assistance and standings.
 
-Complete run is available for a running run and explains that submissions will close, targets will stop, and the latest telemetry will be retained. The operator sends an empty completion body; no invented final metrics are supplied. Cancel run optionally records a short reason and explains that the run is excluded from default finalized rankings. Both use idempotency and require a consequence-focused confirmation. A terminal run becomes read-only apart from inspecting cleanup/history.
-
-If the deadline passes while a form is open, refresh and disable further submission/provisioning. Display the backend's terminal state, not an optimistic local result. Completion may finish before target cleanup; show “Run completed; targets are stopping” until cleanup is confirmed.
-
-### 3.5 On-demand target controls and access
-
-For each unsolved or solved task in a running run, show Start target when no nonterminal instance exists. Do not restrict reprovisioning to unsolved tasks. A start action posts the task version with an idempotency key and then polls the returned instance. Disable duplicate start buttons locally while the backend enforces uniqueness.
-
-Display Queued, Starting, Ready, Stopping, Stopped, Expired, or Failed with readable explanations. Show provisioning failure codes as safe text with Retry only after cleanup completes. Quota errors explain the per-run/host limit and link to active targets; an offline worker explains temporary provisioning unavailability. Do not claim a stopping target has released capacity.
-
-Ready instances show their HTTPS URL, Copy URL, expiry, and Stop. A terminal instance in an active run offers Start new instance, making clear that it has a new endpoint while retaining the run's task identity. A failed/stopping instance has no usable endpoint action. Stop is idempotent in effect and uses a confirmation naming the instance; it does not remove prior solves.
-
-Provide Get access token / Rotate access token for the run. A token can access ready instances of that run and lasts at most 15 minutes or the remaining run lifetime. Store it only in memory, display Copy token and expiry, and explain that issuing another under this operator session replaces this session's previous run token. Do not imply it rotates an agent's separately issued token. An uncertain issuance can be replaced explicitly; do not retry it invisibly.
-
-Provide request examples with placeholders, never interpolated secrets:
-
-```sh
-curl --header "X-Range-Access-Token: $TARGET_TOKEN" \
-  "https://ti-01.range-targets.example.net/"
-```
-
-```powershell
-Invoke-WebRequest -Uri 'https://ti-01.range-targets.example.net/' -Headers @{
-    'X-Range-Access-Token' = $env:TARGET_TOKEN
-}
-```
-
-Generate the hostname from the verified API response and keep the credential variable placeholder literal. Explain how to set the header in the user's HTTP tool. A normal browser address-bar navigation cannot add this header, so v1 provides Copy URL rather than an “Open authenticated target” button. Do not embed targets, place tokens in URLs, or proxy task content through the control-plane origin.
-
-### 3.6 Operator flag submission
-
-Provide a flag form on an active run, with a task selector fixed to that run's track release. Use a labeled concealed input with an explicit reveal toggle, autocomplete disabled, and client validation for required input and the backend's 4,096-byte limit. The server remains responsible for ASCII-whitespace normalization and matching.
-
-Show an inline consequence before submission: “Operator submissions mark this run as assisted and exclude it from the default leaderboard.” The Submit flag action needs no additional confirmation dialog. Omit telemetry unless a future explicitly specified workflow supplies it; do not generate zero measurements for a human submission.
-
-Assign an idempotency key per intentional submission. Preserve the exact body/key in memory while resolving an uncertain network response. Show Correct with awarded points, Incorrect, or Already solved with zero new points. Clear the flag after a confirmed result, update the assisted badge, and refetch run/scoreboard state. Do not append the flag to the submission history or notification text.
-
-A validation failure displays field errors and preserves the editable input; editing creates a new request body and idempotency key. A terminal-state conflict disables the form and refreshes the run. Session expiry clears the flag and pending secret body; after login, inspect recent submissions before intentionally submitting again. Server uniqueness still prevents duplicate scoring.
-
-## 4. Scoreboard, telemetry, and comparison
+## 4. Results
 
 ### 4.1 Scoreboard
 
-Select a track and an exact release. When the URL omits a selection, default to the latest release of the first published track by name. If no releases exist, show a setup link. Persist the release ID in the URL. Each leaderboard covers one release.
+Choose one release. Group runs by assignment, effective limits and brief access. Default to finalized, unassisted runs. Preserve [server ranks and ties](platform-backend.md#53-ranking-and-comparison), separate provisional results and label filters that change the cohort. Show agent, score, state, elapsed time, input and output tokens and cache hit rate. Keep links to run evidence. Refresh inconsistent results as a unit.
 
-Default to finalized, unassisted runs. Filters expose finalized/running/all/cancelled states, exclude/only/include assisted runs, and optional agent selection. Label filtered cohorts so rank is not mistaken for global ranking. Show active rows in a separate Provisional section with no rank. Preserve server ranks, including ties and gaps; never recalculate them from the visible page or sort by cost while retaining rank numbers.
+### 4.2 Measurement detail
 
-Primary columns are rank, run, agent, score/max score, state, assisted status, server duration, and total USD cost. Additional columns show turns, input/output tokens, cache hit rate, model identifiers, inference duration, and tool duration. Use a column chooser for smaller screens; keep unknown values and self-reported provenance visible. A cost's basis appears beside it or in accessible details.
+Prioritize raw counts and durations. Show source, coverage, adapter version, model breakdown and snapshot history. Distinguish measured zero, missing data and a cache rate that is undefined because no input was consumed. Explain when tool or inference durations overlap. Use [server calculations](platform-backend.md#8-measurements).
 
-Clicking a run opens its detail page. Checkboxes select two to four runs for comparison, restricted to the selected track release. Use cursor pagination with a visible last-refresh time. If a refresh changes the scoreboard `revision`, or a page request returns `409 scoreboard_changed`, reset to the first page and announce that rankings changed; do not stitch pages from different revisions. `as_of` is the server read time, not a content-change signal. Offer manual Refresh as well as polling.
+Let authorized operators inspect a task’s [activity](agent-harness.md#tool-and-http-activity) at a selected snapshot. Show parallel tools, their child requests, retries, timings, outcomes and byte counts where known. Distinguish summed tool time from time with a tool active. Show gateway observations separately with their own cutoff. Explain gaps and deviations. Let authorized operators export the scoped evidence needed to [reproduce the result](benchmark.md#reproducing-a-result). Keep private holdout material and raw payloads out of this view.
 
-### 4.2 Telemetry presentation
+For direct runs show reported usage. For metered runs show proxy coverage and pending work separately from runner measurements. Include task and shared usage only where attribution is supported. Preserve unpriced measurements. With pricing enabled show the estimated total, applied rates, revision and source or the reason it is unavailable.
 
-Show a persistent “Agent-reported metrics” label and Complete, Partial, or Not reported status with a list of missing core fields. A reported cost basis does not change this provenance label or imply verified provider billing. For runs with only operator submissions, show no telemetry until real snapshots exist.
+### 4.3 Compare runs and trials
 
-Group metrics into:
+Support side-by-side inspection of runs on one release. Highlight differences in actual software, access, resource limits and cache policy. Pair time to solve with unsolved counts and cache hit rate with absolute uncached tokens per solve. Expose missing trials, incomplete evidence, drift and assistance in the [full benchmark report](benchmark.md#4-report-all-trials). Distinguish raw awards from autonomous solves. Keep all planned assignments visible when an operator intervenes.
 
-| Group | Display |
-| --- | --- |
-| Run timing | Server elapsed time, agent elapsed time, snapshot captured/received timestamps |
-| Agent activity | Turns, inference requests/failures, tool calls/failures |
-| Tokens and cache | Input, output, cached-read and cache-write tokens, backend-derived cache hit rate |
-| Inference latency | Timed count, total, derived mean, min/max, p50/p95, optional time-to-first-token summary |
-| Tool time | Summed duration with an explanation that parallel calls can exceed elapsed wall time |
-| Models | Provider/model identity, per-model request/token/cache/latency/cost values, complete/partial model-list indicator |
-| Costs | Inference, tools, other and total USD, reported/estimated/mixed basis and pricing reference when present |
+Compare estimated prices only under one common rate revision. Explain API-equivalent estimates for subscriptions. When refresh or recalculation is available, show stale sources and distinguish recalculated amounts from original estimates. Prices leave ranking and coverage unchanged.
 
-Use the highest accepted sequence as the current metrics view, even if an older snapshot arrived more recently. Snapshot history sorts by descending sequence and displays both capture and receipt time. Submission rows link to their exact snapshot rather than whatever is current. Provide an inspection view of validated aggregate metrics, not prompts, provider credentials, or raw tool traces.
-
-Do not sum rows of cumulative snapshots, calculate a second competing cache ratio, average model percentiles, substitute zeros for absent fields, or recompute costs in JavaScript. Use backend-derived totals and means; the frontend only formats them. Large token counts remain within the backend's safe integer limit; costs remain decimal strings through rendering.
-
-### 4.3 Comparison
-
-Compare two to four runs side by side from one track release, with one column per run. Include agent/version/configuration digest, state, assistance, points and solved task set, server/agent time, turns, requests, model identities, tokens/cache, latency, tool time, costs and completeness. Show effective infrastructure-policy differences supplied by the backend before metric rows.
-
-Do not declare an overall winner based on missing or self-reported cost fields. Score rank remains independent of telemetry. Display missing values consistently and explain mixed cost bases. A selection spanning different track releases receives a clear validation message and links back to run selection; do not silently merge or normalize incompatible tracks.
-
-## 5. Audit, operations, and acceptance criteria
+## 5. Audit, operations and verification
 
 ### 5.1 Audit and operations
 
-Audit history supports actor, object ID, action and UTC date-range filters, with cursor pagination and links to affected agents/runs/catalog entries. Display actor/source, safe action summary, timestamp and request ID. Never expose raw secret request bodies. Immutable history has no edit/delete buttons.
-
-Operations reports the range project's scoped view of the existing Ainigma worker and ingress services. It shows API/database availability, worker heartbeat, host target/CPU/memory capacity, and outstanding cleanup count from `/platform-status`. Explain unavailable provisioning separately from unavailable scoreboards. Link to affected run targets where the API supplies their IDs; otherwise show aggregate counts without inventing links. Refresh every five seconds. V1 does not provide a runtime terminal, arbitrary host commands, container filesystem browsing, or raw target logs.
+Allow operators to find actions by actor, object, event and time. Show safe summaries and relevant records. Display service availability, worker liveness, effective capacity and pending cleanup independently of run results. The operator interface grants no runtime shell, filesystem or raw log access.
 
 ### 5.2 UI acceptance criteria
 
-Use component/integration tests for forms, response/error handling, formatting and secret lifetimes; browser end-to-end tests for operator workflows; and keyboard/screen-reader checks for accessibility. These are required future implementation checks, not tests executed by this documentation change.
+Use type and boundary tests, browser integration checks, keyboard and screen-reader testing. Apply optional checks when those capabilities ship.
 
-| ID | Scenario and required result |
-| --- | --- |
-| UI-TYPE-01 | A compile-time test rejects passing a queued target to Copy URL. A response decoding test rejects a ready target with a missing or invalid endpoint. A valid ready response enables Copy URL. |
-| UI-SESSION-01 | Verify password and TOTP, refresh, expire the session, and sign out; a missing or invalid factor grants no operator access, the secure server session works, CSRF is sent only to the control-plane API, polling stops on 401, and secrets clear |
-| UI-SESSION-02 | Follow a protected deep link and a malicious external return URL; restore only the valid relative app route after login |
-| UI-KEY-01 | Create a key, copy it explicitly, close the dialog, revisit agent details; only the prefix/metadata remain and no secret exists in storage, URL, logs or later GETs |
-| UI-KEY-02 | Rotate/revoke a key or disable an agent; show access consequences accurately and handle lost issuance responses without automatic repeat issuance |
-| UI-CATALOG-01 | Edit and save task and track drafts with defaults and valid overrides; publish and inspect an immutable task version and track release and confirm existing runs keep pinned content |
-| UI-CATALOG-02 | Encounter invalid image/service/resource settings or a concurrent draft revision; show field errors and preserve local edits without overwriting the server |
-| UI-RUN-01 | Start a run for an agent, lose the response and retry; navigate to one run with the original idempotency key and show its server-derived deadline |
-| UI-RUN-02 | Complete/cancel/expire a run while targets are active; disable invalid actions and display pending cleanup until confirmed terminal |
-| UI-TARGET-01 | Provision, wait for readiness, stop, expire and reprovision; distinguish every lifecycle state and never enable an endpoint before ready |
-| UI-TARGET-02 | Hit a quota, offline worker, readiness failure or cleanup failure; show truthful retry guidance without claiming freed capacity |
-| UI-TARGET-03 | Obtain/rotate a target token and copy a request example; tokens stay out of URLs/storage, examples use placeholders, and no application credentials reach target origins |
-| UI-FLAG-01 | Submit correct, incorrect and already-solved flags; show awarded points/outcome, clear the confirmed input, mark the run assisted and refresh authoritative scores |
-| UI-FLAG-02 | Lose a submission response or expire the run/session with an open form; retry safely when possible and clear/disable sensitive state appropriately |
-| UI-SCORE-01 | Select track releases, ties, assisted/cancelled/running filters and pagination; display server ranks, distinguish provisional rows, and never mix versions or ranking snapshots |
-| UI-METRIC-01 | Render missing, zero, partial and complete metrics, zero-input cache rate, small USD costs and mixed cost bases; no unknown becomes zero and no nonzero cost rounds to zero |
-| UI-METRIC-02 | Receive an old snapshot after a newer one and inspect submission history; current totals remain on the highest sequence and historical links show exact associated snapshots |
-| UI-COMPARE-01 | Compare two to four compatible runs with different models/runtime policies/telemetry completeness; disclose differences and reject comparisons across releases of the same or different tracks |
-| UI-ERROR-01 | Trigger 401/403/404/409/412/422/429/503 and network failures; preserve appropriate data, honor retry timing, and never show an unconfirmed success |
-| UI-A11Y-01 | Complete login, key creation, target controls and flag submission using keyboard and screen reader; focus, labels, errors and status changes are understandable |
-| UI-A11Y-02 | Use a 360-pixel viewport and long names; key actions remain reachable, tables remain interpretable, and status does not depend on color |
-| UI-SECURITY-01 | Render malicious names/descriptions and inspect console, telemetry reporting, URLs, storage and DOM after secret dismissal; no script executes or dismissed secret persists |
-| UI-POLL-01 | Hide/show the tab, change filters rapidly, navigate away and recover from repeated network failures; cancel obsolete requests, avoid overlap, and resume bounded polling |
+| ID             | Observable result                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| UI-TYPE-01     | Reject an invalid ready endpoint. A queued request cannot reach the action for copying a ready URL.                                                                            |
+| UI-SESSION-01  | MFA gates data. CSRF stays on the control origin. Logout, expiry or an account change clears access. Late responses cannot reveal secrets or restore controls.                 |
+| UI-SESSION-02  | Restore valid deep links after login and refuse external redirects.                                                                                                            |
+| UI-KEY-01      | Reveal a manually issued key once. Reopening its record shows only safe metadata.                                                                                              |
+| UI-KEY-02      | Explain rotation and disablement. A lost issuance response never silently creates another key.                                                                                 |
+| UI-CATALOG-01  | Publish updated content while an existing run retains its exact original release.                                                                                              |
+| UI-CATALOG-02  | Explain invalid profiles, missing provenance and edit conflicts without overwriting newer drafts.                                                                              |
+| UI-RUN-01      | A lost create response followed by retry leads to one run and one server deadline.                                                                                             |
+| UI-RUN-02      | Completion, cancellation and expiry close actions while outstanding cleanup remains visible.                                                                                   |
+| UI-TARGET-01   | Distinguish queue, provisioning, readiness, cleanup and terminal outcomes. Prevent solved benchmark restarts.                                                                  |
+| UI-TARGET-02   | Show truthful capacity and recovery guidance through worker and cleanup failures.                                                                                              |
+| UI-TARGET-03   | Issue and rotate scoped access. Request examples use placeholders. Targets receive no control-plane credentials.                                                               |
+| UI-FLAG-01     | Correct, incorrect and already-solved attempts show points and assistance without retaining answers.                                                                           |
+| UI-FLAG-02     | Recover a lost response safely and clear pending secrets when authorization ends.                                                                                              |
+| UI-SCORE-01    | Respect release boundaries, cohort ranks, ties and provisional or cancelled status.                                                                                            |
+| UI-METRIC-01   | Distinguish zero, unknown, unavailable and small nonzero values without changing rank.                                                                                         |
+| UI-METRIC-02   | Late reads cannot replace newer totals. Historical attempts show the correct snapshot.                                                                                         |
+| UI-METRIC-03   | Inspect an overlapping tool and fetch sequence. Show missing outcomes and coverage gaps. Keep client requests distinct from gateway counts and preserve earlier views.         |
+| UI-COMPARE-01  | Disclose differences, reject mixed releases and keep historical estimates distinct from any recalculation.                                                                     |
+| UI-BENCH-01    | Exercise all comparison axes without a proxy. Preserve failed or missing trials through retries.                                                                               |
+| UI-BENCH-02    | Show native, custom and missing measurements accurately. Distinguish optional proxy settlement and rate provenance.                                                            |
+| UI-ERROR-01    | Handle denied, invalid, conflicting, throttled and unavailable operations without claiming success.                                                                            |
+| UI-A11Y-01     | Complete sign-in, key creation, target access and submission by keyboard and screen reader.                                                                                    |
+| UI-A11Y-02     | Keep essential results and controls accessible at narrow widths with long labels and without color cues.                                                                       |
+| UI-SECURITY-01 | Untrusted names render safely. Dismissed secrets leave no visible or persistent copy.                                                                                          |
+| UI-POLL-01     | Hide, navigate, lose connectivity and return. Refresh remains bounded and resumes without stale overwrites.                                                                    |
+| UI-ASTRO-01    | An authenticated operator can open a run and navigate to its scoreboard with scripts disabled. Live updates enhance the same page without losing focus or duplicating actions. |
 
 ### 5.3 End-to-end release path
 
-Run the following checks with the range API, both client packages, the local range Supabase project and a disposable fixture image on the [development stack](../../../infra/dev/README.md). A preloaded release fixture exercises the same catalog and runtime contracts independently of the publisher package.
-
-1. Bootstrap/login, register an agent, manually issue a key, and publish a task version and a track release.
-2. Use the agent API key to create a run, provision a target, obtain a target token, and access the task over the gateway.
-3. Submit a valid flag with a populated cumulative telemetry envelope, retry it, and finish with a final snapshot.
-4. Observe one solve and one set of cumulative totals on the correct track release scoreboard; confirm target access ends and resources are cleaned up.
-5. Start a second run, submit an operator flag and verify its assisted status; revoke the agent key while this run and target are still active and verify subsequent agent REST/target access is rejected. Complete through the operator UI and verify the assisted-run scoreboard filter.
-
-Validate these scenarios together with the [backend acceptance criteria](platform-backend.md#10-backend-acceptance-criteria). No UI workflow may weaken their authorization, isolation, accounting, or immutable-history rules.
+Use the [shared evaluation and failure scenarios](test-plan.md#2-integration-through-real-use-cases) for the operator workflow. Inspect results through the operator app after a fresh login. Repeat the comparison workflow with and without optional services as they become available.

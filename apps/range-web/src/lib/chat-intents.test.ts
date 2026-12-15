@@ -155,6 +155,17 @@ describe("restricted chat text", () => {
     ).toBeUndefined();
   });
 
+  it("resolves exact model IDs that contain a provider namespace", () => {
+    const namespaced = {
+      ...choices,
+      model: [{ ref: "namespaced", label: "Model V1", aliases: ["org/Model-V1"] }],
+    };
+    expect(resolveChat("Choose model org/Model-V1", namespaced)).toEqual({
+      intent: "choose_model",
+      ref: "namespaced",
+    });
+  });
+
   it("declines requests whose punctuation could distinguish two labels", () => {
     const similarLabels: ChatChoices = {
       ...choices,

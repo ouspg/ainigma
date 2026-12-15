@@ -11,13 +11,17 @@ nix develop .#range -c vp run --filter @ainigma/range-operator build --mode demo
 
 ## Local catalog and API
 
-The Astro development server on `http://localhost:55410` proxies requests to the local Rust API on port 55411. Follow the [range setup](../../infra/dev/README.md#range). With the range database running, use `vp run dev:workers range register` if the workers have not run yet. Set `RANGE_CATALOG_OWNER` to the enabled operator's UUID. To use compatible endpoints, also set `RANGE_COMPATIBLE_FILE`. Start the API and browser sign-in supervisor together with `nix develop .#range -c vp run range:console:api`. The launcher reads the local API password from Vault and the public Supabase settings from the CLI. This command leaves the Astro process alone. A trusted runner using this API needs `RANGE_AGENT_API_PORT=55411` in both the host and isolated participant.
+Follow the [range setup](../../infra/dev/README.md#range). With the range database and operator ready, run `vp run range:start` in the range shell and open [the console](http://localhost:55410). Astro forwards `/v1/` to the same Rust API on port 55400 that serves agents. This API manages subscriptions, model discovery and chat. The catalog belongs to the development operator by default. To use a different enabled operator or approved compatible endpoints, set `RANGE_CATALOG_OWNER` or `RANGE_COMPATIBLE_FILE` before launch.
 
 ## Models and evaluations
 
 Use **Models & harnesses** to connect providers and review their available models, thinking levels and harnesses. The ChatGPT connection also accepts a pasted Codex `auth.json` as an optional alternative to browser sign-in; the JSON is validated in the browser and server before the credentials are stored. OpenAI-compatible host profiles and key handling are documented in the range API's [approved endpoint setup](../../crates/ainigma-range-api/compatible.md). The range project stores provider keys and [ChatGPT tokens](../../packages/range-evaluation-runner/README.md#connect-the-subscription) encrypted in Supabase Vault.
 
 Create and start work from **Evaluations**. Choose a published release, enabled agent and one or more challenges, then configure a model, harness, optional thinking level, repetitions and timeout. Add multiple configurations to compare them in one evaluation. The page shows the planned trial count and stores the evaluation, per-trial results and per-challenge averages in recent evaluation history. The provider default omits the effort override. The operator chat model is independent.
+
+## Operator chat
+
+Open **Chat** and select **Choose a chat model** to use a connected provider for [free-text chat](../../cyber-range/README.md#use-operator-chat). The default **Local guide** handles console shortcuts in this tab without using credits. A connected model receives the submitted message, up to four recent exchanges, a section name and static guidance. Keep secrets out of the conversation. Closing the panel clears the transcript.
 
 ## Estimated token prices
 

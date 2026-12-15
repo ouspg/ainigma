@@ -136,12 +136,14 @@ enum Entry {
     Starting {
         spec: SandboxSpec,
         op: Op,
+        reconnecting: bool,
     },
     /// `since` orders it against liveness observations: one that began
     /// before the sandbox ran cannot declare it dead.
     Running {
         spec: SandboxSpec,
         since: u64,
+        ready: bool,
     },
     Died {
         spec: SandboxSpec,
@@ -156,7 +158,7 @@ enum Entry {
 /// The state a stop started from, restored when the stop fails.
 #[derive(Debug, Clone, Copy)]
 enum Settled {
-    Running,
+    Running { ready: bool },
     Died,
 }
 
@@ -335,6 +337,7 @@ impl SandboxSupervisor {
             Entry::Running {
                 spec,
                 since: self.next_seq(),
+                ready: true,
             }
         } else {
             if running {
@@ -456,8 +459,7 @@ impl SandboxSupervisor {
         }
         let name = spec.instance_id();
         self.ensure_idle(&name)?;
-        let held_port = match self.sandboxes.get(&name) {
-            None => None,
+        let running = match self.sandboxes.get(&name) {
             Some(Entry::Running { spec: existing, .. } | Entry::Died { spec: existing })
                 if !same_immutable_spec(existing, &spec) =>
             {
@@ -465,12 +467,13 @@ impl SandboxSupervisor {
                     "the existing sandbox has a different immutable specification".to_string(),
                 ));
             }
-            Some(Entry::Running { spec: existing, .. }) => existing.host_port(),
-            Some(_) => None,
+            Some(Entry::Running { spec, .. }) => Some(spec),
+            _ => None,
         };
+        let reconnecting = running.is_some();
         self.admit(&spec, &name)?;
         if let Some(service) = spec.service.as_mut() {
-            service.host_port = Some(match held_port {
+            service.host_port = Some(match running.and_then(SandboxSpec::host_port) {
                 Some(port) => port,
                 None => self.allocate_port(&name, service.host_port)?,
             });
@@ -487,7 +490,14 @@ impl SandboxSupervisor {
                 result,
             });
         });
-        self.sandboxes.insert(name, Entry::Starting { spec, op });
+        self.sandboxes.insert(
+            name,
+            Entry::Starting {
+                spec,
+                op,
+                reconnecting,
+            },
+        );
         Ok(())
     }
 
@@ -500,7 +510,7 @@ impl SandboxSupervisor {
         self.unadopted.remove(name);
         let known = match self.sandboxes.remove(name) {
             None => None,
-            Some(Entry::Running { spec, .. }) => Some((spec, Settled::Running)),
+            Some(Entry::Running { spec, ready, .. }) => Some((spec, Settled::Running { ready })),
             Some(Entry::Died { spec }) => Some((spec, Settled::Died)),
             Some(busy) => {
                 self.sandboxes.insert(name.clone(), busy);
@@ -523,7 +533,9 @@ impl SandboxSupervisor {
             .collect();
         for name in settled {
             let known = match self.sandboxes.remove(&name) {
-                Some(Entry::Running { spec, .. }) => Some((spec, Settled::Running)),
+                Some(Entry::Running { spec, ready, .. }) => {
+                    Some((spec, Settled::Running { ready }))
+                }
                 Some(Entry::Died { spec }) => Some((spec, Settled::Died)),
                 _ => None,
             };
@@ -611,28 +623,61 @@ impl SandboxSupervisor {
             return;
         }
         let current = matches!(self.sandboxes.get(&name), Some(Entry::Starting { op: started, .. }) if started.id == op);
-        let Some(Entry::Starting { spec, .. }) =
-            current.then(|| self.sandboxes.remove(&name)).flatten()
+        let Some(Entry::Starting {
+            spec, reconnecting, ..
+        }) = current.then(|| self.sandboxes.remove(&name)).flatten()
         else {
             return;
         };
         match result {
             Ok(()) => {
                 let since = self.next_seq();
-                self.sandboxes
-                    .insert(name.clone(), Entry::Running { spec, since });
+                self.sandboxes.insert(
+                    name.clone(),
+                    Entry::Running {
+                        spec,
+                        since,
+                        ready: true,
+                    },
+                );
                 events.push(SandboxEvent::Started { instance_id: name });
             }
             Err(error) => {
-                if let Some(port) = spec.host_port() {
+                if let Some(port) = self.failed_start(name.clone(), spec, reconnecting) {
                     self.ports.free(port);
                 }
-                self.sandboxes.insert(name.clone(), Entry::Died { spec });
                 events.push(SandboxEvent::StartFailed {
                     instance_id: name,
                     error: error.to_string(),
                 });
             }
+        }
+    }
+
+    /// Return the port a fresh launch can release (or hold for a late boot).
+    /// A failed reconnect proves nothing about termination. Its original
+    /// reservation stays with the sandbox for retry, observation or cleanup.
+    fn failed_start(
+        &mut self,
+        name: InstanceId,
+        spec: SandboxSpec,
+        reconnecting: bool,
+    ) -> Option<u16> {
+        if reconnecting {
+            let since = self.next_seq();
+            self.sandboxes.insert(
+                name,
+                Entry::Running {
+                    spec,
+                    since,
+                    ready: false,
+                },
+            );
+            None
+        } else {
+            let port = spec.host_port();
+            self.sandboxes.insert(name, Entry::Died { spec });
+            port
         }
     }
 
@@ -654,7 +699,7 @@ impl SandboxSupervisor {
         };
         match result {
             Ok(()) => {
-                if let Some((spec, Settled::Running)) = &known
+                if let Some((spec, Settled::Running { .. })) = &known
                     && let Some(port) = spec.host_port()
                 {
                     self.ports.free(port);
@@ -715,16 +760,20 @@ impl SandboxSupervisor {
             .collect();
         for name in overdue {
             match self.sandboxes.remove(&name) {
-                Some(Entry::Starting { spec, op }) => {
+                Some(Entry::Starting {
+                    spec,
+                    op,
+                    reconnecting,
+                }) => {
+                    let port = self.failed_start(name.clone(), spec, reconnecting);
                     self.abandoned.insert(
                         op.id,
                         Abandoned {
                             name: name.clone(),
-                            port: spec.host_port(),
+                            port,
                             until: now + self.config.provisioning_timeout,
                         },
                     );
-                    self.sandboxes.insert(name.clone(), Entry::Died { spec });
                     events.push(SandboxEvent::StartFailed {
                         instance_id: name,
                         error: "the start did not finish within the provisioning timeout"
@@ -757,9 +806,10 @@ impl SandboxSupervisor {
     /// Restore the state a failed stop started from; its port was never freed.
     fn restore(&mut self, name: InstanceId, known: Option<(SandboxSpec, Settled)>) {
         let entry = match known {
-            Some((spec, Settled::Running)) => Entry::Running {
+            Some((spec, Settled::Running { ready })) => Entry::Running {
                 spec,
                 since: self.next_seq(),
+                ready,
             },
             Some((spec, Settled::Died)) => Entry::Died { spec },
             None => return,
@@ -776,7 +826,7 @@ impl SandboxSupervisor {
         // Only a running sandbox still holds its port; a dead one released it
         // and another sandbox may use it now.
         let host_port = match &known {
-            Some((spec, Settled::Running)) => spec.host_port(),
+            Some((spec, Settled::Running { .. })) => spec.host_port(),
             _ => None,
         };
         let op = self.new_op(2 * self.config.stop_policy.confirm_timeout);
@@ -900,7 +950,8 @@ impl Entry {
     fn state(&self) -> SandboxState {
         match self {
             Entry::Starting { .. } => SandboxState::Starting,
-            Entry::Running { .. } => SandboxState::Running,
+            Entry::Running { ready: true, .. } => SandboxState::Running,
+            Entry::Running { ready: false, .. } => SandboxState::Unready,
             Entry::Died { .. } => SandboxState::Died,
             Entry::Stopping { .. } => SandboxState::Stopping,
         }
@@ -981,6 +1032,7 @@ mod tests {
         spec.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port,
+            readiness: Default::default(),
         });
         spec
     }
@@ -1130,8 +1182,24 @@ mod tests {
     fn restarting_a_running_sandbox_checks_it_and_keeps_its_port() {
         let engine = FakeEngine::default();
         let adopted = with_service(lab_spec(1), Some(40060));
-        engine.insert(&adopted, true);
+        let mut legacy = serde_json::to_value(&adopted).unwrap();
+        legacy["service"]
+            .as_object_mut()
+            .unwrap()
+            .remove("readiness");
+        engine.insert_labelled(
+            adopted.instance_id().as_str(),
+            Some(legacy.to_string()),
+            true,
+        );
         let mut supervisor = supervisor(&engine);
+        let mut changed = with_service(lab_spec(1), None);
+        changed.service.as_mut().unwrap().readiness =
+            ainigma_task_service::Readiness::legacy_http();
+        assert!(matches!(
+            supervisor.start(changed),
+            Err(WorkerError::InvalidSpec(_))
+        ));
         // A redelivered provision carries no port; the running sandbox keeps
         // the one it was created with.
         supervisor.start(with_service(lab_spec(1), None)).unwrap();

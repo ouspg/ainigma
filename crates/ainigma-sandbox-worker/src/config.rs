@@ -1,4 +1,5 @@
 use crate::error::{Result, WorkerError};
+use ainigma_task_service::Readiness;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -64,6 +65,7 @@ pub enum IsolationProfile {
     SetuidExercise,
     /// Assigned by a fenced range delivery. Only the public deadline enters
     /// engine state. Generation images already contain their private inputs.
+    /// The historical name is part of the engine label, independent of the probe.
     RangeHttp { deadline_epoch: u64 },
 }
 
@@ -193,11 +195,38 @@ impl ResourceSpec {
 
 /// A guest TCP service mapped to a worker-owned loopback host port.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ServiceSpec {
     /// Port the guest's service listens on.
     pub guest_port: u16,
     /// Host loopback port allocated from the worker-owned range.
     pub host_port: Option<u16>,
+    /// Checked on both initial launch and reconnect.
+    pub readiness: Readiness,
+}
+
+impl ServiceSpec {
+    /// Host-port allocation is optional only before the supervisor admits a launch.
+    pub(crate) fn allocated_port(&self) -> Result<u16> {
+        self.host_port.ok_or_else(|| {
+            WorkerError::InvalidSpec("service requires an allocated host port".into())
+        })
+    }
+
+    /// Defaults for releases and engine labels predating service declarations.
+    pub(crate) fn legacy(isolation: IsolationProfile, teaching_port: u16) -> Self {
+        let (guest_port, readiness) = match isolation {
+            IsolationProfile::RangeHttp { .. } => (8080, Readiness::legacy_http()),
+            IsolationProfile::Standard | IsolationProfile::SetuidExercise => {
+                (teaching_port, Readiness::Tcp {})
+            }
+        };
+        Self {
+            guest_port,
+            host_port: None,
+            readiness,
+        }
+    }
 }
 
 /// Runtime-neutral image inputs. Backends resolve these without giving a
@@ -271,10 +300,10 @@ impl SandboxSpec {
             && (self.runtime != SandboxRuntime::Podman
                 || !matches!(self.image, ImageRef::Local(_))
                 || self.resources != ResourceSpec::default()
-                || self.service.as_ref().map(|service| service.guest_port) != Some(8080))
+                || self.service.is_none())
         {
             return Err(WorkerError::InvalidSpec(
-                "unsupported range HTTP sandbox profile".into(),
+                "unsupported range sandbox profile".into(),
             ));
         }
         self.validate_service()
@@ -354,6 +383,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(PORT_RANGE_START),
+            readiness: Readiness::Ssh {},
         });
         let recorded = serde_json::to_string(&value).expect("serialize");
         assert_eq!(
@@ -416,6 +446,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 0,
             host_port: None,
+            readiness: Readiness::Tcp {},
         });
         let error = value
             .validate()
@@ -429,6 +460,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(9999),
+            readiness: Readiness::Tcp {},
         });
         let error = value
             .validate()
@@ -442,6 +474,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(PORT_RANGE_START),
+            readiness: Readiness::Tcp {},
         });
         value
             .validate()
@@ -483,6 +516,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: None,
+            readiness: Readiness::Tcp {},
         });
         value
             .validate()

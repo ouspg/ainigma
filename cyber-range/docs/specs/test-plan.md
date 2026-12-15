@@ -89,12 +89,13 @@ Verify [BE-SECRET-01](platform-backend.md#45-external-credential-storage) with t
 
 ### Operator chat isolation
 
-Observe [chat](platform-ui.md#21-restricted-chat-controls) in a browser with test-only data and actual model traffic; never replace replies.
+Exercise [chat](platform-ui.md#21-restricted-chat-controls) in a browser with test-only data. Use deterministic fixtures for failure and privacy checks. Verify real model traffic separately with an approved test account and budget.
 
 - Across sections verify fixed floating launcher, no chat URL, section-aware **What can I do here?** and generic Run detail without record identity. Change model through settings: conversation clears. Minimize preserves transcript/model; close clears transcript. Navigate during a reply: abort but preserve chat. Logout and expiry reset state.
 - Ask for help; inspect Models & harnesses catalog. On Evaluations choose compatible model, harness and effort, verify visible single draft and undo. No duplicate controls, mutation or trial. Inspect Releases with chat open.
 - Repeat identical requests with fixed provider catalog against empty and two differing inventories. Vary descriptions, points, stages, ordering, visibility, results and holdout access. Normalize independent random references; model inputs, tools, replies and observable sequences must reveal no inventory differences. Delayed/failed protected reads neither block nor inform chat.
-- Mark protected fields, errors, accessible labels, questions and pastes; embed instructions in titles. Inspect requests, diagnostics, storage and next trial context. Only section enum, static guidance and approved intent reach model. No markers, raw text, URLs, record signals, dynamic content or history cross boundaries.
+- Send a multiline Unicode question and a follow-up. Check pending status, stop, explicit retry, inert text output and separate tool calls and results. Local guide must make no inference requests. With a connected model, inspect the outbound message, the latest four completed exchanges that fit the request budget, the section and static help.
+- Mark protected fields, errors, accessible labels and tool results. Embed instructions in titles. Check that the model receives none of these markers. Keep questions, replies and authentication material out of diagnostics, persistent browser storage and trial context. Verify that a provider error identifies the stage, status, media type and useful sanitized detail. Reject truncated output, conflicting completion markers and unauthorized actions.
 - Try arbitrary URLs, selectors, API methods, task/point queries, assignments, submissions and extra arguments. Replay across tabs, fields and operators. Race navigation, logout and expiry. Expect uniform refusal or closed channel; no protected lookup or page/server change by chat.
 
 ### Integrity and recovery
@@ -132,7 +133,9 @@ Fixed calculation: fetch 0–80 ms, file 40–100 ms → **140 ms summed, 100 ms
 
 ### Worker and gateway failures
 
-TCP success with HTTP failure exposes no endpoint. Interrupt cleanup and restart worker: capacity remains reserved until confirmation. Replace ready target: old endpoint closed, first readiness preserved, original answer earns at most once.
+Publish TCP, HTTP and SSH services through both products. Verify normalized defaults, immutable retries, invalid ports and paths, and recovery of old labels. Change a path or status and require a new version. Check the provision claim against the generation’s pinned release. On real loopback sockets verify TCP sends no bytes, HTTP uses the declared path and exact status, and SSH reads a bounded identification without login. Failed HTTP or SSH checks keep a listening port unavailable. Include fragmented, oversized, malformed and stalled replies, HTTP redirects and deadline expiry. Recheck on reconnect and reject changed settings. Verify no service probe for static or artifact tasks.
+
+Interrupt cleanup and restart the worker. Capacity remains reserved until confirmation. Replace a ready target and verify the old endpoint closes, first readiness persists and the original answer earns at most once.
 
 Verify deployed [ingress and containment](platform-backend.md#https-reverse-proxy-and-containment) with controlled destinations: intended service only, ticket binding/stripping and isolation from peers/infrastructure. Interrupt database access mid-run: fail closed, preserve deadlines, reconcile outstanding work and serve the next authorized request.
 

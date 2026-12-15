@@ -16,7 +16,6 @@ import { answer, identifier, inference, report } from "./protocol.ts";
 
 import { codex } from "./codex.ts";
 import { chatgpt, PlanLimit, PlanUnavailable, SignInRequired } from "./chatgpt.ts";
-import { accessToken } from "./chatgpt-profile.ts";
 
 export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
   const harnessId = identifier.parse(harness.id);
@@ -34,10 +33,10 @@ export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
     if (name !== "chatgpt") throw new Error("Unknown model provider");
     switch (method) {
       case "ainigma-acp-v2":
-        return { ...chatgpt(selection, harness.decision, accessToken), harness: method };
+        return { ...chatgpt(selection, harness.decision), harness: method };
       case "codex":
         return {
-          ...codex(selection, harness.decision, accessToken),
+          ...codex(selection, harness.decision),
           harness: method,
           harness_version: codexVersion,
         };

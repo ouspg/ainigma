@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import * as profile from "./chatgpt-profile.ts";
 import { codex, codexExecutable } from "./codex.ts";
+import { fixturePlan } from "./fixture-plan.ts";
 import { policy } from "./fixture-policy.ts";
 import { createHost } from "./host.ts";
 
@@ -15,9 +15,6 @@ const diagnostic = "fixture-private-diagnostic";
 const prompt = "Approve an invoice of 24?";
 const decision = z.strictObject({ approve: z.boolean() });
 const text = '{"approve":true}';
-const selected = { visibility: "list", slug: model, display_name: "Fixture Model" };
-const network = vi.fn<typeof fetch>();
-const token = vi.fn<(_signal: AbortSignal) => Promise<string>>();
 const threadId = "4687bf21-6e25-43b6-9d8a-fb5691afdf7e";
 const turnId = "9559e971-c0a0-4d1f-8ac3-ae4a521fd2e7";
 const userAgent = "Ainigma Range/0.171.0 (NixOS 26.11.0; x86_64) unknown (Ainigma Range; 0.1.0)";
@@ -55,24 +52,20 @@ const jsonl = (...frames: unknown[]) =>
 const success = jsonl(answer(), accounting(), complete());
 
 let dir: string;
+let plan: ReturnType<typeof fixturePlan>;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "codex-fixture-"));
-  vi.stubGlobal(
-    "fetch",
-    network.mockReset().mockResolvedValueOnce(Response.json({ models: [selected] })),
-  );
-  token.mockReset().mockResolvedValue(grant);
   vi.stubEnv("PATH", dir);
   vi.stubEnv("TMPDIR", dir);
   vi.stubEnv("HOME", join(dir, "ambient-home"));
   vi.stubEnv("CODEX_HOME", join(dir, "ambient-codex"));
   vi.stubEnv("ACCESS_TOKEN", diagnostic);
   for (const name of hostOnlySecrets) vi.stubEnv(name, diagnostic);
+  plan = fixturePlan(dir);
+  await plan.reply({ access_token: grant });
 });
 afterEach(async () => {
-  vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -168,27 +161,17 @@ input.on("line", (line) => {
 }
 
 const invoke = (signal = AbortSignal.timeout(4_000), input = prompt) =>
-  codex({ model }, decision, token).infer(input, signal);
+  codex({ model }, decision).infer(input, signal);
 const started = async () => JSON.parse(await readFile(join(dir, "started"), "utf8"));
 const requests = async () =>
   (await readFile(join(dir, "requests"), "utf8"))
     .trimEnd()
     .split("\n")
     .map((line) => JSON.parse(line));
-const fixtureFiles = ["codex", "requests", "started"];
-
-function checkCatalogRequest() {
-  expect(network).toHaveBeenCalledOnce();
-  expect(token).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
-  const [url, options] = network.mock.calls[0]!;
-  expect(url).toBe("https://api.openai.com/v1/models");
-  const request = new Request(url, options);
-  expect(request.method).toBe("GET");
-  expect(request.headers.get("authorization")).toBe("Bearer " + grant);
-}
+const fixtureFiles = ["ainigma-range-api", "calls", "codex", "requests", "started"];
 
 describe("Codex app server", () => {
-  it("uses the same plan grant for discovery and one isolated structured turn", async () => {
+  it("requests one grant without the prompt and runs one isolated structured turn", async () => {
     await fixture();
     await expect(invoke()).resolves.toStrictEqual({
       text,
@@ -200,7 +183,9 @@ describe("Codex app server", () => {
         tool_calls: 0,
       },
     });
-    checkCatalogRequest();
+    expect((await plan.calls()).map((turn) => turn.request)).toEqual([
+      { action: "prepare_codex", model },
+    ]);
     const info = await started();
     expect(info).toMatchObject({
       files: [],
@@ -213,6 +198,7 @@ describe("Codex app server", () => {
       expect(info.env).not.toContain(name);
     }
     expect(info.args).toContain("app-server");
+    expect(info.args.join(" ")).toContain('base_url="https://api.openai.com/v1"');
     expect(info.args.join(" ")).not.toContain(prompt);
     expect(info.args.join(" ")).not.toContain(grant);
     const calls = await requests();
@@ -245,21 +231,9 @@ describe("Codex app server", () => {
   });
 
   it("configures the Codex backend for imported Codex credentials", async () => {
-    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    const imported = [
-      encode({ alg: "RS256", kid: "fixture" }),
-      encode({
-        client_id: "app_EMoamEEZ73f0CkXaXp7hrann",
-        "https://api.openai.com/auth": { chatgpt_account_id: "workspace-1" },
-      }),
-      "signature",
-    ].join(".");
-    token.mockResolvedValue(imported);
+    await plan.reply({ access_token: grant, account_id: "workspace-1" });
     await fixture();
     await expect(invoke()).resolves.toMatchObject({ text });
-    expect(network.mock.calls[0]?.[0]).toBe(
-      "https://chatgpt.com/backend-api/codex/models?client_version=0.171.0",
-    );
     const info = await started();
     const config = info.args.join(" ");
     expect(config).toContain('base_url="https://chatgpt.com/backend-api/codex"');
@@ -269,14 +243,6 @@ describe("Codex app server", () => {
 
   it("sends the advertised effort on turn/start and rejects a stale choice before launching Codex", async () => {
     await fixture();
-    vi.spyOn(profile, "accessToken").mockResolvedValue(grant);
-    const levels = [{ effort: "high" }, { effort: "low" }];
-    network
-      .mockReset()
-      .mockResolvedValueOnce(
-        Response.json({ models: [{ ...selected, supported_reasoning_levels: levels }] }),
-      )
-      .mockResolvedValueOnce(Response.json({ models: [selected] }));
     const provider = createHost(policy).selectProvider("chatgpt", "codex", {
       model,
       effort: "low",
@@ -288,11 +254,14 @@ describe("Codex app server", () => {
       method: "turn/start",
       params: { effort: "low" },
     });
+    await plan.reply({ error: "invalid_selection" });
     await expect(provider.infer(prompt, AbortSignal.timeout(4000))).rejects.toThrow(
       /^ChatGPT inference failed$/,
     );
     expect(await requests()).toHaveLength(4);
-    expect(network).toHaveBeenCalledTimes(2);
+    expect((await plan.calls()).map((turn) => turn.request)).toEqual(
+      Array(2).fill({ action: "prepare_codex", model, effort: "low" }),
+    );
   });
 
   it("keeps an explicit negative decision separate from turn failure", async () => {
@@ -433,19 +402,20 @@ describe("Codex app server", () => {
     await expect(invoke()).rejects.toThrow(/^ChatGPT inference failed$/);
   });
 
-  it("checks the current plan catalog before starting the client", async () => {
-    network.mockReset().mockResolvedValueOnce(
-      Response.json({
-        models: [
-          { ...selected, visibility: "hidden" },
-          { ...selected, slug: "another-model" },
-        ],
-      }),
-    );
+  it.each([
+    { error: "invalid_selection" },
+    { text, usage: { tool_calls: 0 } },
+    { access_token: grant, refresh_token: diagnostic },
+    { access_token: "bad token" },
+    { access_token: grant, account_id: 'workspace"\n' },
+  ])("rejects a failed or malformed grant before starting the client", async (reply) => {
+    await plan.reply(reply);
     await fixture();
     await expect(invoke()).rejects.toThrow(/^ChatGPT inference failed$/);
-    checkCatalogRequest();
-    expect(await readdir(dir)).toEqual(["codex"]);
+    expect((await plan.calls()).map((turn) => turn.request)).toEqual([
+      { action: "prepare_codex", model },
+    ]);
+    expect((await readdir(dir)).sort()).toEqual(["ainigma-range-api", "calls", "codex"]);
   });
 
   it("waits for exit and removes the workspace on cancellation", async () => {
@@ -474,13 +444,13 @@ describe("Codex app server", () => {
 
   it("fails if the executable is unavailable and cleans up the workspace", async () => {
     await expect(invoke()).rejects.toThrow(/^ChatGPT inference failed$/);
-    expect(await readdir(dir)).toEqual([]);
+    expect((await readdir(dir)).sort()).toEqual(["ainigma-range-api", "calls"]);
   });
 
   it("validates inputs and honors prior cancellation before accessing the plan", async () => {
-    expect(() => codex({ model: "--profile" }, decision, token)).toThrow(/^Invalid Codex model$/);
+    expect(() => codex({ model: "--profile" }, decision)).toThrow(/^Invalid Codex model$/);
     // @ts-expect-error The public boundary also receives untyped JavaScript inputs.
-    expect(() => codex(undefined, decision, token)).toThrow(/^Invalid Codex model$/);
+    expect(() => codex(undefined, decision)).toThrow(/^Invalid Codex model$/);
     await expect(invoke(AbortSignal.abort(diagnostic))).rejects.toThrow(
       /^ChatGPT cancelled or timed out$/,
     );
@@ -489,9 +459,7 @@ describe("Codex app server", () => {
         /^ChatGPT inference failed$/,
       );
     }
-    expect(token).not.toHaveBeenCalled();
-    expect(network).not.toHaveBeenCalled();
-    expect(await readdir(dir)).toEqual([]);
+    expect(await readdir(dir)).toEqual(["ainigma-range-api"]);
   });
 });
 

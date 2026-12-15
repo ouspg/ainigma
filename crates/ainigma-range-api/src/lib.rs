@@ -21,6 +21,7 @@ use tokio::{
 };
 
 pub const COOKIE: &str = "__Host-range_session";
+pub const REFRESH_COOKIE: &str = "__Host-range_refresh";
 
 pub fn target_authority(instance: uuid::Uuid) -> String {
     format!("{instance}.targets.test:55401")

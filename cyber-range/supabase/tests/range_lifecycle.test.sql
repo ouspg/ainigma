@@ -22,18 +22,15 @@ declare
   v_user uuid := t.user_id(p_persona);
   v_factor uuid := gen_random_uuid();
   v_session uuid := gen_random_uuid();
-  v_token text := 'rs_' || encode(extensions.gen_random_bytes(32), 'hex');
 begin
-  update auth.users set email_confirmed_at = clock_timestamp(),
-    encrypted_password = encode(extensions.gen_random_bytes(32), 'hex') where id = v_user;
+  perform private.register_range_operator(v_user, p_track);
+  update auth.users set email_confirmed_at = clock_timestamp() where id = v_user;
   insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at)
   values (v_factor, v_user, 'totp', 'verified', clock_timestamp(), clock_timestamp());
   insert into auth.sessions (id, user_id, factor_id, aal, created_at, updated_at)
   values (v_session, v_user, v_factor, 'aal2', clock_timestamp(), clock_timestamp());
-  perform private.register_range_operator(v_user, p_track);
-  perform private.range_login(v_token, jsonb_build_object(
-    'user_id', v_user, 'factor_id', v_factor, 'session_id', v_session));
-  perform t.remember(p_persona || '-session', v_token);
+  perform private.range_login(v_session::text, '{}');
+  perform t.remember(p_persona || '-session', v_session::text);
 end
 $function$;
 select t.login_operator('staff', t.ref('track'));
@@ -41,12 +38,13 @@ select t.login_operator('emptyParticipant', t.ref('track'));
 select t.login_operator('owner', 'another-track');
 
 -- Exercise inventory attestation and publication with a synthetic challenge.
+select t.remember('task-service', '{"port":9080,"readiness":{"type":"http","path":"/health/v1","status":204}}');
 select t.remember('inventory', jsonb_build_object(
   'track_key', t.ref('track'), 'version', '1.0.0', 'duration_seconds', 3600,
   'ingress', '{"ticket_ttl_seconds":137,"max_concurrent_sessions":4,"bucket_capacity":12}'::jsonb,
   'tasks', jsonb_build_array(jsonb_build_object(
     'key', 'test-answer', 'version', '1.0.0', 'digest', repeat('b', 64), 'points', 100,
-    'alias', 'fixture-answer', 'stages', '[
+    'alias', 'fixture-answer', 'service', t.ref('task-service')::jsonb, 'stages', '[
       {"id":"start","weight":1,"required":true,"flag":{"kind":"pure_random"}},
       {"id":"finish","weight":2,"required":true,"flag":{"kind":"pure_random"}}
     ]'::jsonb)))::text);
@@ -88,6 +86,13 @@ select t.denied('ainigma_artifact_builder', $$select private.register_range_inve
 select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(
   t.id('builder-process'), jsonb_set(t.ref('inventory')::jsonb, '{tasks,0,alias}', '"test-answer"'))$$,
   'PT400', 'invalid_range_inventory', 'task aliases cannot collide with task keys');
+select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(
+  t.id('builder-process'), jsonb_set(t.ref('inventory')::jsonb, '{tasks,0,service}', 'null'))$$,
+  'PT400', 'invalid_http_task', 'inventory rejects a null service');
+select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(
+  t.id('builder-process'),
+  jsonb_set(t.ref('inventory')::jsonb, '{tasks,0,service,readiness,path}', '"/health?probe"'))$$,
+  'PT400', 'invalid_http_task', 'inventory refuses a service with an HTTP query string');
 select t.remember('manifest', t.value('ainigma_artifact_builder', $$select private.register_range_inventory(
   t.id('builder-process'), t.ref('inventory')::jsonb)$$));
 select t.is_json('ainigma_range_api', $$select private.range_challenges(t.ref('staff-session'), '{}')$$,
@@ -104,6 +109,9 @@ select t.is('ainigma_artifact_builder', $$select private.register_range_inventor
 select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(
   t.id('builder-process'), jsonb_set(t.ref('inventory')::jsonb, '{tasks,0,points}', '101'))$$,
   'PT409', 'builder_already_registered', 'a process cannot overwrite its attested inventory');
+select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(
+  t.id('builder-process'), jsonb_set(t.ref('inventory')::jsonb, '{tasks,0,service,port}', '9081'))$$,
+  'PT409', 'builder_already_registered', 'a process cannot change the port of an attested service');
 select t.row_count('private.range_manifests', jsonb_build_object('track_key', t.ref('track')), 1,
   'registration retries and conflicts leave one immutable manifest');
 select t.row_count('private.range_audit', jsonb_build_object('action', 'register_inventory',
@@ -111,9 +119,11 @@ select t.row_count('private.range_audit', jsonb_build_object('action', 'register
   'an inventory retry keeps one registration audit event');
 select extensions.ok((select source_revision = t.ref('source-digest')
     and image_digest = t.ref('source-digest') and image_ref = 'source://sha256/' || t.ref('source-digest')
-    and task#>>'{0,image_digest}' = repeat('b', 64) and policy = private.range_layer_policy(137)
+    and task#>>'{0,image_digest}' = repeat('b', 64)
+    and task#>'{0,service}' = t.ref('task-service')::jsonb
+    and policy = private.range_layer_policy(137) - 'port' - 'readiness'
   from private.range_manifests where digest = t.ref('manifest')),
-  'the registered manifest pins source and the layer policy without a built image');
+  'the registered manifest pins source, task service, and layer policy');
 select t.row_count('private.track_releases', jsonb_build_object('track_release_digest', t.ref('manifest')), 0,
   'a builder registration does not publish a release');
 select t.denied('ainigma_artifact_builder', $$select private.range_challenges(t.ref('staff-session'), '{}')$$,
@@ -220,6 +230,9 @@ select t.remember('published', t.value('ainigma_range_api', $$select private.ran
   t.ref('staff-session'), t.ref('publish-body')::jsonb)$$));
 select t.remember('release', t.ref('published')::jsonb->>'release_id'),
   t.remember('offering', t.ref('published')::jsonb->>'offering_id');
+select extensions.is((select service from private.track_release_tasks
+    where track_release_id = t.id('release') and task_key = 'test-answer'),
+  t.ref('task-service')::jsonb, 'publication maps the approved service to the release task');
 select t.is_json('ainigma_range_api', $$select private.range_publish(
   t.ref('staff-session'), t.ref('publish-body')::jsonb)$$,
   t.ref('published')::jsonb, 'publication retries preserve release, offering, and task identities');
@@ -230,7 +243,7 @@ select t.row_count('private.range_audit', jsonb_build_object('action', 'publish'
 savepoint publication_history;
 with variants as (
   select track_key, repeat('c',40) as revision, image_digest, image_ref, duration_seconds + delta as duration,
-    task, private.range_layer_policy(ttl) as policy
+    task, private.range_layer_policy(ttl) - 'port' - 'readiness' as policy
   from private.range_manifests cross join (values (0,137), (-1,137), (0,138)) as config(delta,ttl)
   where digest = t.ref('manifest')
 )
@@ -274,11 +287,13 @@ from credentials join keys using (agent_id);
 savepoint operator_launch;
 select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('replacement-process'))$$);
 select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('replacement-process'))$$);
+select t.remember('second-inventory',
+  jsonb_set(jsonb_set(t.ref('inventory')::jsonb, '{version}', '"1.0.1"'),
+    '{tasks,0}', ((t.ref('inventory')::jsonb#>'{tasks,0}') - 'alias' - 'service')
+      || jsonb_build_object('version', '1.0.1', 'digest', repeat('d', 64)))::text);
 select t.remember('second-manifest', t.value('ainigma_artifact_builder',
   $$select private.register_range_inventory(t.id('replacement-process'),
-    jsonb_set(jsonb_set(t.ref('inventory')::jsonb, '{version}', '"1.0.1"'),
-      '{tasks,0}', ((t.ref('inventory')::jsonb#>'{tasks,0}') - 'alias')
-        || jsonb_build_object('version', '1.0.1', 'digest', repeat('d', 64))))$$));
+    t.ref('second-inventory')::jsonb)$$));
 select t.is_json('ainigma_range_api', $$select private.range_challenges(t.ref('staff-session'), '{}')
   #>'{manifests,0,tasks,0}'$$, '{"key":"test-answer","version":"1.0.1","points":100,"alias":null}',
   'an inventory without an alias reports null');
@@ -287,6 +302,9 @@ select t.is_json('ainigma_range_api', $$select private.range_publish(
   'a published release remains idempotent after its builder rolls forward');
 select t.remember('second-release', t.value('ainigma_range_api', $$select private.range_publish(
   t.ref('staff-session'), jsonb_build_object('manifest_digest', t.ref('second-manifest')))->>'release_id'$$));
+select extensions.ok((select policy = private.range_layer_policy(137) and not (task->0 ? 'service')
+    from private.range_manifests where digest = t.ref('second-manifest')),
+  'inventory without a service retains the legacy layer policy');
 select extensions.ok((select
     page#>>'{releases,0,release_id}' = t.ref('second-release')
     and page#>>'{releases,0,previous_release_id}' = t.ref('release')
@@ -295,6 +313,29 @@ select extensions.ok((select
     and page#>>'{releases,0,version_digest}' <> page#>>'{releases,1,version_digest}'
   from (select private.range_release_history(t.ref('staff-session'), '{}') as page) history),
   'new release compares exact versions with the preceding release');
+
+savepoint mixed_service_inventory;
+select t.remember('mixed-process', gen_random_uuid()::text);
+select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('mixed-process'))$$);
+select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('mixed-process'))$$);
+select t.remember('mixed-manifest', t.value('ainigma_artifact_builder',
+  $$select private.register_range_inventory(t.id('mixed-process'),
+    jsonb_insert(t.ref('second-inventory')::jsonb, '{tasks,0}',
+      (t.ref('inventory')::jsonb#>'{tasks,0}') || jsonb_build_object('key', 'service-answer')))$$));
+select t.remember('mixed-release', t.value('ainigma_range_api', $$select private.range_publish(
+  t.ref('staff-session'), jsonb_build_object('manifest_digest', t.ref('mixed-manifest')))->>'release_id'$$));
+select extensions.ok((select legacy.task_version_id = mixed.task_version_id
+    and legacy.service is null and mixed.service is null
+    from private.track_release_tasks legacy
+    join private.track_release_tasks mixed using (task_key)
+    where legacy.track_release_id = t.id('second-release') and mixed.track_release_id = t.id('mixed-release')
+      and legacy.task_key = 'test-answer'),
+  'an unchanged legacy task keeps its version when a sibling declares a service');
+select extensions.is((select service from private.track_release_tasks
+    where track_release_id = t.id('mixed-release') and task_key = 'service-answer'),
+  t.ref('task-service')::jsonb, 'a mixed release pins the service only to its declaring task');
+rollback to savepoint mixed_service_inventory;
+
 select t.remember('assignment', jsonb_build_object('release_id', r.release_id, 'task_id', r.task_id,
   'agent_id', k.agent_id, 'request_id', gen_random_uuid())::text)
 from private.range_releases r cross join private.range_keys k
@@ -728,6 +769,7 @@ begin
   if (v_work#>>'{claim,generation_id}')::uuid is distinct from p_generation then
     raise exception 'instance worker claimed the wrong generation';
   end if;
+  perform t.remember(p_name || '-claimed-service', coalesce(v_work#>'{claim,service}', 'null'::jsonb)::text);
   v_operation := (v_work->>'operation_id')::uuid;
   v_token := (v_work#>>'{claim,provision_lease_token}')::uuid;
   v_instance := (v_work#>>'{claim,instance_id}')::uuid;
@@ -745,6 +787,8 @@ begin
 end
 $function$;
 select t.remember('instance', t.provision_next('owner', t.id('generation'))::text);
+select extensions.is(t.ref('owner-claimed-service')::jsonb, t.ref('task-service')::jsonb,
+  'a range provision claim carries the service approved for its release');
 
 savepoint weighted_answers;
 select t.is_json('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('run-body')::jsonb)

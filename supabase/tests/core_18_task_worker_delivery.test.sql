@@ -459,11 +459,14 @@ select t.remember('instance_op', result ->> 'operation_id'),
   t.remember('instance_token', result -> 'claim' ->> 'provision_lease_token'),
   t.remember('instance_token_old', result -> 'claim' ->> 'provision_lease_token'),
   t.remember('instance', result -> 'claim' ->> 'instance_id'),
-  t.remember('incarnation', result -> 'claim' ->> 'instance_incarnation')
+  t.remember('incarnation', result -> 'claim' ->> 'instance_incarnation'),
+  t.remember('claim_has_service', ((result->'claim') ? 'service')::text)
 from t.rows(
   'ainigma_instance_worker',
   $$select * from private.claim_next_task_work(t.id('instance_process'), 'provision_instance')$$
 ) as result;
+select extensions.is(t.ref('claim_has_service')::boolean, false,
+  'a legacy teaching release claim omits the service field');
 select t.is('ainigma_instance_worker',
   $$select image_ref from private.get_task_work_input(
   t.id('instance_op'), t.id('instance_token'))$$,

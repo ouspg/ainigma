@@ -115,10 +115,10 @@ declare
   v_key private.range_keys;
   v_result jsonb;
 begin
-  if left(p_credential, 3) = 'rs_' then
-    v_release := private.range_run_release(private.range_operator(p_credential), p_body);
-  else
+  if left(p_credential, 3) = 'ra_' then
     v_key := private.range_key(p_credential);
+  else
+    v_release := private.range_run_release(private.range_operator(p_credential), p_body);
   end if;
   -- Read status and metrics in the same snapshot, including during closure.
   select private.range_report(u) into v_result from private.range_runs u

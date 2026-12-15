@@ -87,11 +87,12 @@ case $action in
 esac
 
 # Address only this checkout's units and containers, including across git worktrees.
+checkout_filter="label=com.docker.compose.project.working_dir=$root/infra/dev"
 if [[ $# == 4 || ! $target =~ ^(teaching|range|docs|all)$ ]]; then
   [[ $action == restart || $action == logs ]] || usage
   service=${4:-$target}
   [[ $service =~ ^(ingress|sandbox-worker|artifact-builder|range-api|range-gateway)$ ]] || usage
-  filters=(--filter "label=com.docker.compose.project.working_dir=$root/infra/dev"
+  filters=(--filter "$checkout_filter"
            --filter "label=com.docker.compose.service=$service")
   if [[ $# == 4 ]]; then
     case $target in
@@ -112,7 +113,17 @@ if [[ $target == all ]]; then stacks=(range teaching docs); fi
 for stack in "${stacks[@]}"; do
   unit="ainigma-$key-$stack.service"
   case $action in
-    status) printf '%s ' "$stack"; systemctl --user is-active "$unit" || : ;;
+    status)
+      state=$(systemctl --user is-active "$unit" || :)
+      if [[ $state == inactive && $stack != docs ]]; then
+        # A foreground or pre-CLI stack can already own this checkout's ports.
+        project=ainigma-dev
+        if [[ $stack == range ]]; then project=ainigma-range-dev; fi
+        containers=$(podman ps --filter "$checkout_filter" \
+          --filter "label=com.docker.compose.project=$project" --format '{{.ID}}')
+        if [[ -n $containers ]]; then state="Compose containers running outside the CLI unit"; fi
+      fi
+      printf '%s %s\n' "$stack" "$state" ;;
     logs) journalctl --user -u "$unit" -n 100 --no-pager ;;
     stop) if systemctl --user show -p LoadState --value "$unit" | grep -qx loaded; then systemctl --user stop "$unit"; fi ;;
     restart)
@@ -123,7 +134,10 @@ for stack in "${stacks[@]}"; do
       command=(bash infra/dev/podman.sh --supervise bash infra/dev/workers.sh "$stack" serve)
       ready=(--service-type=notify -p NotifyAccess=all -p KillMode=mixed -p TimeoutStartSec=2400)
       if [[ $stack == docs ]]; then command=(vp run dev:docs); ready=(--service-type=exec); fi
-      if [[ $stack == range ]]; then : "${RANGE_CATALOG_OWNER:?set the local operator UUID}"; fi
+      if [[ $stack == range ]]; then
+        : "${RANGE_CATALOG_OWNER:?set the local operator UUID}"
+        if [[ -v RANGE_COMPATIBLE_FILE ]]; then ready+=(--setenv=RANGE_COMPATIBLE_FILE); fi
+      fi
       systemd-run --user --collect --unit="$unit" --working-directory="$root" "${ready[@]}" \
         -p TimeoutStopSec=100 --setenv=PATH --setenv="RANGE_CATALOG_OWNER=${RANGE_CATALOG_OWNER:-}" \
         --setenv="AINIGMA_DEV_OFFERING=${AINIGMA_DEV_OFFERING:-test-course-a-test-course-a-local}" \

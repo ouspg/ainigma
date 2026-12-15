@@ -45,8 +45,34 @@ pub struct Completion {
     pub output_tokens: Option<u64>,
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
     pub cache_read_tokens: Option<u64>,
+    // Only the private plan protocol reports cache writes. Keep the public
+    // compatible-endpoint response and its OpenAPI schema unchanged.
+    #[serde(skip)]
+    pub cache_write_tokens: Option<u64>,
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
     pub reasoning_tokens: Option<u64>,
+}
+
+impl Completion {
+    pub fn valid_usage(&self) -> bool {
+        [
+            self.input_tokens,
+            self.output_tokens,
+            self.cache_read_tokens,
+            self.cache_write_tokens,
+            self.reasoning_tokens,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|n| n <= MAX_SAFE_INTEGER)
+            && self.input_tokens.is_none_or(|total| {
+                self.cache_read_tokens.unwrap_or(0) + self.cache_write_tokens.unwrap_or(0) <= total
+            })
+            && self
+                .reasoning_tokens
+                .zip(self.output_tokens)
+                .is_none_or(|(reasoning, total)| reasoning <= total)
+    }
 }
 
 fn valid_base(base: &str) -> bool {
@@ -226,6 +252,19 @@ impl Authorized {
         value.contains(self.client.config().api_key().expose_secret())
     }
 
+    fn echoes_completion_key(&self, content: &str) -> bool {
+        // Chat decodes a JSON object's text before displaying it. Check the
+        // same string after unescaping as well as the raw completion.
+        self.echoes_key(content)
+            || content.contains('\\')
+                && serde_json::from_str::<serde_json::Value>(content).is_ok_and(|reply| {
+                    reply
+                        .get("text")
+                        .and_then(|text| text.as_str())
+                        .is_some_and(|text| self.echoes_key(text))
+                })
+    }
+
     pub async fn discover(&self) -> Result<Vec<String>, Error> {
         let JsonObject(list): JsonObject<Models> = call(self.client.models().list_byot()).await?;
         let mut ids: Vec<_> = list.data.into_iter().map(|m| m.0.id).collect();
@@ -272,31 +311,21 @@ impl Authorized {
                 .is_some_and(|reason| reason != "stop")
             || message.content.len() > 16384
             || message.content.trim().is_empty()
-            || self.echoes_key(&message.content)
-            || [
-                input_tokens,
-                output_tokens,
-                cache_read_tokens,
-                reasoning_tokens,
-            ]
-            .into_iter()
-            .flatten()
-            .any(|n| n > MAX_SAFE_INTEGER)
-            || cache_read_tokens
-                .zip(input_tokens)
-                .is_some_and(|(cached, total)| cached > total)
-            || reasoning_tokens
-                .zip(output_tokens)
-                .is_some_and(|(reasoning, total)| reasoning > total)
+            || self.echoes_completion_key(&message.content)
         {
             return Err(Error::Unavailable);
         }
-        Ok(Completion {
+        let response = Completion {
             text: message.content,
             input_tokens,
             output_tokens,
             cache_read_tokens,
+            cache_write_tokens: None,
             reasoning_tokens,
-        })
+        };
+        response
+            .valid_usage()
+            .then_some(response)
+            .ok_or(Error::Unavailable)
     }
 }

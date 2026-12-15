@@ -34,19 +34,20 @@ const sections = [
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="shell">
-      <header class="topbar">
+      <header class="topbar" id="topbar" hidden>
         <div class="brand">
           <a href="#scoreboard" aria-label="Ainigma Range"><ArcadeTitle /></a>
           <span>Operator console</span>
         </div>
         <div class="account">
-          <span class="access-state" id="access-state">Operator console</span>
-          <button class="button secondary compact" id="sign-out" type="button" hidden>Sign out</button>
+          <span class="access-state">Signed in</span>
+          <button class="button secondary compact" id="sign-out" type="button">Sign out</button>
         </div>
       </header>
 
       <main id="main" tabindex="-1">
-        <section class="signin" id="signin" aria-labelledby="signin-heading">
+        <noscript><p class="feedback" data-tone="error">JavaScript is required to sign in to this console.</p></noscript>
+        <section class="signin" id="signin" aria-labelledby="signin-heading" hidden>
           <RangeMaze scene="entry" />
           <div class="signin-sheet">
             <h1 id="signin-heading" tabindex="-1">
@@ -74,7 +75,6 @@ const sections = [
                 </button>
               </fieldset>
             </form>
-            <noscript><p class="feedback" data-tone="error">JavaScript is required to sign in to this console.</p></noscript>
           </div>
         </section>
 

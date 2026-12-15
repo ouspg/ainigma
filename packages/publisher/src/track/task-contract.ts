@@ -73,9 +73,12 @@ const buildSchema = z.strictObject({
   parameters: z.record(parameterKeySchema, parameterValueSchema).optional(),
   output: z.array(outputSchema).max(64).optional(),
 });
+// TOML distinguishes integer literals from whole-valued floats. Preserve that
+// distinction until validation so the builder accepts the published contract.
+const tomlInteger = z.bigint().transform(Number);
 const stageFields = {
   id: stageKeySchema,
-  weight: z.number().int().min(1).max(1_000_000).default(1),
+  weight: tomlInteger.pipe(z.int().min(1).max(1_000_000)).default(1),
   required: z.boolean().default(true),
 };
 const stageSchema = z.union([
@@ -86,12 +89,31 @@ const stageSchema = z.union([
     allow_generated_answer_reuse: z.boolean().default(false),
   }),
 ]);
+const serviceSchema = z.strictObject({
+  port: tomlInteger.pipe(z.int().min(1).max(65535)),
+  readiness: z
+    .discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("tcp") }),
+      z.strictObject({ type: z.literal("ssh") }),
+      z.strictObject({
+        type: z.literal("http"),
+        path: z
+          .string()
+          .max(256)
+          .regex(/^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]*$/)
+          .refine((path) => path.split("/").every((part) => part !== "." && part !== "..")),
+        status: tomlInteger.pipe(z.int().min(200).max(299)).default(200),
+      }),
+    ])
+    .default({ type: "tcp" }),
+});
 const taskSchema = z.strictObject({
   id: taskKeySchema,
   name: nameSchema,
   version: taskVersionSchema.optional(),
   backend: z.enum(taskBackends),
-  points: z.union([z.number().int().safe().nonnegative(), z.string()]),
+  service: serviceSchema.optional(),
+  points: z.union([tomlInteger.pipe(z.int().nonnegative()), z.string()]),
   required_capabilities: z.array(capabilitySchema).max(32).default([]),
   required_labels: z
     .record(labelKeySchema, labelValueSchema)
@@ -101,14 +123,14 @@ const taskSchema = z.strictObject({
   build: buildSchema.optional(),
 });
 const contractSchema = z.strictObject({
-  schema_version: z.literal(3),
+  schema_version: tomlInteger.pipe(z.literal(3)),
   track_key: trackKeySchema,
   name: nameSchema,
   version: taskVersionSchema,
   categories: z
     .array(
       z.strictObject({
-        number: z.number().int().positive().max(4_294_967_295),
+        number: tomlInteger.pipe(z.int().positive().max(4_294_967_295)),
         name: nameSchema,
         category_key: categoryKeySchema,
         tasks: z.array(taskSchema).min(1),
@@ -122,6 +144,7 @@ export interface PublishedTask {
   readonly task_key: string;
   readonly task_version: string;
   readonly backend: TaskEnums["task_backend"];
+  readonly service?: z.infer<typeof serviceSchema>;
   readonly category_key: string;
   readonly points: Readonly<{ numerator: number; denominator: number }>;
   readonly required_capabilities: readonly string[];
@@ -198,7 +221,7 @@ function stableJson(value: unknown): string {
 export function parseTaskContract(source: string): Result<ParsedTaskContract, TaskContractFailure> {
   let input: unknown;
   try {
-    input = parseToml(source);
+    input = parseToml(source, { integersAsBigInt: true });
   } catch (error) {
     return err({
       message: `Invalid task contract TOML: ${error instanceof Error ? error.message : "parse failed"}`,
@@ -223,6 +246,9 @@ export function parseTaskContract(source: string): Result<ParsedTaskContract, Ta
       seenTasks.add(task.id);
       const points = pointsFraction(task.points);
       if (!points.ok) return err({ message: `${task.id}: ${points.error.message}` });
+      if (task.service && task.backend !== "instance") {
+        return err({ message: `${task.id}: only instance tasks can declare a service.` });
+      }
       if (task.backend === "static") {
         if (task.build || task.stages.length !== 0 || points.value.numerator !== 0) {
           return err({
@@ -292,6 +318,7 @@ export function parseTaskContract(source: string): Result<ParsedTaskContract, Ta
         task_key: task.id,
         task_version: task.version ?? parsed.data.version,
         backend: task.backend,
+        ...(task.service && { service: task.service }),
         category_key: category.category_key,
         points: points.value,
         required_capabilities: task.required_capabilities,

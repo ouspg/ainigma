@@ -8,3 +8,4 @@ for track in http http-secondary; do
   mkdir "$root/$track"
   cp "$src/$track/challenge.toml" "$src/entrypoint.sh" "$src/Containerfile" "$root/$track/"
 done
+cp "$src/http-secondary/server.py" "$root/http-secondary/"

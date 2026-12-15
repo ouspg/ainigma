@@ -25,7 +25,10 @@ if [[ -n ${AINIGMA_DEV_SUPABASE_DIR:-} ]]; then
   supabase_dir=$AINIGMA_DEV_SUPABASE_DIR
   COMPOSE_PROJECT_NAME=${supabase_dir##*/}
   [[ $COMPOSE_PROJECT_NAME =~ ^$AINIGMA_DEV_MODE-[a-z0-9-]{1,54}$ ]] || exit 2
+  unset RANGE_CATALOG_OWNER
 else
+  compose+=(--profile watch)
+  if [[ $AINIGMA_DEV_MODE == range ]]; then compose+=(--profile console); fi
   # Disposable suites hold the same lock across their detached up and down.
   exec 9>"${XDG_RUNTIME_DIR:?}/ainigma-$AINIGMA_DEV_MODE-workers.lock"
   flock -n 9 || { echo "A $AINIGMA_DEV_MODE worker stack is already running" >&2; exit 1; }
@@ -46,13 +49,10 @@ if [[ $action == serve ]]; then
   set -- up
 fi
 if [[ $1 == down || $1 == run ]]; then compose+=(--profile setup); fi
-fetch_crates() {
-  timeout 180 cargo fetch --locked --target "$(rustc --print host-tuple)"
-}
 if [[ $1 == up || $1 == run ]]; then
   # Resolve the locked dependencies in the shell. The offline builder sees
   # the registry contents, never the host's Cargo login or configuration.
-  fetch_crates
+  timeout 180 cargo fetch --locked --target "$(rustc --print host-tuple)"
   AINIGMA_DEV_WORKSPACE=$(cargo ainigma-workspace)
   export AINIGMA_DEV_WORKSPACE AINIGMA_DEV_WORKDIR="$PWD"
   compose+=(-f "${AINIGMA_RUST_COMPOSE:?use nix develop}")
@@ -90,6 +90,28 @@ else
 fi
 
 if [[ $1 == up && $AINIGMA_DEV_MODE == range ]]; then
+  if [[ -z ${AINIGMA_DEV_SUPABASE_DIR:-} ]]; then
+    source infra/dev/range-owner.sh
+    # The harness runs on this host. Never mount its executable or home in the API.
+    export RANGE_CODEX_AVAILABLE=0
+    if type -P codex >/dev/null; then export RANGE_CODEX_AVAILABLE=1; fi
+    export RANGE_ORIGIN=http://localhost:55410 RANGE_LISTEN=127.0.0.1:55400
+    if [[ -v RANGE_COMPATIBLE_FILE ]]; then
+      # The API atomically replaces endpoint state beside the configuration.
+      # Mount that private directory only, never its parent or a symlink.
+      if [[ ! -f $RANGE_COMPATIBLE_FILE || $(realpath -e -- "$RANGE_COMPATIBLE_FILE") != "$RANGE_COMPATIBLE_FILE" ]]; then
+        echo "RANGE_COMPATIBLE_FILE must be the absolute path to a regular file, without symlinks" >&2
+        exit 2
+      fi
+      AINIGMA_DEV_COMPATIBLE_DIR=$(dirname -- "$RANGE_COMPATIBLE_FILE")
+      if [[ $AINIGMA_DEV_COMPATIBLE_DIR == "$HOME" || $(stat -c %u:%a "$AINIGMA_DEV_COMPATIBLE_DIR") != "$UID:700" ]]; then
+        echo "Use a dedicated private directory (mode 0700) for RANGE_COMPATIBLE_FILE" >&2
+        exit 2
+      fi
+      export AINIGMA_DEV_COMPATIBLE_DIR AINIGMA_DEV_COMPATIBLE_NAME=${RANGE_COMPATIBLE_FILE##*/}
+      compose+=(-f infra/dev/compatible.yaml)
+    fi
+  fi
   export AINIGMA_DEV_INGRESS_PORT=31338 AINIGMA_DEV_GUEST_PORT=8080
   : "${RANGE_PUBLISHABLE_KEY:?missing Supabase publishable key}"
   AINIGMA_DEV_BUILD_PATH="$(dirname "$(realpath "$(command -v nix)")"):$(dirname "$(command -v jq)")"
@@ -107,11 +129,8 @@ fi
 # One runtime image serves both setup jobs and the workers. Keep setup
 # separate so podman-compose cannot restart completed jobs as dependencies.
 timeout 600 "${compose[@]}" --profile setup build register
-build_workers() {
-  timeout 600 "${compose[@]}" --profile setup run --rm --no-deps -T build </dev/null
-}
 if [[ $1 == up ]]; then
-  build_workers
+  timeout 600 "${compose[@]}" --profile setup run --rm --no-deps -T build </dev/null
 fi
 
 printf '%s\0' "${AINIGMA_DEV_ADMIN_PASSWORD:-postgres}" |
@@ -121,43 +140,15 @@ shift
 if [[ $action == serve ]]; then
   trap 'exit 0' TERM INT
   trap 'timeout 90 "${compose[@]}" down --timeout 45' EXIT
-  timeout 120 "${compose[@]}" up --no-build --pull never -d
+  timeout 120 "${compose[@]}" up --no-build -d
   "${compose[@]}" logs -f &
   if [[ $AINIGMA_DEV_MODE == teaching ]]; then
     port=4323
     PUBLIC_SUPABASE_URL=$RANGE_SUPABASE_URL PUBLIC_SUPABASE_PUBLISHABLE_KEY=$RANGE_PUBLISHABLE_KEY vp run dev:web &
   else
+    # The range console and Rust watcher run as Compose services.
     port=55410
-    bin=$(podman volume inspect --format '{{.Mountpoint}}' "${COMPOSE_PROJECT_NAME}_bin")
-    # The host console consumes the exact binary published by Compose.
-    while true; do
-      RANGE_API_BIN="$bin/ainigma-range-api" bash infra/dev/range-host.sh console &
-      host=$!
-      inotifywait -qe moved_to --include '/ainigma-range-api$' "$bin" &
-      watcher=$!
-      wait -n -p finished "$host" "$watcher"
-      [[ $finished == "$watcher" ]] || exit 1
-      kill "$host"
-      wait "$host"
-    done &
-    vp -C apps/range-web run dev &
   fi
-
-  # Queue edits during a build and collapse bursts from editor saves.
-  inotifywait -qmre close_write,move,create,delete --format '%w%f' \
-    crates .sqlx Cargo.toml Cargo.lock cyber-range/client/src/chat-guide.json |
-    while IFS= read -r _; do
-      while IFS= read -rt 0.3 _; do :; done
-      if published=$(fetch_crates && build_workers); then
-        printf '%s\n' "$published"
-        # Unlike the other workers the gateway runs without a supervisor.
-        if [[ $published == *'published ainigma-range-gateway'* ]]; then
-          timeout 60 "${compose[@]}" restart range-gateway
-        fi
-      else
-        echo 'Rebuild failed. Keeping the last successful binaries.' >&2
-      fi
-    done &
   for attempt in {1..100}; do
     if curl -fsS --max-time 2 "http://127.0.0.1:$port/" >/dev/null 2>&1 &&
        [[ $AINIGMA_DEV_MODE == teaching ||
@@ -172,4 +163,4 @@ if [[ $action == serve ]]; then
   wait -n || exit $?
   exit 0
 fi
-exec "${compose[@]}" up --no-build --pull never "$@"
+exec "${compose[@]}" up --no-build "$@"

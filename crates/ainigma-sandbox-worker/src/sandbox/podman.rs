@@ -337,9 +337,7 @@ fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Res
     let service = spec.service.as_ref().ok_or_else(|| {
         WorkerError::InvalidSpec("Podman challenge sandbox requires one TCP service".into())
     })?;
-    let host_port = service.host_port.ok_or_else(|| {
-        WorkerError::InvalidSpec("Podman challenge sandbox requires an allocated host port".into())
-    })?;
+    let host_port = service.allocated_port()?;
     let instance_id = spec.instance_id();
     let name = scope.container_name(&instance_id);
     let memory = format!("{}m", spec.resources.memory_mib);
@@ -679,6 +677,7 @@ mod tests {
             service: Some(ServiceSpec {
                 guest_port: 31337,
                 host_port: Some(40000),
+                readiness: Default::default(),
             }),
         }
     }
@@ -769,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn range_generation_uses_the_http_profile_and_probes_before_readiness() {
+    fn range_generation_keeps_isolation_for_a_declared_ssh_service() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let deadline_epoch = SystemTime::now()
@@ -780,7 +779,9 @@ mod tests {
         let mut spec = spec(IsolationProfile::RangeHttp { deadline_epoch });
         let image = format!("sha256:{}", "a".repeat(64));
         spec.image = ImageRef::Local(image.clone());
-        spec.service.as_mut().unwrap().guest_port = 8080;
+        let service = spec.service.as_mut().unwrap();
+        service.guest_port = 2222;
+        service.readiness = ainigma_task_service::Readiness::Ssh {};
         spec.validate().unwrap();
         let args = create_arguments(&EngineScope::legacy(), &spec, &image).unwrap();
         for required in [
@@ -792,7 +793,7 @@ mod tests {
             "--http-proxy=false",
             "--image-volume=ignore",
             "--no-healthcheck",
-            "127.0.0.1:40000:8080/tcp",
+            "127.0.0.1:40000:2222/tcp",
         ] {
             assert!(args.iter().any(|arg| arg == required), "missing {required}");
         }
@@ -938,6 +939,9 @@ mod tests {
         let profile = (PROFILE_LABEL, "standard".to_string());
         let mut inspected = container(&[recorded.clone(), profile.clone()]);
         assert!(validate_container_spec(&inspected, &spec).is_ok());
+        let mut changed_probe = spec.clone();
+        changed_probe.service.as_mut().unwrap().readiness = ainigma_task_service::Readiness::Ssh {};
+        assert!(validate_container_spec(&inspected, &changed_probe).is_err());
         inspected.image = "b".repeat(64);
         assert!(validate_container_spec(&inspected, &spec).is_err());
         inspected.image.clear();

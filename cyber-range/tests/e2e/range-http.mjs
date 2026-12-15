@@ -4,9 +4,12 @@ import { get } from "node:https";
 import { setTimeout as sleep } from "node:timers/promises";
 import { totp } from "../../../supabase/tests/fixtures/totp.mjs";
 
-const COOKIE_NAME = "__Host-range_session";
+const ACCESS_COOKIE = "__Host-range_session";
+const REFRESH_COOKIE = "__Host-range_refresh";
+const JWT = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 const SECRET_VALUE = /\b(?:r[acs]_[0-9a-f]{64}|ain1_[\w-]{43}|flag\{[0-9a-f]{64}\})/i;
-const SECRET_FIELD = /"(?:verifier|token|ticket|csrf_token|password|answer|totp)"\s*:/i;
+const SECRET_FIELD =
+  /"(?:verifier|token|ticket|access_token|refresh_token|csrf_token|password|answer|totp)"\s*:/i;
 const TARGET_ENDPOINT =
   /^https:\/\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.targets\.test:55401\/$/;
 const FIXTURE_TASKS = ["fixture-answer", "staged-fixture", "workflow-first", "workflow-second"];
@@ -78,6 +81,42 @@ export function apiWith(headers = {}) {
   return async (path, body, expected = 200) => (await request(path, body, headers, expected)).data;
 }
 
+function sessionCookies(headers) {
+  const cookies = new Map();
+  for (const setCookie of headers.getSetCookie()) {
+    const [pair, ...attributes] = setCookie.split(/;\s*/);
+    const separator = pair.indexOf("=");
+    const name = pair.slice(0, separator);
+    const value = pair.slice(separator + 1);
+    assert.ok(
+      separator > 0 && [ACCESS_COOKIE, REFRESH_COOKIE].includes(name) && !cookies.has(name),
+      "Unexpected session cookie",
+    );
+    for (const flag of ["Path=/", "Secure", "HttpOnly", "SameSite=Strict"]) {
+      assert.ok(attributes.includes(flag), `Missing ${name} attribute ${flag}`);
+    }
+    assert.ok(!attributes.some((attribute) => /^domain=/i.test(attribute)), "Cookie has a Domain");
+    if (value) {
+      assert.ok(name === ACCESS_COOKIE ? JWT.test(value) : !/[\s;,]/.test(value), "Invalid cookie");
+    } else {
+      assert.ok(attributes.includes("Max-Age=0"), "Logout must expire the cookie");
+    }
+    cookies.set(name, value);
+  }
+  assert.ok(cookies.size === 0 || cookies.size === 2, "Both session cookies must be set together");
+  return cookies;
+}
+
+function assertSessionBody(session, cookies) {
+  assert.ok(/^rc_[0-9a-f]{64}$/.test(session.csrf_token), "Missing session CSRF proof");
+  assert.deepEqual(Object.keys(session).sort(), ["csrf_token", "expires_at", "user_id"]);
+  const body = JSON.stringify(session);
+  assert.ok(
+    [...cookies.values()].every((value) => !value || !body.includes(value)),
+    "Session body exposed a cookie credential",
+  );
+}
+
 export async function loginOperator() {
   const { credentials, secret } = await readAccount();
   const origin = rangeOrigin();
@@ -87,18 +126,48 @@ export async function loginOperator() {
     { origin },
     200,
   );
-  const [cookie, ...attributes] = (responseHeaders.get("set-cookie") ?? "").split(/;\s*/);
+  const cookies = sessionCookies(responseHeaders);
   assert.ok(
-    cookie.startsWith(`${COOKIE_NAME}=`) &&
-      /^rs_[0-9a-f]{64}$/.test(cookie.slice(COOKIE_NAME.length + 1)),
-    "Login did not set a session cookie",
+    cookies.get(ACCESS_COOKIE) && cookies.get(REFRESH_COOKIE),
+    "Login did not set both session cookies",
   );
-  for (const attribute of ["Path=/", "Secure", "HttpOnly", "SameSite=Strict"]) {
-    assert.ok(attributes.includes(attribute), `Missing session cookie attribute ${attribute}`);
+  assertSessionBody(session, cookies);
+  const headers = { origin, "x-csrf-token": session.csrf_token };
+  function storeCookies(values) {
+    headers.cookie = [...values]
+      .filter(([, value]) => value)
+      .map(([name, value]) => `${name}=${value}`)
+      .join("; ");
   }
-  assert.ok(/^rc_[0-9a-f]{64}$/.test(session.csrf_token), "Missing session CSRF proof");
-  const headers = { origin, cookie, "x-csrf-token": session.csrf_token };
-  return { call: apiWith(headers), headers, session };
+  storeCookies(cookies);
+  async function call(path, body, expected = 200) {
+    const response = await request(path, body, headers, expected);
+    const updates = sessionCookies(response.headers);
+    if (path === "session" && !response.data.error) {
+      assertSessionBody(response.data, updates);
+      assert.ok(response.data.csrf_token === session.csrf_token, "Session CSRF proof changed");
+    }
+    if (path === "logout" && response.data.logged_out) {
+      assert.ok(
+        updates.size === 2 && [...updates.values()].every((value) => !value),
+        "Logout must clear both session cookies",
+      );
+    }
+    if (updates.size) storeCookies(updates);
+    return response.data;
+  }
+  const accessToken = cookies.get(ACCESS_COOKIE);
+  const claims = parseJson(
+    Buffer.from(accessToken.split(".")[1], "base64url").toString("utf8"),
+    "Native Auth token",
+  );
+  assert.ok(
+    claims.aal === "aal2" &&
+      claims.sub === session.user_id &&
+      /^[0-9a-f-]{36}$/.test(claims.session_id),
+    "Operator login did not use an MFA-verified Supabase session",
+  );
+  return { call, headers, session, sessionId: claims.session_id };
 }
 
 export function agentApi(key) {

@@ -265,7 +265,6 @@ describe("queued evaluations", () => {
     expect(select).toHaveBeenCalledExactlyOnceWith(
       { model: "fixture-model", effort: "low" },
       policy.decision,
-      expect.any(Function),
     );
     expect(bodies(inferencePath)).toEqual([]);
   });
@@ -604,7 +603,7 @@ describe("ordinary run", () => {
   });
 });
 
-it("allows only the stack and local console API on loopback for agent sessions", async () => {
+it("allows only the supported loopback API ports for agent sessions", async () => {
   try {
     vi.stubEnv("RANGE_AGENT_API_PORT", "55411");
     const { client, headers } = agentSession(assignment.key);

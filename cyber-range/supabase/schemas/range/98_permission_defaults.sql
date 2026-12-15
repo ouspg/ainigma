@@ -8,8 +8,6 @@
 -- Row-level security on every table, with the one policy the function owner uses.
 alter table private.range_operators enable row level security, force row level security;
 create policy range_operators_function_access on private.range_operators for all to ainigma_function_owner using (true) with check (true);
-alter table private.range_sessions enable row level security, force row level security;
-create policy range_sessions_function_access on private.range_sessions for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_manifests enable row level security, force row level security;
 create policy range_manifests_function_access on private.range_manifests for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_releases enable row level security, force row level security;
@@ -39,7 +37,6 @@ create policy range_provider_secrets_function_access on private.range_provider_s
 
 revoke all on
   private.range_operators,
-  private.range_sessions,
   private.range_manifests,
   private.range_releases,
   private.range_agents,
@@ -60,6 +57,7 @@ from public, anon, authenticated, service_role;
 alter function private.range_change_entitlement() owner to ainigma_function_owner;
 alter function private.range_runtime_policy(integer) owner to ainigma_function_owner;
 alter function private.range_layer_policy(integer) owner to ainigma_function_owner;
+alter function private.range_inventory_policy(integer, jsonb) owner to ainigma_function_owner;
 alter function private.range_http_stage(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_valid_http_task(jsonb) owner to ainigma_function_owner;
 alter function private.range_http_task(jsonb, text, jsonb) owner to ainigma_function_owner;
@@ -71,9 +69,10 @@ alter function private.register_range_inventory(uuid, jsonb) owner to ainigma_fu
 alter function private.range_manifest_registered(text, text) owner to ainigma_function_owner;
 alter function private.register_range_operator(uuid, text) owner to ainigma_function_owner;
 alter function private.range_hash(text) owner to ainigma_function_owner;
-alter function private.range_login(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_live_session(text) owner to ainigma_function_owner;
 alter function private.range_operator(text) owner to ainigma_function_owner;
 alter function private.range_session(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_login(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_require_staff(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_run_release(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_logout(text, jsonb) owner to ainigma_function_owner;
@@ -131,6 +130,7 @@ revoke all on function
   private.range_change_entitlement(),
   private.range_runtime_policy(integer),
   private.range_layer_policy(integer),
+  private.range_inventory_policy(integer, jsonb),
   private.range_http_stage(text, jsonb),
   private.range_valid_http_task(jsonb),
   private.range_http_task(jsonb, text, jsonb),
@@ -142,9 +142,10 @@ revoke all on function
   private.range_manifest_registered(text, text),
   private.register_range_operator(uuid, text),
   private.range_hash(text),
-  private.range_login(text, jsonb),
+  private.range_live_session(text),
   private.range_operator(text),
   private.range_session(text, jsonb),
+  private.range_login(text, jsonb),
   private.range_require_staff(uuid, uuid),
   private.range_run_release(private.range_operators, jsonb),
   private.range_logout(text, jsonb),

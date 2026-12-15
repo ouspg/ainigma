@@ -69,7 +69,10 @@ values (t.id('builder'), session_user, 'artifact_builder', 'builder');
 
 -- Each offering gets its own release, participant, generation and completed
 -- build. Only the builder's exact snapshot registration is deployment-specific.
-create function t.queue_sandbox(p_name text, p_track text, p_managed boolean, p_source boolean)
+create function t.queue_sandbox(
+  p_name text, p_track text, p_managed boolean, p_source boolean,
+  p_version text default '1.0.0', p_service jsonb default null
+)
 returns void language plpgsql set search_path = ''
 as $function$
 declare
@@ -84,13 +87,18 @@ declare
   v_process uuid := gen_random_uuid();
   v_lease uuid;
   v_image text := encode(sha256(convert_to(p_name || '-image', 'UTF8')), 'hex');
+  v_contract jsonb := jsonb_build_object('task_version', p_version) ||
+    '{"task_key":"sandbox-test","backend":"instance","category_key":"http",
+    "submission_deadline":"2099-01-01T00:00:00Z","points":{"numerator":100,"denominator":1},
+    "stages":[{"stage_key":"flag","stage_type":"generated_answer","is_required":true,
+      "weight":1,"normalizer":"exact-v1","verifier_kind":"generated","max_answer_bytes":256}]}'::jsonb;
 begin
   if p_managed then perform private.pin_managed_offering(v_offering); end if;
+  if p_service is not null then
+    v_contract := v_contract || jsonb_build_object('service', p_service);
+  end if;
   perform private.publish_task_release(p_track || '-' || p_name, v_release,
-    '[{"task_key":"sandbox-test","task_version":"1.0.0","backend":"instance","category_key":"http",
-       "submission_deadline":"2099-01-01T00:00:00Z","points":{"numerator":100,"denominator":1},
-       "stages":[{"stage_key":"flag","stage_type":"generated_answer","is_required":true,
-         "weight":1,"normalizer":"exact-v1","verifier_kind":"generated","max_answer_bytes":256}]}]', null);
+    jsonb_build_array(v_contract), null);
   select task.* into strict v_task from private.tasks as task where task.offering_id = v_offering;
   if p_managed then
     v_profile := private.enroll_managed_participant(v_offering, clock_timestamp() + interval '10 minutes');
@@ -101,7 +109,7 @@ begin
     perform private.add_offering_membership(v_offering, v_profile, 'participant', t.profile('staff'), 'fixture');
     v_generation := t.value('memberCourseA', format(
       'select generation_id from public.request_task_generation(%L, %L, %L)',
-      v_task.id, '1.0.0', 'request-' || p_name))::uuid;
+      v_task.id, p_version, 'request-' || p_name))::uuid;
   end if;
   perform private.register_worker_task_support(t.id('builder'), 'instance', '{}',
     case when p_source then jsonb_build_object('source_track', p_track) else '{}'::jsonb end);
@@ -116,6 +124,7 @@ begin
   perform private.register_generated_task_verifier(v_operation, v_lease, 'flag', 'answer-' || p_name, t.id('pepper'));
   perform private.complete_task_artifact_build(v_operation, v_lease, 'sha256:' || v_image, v_image);
   perform t.remember(p_name || '-generation', v_generation::text);
+  perform t.remember(p_name || '-offering', v_offering::text);
   perform t.remember(p_name || '-release', v_release::text);
   perform t.remember(p_name || '-operation', operation_id::text)
   from private.task_generation_operations
@@ -125,10 +134,12 @@ $function$;
 
 select private.register_track('other-track');
 select t.queue_sandbox('other', 'other-track', true, true);
-select t.queue_sandbox('course', 'worker-test', false, true);
+select t.remember('course-service', '{"port":2222,"readiness":{"type":"ssh"}}');
+select t.queue_sandbox('course', 'worker-test', false, true, '1.0.1', t.ref('course-service')::jsonb);
 select t.queue_sandbox('artifact', 'worker-test', true, false);
-select t.queue_sandbox('first', 'worker-test', true, true);
-select t.queue_sandbox('second', 'worker-test', true, true);
+select t.remember('managed-service', '{"port":65535,"readiness":{"type":"tcp"}}');
+select t.queue_sandbox('first', 'worker-test', true, true, '1.0.2', t.ref('managed-service')::jsonb);
+select t.queue_sandbox('second', 'worker-test', true, true, '1.0.2', t.ref('managed-service')::jsonb);
 update private.worker_hosts set database_login_role = 'test_builder' where worker_host_id = t.id('builder');
 
 -- Neither a compatibility label nor a missing offering is an authorization.
@@ -140,6 +151,14 @@ select t.returns('ainigma_instance_worker', $$select * from private.claim_next_t
 select t.denied('ainigma_instance_worker', $$select * from private.claim_task_instance_provision(
   t.id('first-operation'), t.id('process'))$$,
   'PT403', 'worker_offering_mismatch', 'a compatible legacy worker cannot claim a known operation');
+savepoint course_service;
+select t.act('ainigma_maintenance', $$select private.bind_instance_worker_offering(
+  t.id('legacy'), t.id('course-offering'))$$);
+select t.returns('ainigma_instance_worker', $$select operation_id, claim->'service' as service
+  from private.claim_next_task_work(t.id('process'), 'provision_instance')$$,
+  jsonb_build_object('operation_id', t.id('course-operation'), 'service', t.ref('course-service')::jsonb),
+  'an offering-bound worker claims the SSH service published for the course generation');
+rollback to savepoint course_service;
 select t.act('ainigma_maintenance', $$select private.bind_instance_worker_offering(
   t.id('legacy'), t.offering_id('a'))$$);
 select t.denied('ainigma_instance_worker', $$select * from private.claim_task_instance_provision(
@@ -164,10 +183,13 @@ select t.act('ainigma_instance_worker', $$select private.heartbeat_worker_proces
 select t.remember('operation', work->>'operation_id'),
   t.remember('lease', work#>>'{claim,provision_lease_token}'),
   t.remember('instance', work#>>'{claim,instance_id}'),
-  t.remember('incarnation', work#>>'{claim,instance_incarnation}')
+  t.remember('incarnation', work#>>'{claim,instance_incarnation}'),
+  t.remember('first-claimed-service', coalesce(work#>'{claim,service}', 'null'::jsonb)::text)
 from t.rows('ainigma_instance_worker', $$select * from private.claim_next_task_work(
   t.id('process'), 'provision_instance')$$) as work;
 select extensions.is(t.id('operation'), t.id('first-operation'), 'delivery skips incompatible offerings');
+select extensions.is(t.ref('first-claimed-service')::jsonb, t.ref('managed-service')::jsonb,
+  'a scoped worker receives the TCP service pinned to its claimed generation');
 select t.is('ainigma_instance_worker', $$select deadline_epoch is not null from private.get_task_instance_input(
   t.id('operation'), t.id('lease'))$$, true, 'the scoped lease reads its managed image and deadline');
 select t.lives('ainigma_instance_worker', $$select private.renew_task_instance_provision(
@@ -193,9 +215,14 @@ select t.denied('ainigma_instance_worker', $$select private.fail_task_instance_p
 rollback to savepoint wrong_release;
 select t.act('ainigma_instance_worker', $$select private.complete_task_instance_provision(
   t.id('operation'), t.id('lease'), t.id('instance'), t.id('incarnation'), 'sandbox-one')$$);
-select t.is('ainigma_instance_worker', $$select operation_id from private.claim_next_task_work(
-  t.id('process'), 'provision_instance')$$, t.id('second-operation'),
+select t.returns('ainigma_instance_worker', $$select operation_id, claim->'service' as service
+  from private.claim_next_task_work(t.id('process'), 'provision_instance')$$,
+  jsonb_build_object('operation_id', t.id('second-operation'), 'service', t.ref('managed-service')::jsonb),
   'one running process claims a second pinned offering without re-registration');
+select t.denied('ainigma_publisher',
+  $$select private.publish_track_release_tasks(t.id('artifact-release'),
+    '[{"task_key":"sandbox-test","task_version":"1.0.0","service":{"port":65535,"readiness":{"type":"tcp"}}}]')$$,
+  'PT409', 'release_task_mapping_conflict', 'a published legacy mapping cannot gain a service on retry');
 select t.returns('ainigma_instance_worker', $$select * from private.claim_next_task_work(
   t.id('process'), 'provision_instance')$$, '[]', 'unrelated work remains queued');
 

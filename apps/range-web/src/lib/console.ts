@@ -32,6 +32,7 @@ type ActiveSession = { identity: Session; controller: AbortController };
 const api = createRangeClient(window.location.origin);
 const signin = element("signin");
 const workspace = element("workspace");
+const topbar = element("topbar");
 const login = form("login");
 const loginControls = controls("login");
 const views = document.querySelectorAll<HTMLElement>("[data-view]");
@@ -117,7 +118,7 @@ function clearPublication() {
   element("published-standings").removeAttribute("href");
 }
 
-function lock(messageText = "", focus = true) {
+function lock(messageText = "", showSignin = true) {
   session?.controller.abort();
   session = undefined;
   auth?.abort();
@@ -129,9 +130,8 @@ function lock(messageText = "", focus = true) {
   checkingExpiry = false;
   pendingMutation = undefined;
   workspace.hidden = true;
-  signOut.hidden = true;
-  signin.hidden = false;
-  element("access-state").textContent = "Operator console";
+  topbar.hidden = true;
+  signin.hidden = !showSignin;
   loginControls.disabled = false;
   for (const id of ["publish", "login", "find-run", "find-standings"]) form(id).reset();
   message("publish-message", "");
@@ -153,7 +153,7 @@ function lock(messageText = "", focus = true) {
       : messageText,
     messageText ? "error" : "neutral",
   );
-  if (focus) element("signin-heading").focus();
+  if (showSignin) element("signin-heading").focus();
 }
 
 function expires(current: ActiveSession) {
@@ -180,8 +180,7 @@ function unlock(identity: Session) {
   if (session !== current) return;
   signin.hidden = true;
   workspace.hidden = false;
-  signOut.hidden = false;
-  element("access-state").textContent = "Signed in";
+  topbar.hidden = false;
   if (scoreboardPreview) scoreboard.replace(createSampleReleases());
   navigate(true);
 }
@@ -240,14 +239,12 @@ async function restoreSession() {
   const attempt = new AbortController();
   auth = attempt;
   loginControls.disabled = true;
-  message("login-message", "Checking operator session…");
   try {
     const result = await api.GET("/v1/session", { signal: attempt.signal });
     if (auth !== attempt) return;
     if (result.data) unlock(result.data);
     else if (result.response.status !== 401)
       message("login-message", apiError(result, "Session unavailable."), "error");
-    else message("login-message", "");
   } catch {
     if (auth === attempt)
       message("login-message", "The operator session could not be checked.", "error");
@@ -255,6 +252,7 @@ async function restoreSession() {
     if (auth === attempt) {
       auth = undefined;
       loginControls.disabled = false;
+      if (!session) signin.hidden = false;
     }
   }
 }

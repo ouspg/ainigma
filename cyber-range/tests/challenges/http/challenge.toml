@@ -1,7 +1,7 @@
 schema_version = 3
 track_key = "local-fixture"
 name = "HTTP integration"
-version = "1.5.0"
+version = "1.6.0"
 duration_seconds = 70
 
 [ingress]
@@ -17,6 +17,7 @@ name = "HTTP"
 id = "fixture-answer"
 name = "Fixture Answer"
 backend = "instance"
+service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
 points = 100
 stages = [{ id = "flag", weight = 1, required = true, flag = { kind = "pure_random" } }]
 
@@ -30,6 +31,7 @@ output = [{ kind = { instance = "image-id.txt" } }]
 id = "staged-fixture"
 name = "Staged Fixture"
 backend = "instance"
+service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
 points = 37
 stages = [
   { id = "first", weight = 1, required = true, flag = { kind = "pure_random" } },
@@ -48,6 +50,7 @@ id = "workflow-first"
 alias = "first"
 name = "Workflow First"
 backend = "instance"
+service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
 points = 37
 stages = [{ id = "flag", weight = 1, required = true, flag = { kind = "pure_random" } }]
 
@@ -63,6 +66,7 @@ id = "workflow-second"
 alias = "second"
 name = "Workflow Second"
 backend = "instance"
+service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
 points = 63
 stages = [{ id = "flag", weight = 1, required = true, flag = { kind = "pure_random" } }]
 

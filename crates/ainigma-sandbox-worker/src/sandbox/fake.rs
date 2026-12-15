@@ -15,6 +15,7 @@ pub(crate) struct FakeEngine(Arc<Mutex<Engine>>);
 struct Engine {
     sandboxes: BTreeMap<String, Sandbox>,
     fail_provisions: bool,
+    fail_reconnects: bool,
     fail_stops: bool,
     /// A stop the engine accepts but that leaves the sandbox running.
     ignore_stops: bool,
@@ -87,6 +88,10 @@ impl FakeEngine {
 
     pub(crate) fn fail_provisions(&self, fail: bool) {
         self.lock().fail_provisions = fail;
+    }
+
+    pub(crate) fn fail_reconnects(&self, fail: bool) {
+        self.lock().fail_reconnects = fail;
     }
 
     pub(crate) fn fail_stops(&self, fail: bool) {
@@ -198,8 +203,9 @@ impl SandboxInstance for FakeSandbox {
             .lock()
             .sandboxes
             .get(self.name.as_str())
-            .and_then(|sandbox| sandbox.label.clone());
-        if recorded != Some(spec_label(spec)?) {
+            .and_then(|sandbox| sandbox.label.as_deref())
+            .and_then(super::parse_spec_label);
+        if recorded.as_ref() != Some(spec) {
             return Err(WorkerError::InvalidSpec(
                 "the sandbox was created from another specification".into(),
             ));
@@ -230,6 +236,9 @@ impl SandboxInstance for FakeSandbox {
 
     fn reconnect(&self, _spec: &SandboxSpec) -> Result<()> {
         self.record("reconnect");
+        if self.engine.lock().fail_reconnects {
+            return Err(simulated("simulated readiness failure"));
+        }
         Ok(())
     }
 

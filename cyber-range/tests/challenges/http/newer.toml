@@ -17,6 +17,7 @@ name = "HTTP"
 id = "fixture-answer"
 name = "Fixture Answer"
 backend = "instance"
+service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
 points = 100
 stages = [{ id = "flag", weight = 1, required = true, flag = { kind = "pure_random" } }]
 

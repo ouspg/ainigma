@@ -100,7 +100,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send a restricted console intent as the local catalog owner. Free text is never accepted. */
+        /** Chat with a configured model. Send a message with optional history or one console intent. */
         post: operations["catalog_chat"];
         delete?: never;
         options?: never;
@@ -725,8 +725,12 @@ export interface components {
         };
         /** @enum {string} */
         CatalogStatus: "discovered" | "sign_in_required" | "consent_required" | "limited" | "unavailable" | "external" | "manual";
+        /** @description Supply either a message with optional past exchanges or a legacy intent. */
         ChatCommand: {
-            intent: components["schemas"]["ChatIntent"];
+            /** @description Oldest first. Exclude local tool results and console data. */
+            history?: components["schemas"]["ChatExchange"][];
+            intent?: components["schemas"]["ChatIntent"];
+            message?: string;
             model: string;
             provider: components["schemas"]["CatalogId"];
             /** Format: uuid */
@@ -734,14 +738,20 @@ export interface components {
             /** @description Optional console section for static guidance. Never include a route or record ID. */
             view?: components["schemas"]["ChatView"];
         };
+        ChatExchange: {
+            assistant: string;
+            user: string;
+        };
         /** @enum {string} */
         ChatIntent: "help_navigation" | "help_overview" | "help_catalog" | "help_evaluations" | "help_releases" | "help_agents" | "help_run" | "help_standings" | "help_models" | "help_harnesses" | "help_effort" | "help_usage" | "help_cache" | "help_connect" | "options_models" | "options_harnesses" | "options_efforts" | "choose_model" | "choose_harness" | "choose_effort" | "navigate_catalog" | "navigate_evaluations" | "navigate_overview" | "navigate_releases" | "navigate_agents" | "navigate_run" | "navigate_standings";
         ChatResult: {
+            /** @description Returned only for a named UI action selected in message mode. */
+            intent?: components["schemas"]["ChatIntent"];
             text: string;
             tool: components["schemas"]["ChatTool"];
         };
         /** @enum {string} */
-        ChatTool: "help" | "options" | "choose" | "navigate";
+        ChatTool: "reply" | "help" | "options" | "choose" | "navigate";
         /** @enum {string} */
         ChatView: "overview" | "catalog" | "evaluations" | "publish" | "agents" | "run" | "standings";
         Close: {

@@ -1,7 +1,21 @@
-#!/bin/sh
+#!/bin/bash
 # Builds the dev stack's Rust workers incrementally and publishes each binary
 # that changed. Compose mounts the development shell's Nix toolchain.
-set -eu
+set -euo pipefail
+
+if [[ ${1:-} == watch ]]; then
+  # Queue edits during compilation and collapse bursts from editor saves.
+  # Recheck once on startup to catch edits since the one-shot build.
+  { echo start; inotifywait -qmre close_write,move,create,delete --format '%w%f' \
+      crates .sqlx cyber-range/client/src; } |
+    while IFS= read -r _; do
+      while IFS= read -rt 0.3 _; do :; done
+      if ! timeout --kill-after=5 600 /bin/bash "$0"; then
+        echo 'Rebuild failed. Keeping the last successful binaries.' >&2
+      fi
+    done
+  exit 0
+fi
 
 target="${AINIGMA_RUST_CACHE:?}/target"
 if [ "${CARGO_HOME:-}" != "$AINIGMA_RUST_CACHE/cargo" ] || [ "${CARGO_TARGET_DIR:-}" != "$target" ] ||

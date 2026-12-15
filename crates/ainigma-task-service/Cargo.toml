@@ -1,0 +1,11 @@
+[package]
+name = "ainigma-task-service"
+version.workspace = true
+edition = "2024"
+description = "Shared task service contract for publication and sandbox provisioning"
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

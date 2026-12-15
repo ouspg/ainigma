@@ -9,6 +9,7 @@ name = "ainigma-sandbox-worker"
 path = "src/main.rs"
 
 [dependencies]
+ainigma-task-service.workspace = true
 ainigma-ingress-worker = { path = "../ainigma-ingress-worker" }
 base16ct = { version = "1.0.0", features = ["alloc"] }
 clap.workspace = true

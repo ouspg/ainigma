@@ -26,59 +26,55 @@ end;
 create index range_manifest_versions_idx on private.range_manifests
   (track_key, private.range_hash(private.range_versions(task, image_digest)::text));
 
-create function private.range_login(p_credential text, p_body jsonb)
-returns jsonb language plpgsql security definer set search_path = ''
+-- Only the restricted Rust API supplies the verified session_id claim.
+-- Read the native session and entitlement in the operation's own transaction.
+create function private.range_live_session(p_credential text)
+returns private.range_verified_sessions language plpgsql set search_path = ''
 as $function$
 declare
-  v_user_id uuid := (p_body->>'user_id')::uuid;
+  v_session private.range_verified_sessions;
 begin
-  if p_credential !~ '^rs_[0-9a-f]{64}$' then
-    raise sqlstate 'PT400' using message = 'invalid_session';
+  if not pg_input_is_valid(p_credential, 'uuid') then
+    raise sqlstate 'PT401' using message = 'session_required';
   end if;
-  delete from private.range_sessions where verifier = private.range_hash(p_body->>'previous_token');
-  insert into private.range_sessions (verifier, user_id, session_id, factor_id, password_version, entitlement_version)
-  select private.range_hash(p_credential), s.user_id, s.session_id, s.factor_id, s.password_version, o.entitlement_version
-  from private.range_verified_sessions s
-  join private.range_operators o using (user_id)
-  where s.user_id = v_user_id and o.enabled
-    and s.session_id = (p_body->>'session_id')::uuid and s.factor_id = (p_body->>'factor_id')::uuid;
-  if not found then raise sqlstate 'PT403' using message = 'operator_required'; end if;
-  insert into private.range_audit (action, actor_id, resource_id) values ('login', v_user_id, v_user_id);
-  return private.range_session(p_credential, '{}'::jsonb);
+  select s.* into v_session from private.range_verified_sessions s
+  where s.session_id = p_credential::uuid and s.session_id::text = p_credential
+    and s.expires_at > clock_timestamp();
+  if not found then raise sqlstate 'PT401' using message = 'session_required'; end if;
+  return v_session;
 end
 $function$;
 
 create function private.range_operator(p_credential text)
-returns private.range_operators language plpgsql set search_path = ''
-as $function$
-declare
-  v_operator private.range_operators;
-begin
-  update private.range_sessions s set last_seen = clock_timestamp()
-  from private.range_verified_sessions live, private.range_operators o
-  where s.verifier = private.range_hash(p_credential)
-    and s.last_seen > clock_timestamp() - interval '30 minutes'
-    and s.created_at > clock_timestamp() - interval '8 hours'
-    and (live.session_id, live.user_id, live.factor_id, live.password_version) =
-        (s.session_id, s.user_id, s.factor_id, s.password_version)
-    and o.user_id = s.user_id and o.enabled and o.entitlement_version = s.entitlement_version
-  returning o.* into v_operator;
-  if not found then raise sqlstate 'PT401' using message = 'session_required'; end if;
-  return v_operator;
-end
-$function$;
+returns private.range_operators language sql set search_path = ''
+begin atomic
+  select (private.range_live_session(p_credential)).actor;
+end;
 
 create function private.range_session(p_credential text, p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
 declare
-  v_operator private.range_operators := private.range_operator(p_credential);
-  v_expires timestamptz;
+  v_session private.range_verified_sessions := private.range_live_session(p_credential);
 begin
-  if p_body <> '{}'::jsonb then raise sqlstate 'PT400' using message = 'invalid_session'; end if;
-  select least(created_at + interval '8 hours', last_seen + interval '30 minutes')
-  into strict v_expires from private.range_sessions where verifier = private.range_hash(p_credential);
-  return jsonb_build_object('user_id', v_operator.user_id, 'expires_at', v_expires);
+  if p_body is distinct from '{}'::jsonb then raise sqlstate 'PT400' using message = 'invalid_session'; end if;
+  return jsonb_build_object('user_id', (v_session.actor).user_id, 'expires_at', v_session.expires_at);
+end
+$function$;
+
+create function private.range_login(p_credential text, p_body jsonb)
+returns jsonb language plpgsql security definer set search_path = ''
+as $function$
+declare
+  v_session jsonb;
+  v_user_id uuid;
+begin
+  v_session := private.range_session(p_credential, p_body);
+  v_user_id := (v_session->>'user_id')::uuid;
+  insert into private.range_audit (action, actor_id, resource_id) values ('login', v_user_id, v_user_id);
+  return v_session;
+exception when sqlstate 'PT401' then
+  raise sqlstate 'PT403' using message = 'operator_required';
 end
 $function$;
 
@@ -118,18 +114,20 @@ begin
 end
 $function$;
 
+-- Auth has already revoked this session. The API passes the verified user ID
+-- captured before revocation, solely for the range audit record.
 create function private.range_logout(p_credential text, p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
 declare
   v_user_id uuid;
 begin
-  if p_body <> '{}'::jsonb then raise sqlstate 'PT400' using message = 'invalid_logout'; end if;
-  delete from private.range_sessions where verifier = private.range_hash(p_credential)
-  returning user_id into v_user_id;
-  if found then
-    insert into private.range_audit (action, actor_id, resource_id) values ('logout', v_user_id, v_user_id);
+  if p_body is distinct from '{}'::jsonb or not pg_input_is_valid(p_credential, 'uuid') then
+    raise sqlstate 'PT400' using message = 'invalid_logout';
   end if;
+  select user_id into v_user_id from private.range_operators where user_id = p_credential::uuid;
+  if not found then raise sqlstate 'PT403' using message = 'operator_required'; end if;
+  insert into private.range_audit (action, actor_id, resource_id) values ('logout', v_user_id, v_user_id);
   return jsonb_build_object('logged_out', true);
 end
 $function$;
@@ -221,9 +219,13 @@ begin
     select route_key into strict v_route from public.offerings where id = v_release.offering_id;
     -- Release policy can change without rebuilding the image. Keep the
     -- request budget and ticket lifetime in the approval digest only.
+    -- In a mixed release, a task without service retains its legacy version
+    -- digest even though a sibling now declares a different port or probe.
     select jsonb_agg(contract || jsonb_build_object('content_digest',
       encode(private.range_hash(jsonb_build_array(contract - 'ingress_policy', image_digest,
-        v_manifest.policy - 'ticket_ttl_seconds')::text), 'hex'))
+        case when not contract ? 'service' and not v_manifest.policy ? 'port'
+          then private.range_layer_policy((v_manifest.policy->>'ticket_ttl_seconds')::integer)
+          else v_manifest.policy end - 'ticket_ttl_seconds')::text), 'hex'))
       order by item_no)
     into v_tasks from private.range_manifest_items(v_manifest.task, v_manifest.image_digest);
     perform private.publish_task_release(v_route, v_release.release_id, v_tasks, null);

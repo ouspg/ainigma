@@ -1,4 +1,4 @@
-# Headless Ainigma worker stack for development; see README.md.
+# Ainigma development stack. Disposable suites omit the console profile.
 name: ${AINIGMA_DEV_PROJECT:-ainigma-dev}
 
 x-runtime: &runtime
@@ -24,10 +24,12 @@ x-engine-socket: &podman
   bind: { create_host_path: false }
 
 services:
-  # Optional live operator console. The API and test stack use separate ports.
+  # Live operator console. Only public sources and dependencies are visible.
   range-web:
     profiles: [console]
     image: docker.io/library/node:24.22.3-bookworm-slim@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1
+    pull_policy: missing
+    init: true
     network_mode: host
     working_dir: /workspace/apps/range-web
     command: ["/workspace/node_modules/.bin/vp", "run", "dev"]
@@ -45,17 +47,18 @@ services:
       - ../../apps/range-web/tsconfig.json:/workspace/apps/range-web/tsconfig.json:ro
       - ../../apps/range-web/astro.config.mjs:/workspace/apps/range-web/astro.config.mjs:ro
       - ../../apps/range-web/src:/workspace/apps/range-web/src:ro
-      - ../../cyber-range/client:/workspace/cyber-range/client:ro
+      - ../../cyber-range/client/package.json:/workspace/cyber-range/client/package.json:ro
+      - ../../cyber-range/client/src:/workspace/cyber-range/client/src:ro
     tmpfs:
       - /tmp:size=64m
       - /workspace/apps/range-web:mode=1777,size=128m
 
-  # One-shot incremental build; `run --rm build` again after a source change.
-  build:
+  # Complete one successful build before launching any runtime services.
+  build: &builder
     profiles: [setup]
     image: localhost/ainigma-dev-runtime
     pull_policy: never
-    entrypoint: ["/bin/sh", "/build.sh"]
+    entrypoint: ["/bin/bash", "/build.sh"]
     working_dir: ${AINIGMA_DEV_WORKDIR:-/src}
     network_mode: none
     read_only: true
@@ -87,12 +90,18 @@ services:
       - ../../rust-toolchain.toml:${AINIGMA_DEV_WORKDIR:-/src}/rust-toolchain.toml:ro
       - ../../.sqlx:${AINIGMA_DEV_WORKDIR:-/src}/.sqlx:ro
       - ../../crates:${AINIGMA_DEV_WORKDIR:-/src}/crates:ro
-      - ../../cyber-range/client/src/chat-guide.json:${AINIGMA_DEV_WORKDIR:-/src}/cyber-range/client/src/chat-guide.json:ro
+      - ../../cyber-range/client/src:${AINIGMA_DEV_WORKDIR:-/src}/cyber-range/client/src:ro
       - ${AINIGMA_RUST_CACHE}/cargo/registry:${AINIGMA_RUST_CACHE}/cargo/registry:ro
       - ${AINIGMA_RUST_CACHE}/cargo/wrappers:${AINIGMA_RUST_CACHE}/cargo/wrappers:ro
       - ${AINIGMA_RUST_CACHE}/target:${AINIGMA_RUST_CACHE}/target
       - ${AINIGMA_RUST_CACHE}/locks/usage:/cargo-usage:ro
       - bin:/opt/ainigma/bin
+
+  watch:
+    <<: *builder
+    profiles: [watch]
+    init: true
+    command: [watch]
 
   # One-shot login and routing registration; again after `supabase db reset`.
   register:
@@ -210,6 +219,7 @@ services:
     <<: *runtime
     profiles: [range]
     command: range-api
+    stop_grace_period: 85s
     read_only: true
     cap_drop: [ALL]
     environment:
@@ -218,6 +228,8 @@ services:
       RANGE_SUPABASE_URL: ${RANGE_SUPABASE_URL:-http://127.0.0.1:55321}
       RANGE_LISTEN: ${RANGE_LISTEN:-127.0.0.1:55400}
       RANGE_ORIGIN: ${RANGE_ORIGIN:-http://localhost:55400}
+      RANGE_CATALOG_OWNER:
+      RANGE_CODEX_AVAILABLE:
     volumes:
       - bin:/opt/ainigma/bin:ro
       - *libc

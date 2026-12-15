@@ -8,7 +8,7 @@ Use the Linux range development shell. It provides rootless Podman, podman-compo
 
 ```sh
 nix develop .#range -c vp install --frozen-lockfile
-nix develop .#range -c vp run range:e2e
+infra/dev/bin/ainigma dev test e2e
 nix develop .#range -c vp run range:supabase:test:workers
 nix develop .#range -c vp run range:test:registration # opt-in registration suite
 ```
@@ -40,7 +40,9 @@ Follow the [shared development stack instructions](../infra/dev/README.md#range)
 
 Try “Go to Releases”, then “What can I do here?”. Chat stays open as you browse. Minimize preserves your conversation and model. Close clears the conversation. To change evaluation settings, try “List models” or “Use Codex”. Review or undo the change in **Evaluations**. These settings are independent of the chat model and never start a run.
 
-The browser recognizes [a fixed set of setup requests](docs/specs/platform-ui.md#21-restricted-chat-controls). Unrecognized requests stay local. The model receives only an allowlisted section enum, its static guidance and one approved intent. URLs, record identifiers or presence, dynamic page contents, raw questions, earlier replies and evaluation data stay out of the prompt. Navigation aborts pending replies. Sign-out and session expiry reset chat. Only the operator can manage credentials or start work.
+**Local guide** recognizes a [fixed set of setup requests](docs/specs/platform-ui.md#21-restricted-chat-controls) without contacting a model. Choose a connected model for free-form conversation. Press Enter to send or Shift+Enter for a new line. **Thinking…** means the request is pending. The panel shows each tool call, its local result and the model's answer separately. Stop cancels the pending reply. A provider may still charge for a submitted request.
+
+Your provider receives the message you send, up to four previous exchanges, the current section name and a built-in guide. Keep secrets and challenge material out of your messages. The console never attaches page contents, tool results, credentials or evaluation data to the conversation. Navigation cancels pending replies. Sign-out and session expiry reset chat. Only the operator can manage credentials or start work.
 
 ## Managing agents and reading results
 

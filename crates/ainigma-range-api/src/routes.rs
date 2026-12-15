@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tracing::Instrument;
 
 use axum::{
     Json, Router,
@@ -15,7 +16,6 @@ use serde_json::json;
 use sqlx::{PgPool, types::Json as DbJson};
 use tokio::time::timeout;
 use tower::ServiceBuilder;
-use tower_http::set_header::SetResponseHeaderLayer;
 use utoipa::{
     OpenApi,
     openapi::{
@@ -66,7 +66,8 @@ impl Access {
     fn security(&self, method: &Method) -> Option<Vec<SecurityRequirement>> {
         let agent = || SecurityRequirement::new("agent", [] as [&str; 0]);
         let operator = || {
-            let session = SecurityRequirement::new("session", [] as [&str; 0]);
+            let session = SecurityRequirement::new("session", [] as [&str; 0])
+                .add("refresh", [] as [&str; 0]);
             if auth::requires_csrf(method) {
                 session.add("csrf", [] as [&str; 0])
             } else {
@@ -97,6 +98,9 @@ impl Access {
                 "security comes from the route guard"
             );
             operation.security = self.security(&method);
+        }
+        if matches!(self, Self::Operator | Self::OperatorOrAgent) {
+            route.2 = route.2.layer(middleware::from_fn(auth::authenticate));
         }
         route
     }
@@ -134,6 +138,12 @@ pub fn api() -> (Router<App>, openapi::OpenApi) {
         "session",
         SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(ainigma_range_api::COOKIE))),
     );
+    components.add_security_scheme(
+        "refresh",
+        SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(
+            ainigma_range_api::REFRESH_COOKIE,
+        ))),
+    );
     components.add_security_scheme("csrf", SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
         auth::CSRF, "The login response supplies the CSRF proof. Operator mutations also require the exact configured Origin."
     ))));
@@ -141,6 +151,10 @@ pub fn api() -> (Router<App>, openapi::OpenApi) {
 }
 
 pub fn router(app: App, ui: Router<App>) -> Router {
+    let ui = match app.origin.strip_prefix("http://") {
+        Some(host) if !ui.has_routes() => crate::ui::development(host),
+        _ => ui,
+    };
     api()
         .0
         .merge(ui)
@@ -148,13 +162,14 @@ pub fn router(app: App, ui: Router<App>) -> Router {
         .method_not_allowed_fallback(|| async { Error::NotFound })
         .layer(
             ServiceBuilder::new()
-                .layer(SetResponseHeaderLayer::overriding(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("no-store"),
+                .layer(middleware::map_response_with_state(
+                    app.origin.starts_with("https://"),
+                    crate::ui::protect,
                 ))
                 .layer(DefaultBodyLimit::max(16 * 1024))
                 .layer(middleware::from_fn_with_state(app.clone(), bounded)),
         )
+        .layer(axum::Extension(app.clone()))
         .with_state(app)
 }
 
@@ -173,6 +188,33 @@ fn allows_query(request: &Request) -> bool {
 }
 
 async fn bounded(State(app): State<App>, request: Request, next: Next) -> Result<Response, Error> {
+    if request.method() == Method::POST && request.uri().path() == "/v1/catalog/chat" {
+        // Only a server-generated correlation ID goes into the span. Never
+        // record the request, session, model, user text or provider reply.
+        let turn = Uuid::new_v4();
+        return async {
+            let start = Instant::now();
+            let mut response = dispatch(&app, request, next).await.into_response();
+            let status = response.status().as_u16();
+            response.headers_mut().insert(
+                "x-request-id",
+                HeaderValue::from_str(&turn.to_string()).map_err(|_| Error::Internal)?,
+            );
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            if status >= 400 {
+                tracing::warn!(status, elapsed_ms, "operator chat failed");
+            } else {
+                tracing::info!(status, elapsed_ms, "operator chat completed");
+            }
+            Ok(response)
+        }
+        .instrument(tracing::info_span!("operator_chat", %turn))
+        .await;
+    }
+    dispatch(&app, request, next).await
+}
+
+async fn dispatch(app: &App, request: Request, next: Next) -> Result<Response, Error> {
     let _permit = app.requests.try_acquire().map_err(|_| Error::Unavailable)?;
     if (request.uri().query().is_some() && !allows_query(&request))
         || request
@@ -184,7 +226,7 @@ async fn bounded(State(app): State<App>, request: Request, next: Next) -> Result
     {
         return Err(Error::InvalidInput);
     }
-    // Allow time for session revalidation and the host's 13-second deadline
+    // Allow time for session revalidation and a bounded provider call
     // within the server's 18-second connection lifetime.
     let seconds = if request.method() == Method::POST
         && matches!(
@@ -253,33 +295,57 @@ async fn login(
     LoginOrigin(previous): LoginOrigin,
     Input(input): Input<Login>,
 ) -> Result<Response, Error> {
-    let verified = app.auth.verify(&input, previous.as_deref()).await?;
-    let token = auth::new_token()?;
+    let (verified, tokens) = app.auth.login(&input).await?;
+    let result = finish_login(&app, verified, &tokens, previous).await;
+    if result.is_err() {
+        app.auth.discard_grant(&tokens.access_token).await;
+    }
+    result
+}
+
+async fn finish_login(
+    app: &App,
+    verified: auth::Verified,
+    tokens: &auth::Tokens,
+    previous: Option<auth::Tokens>,
+) -> Result<Response, Error> {
+    let session_id = verified.session_id.to_string();
     let Json(identity): Json<Identity> = call(
         &app.db,
         "select private.range_login($1,$2)",
-        &token,
-        &verified,
+        &session_id,
+        json!({}),
     )
     .await?;
     if identity.user_id != verified.user_id {
         return Err(Error::Internal);
     }
-    let body = Session {
+    if let Some(old) = previous {
+        match app.auth.retire_previous(&old, verified.session_id).await {
+            Ok(()) | Err(Error::Unauthorized) => (),
+            Err(err) => return Err(err),
+        }
+    }
+    let mut response = Json(Session {
         user_id: identity.user_id,
         expires_at: identity.expires_at,
-        csrf_token: auth::csrf(&token),
-    };
-    Ok((
-        [(header::SET_COOKIE, auth::cookie(Some(&token))?)],
-        Json(body),
-    )
-        .into_response())
+        csrf_token: auth::csrf(&session_id),
+    })
+    .into_response();
+    auth::set_cookies(&mut response, Some(tokens))?;
+    Ok(response)
 }
 
 async fn live_operator(db: &PgPool, token: &str) -> Result<Identity, Error> {
     let Json(identity) = call(db, "select private.range_session($1,$2)", token, json!({})).await?;
     Ok(identity)
+}
+
+pub(crate) async fn revalidate(db: &PgPool, token: &str, owner: Uuid) -> Result<(), Error> {
+    if live_operator(db, token).await?.user_id != owner {
+        return Err(Error::Forbidden);
+    }
+    Ok(())
 }
 
 /// Revalidate the live operator session before restoring in-memory controls.
@@ -303,22 +369,15 @@ async fn catalog(
     Operator(token): Operator,
 ) -> Result<Json<Catalog>, Error> {
     let operator = live_operator(&app.db, &token).await?;
-    let socket = app
-        .catalog_access
-        .authorize(operator.user_id, &app.origin)?;
-    let mut catalog = Catalog::load(app.catalog_file).await?;
+    let mut catalog = match app.catalog_access.authorize(operator.user_id)? {
+        Some(manager) => manager.catalog().await?,
+        None => Catalog::load(app.catalog_file).await?,
+    };
     if let Some(data) = app.compatible.list(operator.user_id)? {
         catalog.add_endpoints(data)?;
     }
-    catalog.managed = socket.map(|_| true);
+    revalidate(&app.db, &token, operator.user_id).await?;
     Ok(Json(catalog))
-}
-
-async fn managed_socket<'a>(app: &'a App, token: &str) -> Result<&'a std::path::Path, Error> {
-    let operator = live_operator(&app.db, token).await?;
-    app.catalog_access
-        .authorize(operator.user_id, &app.origin)?
-        .ok_or(Error::Forbidden)
 }
 
 /// Discover models and manage a host-provisioned connection as its owner.
@@ -329,7 +388,7 @@ async fn compatible_endpoint(
     Input(JsonObject(command)): Input<JsonObject<CompatibleCommand>>,
 ) -> Result<Json<CompatibleCatalog>, Error> {
     let owner = live_operator(&app.db, &token).await?.user_id;
-    app.catalog_access.authorize(owner, &app.origin)?;
+    app.catalog_access.authorize(owner)?;
     let result = app.compatible.apply(owner, command).await;
     live_operator(&app.db, &token).await?;
     result.map(Json)
@@ -342,40 +401,72 @@ async fn catalog_connection(
     Operator(token): Operator,
     Input(JsonObject(command)): Input<JsonObject<ConnectionCommand>>,
 ) -> Result<Json<ConnectionResult>, Error> {
-    let socket = managed_socket(&app, &token).await?;
-    command.execute(socket).await.map(Json)
+    let owner = live_operator(&app.db, &token).await?.user_id;
+    let manager = app
+        .catalog_access
+        .authorize(owner)?
+        .ok_or(Error::Forbidden)?;
+    let result = command.execute(manager, &token).await;
+    revalidate(&app.db, &token, owner).await?;
+    result.map(Json)
 }
 
-/// Send a restricted console intent as the local catalog owner. Free text is never accepted.
+/// Chat with a configured model. Send a message with optional history or one console intent.
 #[utoipa::path(post, path = "/v1/catalog/chat", request_body = ChatCommand, responses((status = 200, description = "Success", body = ChatResult), Error))]
 async fn catalog_chat(
     State(app): State<App>,
     Operator(token): Operator,
     Input(JsonObject(command)): Input<JsonObject<ChatCommand>>,
 ) -> Result<Json<ChatResult>, Error> {
-    if command.compatible_model()? {
-        let owner = live_operator(&app.db, &token).await?.user_id;
-        app.catalog_access.authorize(owner, &app.origin)?;
-        let result = command.compatible_reply(&app.compatible, owner).await;
-        live_operator(&app.db, &token).await?;
-        return result.map(Json);
-    }
-    let socket = managed_socket(&app, &token).await?;
-    let result = command.execute(socket).await;
-    // Logout or revocation while the supervisor was responding invalidates the reply.
-    managed_socket(&app, &token).await?;
+    let compatible = command.compatible_model()?;
+    let owner = live_operator(&app.db, &token)
+        .await
+        .inspect_err(|error| {
+            if matches!(error, Error::Unavailable) {
+                tracing::warn!(stage = "session", "chat session check unavailable");
+            }
+        })?
+        .user_id;
+    let manager = app.catalog_access.authorize(owner)?;
+    let result = if compatible {
+        command
+            .compatible_reply(&app.compatible, owner)
+            .await
+            .inspect_err(|error| {
+                if matches!(error, Error::Unavailable) {
+                    tracing::warn!(stage = "compatible", "chat endpoint unavailable");
+                }
+            })
+    } else {
+        command
+            .subscription_reply(manager.ok_or(Error::Forbidden)?)
+            .await
+    };
+    revalidate(&app.db, &token, owner)
+        .await
+        .inspect_err(|error| {
+            if matches!(error, Error::Unavailable) {
+                tracing::warn!(stage = "revalidation", "chat session check unavailable");
+            }
+        })?;
     result.map(Json)
 }
 
 #[utoipa::path(post, path = "/v1/logout", request_body = Logout, responses((status = 200, description = "Success", body = LoggedOut), Error))]
 async fn logout(
     State(app): State<App>,
-    Operator(token): Operator,
+    _: Operator,
+    axum::Extension(session): axum::Extension<auth::Verified>,
     Input(body): Input<Logout>,
-) -> Result<Response, Error> {
-    let result: Json<LoggedOut> =
-        call(&app.db, "select private.range_logout($1,$2)", &token, body).await?;
-    Ok(([(header::SET_COOKIE, auth::cookie(None)?)], result).into_response())
+) -> Result<Json<LoggedOut>, Error> {
+    app.auth.logout(&session.access_token).await?;
+    call(
+        &app.db,
+        "select private.range_logout($1,$2)",
+        &session.user_id.to_string(),
+        body,
+    )
+    .await
 }
 
 /// List up to 64 registered challenge manifests. Pass next_after as the cursor for the following page.

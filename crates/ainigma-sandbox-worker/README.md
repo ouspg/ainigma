@@ -34,10 +34,9 @@ ingress destination of a lab.
   incarnation included, as JSON under `io.ainigma.sandbox.spec`. The worker
   writes no state file of its own. On restart it compares the engine list with
   the ready labs PostgreSQL assigns to this host.
-- **Ready means reachable:** a start reports success only after the selected
-  runtime is running and a declared service accepts a connection through the
-  exact worker-owned loopback forward used by ingress. Managed HTTP instances
-  also require HTTP 200 from `GET /ready`.
+- **Service readiness** requires a running sandbox and a successful
+  [declared probe](#service-readiness) through the worker-owned loopback
+  forward used by ingress.
 - **Idempotent start:** a start for a sandbox that already runs from the same
   specification checks and adopts it, never a second sandbox; one that runs
   from another specification is refused. A sandbox that exists but does not
@@ -61,6 +60,9 @@ rebuilds the rest from the engine when it starts:
 - **No resumed operations:** a start or stop a crash interrupted is never
   continued. The database hands that work out again, and the same operations
   redo it from whatever the engine shows.
+- **Failed reconnect** leaves a running sandbox `Unready`. New ingress is
+  denied. A retry uses the same port, which stays reserved until the worker
+  confirms termination.
 - **Control:** `start` and `remove` return at once; the engine work runs on a
   background thread and `poll` applies the outcome (`Started`, `StartFailed`,
   `Removed`, `StopFailed`), the single point where a sandbox changes state.
@@ -246,6 +248,33 @@ lowercase ASCII letters, digits, hyphens or underscores, starting with a
 letter or digit. Drain existing custom stacks before switching from the
 shared label. Give concurrent workers disjoint loopback port ranges.
 
+### Service readiness
+
+Teaching and range use the same [service declaration](../ainigma-artifact-builder/README.md#instance-services).
+The provision claim carries the guest port and normalized readiness settings
+from the generation's immutable release. The worker allocates the loopback
+port, records the service in the sandbox label and checks it on launch and
+reconnect. A changed service prevents reuse. A sandbox without a service
+needs no probe. A declared service must have an
+allocated port before the worker starts it.
+
+- TCP accepts a connection without sending data.
+- HTTP sends one GET, reads at most 8 KiB and 32 headers, and requires the
+  configured status. It never follows redirects or collects a response body.
+- SSH accepts a server identification beginning with `SSH-2.0-`, with up to
+  eight preceding lines and at most 255 bytes per line. It sends no client
+  identification or credentials and does no key exchange.
+
+Each attempt has 200 ms, with 50 ms between attempts. The worker stops at
+30 seconds or the instance deadline, whichever comes first. The ingress
+handshake remains independent. Protocol failure never falls back to TCP.
+
+Apply the core migrations and upgrade all sandbox workers before publishing
+tasks with service settings. Retire old worker processes first because
+older binaries ignore the new claim field. Existing teaching instances
+without settings use TCP on `AINIGMA_SANDBOX_GUEST_PORT`. Existing managed
+instances without settings use HTTP 200 on `/ready` at guest port 8080.
+
 ### Managed HTTP instances
 
 The builder places each run's private inputs in the final image layer.
@@ -253,14 +282,13 @@ Under the provision lease, `private.get_task_instance_input` returns only
 `image_ref`, `image_digest` and `deadline_epoch`. For managed work, the deadline
 must be live and the reference must equal `sha256:<image_digest>` in the
 shared Podman store. The sandbox worker never receives a separate private
-input. Teaching tasks have a null deadline and retain TCP readiness.
+input. Teaching tasks have a null deadline.
 
-Use the standard Podman isolation setting, default resource profile and
-`AINIGMA_SANDBOX_GUEST_PORT=8080`. Keep the host and loopback network private
+Use the standard Podman isolation setting and default resource profile.
+Keep the host and loopback network private
 to trusted services. The worker starts the image as UID and GID 65532 with a
 read-only root and logging disabled. It sets an engine timeout and passes the
-absolute expiry as `AINIGMA_DEADLINE_EPOCH`. Both a fresh launch and a
-redelivered provision require a bounded, non-redirecting `GET /ready` probe.
+absolute expiry as `AINIGMA_DEADLINE_EPOCH`.
 After a restart the worker refuses traffic to expired or incompatible
 containers while retaining them for cleanup. It checks Podman's actual
 `ImageID` against the recorded local image before adoption. For every relay,

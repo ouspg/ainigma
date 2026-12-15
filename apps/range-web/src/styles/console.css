@@ -130,9 +130,6 @@ code {
   max-width: none;
   padding-inline: 0;
 }
-.shell:has(.signin:not([hidden])) .topbar {
-  display: none;
-}
 .topbar,
 .brand,
 .account {

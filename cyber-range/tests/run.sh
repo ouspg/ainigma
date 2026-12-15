@@ -22,7 +22,15 @@ if [[ $1 == vault ]]; then
   # Exercise the real registrar and host without starting the target stack.
   timeout 650 "${workers[@]}" register
   cargo build --locked -p ainigma-range-api --bin ainigma-range-api
-  timeout 90 node --test cyber-range/tests/provider-vault.test.mjs
+  RANGE_VAULT_TEST_BIN=$(cargo test --locked -p ainigma-range-api --bin ainigma-range-api \
+    --no-run --message-format json | jq -er 'select(.target.name=="ainigma-range-api" and .executable!=null) | .executable')
+  export RANGE_VAULT_TEST_BIN
+  RANGE_PUBLISHABLE_KEY=$(timeout 15 supabase --workdir "$AINIGMA_DEV_SUPABASE_DIR" status -o json | jq -er .PUBLISHABLE_KEY)
+  export RANGE_PUBLISHABLE_KEY RANGE_SUPABASE_URL=http://127.0.0.1:58321
+  export RANGE_ORIGIN=http://localhost:55410 RANGE_LISTEN=127.0.0.1:55410
+  export RANGE_UI_DIR="$AINIGMA_DEV_SUPABASE_DIR/ui"
+  timeout 90 vp run --filter @ainigma/range-operator build --outDir "$RANGE_UI_DIR"
+  timeout 90 node --test cyber-range/tests/{provider-vault,chat-ui}.test.mjs
   exit 0
 fi
 timeout 900 "${workers[@]}" up -d

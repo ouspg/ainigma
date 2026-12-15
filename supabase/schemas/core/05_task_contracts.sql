@@ -29,6 +29,27 @@ as $function$
   );
 $function$;
 
+-- Service defaults are resolved before publication. A present service must
+-- fully describe the single port and its readiness probe.
+create function private.valid_task_service(p_service jsonb)
+returns boolean
+language sql immutable set search_path = ''
+begin atomic
+  select private.jsonb_matches_object_shape(p_service, '{"port":"number","readiness":"object"}')
+    and private.jsonb_is_nonnegative_integer(p_service->'port')
+    and p_service->'port' between '1'::jsonb and '65535'::jsonb
+    and case when p_service#>>'{readiness,type}' = 'http' then
+      private.jsonb_matches_object_shape(p_service->'readiness',
+        '{"type":"string","path":"string","status":"number"}')
+      and private.jsonb_is_nonnegative_integer(p_service#>'{readiness,status}')
+      and p_service#>'{readiness,status}' between '200'::jsonb and '299'::jsonb
+      and octet_length(p_service#>>'{readiness,path}') between 1 and 256
+      and (p_service#>>'{readiness,path}') collate "C" ~ '^/([a-zA-Z0-9._~-]+/)*[a-zA-Z0-9._~-]*$'
+      and p_service#>>'{readiness,path}' !~ '/[.]{1,2}(/|$)'
+    else p_service->'readiness' in ('{"type":"tcp"}'::jsonb, '{"type":"ssh"}'::jsonb)
+    end;
+end;
+
 -- Worker leases share one bounded retry/recovery contract across artifact and
 -- instance operations. Keep the bound here instead of copying it into each RPC.
 create function private.valid_worker_lease_seconds(p_lease_seconds integer)

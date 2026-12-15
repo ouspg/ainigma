@@ -17,6 +17,8 @@ use ainigma_ingress_worker::{
     relay::{RelayCloseReason, relay_buffered_metered},
     worker_protocol::{read_session_prelude, write_worker_error, write_worker_ready},
 };
+use ainigma_task_service::TaskService;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::{
     PgPool, Row,
@@ -1485,17 +1487,42 @@ struct ProvisionClaim {
     instance_id: Uuid,
     instance_incarnation: Uuid,
     lease_token: Uuid,
+    service: Option<TaskService>,
 }
 
 impl ProvisionClaim {
     fn from_row(row: sqlx::postgres::PgRow) -> Result<Self, DatabaseWorkerError> {
-        let operation_id = row.try_get("operation_id")?;
-        let claim: serde_json::Value = row.try_get("claim")?;
+        Self::from_json(row.try_get("operation_id")?, row.try_get("claim")?)
+    }
+
+    fn from_json(
+        operation_id: Uuid,
+        claim: serde_json::Value,
+    ) -> Result<Self, DatabaseWorkerError> {
         Ok(Self {
             operation_id,
             instance_id: json_uuid(&claim, "instance_id")?,
             instance_incarnation: json_uuid(&claim, "instance_incarnation")?,
             lease_token: json_uuid(&claim, "provision_lease_token")?,
+            // Only an absent field denotes a legacy release. A malformed
+            // declaration must never silently select a weaker probe.
+            service: claim
+                .get("service")
+                .map(|value| {
+                    // The publisher has already resolved defaults. Never accept
+                    // a positional array or a missing probe as implicit TCP.
+                    let invalid = || {
+                        DatabaseWorkerError::LocalState("claim contained invalid service".into())
+                    };
+                    let probe = value.get("readiness").ok_or_else(invalid)?;
+                    if probe.get("type").and_then(|kind| kind.as_str()) == Some("http")
+                        && probe.get("status").is_none()
+                    {
+                        return Err(invalid());
+                    }
+                    TaskService::deserialize(value).map_err(|_| invalid())
+                })
+                .transpose()?,
         })
     }
 
@@ -1645,11 +1672,15 @@ fn spec_from_claim(
         isolation,
         image,
         // Worker configuration owns resources. Range deliveries additionally
-        // require an exact match to the approved HTTP profile.
+        // require an exact match to the approved isolation profile.
         resources: config.resources,
-        service: Some(ServiceSpec {
-            guest_port: config.guest_port,
-            host_port: None,
+        service: Some(match &claim.service {
+            Some(service) => ServiceSpec {
+                guest_port: service.port.get(),
+                host_port: None,
+                readiness: service.readiness.clone(),
+            },
+            None => ServiceSpec::legacy(isolation, config.guest_port),
         }),
     };
     spec.validate().map_err(|error| error.to_string())?;
@@ -2297,7 +2328,7 @@ fn remove_closed(supervisor: &mut SandboxSupervisor, pins: &IngressPins) {
         if !pins.pinned(name)
             && matches!(
                 supervisor.state(name),
-                None | Some(SandboxState::Running | SandboxState::Died)
+                None | Some(SandboxState::Running | SandboxState::Unready | SandboxState::Died)
             )
             && let Err(error) = supervisor.remove(name)
         {
@@ -2568,6 +2599,74 @@ mod tests {
     }
 
     #[test]
+    fn explicit_claim_services_override_both_profiles_without_changing_isolation() {
+        use ainigma_task_service::Readiness;
+        use serde_json::json;
+
+        let mut row = json!({
+            "instance_id": lab(1).instance,
+            "instance_incarnation": lab(1).incarnation,
+            "provision_lease_token": Uuid::new_v4(),
+        });
+        let parse = |row| ProvisionClaim::from_json(Uuid::new_v4(), row);
+        assert!(parse(row.clone()).unwrap().service.is_none());
+        for invalid in [
+            json!(null),
+            json!([22]),
+            json!({"port":22}),
+            json!({"port":22,"readiness":{"type":"http","path":"/"}}),
+            json!({"port":0}),
+            json!({"port":22,"host_port":40000}),
+            json!({"port":22,"readiness":{"type":"ssh","user":"root"}}),
+        ] {
+            row["service"] = invalid;
+            assert!(parse(row.clone()).is_err());
+        }
+        let config = DatabaseWorkerConfig::for_test(PathBuf::new());
+        let deadline_epoch = 4_000_000_000;
+        for (deadline, profile) in [
+            (None, IsolationProfile::Standard),
+            (
+                Some(deadline_epoch as i64),
+                IsolationProfile::RangeHttp { deadline_epoch },
+            ),
+        ] {
+            let input = WorkInput {
+                image_ref: format!("sha256:{}", "a".repeat(64)),
+                image_digest: "a".repeat(64),
+                deadline_epoch: deadline,
+            };
+            for (declaration, readiness) in [
+                (
+                    json!({"port":22,"readiness":{"type":"tcp"}}),
+                    Readiness::Tcp {},
+                ),
+                (
+                    json!({"port":22,"readiness":{"type":"ssh"}}),
+                    Readiness::Ssh {},
+                ),
+                (
+                    json!({"port":22,"readiness":{"type":"http","path":"/ready","status":200}}),
+                    Readiness::legacy_http(),
+                ),
+            ] {
+                row["service"] = declaration;
+                let claim = parse(row.clone()).unwrap();
+                let spec = spec_from_claim(&claim, &input, &config).unwrap();
+                assert_eq!(spec.isolation, profile);
+                assert_eq!(
+                    spec.service,
+                    Some(ServiceSpec {
+                        guest_port: 22,
+                        host_port: None,
+                        readiness,
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
     fn generation_image_needs_a_matching_local_digest_and_live_range_policy() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2576,6 +2675,7 @@ mod tests {
             instance_id: lab(1).instance,
             instance_incarnation: lab(1).incarnation,
             lease_token: Uuid::new_v4(),
+            service: None,
         };
         let deadline = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -2590,9 +2690,13 @@ mod tests {
         };
         let mut config = DatabaseWorkerConfig::for_test(PathBuf::new());
         config.artifact_root = None;
-        assert!(spec_from_claim(&claim, &input(), &config).is_err());
-        config.guest_port = 8080;
         let spec = spec_from_claim(&claim, &input(), &config).unwrap();
+        let service = spec.service.unwrap();
+        assert_eq!(service.guest_port, 8080);
+        assert_eq!(
+            service.readiness,
+            ainigma_task_service::Readiness::legacy_http()
+        );
         assert_eq!(spec.image, ImageRef::Local(image.clone()));
         assert_eq!(
             spec.isolation,
@@ -2637,6 +2741,9 @@ mod tests {
         };
         let spec = spec_from_claim(&claim, &teaching, &config).unwrap();
         assert_eq!(spec.isolation, IsolationProfile::SetuidExercise);
+        let service = spec.service.unwrap();
+        assert_eq!(service.guest_port, config.guest_port);
+        assert_eq!(service.readiness, ainigma_task_service::Readiness::Tcp {});
     }
 
     #[test]
@@ -2693,6 +2800,7 @@ mod tests {
             instance_id: lab(1).instance,
             instance_incarnation: lab(1).incarnation,
             lease_token: Uuid::new_v4(),
+            service: None,
         };
         let cleanup = cleanup_claim(lab(2));
         let mut active = HashMap::new();
@@ -2820,6 +2928,7 @@ mod tests {
         spec.service = Some(ServiceSpec {
             guest_port: DEFAULT_GUEST_PORT,
             host_port: Some(host_port),
+            readiness: Default::default(),
         });
         spec
     }
@@ -3009,6 +3118,7 @@ mod tests {
             spec.service = Some(ServiceSpec {
                 guest_port: 8080,
                 host_port: Some(port),
+                readiness: ainigma_task_service::Readiness::legacy_http(),
             });
             spec
         };
@@ -3105,6 +3215,88 @@ mod tests {
         let name = spec.instance_id();
         assert!(engine.calls().contains(&format!("reconnect:{name}")));
         assert!(!engine.calls().contains(&format!("provision:{name}")));
+    }
+
+    #[test]
+    fn a_failed_reconnect_denies_ingress_and_reserves_its_port_for_a_retry() {
+        let engine = FakeEngine::default();
+        let adopted = with_service(spec_for(lab(1)), 40067);
+        engine.insert(&adopted, true);
+        let mut thread = Thread::new(&engine);
+        let mut retry = adopted.clone();
+        retry.service.as_mut().unwrap().host_port = None;
+        engine.fail_reconnects(true);
+        assert!(matches!(
+            thread.provision(retry.clone()),
+            SupervisorReply::Pending
+        ));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::StartFailed { .. })
+        ));
+        assert!(engine.running(&adopted.instance_id()));
+        assert!(thread.supervisor.dead_labs().is_empty());
+        assert!(matches!(
+            thread.pin(adopted.lab),
+            SupervisorReply::Transient(_)
+        ));
+        assert!(matches!(
+            thread.provision(with_service(spec_for(lab(2)), 40067)),
+            SupervisorReply::Transient(_)
+        ));
+
+        engine.fail_reconnects(false);
+        assert!(matches!(thread.provision(retry), SupervisorReply::Pending));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Started { .. })
+        ));
+        assert!(matches!(
+            thread.pin(adopted.lab),
+            SupervisorReply::Pinned {
+                local_host_port: 40067,
+                ..
+            }
+        ));
+        assert_eq!(engine.count("reconnect", &adopted.instance_id()), 2);
+        assert_eq!(engine.count("provision", &adopted.instance_id()), 0);
+    }
+
+    #[test]
+    fn cleanup_of_an_unready_sandbox_releases_its_port_only_after_confirmation() {
+        let engine = FakeEngine::default();
+        let adopted = with_service(spec_for(lab(1)), 40068);
+        engine.insert(&adopted, true);
+        engine.fail_reconnects(true);
+        let mut thread = Thread::new(&engine);
+        thread.provision(adopted.clone());
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::StartFailed { .. })
+        ));
+        engine.fail_stops(true);
+        thread.cleanup(adopted.instance_id());
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::StopFailed { .. })
+        ));
+        assert!(matches!(
+            thread.pin(adopted.lab),
+            SupervisorReply::Transient(_)
+        ));
+        let next = with_service(spec_for(lab(2)), 40068);
+        assert!(matches!(
+            thread.provision(next.clone()),
+            SupervisorReply::Transient(_)
+        ));
+
+        engine.fail_stops(false);
+        thread.cleanup(adopted.instance_id());
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed { .. })
+        ));
+        assert!(matches!(thread.provision(next), SupervisorReply::Pending));
     }
 
     #[test]

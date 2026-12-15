@@ -10,14 +10,6 @@ export const modelSelection = z.strictObject({
 });
 export type ModelSelection = Readonly<z.infer<typeof modelSelection>>;
 
-export const harnessNames = {
-  "ainigma-acp-v2": "Ainigma custom harness (ACP v2)",
-  codex: "Codex",
-} as const;
-
-/** Providers signal quota or rate limits without passing provider diagnostics to callers. */
-export class ProviderLimit extends Error {}
-
 /** The only information a model provider receives is the public prompt. */
 export interface ModelProvider {
   readonly id: string;

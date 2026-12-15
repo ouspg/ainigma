@@ -3,7 +3,7 @@
 //! redo their work from whatever the engine shows, so either is safe to run
 //! again after a crash interrupted it.
 
-use crate::config::{InstanceId, SandboxSpec};
+use crate::config::{InstanceId, SandboxSpec, ServiceSpec};
 use crate::error::{Result, WorkerError};
 use crate::sandbox::{SandboxBackend, SandboxInstance};
 use std::net::TcpStream;
@@ -35,6 +35,11 @@ impl Default for StopPolicy {
 /// running for its cleanup.
 pub fn launch(backend: &dyn SandboxBackend, spec: &SandboxSpec) -> Result<()> {
     spec.validate()?;
+    let host_port = spec
+        .service
+        .as_ref()
+        .map(ServiceSpec::allocated_port)
+        .transpose()?;
     if backend.runtime() != spec.runtime {
         return Err(WorkerError::InvalidSpec(format!(
             "sandbox specification selects {:?}, but worker backend is {:?}",
@@ -51,17 +56,13 @@ pub fn launch(backend: &dyn SandboxBackend, spec: &SandboxSpec) -> Result<()> {
     // Fail fast if the reserved host port is already bound by another process
     // (e.g. a leftover sandbox), so a collision is a clear up-front error
     // instead of a late boot failure deep in the runtime.
-    if let Some(host_port) = spec.host_port() {
+    if let Some(host_port) = host_port {
         check_host_port_free(host_port)?;
     }
     let result = instance.provision(spec);
     if result.is_err()
-        && let Err(error) = confirm_termination(
-            instance.as_ref(),
-            &name,
-            spec.host_port(),
-            StopPolicy::default(),
-        )
+        && let Err(error) =
+            confirm_termination(instance.as_ref(), &name, host_port, StopPolicy::default())
     {
         tracing::warn!(%error, "failed to stop a sandbox after its start failed");
     }
@@ -236,6 +237,22 @@ pub(crate) mod tests {
         assert!(engine.running(&spec.instance_id()));
         let listed = engine.list().unwrap();
         assert_eq!(listed[0].spec.as_ref(), Some(&spec));
+    }
+
+    #[test]
+    fn an_unallocated_service_cannot_start_a_sandbox() {
+        let engine = FakeEngine::default();
+        let mut spec = lab_spec(1);
+        spec.service = Some(ServiceSpec {
+            guest_port: 31337,
+            host_port: None,
+            readiness: Default::default(),
+        });
+        assert!(matches!(
+            launch(&engine, &spec),
+            Err(WorkerError::InvalidSpec(_))
+        ));
+        assert!(engine.calls().is_empty());
     }
 
     #[test]

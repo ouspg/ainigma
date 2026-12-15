@@ -146,6 +146,7 @@ create table private.track_release_tasks (
   task_version_id uuid not null,
   task_key private.task_key not null,
   created_at timestamptz not null default clock_timestamp(),
+  service jsonb,
   primary key (track_release_id, task_definition_id),
   constraint track_release_tasks_release_fkey foreign key (
     track_release_id,
@@ -436,7 +437,6 @@ declare
   v_task_version private.task_semver;
   v_definition_id uuid;
   v_version_id uuid;
-  v_existing_version_id uuid;
   v_points_numerator integer;
   v_total_weight bigint;
   v_inserted integer := 0;
@@ -471,7 +471,8 @@ begin
     from pg_catalog.jsonb_array_elements(p_tasks) as item(value)
     order by value->>'task_key'
   loop
-    if v_item->>'task_key' is null or v_item->>'task_version' is null then
+    if not private.jsonb_matches_object_shape(v_item,
+      '{"task_key":"string","task_version":"string"}', '{"service":"object"}') then
       raise sqlstate 'PT400' using message = 'invalid_release_task_publication';
     end if;
 
@@ -516,30 +517,30 @@ begin
       track_key,
       task_definition_id,
       task_version_id,
-      task_key
+      task_key,
+      service
     )
     values (
       p_track_release_id,
       v_track_key,
       v_definition_id,
       v_version_id,
-      v_task_key
+      v_task_key,
+      v_item->'service'
     )
-    on conflict (track_release_id, task_key) do nothing
-    returning task_version_id into v_existing_version_id;
+    on conflict (track_release_id, task_key) do nothing;
 
-    if v_existing_version_id is null then
-      select release_task.task_version_id
-      into strict v_existing_version_id
+    if found then
+      v_inserted := v_inserted + 1;
+    elsif not exists (
+      select 1
       from private.track_release_tasks as release_task
       where release_task.track_release_id = p_track_release_id
-        and release_task.task_key = v_task_key;
-
-      if v_existing_version_id <> v_version_id then
-        raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
-      end if;
-    else
-      v_inserted := v_inserted + 1;
+        and release_task.task_key = v_task_key
+        and release_task.task_version_id = v_version_id
+        and release_task.service is not distinct from v_item->'service'
+    ) then
+      raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
     end if;
   end loop;
 
@@ -598,9 +599,24 @@ language plpgsql
 set search_path = ''
 as $function$
 begin
+  if new.service is not null and (not private.valid_task_service(new.service) or not exists (
+    select 1 from private.task_versions where id = new.task_version_id and backend = 'instance'
+  )) then
+    raise sqlstate 'PT400' using message = 'invalid_task_service';
+  end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
     'task-contract:' || new.task_definition_id::text, 0
   ));
+  -- The first publication pins the service for this version, including
+  -- legacy absence. A publisher may omit the optional content digest.
+  if exists (
+    select 1 from private.track_release_tasks as mapping
+    where mapping.task_definition_id = new.task_definition_id
+      and mapping.task_version_id = new.task_version_id
+      and mapping.service is distinct from new.service
+  ) then
+    raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
+  end if;
   return new;
 end
 $function$;

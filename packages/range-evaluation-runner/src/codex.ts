@@ -4,25 +4,25 @@ import { access, constants, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import { agentName } from "./chatgpt-oauth.ts";
 import {
-  chatgptTokenContext,
+  type CodexGrant,
   PlanLimit,
   PlanUnavailable,
   SignInRequired,
-  planIdentity,
+  planProvider,
+  prepareCodex,
   responseText,
-  withChatGPT,
 } from "./chatgpt.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 import { usageSchema, type Usage } from "./lifecycle.ts";
 import {
   codexVersion,
-  modelSelection,
   type ModelProvider,
   type ModelResponse,
   type ModelSelection,
 } from "./model.ts";
+
+const agentName = "Ainigma Range";
 
 function hostPath() {
   return (process.env["PATH"] ?? "").split(delimiter).filter(isAbsolute).slice(0, 128);
@@ -62,19 +62,16 @@ const disabled = [
   "code_mode",
   "unbounded_connection_retries",
 ];
-function config(accessToken: string) {
-  const context = chatgptTokenContext(accessToken);
+function config(accountId?: string) {
   const base =
-    context.mode === "codex"
-      ? "https://chatgpt.com/backend-api/codex"
-      : "https://api.openai.com/v1";
+    accountId !== undefined ? "https://chatgpt.com/backend-api/codex" : "https://api.openai.com/v1";
   return [
     'model_provider="openai_chatgpt_plan"',
     'model_providers.openai_chatgpt_plan.name="ChatGPT plan"',
     `model_providers.openai_chatgpt_plan.base_url="${base}"`,
-    ...(context.mode === "codex"
+    ...(accountId !== undefined
       ? [
-          `model_providers.openai_chatgpt_plan.http_headers={ "chatgpt-account-id" = "${context.accountId}", "originator" = "codex_cli_rs", "OpenAI-Beta" = "responses=experimental" }`,
+          `model_providers.openai_chatgpt_plan.http_headers={ "chatgpt-account-id" = "${accountId}", "originator" = "codex_cli_rs", "OpenAI-Beta" = "responses=experimental" }`,
         ]
       : []),
     'model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"',
@@ -96,14 +93,14 @@ function config(accessToken: string) {
   ];
 }
 
-function args(accessToken: string) {
+function args(accountId?: string) {
   return [
     "--no-daemon",
     "app-server",
     "--listen",
     "stdio://",
     "--strict-config",
-    ...config(accessToken).flatMap((setting) => ["-c", setting]),
+    ...config(accountId).flatMap((setting) => ["-c", setting]),
     ...disabled.flatMap((feature) => ["--disable", feature]),
     "--enable",
     "skip_host_skill_discovery",
@@ -308,7 +305,7 @@ async function invoke(
   selection: ModelSelection,
   schema: z.ZodType,
   prompt: string,
-  access: string,
+  grant: CodexGrant,
   signal: AbortSignal,
 ): Promise<ModelResponse> {
   const cwd = join(dir, "work");
@@ -319,13 +316,13 @@ async function invoke(
   const executable = await codexExecutable(signal);
   if (!executable) throw new Error("Codex is unavailable");
   signal.throwIfAborted();
-  const child = spawn(executable, args(access), {
+  const child = spawn(executable, args(grant.account_id), {
     cwd,
     detached: true,
     env: {
       HOME: dir,
       CODEX_HOME: home,
-      ACCESS_TOKEN: access,
+      ACCESS_TOKEN: grant.access_token,
       PATH: hostPath().join(delimiter),
     },
   });
@@ -364,25 +361,15 @@ async function invoke(
   }
 }
 
-export function codex(
-  requested: ModelSelection,
-  schema: z.ZodType,
-  token: (signal: AbortSignal) => Promise<string>,
-): ModelProvider {
-  const parsed = modelSelection.safeParse(requested);
-  if (!parsed.success) throw new Error("Invalid Codex model");
-  const selection = parsed.data;
-  return {
-    ...planIdentity(selection),
-    infer(prompt, parent) {
-      return withChatGPT(selection, prompt, parent, token, async (access, signal) => {
-        const dir = await mkdtemp(resolve(tmpdir(), "ainigma-codex-"));
-        try {
-          return await invoke(dir, selection, schema, prompt, access, signal);
-        } finally {
-          await rm(dir, { recursive: true, force: true });
-        }
-      });
-    },
-  };
+export function codex(requested: ModelSelection, schema: z.ZodType): ModelProvider {
+  return planProvider(requested, "Codex", async (selection, prompt, signal) => {
+    const grant = await prepareCodex(selection, signal);
+    signal.throwIfAborted();
+    const dir = await mkdtemp(resolve(tmpdir(), "ainigma-codex-"));
+    try {
+      return await invoke(dir, selection, schema, prompt, grant, signal);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 }

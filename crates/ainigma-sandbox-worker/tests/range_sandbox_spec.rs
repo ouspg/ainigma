@@ -2,6 +2,7 @@ use ainigma_sandbox_worker::{
     ImageRef, IsolationProfile, LabId, PORT_RANGE_START, ResourceSpec, SandboxRuntime, SandboxSpec,
     ServiceSpec, WorkerError,
 };
+use ainigma_task_service::Readiness;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -22,6 +23,7 @@ fn range_spec() -> SandboxSpec {
         service: Some(ServiceSpec {
             guest_port: 8080,
             host_port: Some(PORT_RANGE_START),
+            readiness: Readiness::legacy_http(),
         }),
     }
 }
@@ -60,7 +62,24 @@ fn range_sandbox_spec_refuses_expired_and_unrepresentable_deadlines() {
 }
 
 #[test]
-fn range_sandbox_spec_requires_local_pinned_image_and_fixed_service_shape() {
+fn range_sandbox_spec_accepts_any_nonzero_guest_port_with_the_same_isolation() {
+    let mut spec = range_spec();
+    for (guest_port, readiness) in [
+        (1, Readiness::Tcp {}),
+        (22, Readiness::Ssh {}),
+        (u16::MAX, Readiness::legacy_http()),
+    ] {
+        spec.service = Some(ServiceSpec {
+            host_port: Some(PORT_RANGE_START),
+            guest_port,
+            readiness,
+        });
+        spec.validate().unwrap();
+    }
+}
+
+#[test]
+fn range_sandbox_spec_requires_a_local_pinned_image_and_one_valid_service() {
     let spec = range_spec();
     spec.validate().unwrap();
     let registry_image = ImageRef::Oci(format!("registry.example/app@sha256:{}", "a".repeat(64)));
@@ -71,7 +90,7 @@ fn range_sandbox_spec_requires_local_pinned_image_and_fixed_service_shape() {
                 image: registry_image,
                 ..spec.clone()
             },
-            "range HTTP sandbox profile",
+            "range sandbox profile",
         ),
         (
             SandboxSpec {
@@ -88,17 +107,25 @@ fn range_sandbox_spec_requires_local_pinned_image_and_fixed_service_shape() {
                 },
                 ..spec.clone()
             },
-            "range HTTP sandbox profile",
+            "range sandbox profile",
+        ),
+        (
+            SandboxSpec {
+                service: None,
+                ..spec.clone()
+            },
+            "range sandbox profile",
         ),
         (
             SandboxSpec {
                 service: Some(ServiceSpec {
-                    guest_port: 8081,
+                    guest_port: 0,
                     host_port: Some(PORT_RANGE_START),
+                    readiness: Readiness::Ssh {},
                 }),
                 ..spec
             },
-            "range HTTP sandbox profile",
+            "guest_port",
         ),
     ] {
         assert!(

@@ -53,13 +53,17 @@ file_size_limit = "50MiB"
 enabled = true
 site_url = "http://127.0.0.1:55321"
 external_url = "http://127.0.0.1:55321/auth/v1/"
-jwt_expiry = 3600
+jwt_expiry = 300
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10
 # Operator accounts are created by an administrator; nobody signs up.
 enable_signup = false
 enable_anonymous_sign_ins = false
 enable_manual_linking = false
+
+[auth.sessions]
+timebox = "8h"
+inactivity_timeout = "30m"
 
 [auth.email]
 enabled = true

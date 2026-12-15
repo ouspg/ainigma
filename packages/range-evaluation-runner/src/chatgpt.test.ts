@@ -1,575 +1,255 @@
-import { z } from "zod";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import * as profile from "./chatgpt-profile.ts";
-import {
-  chatgpt,
-  listModels,
-  PlanLimit,
-  PlanUnavailable,
-  SignInRequired,
-  withChatGPT,
-} from "./chatgpt.ts";
+import { z } from "zod";
+import { fixturePlan } from "./fixture-plan.ts";
 import { policy } from "./fixture-policy.ts";
 import { createHost } from "./host.ts";
-import * as plan from "./plan.ts";
-import { codexVersion } from "./model.ts";
+import { chatgpt } from "./plan.ts";
 
-const grant = "fixture-plan-grant";
-const codexClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
-function unverifiedJwt(payload: unknown) {
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  return [encode({ alg: "RS256", kid: "fixture" }), encode(payload), "signature"].join(".");
-}
-const diagnostic = "fixture-private-diagnostic";
+const model = "fixture-model";
 const prompt = "Approve an invoice of 24?";
-const decision = z.strictObject({ approved: z.boolean() });
-const choice = { approved: true };
-const selected = { visibility: "list", slug: "fixture-model", display_name: "Fixture Model" };
-const selection = { model: selected.slug };
-const network = vi.fn<typeof fetch>();
-const active = () => new AbortController().signal;
-const eventHeaders = { "content-type": "text/event-stream; charset=utf-8" };
+const diagnostic = "fixture-private-diagnostic";
+const decision = z.strictObject({ approve: z.boolean() });
+const usage = { tool_calls: 0 };
+const complete = { text: '{"approve":true}', usage };
+const active = () => AbortSignal.timeout(4_000);
+const failed = /^ChatGPT inference failed$/;
+const { selectProvider } = createHost(policy);
 
-function catalog(...models: unknown[]) {
-  return Response.json({ models });
-}
-
-function completed(usage?: unknown, text = JSON.stringify(choice)) {
-  return {
-    type: "response.completed",
-    response: {
-      id: "fixture-response",
-      status: "completed",
-      model: selected.slug,
-      usage,
-      output: [
-        { type: "reasoning", summary: [{ text: diagnostic }] },
-        {
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text }],
-        },
-      ],
-    },
-  };
-}
-
-function events(...frames: unknown[]) {
-  return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
-    headers: eventHeaders,
-  });
-}
-
-function queueInference(response: Response) {
-  network.mockResolvedValueOnce(catalog(selected)).mockResolvedValueOnce(response);
-}
-
-function infer(signal = active()) {
-  return chatgpt(selection, decision, async () => grant).infer(prompt, signal);
-}
-
-function checkRequest(call: number, endpoint: "models" | "responses", accessToken = grant) {
-  const [url, options] = network.mock.calls[call]!;
-  expect(url).toBe(`https://api.openai.com/v1/${endpoint}`);
-  expect(options?.signal).toBeInstanceOf(AbortSignal);
-  const request = new Request(url, options);
-  expect(request.method).toBe(endpoint === "models" ? "GET" : "POST");
-  expect(request.redirect).toBe("error");
-  expect(request.cache).toBe("no-store");
-  expect(request.credentials).toBe("omit");
-  expect(Object.fromEntries(request.headers)).toEqual({
-    authorization: "Bearer " + accessToken,
-    accept: endpoint === "models" ? "application/json" : "text/event-stream",
-    "content-type": "application/json",
-  });
-  return request;
-}
-
-beforeEach(() => {
-  vi.stubGlobal("fetch", network.mockReset());
+let dir: string;
+let plan: ReturnType<typeof fixturePlan>;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "plan-command-"));
+  plan = fixturePlan(dir);
+  for (const name of ["OPENAI_API_KEY", "ACCESS_TOKEN", "PGPASSWORD", "RANGE_AGENT_KEY"])
+    vi.stubEnv(name, diagnostic);
 });
-afterEach(() => {
-  vi.restoreAllMocks();
+afterEach(async () => {
   vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  await rm(dir, { recursive: true, force: true });
 });
 
-describe("ChatGPT model discovery", () => {
-  it("preserves provider order and projects only public fields of visible models", async () => {
-    network.mockResolvedValueOnce(
-      catalog(
-        {
-          ...selected,
-          is_default: true,
-          default_reasoning_level: "high",
-          supported_reasoning_levels: [{ effort: "high" }, { effort: "low" }],
-          instructions: diagnostic,
-        },
-        { visibility: "hidden", instructions: diagnostic },
-        {
-          ...selected,
-          slug: "another-model",
-          display_name: "Another Model",
-          default_reasoning_level: "high",
-          supported_reasoning_levels: null,
-        },
-        {
-          ...selected,
-          slug: "third-model",
-          display_name: "Third Model",
-          default_reasoning_level: null,
-          supported_reasoning_levels: [{ effort: "medium" }],
-        },
-      ),
+describe("private plan pipe", () => {
+  it("uses a fresh process for each prompt and preserves exact text and unknown measurements", async () => {
+    const provider = chatgpt(model);
+    expect(provider.id).toBe("chatgpt:" + model);
+    const long = "é".repeat(32 * 1024 - 1) + "\n ";
+    const inputs = [prompt, "é".repeat(16 * 1024)];
+    for (const [index, text] of ["  Total €24.\n", long].entries()) {
+      const expected = { text, usage: { output_tokens: 15, tool_calls: 0 } };
+      await plan.reply(expected);
+      await expect(provider.infer(inputs[index]!, active())).resolves.toStrictEqual(expected);
+    }
+    const turns = await plan.calls();
+    expect(turns.map((turn) => turn.request)).toEqual(
+      inputs.map((prompt) => ({ action: "complete", model, prompt })),
     );
-    await expect(listModels(grant, active())).resolves.toStrictEqual([
-      {
-        id: "fixture-model",
-        name: "Fixture Model",
-        is_default: true,
-        default_effort: "high",
-        efforts: ["high", "low"],
-      },
-      {
-        id: "another-model",
-        name: "Another Model",
-        is_default: false,
-        default_effort: null,
-        efforts: [],
-      },
-      {
-        id: "third-model",
-        name: "Third Model",
-        is_default: false,
-        default_effort: null,
-        efforts: ["medium"],
-      },
-    ]);
-    expect(checkRequest(0, "models").body).toBeNull();
-    expect(network).toHaveBeenCalledOnce();
+    expect(turns[0]!.pid).not.toBe(turns[1]!.pid);
+  });
+
+  it("binds the selected model, effort and schema and preserves all measured counters", async () => {
+    vi.stubEnv("RANGE_CHATGPT_MODEL", "other-model");
+    vi.stubEnv("RANGE_CHATGPT_EFFORT", "high");
+    const selection = { model, effort: "low" };
+    const provider = selectProvider("chatgpt", "ainigma-acp-v2", selection);
+    selection.effort = "high";
+    expect(provider).toMatchObject({ id: "chatgpt:" + model, effort: "low" });
+    const measured = {
+      input_tokens: 40,
+      output_tokens: 12,
+      cache_read_tokens: 9,
+      cache_write_tokens: 0,
+      reasoning_tokens: 3,
+      tool_calls: 0,
+    };
+    await plan.reply({ text: ' { "approve": true } ', usage: measured });
+    await expect(provider.infer(prompt, active())).resolves.toStrictEqual({
+      text: complete.text,
+      usage: measured,
+    });
+    await plan.reply({ error: "invalid_selection" });
+    await expect(provider.infer(prompt, active())).rejects.toThrow(failed);
+    const request = {
+      action: "complete",
+      model,
+      effort: "low",
+      prompt,
+      schema: z.toJSONSchema(policy.decision),
+    };
+    expect((await plan.calls()).map((turn) => turn.request)).toEqual([request, request]);
+  });
+
+  it("leaves an omitted effort to the provider and accepts the range shell binary path", async () => {
+    await plan.reply(complete);
+    await mkdir(join(dir, "debug"));
+    await rename(plan.binary, join(dir, "debug", "ainigma-range-api"));
+    vi.stubEnv("RANGE_API_BIN", undefined);
+    vi.stubEnv("CARGO_TARGET_DIR", dir);
+    vi.stubEnv("RANGE_CHATGPT_MODEL", model);
+    vi.stubEnv("RANGE_CHATGPT_EFFORT", "low");
+    expect(selectProvider("chatgpt", "codex")).toMatchObject({ effort: "low" });
+    const provider = selectProvider("chatgpt", "ainigma-acp-v2", { model });
+    expect(provider).not.toHaveProperty("effort");
+    await expect(provider.infer(prompt, active())).resolves.toStrictEqual(complete);
+    expect((await plan.calls())[0]!.request).not.toHaveProperty("effort");
   });
 
   it.each([
-    [
-      "invalid JSON",
-      () => new Response(diagnostic, { headers: { "content-type": "application/json" } }),
-    ],
-    ["untrusted model name", () => catalog({ ...selected, display_name: `<${diagnostic}>` })],
-    ["duplicate model IDs", () => catalog(selected, selected)],
-    ["oversized JSON", () => catalog({ ...selected, instructions: "x".repeat(4 * 1024 * 1024) })],
-  ] as const)("fails closed on %s without provider details", async (_case, response) => {
-    network.mockResolvedValueOnce(response());
-    await expect(listModels(grant, active())).rejects.toThrow(/^ChatGPT catalog unavailable$/);
-    expect(network).toHaveBeenCalledOnce();
-  });
-
-  it("returns a sign-in error for an unauthorized catalog response and discards its body", async () => {
-    const response = Response.json({ error: diagnostic }, { status: 401 });
-    network.mockResolvedValueOnce(response);
-    await expect(listModels(grant, active())).rejects.toBeInstanceOf(SignInRequired);
-    expect(response.bodyUsed).toBe(true);
-    expect(network).toHaveBeenCalledOnce();
-  });
-
-  it("routes Codex-managed tokens to the account-scoped backend catalog", async () => {
-    const token = unverifiedJwt({
-      client_id: codexClientId,
-      sub: "codex-user",
-      "https://api.openai.com/auth": { chatgpt_account_id: "workspace-1" },
+    ["limited", "PLAN_LIMIT"],
+    ["sign_in_required", "PLAN_SIGN_IN"],
+    ["unavailable", "PLAN_UNAVAILABLE"],
+  ])("returns only a stable public error for %s and never retries", async (error, code) => {
+    await plan.reply({ error });
+    const result = chatgpt(model).infer(prompt, active());
+    await expect(result).rejects.toMatchObject({
+      code,
+      message: expect.not.stringContaining(diagnostic),
     });
-    network.mockResolvedValueOnce(catalog(selected));
-    await expect(listModels(token, active())).resolves.toMatchObject([{ id: selected.slug }]);
-    const [url, options] = network.mock.calls[0]!;
-    expect(url).toBe("https://chatgpt.com/backend-api/codex/models?client_version=" + codexVersion);
-    const request = new Request(url, options);
-    expect(request.headers.get("authorization")).toBe("Bearer " + token);
-    expect(request.headers.get("chatgpt-account-id")).toBe("workspace-1");
-    expect(request.headers.get("originator")).toBe("codex_cli_rs");
-    expect(request.headers.get("openai-beta")).toBe("responses=experimental");
-  });
-});
-
-describe("evaluation model and effort", () => {
-  const { selectProvider } = createHost(policy);
-  const supported = {
-    ...selected,
-    default_reasoning_level: "high",
-    supported_reasoning_levels: [{ effort: "high" }, { effort: "low" }],
-  };
-  const result = completed(undefined, '{"approve":true}');
-
-  it("binds the explicit selection, checks it each turn and never substitutes another effort", async () => {
-    vi.spyOn(profile, "accessToken").mockResolvedValue(grant);
-    vi.stubEnv("RANGE_CHATGPT_MODEL", "other-model");
-    vi.stubEnv("RANGE_CHATGPT_EFFORT", "high");
-    const request = { ...selection, effort: "low" };
-    const provider = selectProvider("chatgpt", "ainigma-acp-v2", request);
-    request.effort = "high";
-    expect(provider).toMatchObject({ id: "chatgpt:fixture-model", effort: "low" });
-    network
-      .mockResolvedValueOnce(catalog(supported))
-      .mockResolvedValueOnce(events(result))
-      .mockResolvedValueOnce(catalog(selected, { ...supported, slug: "other-model" }));
-    await expect(provider.infer(prompt, active())).resolves.toMatchObject({
-      text: '{"approve":true}',
-    });
-    await expect(checkRequest(1, "responses").json()).resolves.toMatchObject({
-      model: selected.slug,
-      reasoning: { effort: "low" },
-    });
-    await expect(provider.infer(prompt, active())).rejects.toThrow(/^ChatGPT inference failed$/);
-    checkRequest(2, "models");
-    expect(network).toHaveBeenCalledTimes(3);
+    await expect(result).rejects.not.toHaveProperty("cause");
+    expect(await plan.calls()).toHaveLength(1);
   });
 
-  it("leaves an omitted effort to the provider even when the environment sets one", async () => {
-    vi.spyOn(profile, "accessToken").mockResolvedValue(grant);
-    vi.stubEnv("RANGE_CHATGPT_MODEL", selected.slug);
-    vi.stubEnv("RANGE_CHATGPT_EFFORT", "low");
-    expect(selectProvider("chatgpt", "codex")).toMatchObject({ effort: "low" });
-    const provider = selectProvider("chatgpt", "ainigma-acp-v2", selection);
-    expect(provider).not.toHaveProperty("effort");
-    network.mockResolvedValueOnce(catalog(supported)).mockResolvedValueOnce(events(result));
-    await provider.infer(prompt, active());
-    await expect(checkRequest(1, "responses").json()).resolves.not.toHaveProperty("reasoning");
-  });
-
-  it("rejects a conflicting effort on the completed response", async () => {
-    vi.spyOn(profile, "accessToken").mockResolvedValue(grant);
-    const provider = selectProvider("chatgpt", "ainigma-acp-v2", { ...selection, effort: "low" });
-    const response = { ...result.response, reasoning: { effort: "high" } };
-    network
-      .mockResolvedValueOnce(catalog(supported))
-      .mockResolvedValueOnce(events({ ...result, response }));
-    await expect(provider.infer(prompt, active())).rejects.toThrow(/^ChatGPT inference failed$/);
-    expect(network).toHaveBeenCalledTimes(2);
-  });
-
-  it("rejects malformed or unknown selection fields before accessing the profile", () => {
-    const token = vi.spyOn(profile, "accessToken");
+  it("rejects malformed settings and selection before starting the command", async () => {
+    await plan.reply(complete);
+    for (const invalid of ["", "chatgpt:other", "x".repeat(65), "model\n"])
+      expect(() => chatgpt(invalid)).toThrow(/^Invalid ChatGPT model$/);
     for (const invalid of [
       null,
       {},
-      { model: "chatgpt:fixture-model" },
-      { ...selection, thinking: "low" },
-      ...[null, 1, "", "low\n", "a".repeat(33)].map((effort) => ({ ...selection, effort })),
+      { model, thinking: "low" },
+      { model, effort: "" },
+      { model, effort: "high\n" },
     ]) {
       // @ts-expect-error The public boundary also receives untyped JavaScript inputs.
-      expect(() => selectProvider("chatgpt", "codex", invalid)).toThrow(/^Invalid Codex model$/);
-      // @ts-expect-error Reject the same malformed inputs on the direct path.
       expect(() => selectProvider("chatgpt", "ainigma-acp-v2", invalid)).toThrow(
         /^Invalid ChatGPT model$/,
       );
+      // @ts-expect-error Both harnesses validate the same model selection.
+      expect(() => selectProvider("chatgpt", "codex", invalid)).toThrow(/^Invalid Codex model$/);
     }
-    expect(token).not.toHaveBeenCalled();
-    expect(network).not.toHaveBeenCalled();
-  });
-});
-
-describe("ChatGPT direct inference", () => {
-  it("uses the saved profile for independent plain-text turns and preserves the exact text", async () => {
-    const token = vi.spyOn(profile, "accessToken").mockResolvedValue(grant);
-    const model = plan.chatgpt(selected.slug);
-    expect(model.id).toBe("chatgpt:" + selected.slug);
-    const text = "é".repeat(32 * 1024 - 1) + "\n ";
-    for (const [index, input, output] of [
-      [0, "Summarize the invoice.", "  Total €24.\n"],
-      [2, "é".repeat(16 * 1024), text],
+    for (const [key, value] of [
+      ["RANGE_API_BIN", "./ainigma-range-api"],
+      ["RANGE_DATABASE_URL", undefined],
+      ["RANGE_CATALOG_OWNER", diagnostic],
     ] as const) {
-      queueInference(events(completed({ output_tokens: 15 }, output)));
-      await expect(model.infer(input, active())).resolves.toStrictEqual({
-        text: output,
-        usage: { output_tokens: 15, tool_calls: 0 },
-      });
-      checkRequest(index, "models");
-      await expect(checkRequest(index + 1, "responses").json()).resolves.toStrictEqual({
-        model: selected.slug,
-        input: [{ role: "user", content: input }],
-        store: false,
-        stream: true,
-        tools: [],
-      });
+      const previous = process.env[key];
+      vi.stubEnv(key, value);
+      await expect(chatgpt(model).infer(prompt, active())).rejects.toThrow(failed);
+      vi.stubEnv(key, previous);
     }
-    expect(token).toHaveBeenCalledTimes(2);
-    expect(network).toHaveBeenCalledTimes(4);
+    expect(await readdir(dir)).toEqual(["ainigma-range-api"]);
   });
 
-  it("routes Codex-managed tokens to the Codex backend for inference", async () => {
-    const token = unverifiedJwt({
-      client_id: codexClientId,
-      sub: "codex-user",
-      "https://api.openai.com/auth": { chatgpt_account_id: "workspace-1" },
-    });
-    network
-      .mockResolvedValueOnce(catalog(selected))
-      .mockResolvedValueOnce(events(completed({ output_tokens: 1 })));
-    const model = chatgpt(selection, undefined, async () => token);
-    await expect(model.infer(prompt, active())).resolves.toMatchObject({
-      usage: { output_tokens: 1, tool_calls: 0 },
-    });
-    expect(network.mock.calls[1]?.[0]).toBe("https://chatgpt.com/backend-api/codex/responses");
-    const request = new Request(network.mock.calls[1]![0], network.mock.calls[1]![1]);
-    expect(request.headers.get("chatgpt-account-id")).toBe("workspace-1");
-    expect(request.headers.get("originator")).toBe("codex_cli_rs");
-    expect(request.headers.get("openai-beta")).toBe("responses=experimental");
+  it("keeps a failed turn distinct from an unavailable plan", async () => {
+    await plan.reply({ error: "inference_failed" });
+    const result = chatgpt(model).infer(prompt, active());
+    await expect(result).rejects.toThrow(failed);
+    await expect(result).rejects.not.toHaveProperty("code");
+    expect(await plan.calls()).toHaveLength(1);
   });
 
-  it("rejects malformed selections and invalid prompts before accessing the profile", async () => {
-    const token = vi.fn(async () => grant);
-    const run = vi.fn(async () => choice);
-    for (const model of ["", "chatgpt:other", "x".repeat(65), "model\n"]) {
-      expect(() => plan.chatgpt(model)).toThrow(/^Invalid ChatGPT model$/);
-      await expect(withChatGPT({ model }, prompt, active(), token, run)).rejects.toThrow(
-        /^ChatGPT inference failed$/,
-      );
-    }
-    for (const input of [" \n", "é".repeat(16 * 1024) + "!"]) {
-      await expect(withChatGPT(selection, input, active(), token, run)).rejects.toThrow(
-        /^ChatGPT inference failed$/,
-      );
-    }
-    expect(run).not.toHaveBeenCalled();
-    expect(token).not.toHaveBeenCalled();
-    expect(network).not.toHaveBeenCalled();
-  });
-
-  it("stops a cancelled turn before sending its grant to the catalog", async () => {
-    const controller = new AbortController();
-    const token = async () => {
-      controller.abort(new Error(diagnostic));
-      return grant;
-    };
-    const run = vi.fn(async () => choice);
-    await expect(withChatGPT(selection, prompt, controller.signal, token, run)).rejects.toThrow(
+  it("rejects invalid prompts, oversized requests and prior cancellation without launching", async () => {
+    await plan.reply(complete);
+    for (const input of [" \n", "é".repeat(16 * 1024) + "!"])
+      await expect(chatgpt(model).infer(input, active())).rejects.toThrow(failed);
+    const oversized = decision.describe("é".repeat(128 * 1024));
+    await expect(chatgpt(model, oversized).infer(prompt, active())).rejects.toThrow(failed);
+    await expect(chatgpt(model).infer(prompt, AbortSignal.abort(diagnostic))).rejects.toThrow(
       /^ChatGPT cancelled or timed out$/,
     );
-    expect(network).not.toHaveBeenCalled();
-    expect(run).not.toHaveBeenCalled();
+    expect(await readdir(dir)).toEqual(["ainigma-range-api"]);
   });
 
-  it("rejects oversized plain text, tool calls and multiple messages without partial output", async () => {
-    const model = chatgpt(selection, undefined, async () => grant);
-    const { response } = completed();
-    for (const output of [
-      completed(undefined, "é".repeat(32 * 1024) + "!").response.output,
-      [...response.output, { type: "function_call", arguments: diagnostic }],
-      [...response.output, response.output[1]],
-    ]) {
-      queueInference(events({ type: "response.completed", response: { ...response, output } }));
-      await expect(model.infer(prompt, active())).rejects.toThrow(/^ChatGPT inference failed$/);
-    }
-    expect(network).toHaveBeenCalledTimes(6);
-  });
-
-  it("bounds and validates structured decisions before returning them", async () => {
-    vi.spyOn(profile, "accessToken").mockResolvedValue(grant);
-    const model = plan.chatgpt(selected.slug, decision);
+  it("validates the structured decision before and after applying the schema", async () => {
     for (const text of [
       diagnostic,
-      JSON.stringify({ ...choice, unexpected: diagnostic }),
-      JSON.stringify(choice).padStart(4097),
+      '{"approve":true,"private":true}',
+      complete.text.padStart(4097),
     ]) {
-      queueInference(events(completed(undefined, text)));
-      await expect(model.infer(prompt, active())).rejects.toThrow(/^ChatGPT inference failed$/);
+      await plan.reply({ text, usage });
+      await expect(chatgpt(model, decision).infer(prompt, active())).rejects.toThrow(failed);
     }
+    await plan.reply({ text: "{}", usage });
     const expanded = z.strictObject({ note: z.string().default("x".repeat(4097)) });
-    queueInference(events(completed(undefined, "{}")));
-    await expect(plan.chatgpt(selected.slug, expanded).infer(prompt, active())).rejects.toThrow(
-      /^ChatGPT inference failed$/,
-    );
-    expect(network).toHaveBeenCalledTimes(8);
+    await expect(chatgpt(model, expanded).infer(prompt, active())).rejects.toThrow(failed);
   });
 
-  it("uses fresh tool-free requests and returns only the decision and measured counters", async () => {
-    const deadline = vi.spyOn(AbortSignal, "timeout");
-    const token = vi.fn<(_signal: AbortSignal) => Promise<string>>();
-    const nextGrant = "replacement-plan-grant";
-    token.mockResolvedValueOnce(grant).mockResolvedValueOnce(nextGrant);
-    const model = chatgpt(selection, decision, token);
-    queueInference(
-      events(
-        { type: "response.output_text.delta", delta: diagnostic },
-        completed({
-          input_tokens: 40,
-          output_tokens: 12,
-          total_tokens: 52,
-          input_tokens_details: { cached_tokens: 9, cache_write_tokens: 0 },
-          output_tokens_details: { reasoning_tokens: 3 },
-        }),
-      ),
-    );
-    queueInference(events(completed({ input_tokens: null, input_tokens_details: null })));
-
-    await expect(model.infer(prompt, active())).resolves.toStrictEqual({
-      text: JSON.stringify(choice),
-      usage: {
-        input_tokens: 40,
-        output_tokens: 12,
-        cache_read_tokens: 9,
-        cache_write_tokens: 0,
-        reasoning_tokens: 3,
-        tool_calls: 0,
-      },
-    });
-    const nextPrompt = "Approve an invoice of 47?";
-    await expect(model.infer(nextPrompt, active())).resolves.toStrictEqual({
-      text: JSON.stringify(choice),
-      usage: { tool_calls: 0 },
-    });
-
-    for (const [index, accessToken, text] of [
-      [0, grant, prompt],
-      [2, nextGrant, nextPrompt],
-    ] as const) {
-      expect(checkRequest(index, "models", accessToken).body).toBeNull();
-      await expect(checkRequest(index + 1, "responses", accessToken).json()).resolves.toStrictEqual(
-        {
-          model: selected.slug,
-          input: [{ role: "user", content: text }],
-          store: false,
-          stream: true,
-          tools: [],
-          text: {
-            format: {
-              type: "json_schema",
-              name: "decision",
-              schema: z.toJSONSchema(decision),
-              strict: true,
-            },
-          },
-        },
-      );
+  it("rejects unexpected grants, diagnostics, missing tool counts and impossible accounting", async () => {
+    for (const value of [
+      { access_token: diagnostic },
+      { ...complete, access_token: diagnostic },
+      { error: "limited", private: diagnostic },
+      { text: "", usage },
+      { text: "é".repeat(32 * 1024) + "!", usage },
+      { text: "ok", usage: {} },
+      { text: "ok", usage: { tool_calls: 1 } },
+      { text: "ok", usage: { ...usage, output_tokens: 1, reasoning_tokens: 2 } },
+      { text: "ok", usage: { ...usage, input_tokens: 2 ** 53 } },
+      { text: "ok", usage: { ...usage, unknown: diagnostic } },
+    ]) {
+      await plan.reply(value);
+      const result = chatgpt(model).infer(prompt, active());
+      await expect(result).rejects.toThrow(failed);
+      await expect(result).rejects.not.toHaveProperty("cause");
     }
-    expect(network).toHaveBeenCalledTimes(4);
-    expect(token).toHaveBeenCalledTimes(2);
-    expect(deadline.mock.calls).toEqual([[90_000], [8000], [90_000], [8000]]);
-  });
-
-  it("does not fall back when the selected model is no longer visible", async () => {
-    network.mockResolvedValueOnce(
-      catalog({ ...selected, visibility: "hidden" }, { ...selected, slug: "another-model" }),
-    );
-    await expect(infer()).rejects.toThrow(/^ChatGPT inference failed$/);
-    expect(network).toHaveBeenCalledOnce();
-    checkRequest(0, "models");
   });
 
   it.each([
-    [401, SignInRequired, /^Connect ChatGPT in the operator catalog$/],
-    [429, PlanLimit, /^Check ChatGPT usage at https:\/\/chatgpt\.com\/settings\/usage$/],
-  ] as const)(
-    "surfaces HTTP %i with public guidance and no retry",
-    async (status, error, message) => {
-      queueInference(Response.json({ error: diagnostic }, { status }));
-      const result = infer();
-      await expect(result).rejects.toBeInstanceOf(error);
-      await expect(result).rejects.toThrow(message);
-      expect(network).toHaveBeenCalledTimes(2);
-    },
-  );
-
-  it.each([
-    { type: "error", code: "subscription_sharing_usage_limit_exceeded", message: diagnostic },
-    {
-      type: "response.failed",
-      response: {
-        error: { code: "subscription_sharing_usage_limit_exceeded", message: diagnostic },
-      },
-    },
-  ])(
-    "returns a plan limit for the provider's $type event without sending another request",
-    async (frame) => {
-      queueInference(events(frame));
-      const result = infer();
-      await expect(result).rejects.toBeInstanceOf(PlanLimit);
-      await expect(result).rejects.toThrow(
-        /^Check ChatGPT usage at https:\/\/chatgpt\.com\/settings\/usage$/,
-      );
-      expect(network).toHaveBeenCalledTimes(2);
-    },
-  );
-
-  it.each([
-    [
-      "incomplete outcome",
-      () => events({ type: "response.incomplete", response: { message: diagnostic } }),
-    ],
-    ["private error", () => events({ type: "error", code: "provider_error", message: diagnostic })],
-    [
-      "truncated event after completion",
-      () =>
-        new Response(`data: ${JSON.stringify(completed())}\n\ndata: {"type":`, {
-          headers: eventHeaders,
-        }),
-    ],
-    [
-      "truncated event",
-      () => new Response(`data: ${JSON.stringify(completed())}\n`, { headers: eventHeaders }),
-    ],
-    [
-      "oversized stream",
-      () =>
-        events(
-          { type: "response.output_text.delta", delta: "x".repeat(4 * 1024 * 1024) },
-          completed(),
-        ),
-    ],
-    [
-      "wrong model",
-      () => {
-        const event = completed();
-        return events({ ...event, response: { ...event.response, model: "another-model" } });
-      },
-    ],
-  ] as const)("does not return an answer for a %s", async (_case, response) => {
-    queueInference(response());
-    const result = infer();
-    await expect(result).rejects.toThrow(/^ChatGPT inference failed$/);
+    'process.stdout.write("private")',
+    "process.stdout.write(Buffer.from([0xff]))",
+    'process.stdout.write(" ".repeat(256 * 1024) + JSON.stringify({ text: "ok", usage: {tool_calls: 0} }))',
+    'process.stdout.write(JSON.stringify({ text: "ok", usage: {tool_calls: 0} })); process.exitCode = 1',
+  ])("discards malformed output and command errors", async (body) => {
+    await plan.script(body);
+    const result = chatgpt(model).infer(prompt, active());
+    await expect(result).rejects.toThrow(failed);
     await expect(result).rejects.not.toHaveProperty("cause");
-    expect(network).toHaveBeenCalledTimes(2);
+    expect(await plan.calls()).toHaveLength(1);
   });
 
-  it("distinguishes a temporary plan outage from exhausted usage", async () => {
-    queueInference(
-      events({
-        type: "response.failed",
-        response: { error: { code: "subscription_sharing_usage_unavailable" } },
-      }),
-    );
-    await expect(infer()).rejects.toBeInstanceOf(PlanUnavailable);
-    expect(network).toHaveBeenCalledTimes(2);
-  });
-
-  it("sanitizes transport errors and does not retry the inference", async () => {
-    network.mockResolvedValueOnce(catalog(selected)).mockRejectedValueOnce(new Error(diagnostic));
-    const result = infer();
-    await expect(result).rejects.toThrow(/^ChatGPT inference failed$/);
-    await expect(result).rejects.not.toHaveProperty("cause");
-    expect(network).toHaveBeenCalledTimes(2);
-  });
-
-  it("cancels the response stream through the request signal and hides the private abort reason", async () => {
+  it("waits for a graceful cancellation and hides the private abort reason", async () => {
+    await plan.script(`
+      process.once("SIGTERM", () => setTimeout(() => {
+        appendFileSync(${JSON.stringify(join(dir, "saved"))}, "saved");
+        process.exit(0);
+      }, 50));
+      setInterval(() => {}, 1_000);
+    `);
     const controller = new AbortController();
-    const started = Promise.withResolvers<AbortSignal>();
-    network.mockResolvedValueOnce(catalog(selected)).mockImplementationOnce(async (_url, init) => {
-      const signal = init?.signal;
-      if (!signal) throw new Error("Missing request signal");
-      const body = new ReadableStream<Uint8Array>({
-        start(stream) {
-          signal.addEventListener("abort", () => stream.error(signal.reason), { once: true });
-        },
-      });
-      started.resolve(signal);
-      return new Response(body, { headers: eventHeaders });
-    });
-    const result = expect(infer(controller.signal)).rejects.toThrow(
+    const result = expect(chatgpt(model).infer(prompt, controller.signal)).rejects.toThrow(
       /^ChatGPT cancelled or timed out$/,
     );
-    const requestSignal = await started.promise;
-    controller.abort(new Error(diagnostic));
-    await result;
-    expect(requestSignal.aborted).toBe(true);
-    expect(network).toHaveBeenCalledTimes(2);
+    try {
+      await vi.waitFor(async () => expect(await plan.calls()).toHaveLength(1), { timeout: 3_000 });
+    } finally {
+      controller.abort(new Error(diagnostic));
+      await result;
+    }
+    expect(await readFile(join(dir, "saved"), "utf8")).toBe("saved");
+    const pid = (await plan.calls())[0]!.pid;
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it("forces a stuck process to exit after the cancellation grace period", async () => {
+    await plan.script('process.on("SIGTERM", () => {}); setInterval(() => {}, 1_000)');
+    const controller = new AbortController();
+    const result = expect(chatgpt(model).infer(prompt, controller.signal)).rejects.toThrow(
+      /^ChatGPT cancelled or timed out$/,
+    );
+    await vi.waitFor(async () => expect(await plan.calls()).toHaveLength(1), { timeout: 3_000 });
+    const pid = (await plan.calls())[0]!.pid;
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      await vi.advanceTimersByTimeAsync(1);
+      await result;
+      expect(() => process.kill(pid, 0)).toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

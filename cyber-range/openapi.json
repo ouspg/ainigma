@@ -135,6 +135,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -266,6 +267,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -399,6 +401,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -542,6 +545,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -676,6 +680,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -799,6 +804,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -806,7 +812,7 @@
     },
     "/v1/catalog/chat": {
       "post": {
-        "summary": "Send a restricted console intent as the local catalog owner. Free text is never accepted.",
+        "summary": "Chat with a configured model. Send a message with optional history or one console intent.",
         "operationId": "catalog_chat",
         "requestBody": {
           "content": {
@@ -933,6 +939,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -1067,6 +1074,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -1201,6 +1209,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -1334,6 +1343,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -1599,6 +1609,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -1731,6 +1742,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -1864,6 +1876,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -2263,6 +2276,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -2530,6 +2544,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -2664,6 +2679,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -2925,6 +2941,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -3059,6 +3076,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -3193,6 +3211,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -3326,6 +3345,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -3593,6 +3613,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -3727,6 +3748,7 @@
         "security": [
           {
             "csrf": [],
+            "refresh": [],
             "session": []
           }
         ]
@@ -3863,6 +3885,7 @@
             "agent": []
           },
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -3997,6 +4020,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -4140,6 +4164,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -4263,6 +4288,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -4529,6 +4555,7 @@
         },
         "security": [
           {
+            "refresh": [],
             "session": []
           }
         ]
@@ -5253,10 +5280,24 @@
       },
       "ChatCommand": {
         "type": "object",
-        "required": ["request_id", "provider", "model", "intent"],
+        "description": "Supply either a message with optional past exchanges or a legacy intent.",
+        "required": ["request_id", "provider", "model"],
         "properties": {
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatExchange"
+            },
+            "description": "Oldest first. Exclude local tool results and console data.",
+            "maxItems": 4
+          },
           "intent": {
             "$ref": "#/components/schemas/ChatIntent"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1
           },
           "model": {
             "type": "string",
@@ -5273,6 +5314,23 @@
           "view": {
             "$ref": "#/components/schemas/ChatView",
             "description": "Optional console section for static guidance. Never include a route or record ID."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChatExchange": {
+        "type": "object",
+        "required": ["user", "assistant"],
+        "properties": {
+          "assistant": {
+            "type": "string",
+            "maxLength": 1800,
+            "minLength": 1
+          },
+          "user": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1
           }
         },
         "additionalProperties": false
@@ -5313,6 +5371,10 @@
         "type": "object",
         "required": ["text", "tool"],
         "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/ChatIntent",
+            "description": "Returned only for a named UI action selected in message mode."
+          },
           "text": {
             "type": "string",
             "maxLength": 1800,
@@ -5326,7 +5388,7 @@
       },
       "ChatTool": {
         "type": "string",
-        "enum": ["help", "options", "choose", "navigate"]
+        "enum": ["reply", "help", "options", "choose", "navigate"]
       },
       "ChatView": {
         "type": "string",
@@ -7403,6 +7465,11 @@
         "in": "header",
         "name": "x-csrf-token",
         "description": "The login response supplies the CSRF proof. Operator mutations also require the exact configured Origin."
+      },
+      "refresh": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-range_refresh"
       },
       "session": {
         "type": "apiKey",

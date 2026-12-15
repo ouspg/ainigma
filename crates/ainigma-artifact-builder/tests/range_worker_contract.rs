@@ -165,6 +165,53 @@ fn worker_rejects_linked_challenges_and_cross_track_sources() {
 }
 
 #[test]
+fn service_is_validated_and_bound_to_the_source_digest() {
+    let project = fixture();
+    let root = project.path();
+    let inventory = |service: &str| {
+        let source = CONTRACT.replace("points = 12", &format!("points = 12\nservice = {service}"));
+        let contract = TaskBuildContract::parse(&source).unwrap();
+        let builder = ConfiguredTaskBuild::for_worker(
+            contract,
+            vec![0x54; 32],
+            root.to_path_buf(),
+            &root.join("track.toml"),
+        )
+        .unwrap();
+        builder.range_inventory().unwrap()["tasks"][0].clone()
+    };
+    let tcp = inventory("{ port = 2222 }");
+    let ssh = inventory(r#"{ port = 2222, readiness = { type = "ssh" } }"#);
+    let http = inventory(r#"{ port = 2222, readiness = { type = "http", path = "/health" } }"#);
+    assert_eq!(
+        tcp["service"],
+        json!({"port":2222,"readiness":{"type":"tcp"}})
+    );
+    assert_eq!(ssh["service"]["readiness"], json!({"type":"ssh"}));
+    assert_eq!(
+        http["service"]["readiness"],
+        json!({"type":"http","path":"/health","status":200})
+    );
+    assert_ne!(tcp["digest"], ssh["digest"]);
+    assert_ne!(ssh["digest"], http["digest"]);
+    assert_ne!(
+        http["digest"],
+        inventory(
+            r#"{ port = 2222, readiness = { type = "http", path = "/health", status = 204 } }"#
+        )["digest"]
+    );
+    for service in [
+        "[22]",
+        "{ port = 0 }",
+        "{ port = 22.0 }",
+        r#"{ port = 80, readiness = { type = "http", path = "/", status = 2e2 } }"#,
+    ] {
+        let bad = CONTRACT.replace("points = 12", &format!("points = 12\nservice = {service}"));
+        assert!(TaskBuildContract::parse(&bad).is_err(), "{service}");
+    }
+}
+
+#[test]
 fn worker_publishes_inventory_from_the_declared_source_snapshot() {
     let project = fixture();
     let root = project.path();

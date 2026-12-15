@@ -3,9 +3,9 @@
 set -euo pipefail
 umask 077
 export -n AINIGMA_DEV_ADMIN_PASSWORD
-: "${RANGE_CATALOG_OWNER:?set the enabled operator UUID for this catalog}"
+source infra/dev/range-owner.sh
 case "${1:-}" in
-  console) [[ $# == 1 ]] || exit 2 ;;
+  console|migrate-chatgpt) [[ $# == 1 ]] || exit 2 ;;
   vault-compatible) [[ $# == 2 || ( $# == 3 && $3 == --rotate ) ]] || exit 2 ;;
   *) exit 2 ;;
 esac
@@ -39,6 +39,7 @@ if [[ ! -v RANGE_DATABASE_URL ]]; then
 fi
 unset AINIGMA_DEV_ADMIN_PASSWORD
 if [[ $1 == console ]]; then
-  exec node packages/range-evaluation-runner/src/console-api.ts
+  export RANGE_ORIGIN="${RANGE_ORIGIN:-http://localhost:55410}"
+  exec "$RANGE_API_BIN"
 fi
 exec "$RANGE_API_BIN" "$@"

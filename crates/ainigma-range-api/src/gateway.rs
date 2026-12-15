@@ -2,7 +2,9 @@
 //! Only ingress can authorize a ticket and select a worker.
 use std::{env, future::poll_fn, pin::Pin, sync::Arc, time::Duration};
 
-use ainigma_range_api::{COOKIE, hex_digest, http, serve, single, target_authority};
+use ainigma_range_api::{
+    COOKIE, REFRESH_COOKIE, hex_digest, http, serve, single, target_authority,
+};
 use axum::{
     Router,
     body::Body,
@@ -76,7 +78,8 @@ fn platform_secret(value: &[u8]) -> bool {
 
 fn private_cookie(pair: &[u8]) -> bool {
     let name = pair.split(|b| *b == b'=').next().unwrap_or_default();
-    name.trim_ascii() == COOKIE.as_bytes() || platform_secret(pair)
+    [COOKIE.as_bytes(), REFRESH_COOKIE.as_bytes()].contains(&name.trim_ascii())
+        || platform_secret(pair)
 }
 
 fn relay_headers(headers: &HeaderMap) -> Result<HeaderMap, StatusCode> {
@@ -506,7 +509,10 @@ mod tests {
             .header("x-csrf-token", format!("rc_{}", "a".repeat(64)))
             .header(
                 "cookie",
-                format!("a=1; {COOKIE}=private; b=2; c=\"rs_{}\"", "0".repeat(64)),
+                format!(
+                    "a=1; {COOKIE}=private; {REFRESH_COOKIE}=private; b=2; c=\"rs_{}\"",
+                    "0".repeat(64)
+                ),
             )
             .header("x-copy", credential())
             .header("connection", "Keep-Alive, Internal")

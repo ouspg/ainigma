@@ -23,6 +23,10 @@ type DirectIntent = Exclude<ChatIntent, ChooseIntent>;
 
 export type Resolved = { intent: DirectIntent } | { intent: ChooseIntent; ref: string };
 
+export function isChoiceIntent(intent: ChatIntent): intent is ChooseIntent {
+  return intent === "choose_model" || intent === "choose_harness" || intent === "choose_effort";
+}
+
 function optionsRequest(names: string, field: string): RegExp {
   return new RegExp(
     `^(?:(?:list|show(?: me)?) (?:the |my |available )?${names}|` +
@@ -121,7 +125,7 @@ export function resolveChat(
   choices: ChatChoices,
   view?: ChatView,
 ): Resolved | undefined {
-  if (input.length > 256 || /[^a-zA-Z0-9 ,+._()&!?-]/.test(input)) return undefined;
+  if (input.length > 256 || /[^a-zA-Z0-9 ,+._()&!?/-]/.test(input)) return undefined;
 
   const prompt = normalize(input).replace(
     /^(?:please,? )?(?:(?:can|could|would) you (?:please )?)?/,
@@ -137,8 +141,7 @@ export function resolveChat(
     ? { intent: view === undefined ? "help_navigation" : chatViewHelp[view] }
     : undefined;
   for (const intent of intents) {
-    if (intent === "choose_model" || intent === "choose_harness" || intent === "choose_effort")
-      continue;
+    if (isChoiceIntent(intent)) continue;
     if (!commands.some((command) => directRequests[intent].test(command))) continue;
     if (resolved) return undefined;
     resolved = { intent };

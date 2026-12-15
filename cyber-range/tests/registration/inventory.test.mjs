@@ -57,8 +57,8 @@ await test(
     }
 
     const original = {
-      [PRIMARY_FIXTURE_TRACK]: "1.5.0",
-      [SECONDARY_FIXTURE_TRACK]: "1.5.0",
+      [PRIMARY_FIXTURE_TRACK]: "1.6.0",
+      [SECONDARY_FIXTURE_TRACK]: "1.6.0",
     };
     const first = await discover(original);
     assert.equal(sql("select count(*) from private.range_releases"), "0");

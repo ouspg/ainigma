@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./catalog": "./src/catalog.ts",
     "./harness": "./src/harness.ts",
     "./host": "./src/host.ts",
     "./plan": "./src/plan.ts",
@@ -17,8 +16,6 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
     "@ainigma/range-client": "0.1.0",
-    "eventsource-parser": "3.1.1",
-    "jose": "6.3.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

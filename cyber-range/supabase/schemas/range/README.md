@@ -4,7 +4,7 @@ The range database loads shared core and the SQL files in this directory. The te
 
 - `50_evaluations.sql` defines scoped track authorization, immutable manifests, releases, keys, runs, cumulative snapshots and replay evidence.
 - `50_registration.sql` registers one immutable manifest per track and builder process. Maintenance can authorize a dedicated track or delegate discovery of new tracks to a catalog. Catalog bindings survive process replacement for reporting and cleanup.
-- `51_operator.sql` checks Auth sessions and operator scope, publishes a registered manifest as one offering with an ordered task list, and administers keys.
+- `51_operator.sql` checks the verified Supabase session ID and current operator scope, publishes a registered manifest as one offering with an ordered task list, and administers keys. Supabase Auth alone issues, refreshes and revokes sessions. The private view in `50_evaluations.sql` also enforces the configured idle and absolute limits between refreshes. Changing operator permissions requires a new sign-in.
 - `52_lifecycle.sql` binds each run to a single task, serializes agent operations, issues scoped ingress tickets for ready instances and closes runs using core membership revocation. An authorized operator can start a run for a named agent or cancel a live run. Operator start replay is scoped to the operator.
 - `53_reporting.sql` ranks runs by task within a release, sums core awards before division, counts incorrect verdicts, derives final solve time from all required stage events, limits operator activity to recent lifecycle events and counts managed ingress admissions.
 - `54_directory.sql` lists agents and key metadata in the operator's scope and limits recent runs to offerings the operator can administer.

@@ -60,7 +60,7 @@ begin
       select 1 from jsonb_array_elements(p_inventory->'tasks') as t
       where not private.jsonb_matches_object_shape(t,
         '{"key":"string","version":"string","points":"number","stages":"array","digest":"string"}',
-        '{"alias":"string"}')
+        '{"alias":"string","service":"object"}')
         or t->>'key' !~ '^[a-z][a-z0-9_-]{2,127}$'
         or t->>'alias' !~ '^[a-z0-9_-]{1,128}$'
         or not private.valid_task_semver(t->>'version')
@@ -74,11 +74,11 @@ begin
   then raise sqlstate 'PT400' using message = 'invalid_range_inventory'; end if;
 
   v_duration := (p_inventory->>'duration_seconds')::integer;
-  v_policy := private.range_layer_policy((v_ingress->>'ticket_ttl_seconds')::integer);
   select jsonb_agg(private.range_http_task(value - 'version' - 'alias', value->>'version',
       v_ingress - 'ticket_ttl_seconds') || jsonb_strip_nulls(jsonb_build_object(
         'image_digest', value->>'digest', 'alias', value->>'alias')) order by ordinality)
   into v_tasks from jsonb_array_elements(p_inventory->'tasks') with ordinality;
+  v_policy := private.range_inventory_policy((v_ingress->>'ticket_ttl_seconds')::integer, v_tasks);
   -- The historical image columns here describe source. Only the leased
   -- generation artifact contains the output image ID.
   v_source := private.range_source_digest(v_tasks);

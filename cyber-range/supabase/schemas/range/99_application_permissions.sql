@@ -10,7 +10,6 @@ grant select, insert on private.range_releases, private.range_requests, private.
   private.range_snapshots, private.range_audit to ainigma_function_owner;
 grant select, insert, update on private.range_agents, private.range_keys,
   private.range_runs to ainigma_function_owner;
-grant select, insert, update, delete on private.range_sessions to ainigma_function_owner;
 grant select, insert on private.range_evaluations, private.range_evaluation_trials to ainigma_function_owner;
 grant update (cancelled_at) on private.range_evaluations to ainigma_function_owner;
 grant update (run_id, claim_id, claim_key_id, inference_requested_at) on private.range_evaluation_trials to ainigma_function_owner;

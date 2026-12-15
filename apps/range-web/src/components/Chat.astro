@@ -32,32 +32,49 @@ import "../styles/chat.css";
     <div id="chat-configuration" hidden>
       <h3>Chat settings</h3>
       <label for="chat-model">Chat model</label>
-      <select id="chat-model" aria-describedby="chat-mode"></select>
+      <select id="chat-model" aria-describedby="chat-mode chat-disclosure"></select>
       <p class="hint" id="chat-mode"></p>
+      <p class="hint" id="chat-disclosure">
+        A connected provider receives the selected model ID, your message, up to four previous
+        message and reply pairs, the current section name, and a built-in guide with available
+        actions. Page data, tool results, and saved credentials stay in the console. Keep secrets
+        out of messages.
+      </p>
       <a href="#catalog" id="chat-manage">Manage models &amp; subscriptions <span aria-hidden="true">→</span></a>
       <button type="button" class="button secondary compact" id="chat-done">Back to chat</button>
     </div>
     <div id="chat-conversation">
       <div id="chat-welcome">
         <h3>How can I help?</h3>
-        <p>Ask about this section, choose evaluation settings or open another page.</p>
+        <p>Ask about the range, find options, or open a section.</p>
       </div>
       <div id="chat-thread" aria-live="polite" aria-label="Conversation" role="log" tabindex="0"></div>
       <div id="chat-examples" aria-label="Suggested requests">
         <button type="button">What can I do here?</button>
         <button type="button" id="chat-suggestion"></button>
       </div>
-      <p class="feedback" id="chat-feedback" role="status"></p>
+      <div class="chat-status">
+        <p class="feedback" id="chat-feedback" role="status"></p>
+        <button type="button" class="button secondary compact" id="chat-retry" hidden>Retry</button>
+        <button type="button" class="button secondary compact" id="chat-confirm-navigation" hidden></button>
+      </div>
       <form id="chat-form" autocomplete="off">
         <label class="sr-only" for="chat-input">Message</label>
-        <textarea id="chat-input" rows="1" enterkeyhint="send" placeholder="Ask about this page…" autocomplete="off" spellcheck="false" maxlength="256" required aria-describedby="chat-privacy"></textarea>
+        <textarea id="chat-input" rows="2" enterkeyhint="send" placeholder="Ask Local guide…" autocomplete="off" spellcheck="false" required aria-describedby="chat-privacy"></textarea>
         <button type="submit" id="chat-send" aria-label="Send message">
           <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 18V2M3 9l7-7 7 7"/></svg>
         </button>
+        <button type="button" id="chat-stop" aria-label="Stop response" title="Stop response" hidden>
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="1"/></svg>
+        </button>
       </form>
       <div class="chat-meta">
-        <span id="chat-engine"></span>
-        <span id="chat-privacy">Section only · No page data</span>
+        <div class="chat-meta-engine">
+          <span id="chat-engine">Local guide</span>
+          <button type="button" id="chat-pick-model" aria-controls="chat-configuration">Choose a chat model</button>
+          <span id="chat-billing" hidden>Uses plan or credits</span>
+        </div>
+        <p id="chat-privacy">Local guide runs in this tab.</p>
       </div>
     </div>
   </section>

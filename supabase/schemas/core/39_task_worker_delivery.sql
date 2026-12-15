@@ -233,8 +233,12 @@ begin
           v_claim := v_claim || jsonb_build_object('managed_profile_id', v_candidate.profile_id);
         end if;
       elsif p_operation_kind = 'provision_instance' then
-        select to_jsonb(result) into v_claim
-        from private.claim_task_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+        -- Reclaims use the same immutable service even after the offering advances.
+        select to_jsonb(result) || jsonb_strip_nulls(jsonb_build_object('service', mapping.service))
+        into v_claim
+        from private.claim_task_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result
+        join private.task_generations as generation using (generation_id)
+        join private.track_release_tasks as mapping using (track_release_id, task_definition_id, task_version_id);
       else
         select to_jsonb(result) into v_claim
         from private.claim_task_instance_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;

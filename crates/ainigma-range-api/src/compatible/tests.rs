@@ -72,14 +72,14 @@ impl Fixture {
 
     // One real HTTP exchange through the SDK. Neither the fake credential nor
     // request headers are included in assertion output.
-    async fn receive(&self, expected: Option<Value>) -> TcpStream {
+    async fn receive_body(&self, completion: bool) -> (TcpStream, Option<Value>) {
         let (socket, _) = self.listener.accept().await.unwrap();
         let mut socket = BufReader::new(socket);
         let mut line = String::new();
         socket.read_line(&mut line).await.unwrap();
         assert_eq!(
             line,
-            if expected.is_some() {
+            if completion {
                 "POST /v1/chat/completions HTTP/1.1\r\n"
             } else {
                 "GET /v1/models HTTP/1.1\r\n"
@@ -107,12 +107,14 @@ impl Fixture {
         assert!(authenticated);
         let mut body = vec![0; length];
         socket.read_exact(&mut body).await.unwrap();
-        if let Some(expected) = expected {
-            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
-        } else {
-            assert!(body.is_empty());
-        }
-        socket.into_inner()
+        let body = (!body.is_empty()).then(|| serde_json::from_slice(&body).unwrap());
+        (socket.into_inner(), body)
+    }
+
+    async fn receive(&self, expected: Option<Value>) -> TcpStream {
+        let (socket, body) = self.receive_body(expected.is_some()).await;
+        assert_eq!(body, expected);
+        socket
     }
 
     async fn reply<T>(
@@ -463,6 +465,79 @@ async fn inference_rejects_bad_results_without_inventing_usage() {
         json!({"choices":choices,"usage":{"completion_tokens":2,"completion_tokens_details":{"reasoning_tokens":3}}}),
     ] {
         assert!(matches!(send(reply).await, Err(Error::Unavailable)));
+    }
+}
+
+#[tokio::test]
+async fn operator_chat_sends_only_one_prompt_and_rejects_escaped_key_echoes() {
+    let fixture = Fixture::new().await;
+    let service = fixture.open();
+    fixture.save(&service, "Private endpoint name").await;
+    let transcript = json!({
+        "message":"What else?", "history":[{"user":"Hi","assistant":"Hello"}]
+    });
+    let escaped = format!(
+        r#"{{"text":"echo {}","action":"none"}}"#,
+        fixture.key.replace('-', r"\u002d")
+    );
+    for (content, expected) in [
+        ("Hello!", Some(json!({"text":"Hello!","tool":"reply"}))),
+        (
+            r#"{"text":"Here you go","action":"options_models"}"#,
+            Some(json!({"text":"Here you go","intent":"options_models","tool":"options"})),
+        ),
+        (escaped.as_str(), None),
+    ] {
+        let id = Uuid::new_v4();
+        let command: crate::chat::ChatCommand = serde_json::from_value(json!({
+            "request_id":id, "provider":"compatible-local", "model":"org/Model-V1",
+            "message":transcript["message"], "history":transcript["history"],
+        }))
+        .unwrap();
+        assert!(matches!(command.compatible_model(), Ok(true)));
+        let server = async {
+            let (mut socket, body) = fixture.receive_body(true).await;
+            let body = body.unwrap();
+            let prompt = body["messages"][0]["content"].as_str().unwrap();
+            for private in [
+                &fixture.key,
+                &id.to_string(),
+                &fixture.owner.to_string(),
+                "Private endpoint name",
+                "compatible-local",
+                "org/Model-V1",
+            ] {
+                assert!(!prompt.contains(private));
+            }
+            assert_eq!(
+                body,
+                json!({
+                    "model":"org/Model-V1", "stream":false, "max_completion_tokens":2048,
+                    "messages":[{"role":"user","content":prompt}]
+                })
+            );
+            let (_, conversation) = prompt.rsplit_once('\n').unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(conversation).unwrap(),
+                transcript
+            );
+            let reply = ok(json!({"choices":[{"message":{"content":content}}]}));
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        };
+        let (result, ()) = timeout(Duration::from_secs(3), async {
+            tokio::join!(command.compatible_reply(&service, fixture.owner), server)
+        })
+        .await
+        .unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(
+                serde_json::to_value(result.ok().unwrap()).unwrap(),
+                expected
+            );
+        } else {
+            assert!(matches!(result, Err(Error::Unavailable)));
+        }
     }
 }
 

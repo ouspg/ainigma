@@ -1,8 +1,16 @@
 import { chatGuide, chatTool, type ChatView, type components } from "@ainigma/range-client";
 import { chatgptProviderId, createDraft, dispatch, type Draft } from "./chat-draft.ts";
-import { resolveChat } from "./chat-intents.ts";
+import { resolveChat, type Resolved } from "./chat-intents.ts";
+import {
+  chatMessageLimit,
+  messageError,
+  modelToolRequest,
+  rememberChat,
+  withChatHistory,
+  type ChatPair,
+} from "./chat-message.ts";
 import { element, form, message, required } from "./dom.ts";
-import type { View } from "./format.ts";
+import { parseRoute, uuid, type View } from "./format.ts";
 import { apiError, type Reply } from "./operations.ts";
 
 type Api = components["schemas"];
@@ -10,6 +18,9 @@ type Ask = (
   command: Api["ChatCommand"],
   signal: AbortSignal,
 ) => Promise<Reply<Api["ChatResult"]> | undefined>;
+type Model = NonNullable<ReturnType<Draft["engine"]>>;
+type Exchange = { text: string; node: HTMLDivElement };
+type Tool = Exclude<Api["ChatTool"], "reply">;
 
 const sections = {
   overview: ["Scoreboard", "Open Standings"],
@@ -20,6 +31,18 @@ const sections = {
   run: ["Run detail", "Explain cache hits"],
   standings: ["Standings", "Explain token usage"],
 } as const satisfies Record<ChatView, readonly [string, string]>;
+
+function chatView(view: View): ChatView {
+  return view === "scoreboard" ? "overview" : view;
+}
+
+function chatError(result: Reply<Api["ChatResult"]>) {
+  if (result.response.status !== 503) return apiError(result, "This chat model is unavailable.");
+  const reference = result.response.headers.get("X-Request-ID");
+  return reference && reference === reference.toLowerCase() && uuid.test(reference)
+    ? `Chat couldn’t get a reply (503). Reference ${reference}.`
+    : "Chat couldn’t get a reply (503).";
+}
 
 // The console supplies a section enum, never a URL, record, DOM tree or page response.
 export function setupChat(
@@ -33,68 +56,117 @@ export function setupChat(
   const open = button("open");
   const settings = button("settings");
   const configuration = element("chat-configuration");
+  const conversation = element("chat-conversation");
   const engine = required("chat-model", HTMLSelectElement);
+  const pickModel = button("pick-model");
   const thread = element("chat-thread");
   const chatForm = form("chat-form");
   const composer = required("chat-input", HTMLTextAreaElement);
+  // The browser measures UTF-16 code units. Allow up to two units per code point.
+  composer.maxLength = chatMessageLimit * 2;
   const send = button("send");
+  const stop = button("stop");
+  const retryButton = button("retry");
+  const confirmButton = button("confirm-navigation");
   const examples = element("chat-examples").querySelectorAll("button");
   const empty = createDraft({ providers: [], harnesses: [] });
   let draft = empty;
   type Options = "loading" | "unavailable" | { draft: Draft; managed: boolean };
   let options: Options = "unavailable";
   let section: ChatView = "overview";
-  let pending: AbortController | undefined;
-  let requests: number[] = [];
+  let pending: { controller: AbortController; exchange: Exchange } | undefined;
+  let retry: Exchange | undefined;
+  let confirmNavigation: (() => void) | undefined;
+  let history: ChatPair[] = [];
 
   // Keep the latest reply visible as the composer grows, unless the reader scrolled up.
   let followLatest = true;
+  let pinnedTop = 0;
   function showLatest() {
     followLatest = true;
     thread.scrollTop = thread.scrollHeight;
+    pinnedTop = thread.scrollTop;
   }
   thread.addEventListener("scroll", () => {
-    followLatest = thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1;
+    // The pending indicator can shrink the transcript before a programmatic
+    // scroll event arrives. Only a move up should disengage auto-scroll.
+    const bottom = thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1;
+    if (bottom) {
+      pinnedTop = thread.scrollTop;
+      followLatest = true;
+    } else if (thread.scrollTop < pinnedTop) {
+      followLatest = false;
+    }
   });
   new ResizeObserver(() => {
     if (followLatest) showLatest();
   }).observe(thread);
 
-  function append(name: string, text: string, operator = false) {
+  function append(exchange: Exchange, kind: string, name: string, text: string) {
     const turn = document.createElement("p");
     const label = document.createElement("strong");
     label.textContent = name;
-    turn.className = operator ? "chat-turn from-operator" : "chat-turn";
-    turn.append(label, " ", text);
-    thread.append(turn);
-    while (thread.childElementCount > 32) thread.firstElementChild?.remove();
-    showLatest();
+    turn.className = "chat-turn " + kind;
+    turn.append(label, text);
+    exchange.node.append(turn);
+    if (followLatest) showLatest();
   }
 
-  function busy(value: boolean) {
-    send.disabled = value;
-    composer.readOnly = value;
-    for (const example of examples) example.disabled = value;
-    thread.setAttribute("aria-busy", String(value));
+  function startExchange(text: string): Exchange {
+    const node = document.createElement("div");
+    node.className = "chat-exchange";
+    thread.append(node);
+    const exchange = { text, node };
+    append(exchange, "from-operator", "You", text);
+    while (thread.childElementCount > 16) thread.firstElementChild?.remove();
+    showLatest();
+    return exchange;
+  }
+
+  function syncControls() {
+    const busy = pending !== undefined;
+    send.hidden = busy;
+    stop.hidden = !busy;
+    retryButton.hidden = busy || retry === undefined;
+    confirmButton.hidden = busy || confirmNavigation === undefined;
+    for (const example of examples) example.disabled = busy;
+    thread.setAttribute("aria-busy", String(busy));
   }
 
   function cancel() {
-    pending?.abort();
-    pending = undefined;
-    busy(false);
-    message("chat-feedback", "");
+    confirmNavigation = undefined;
+    if (pending) {
+      pending.controller.abort();
+      retry = pending.exchange;
+      pending = undefined;
+      message("chat-feedback", "Stopped waiting. The provider may still finish the request.");
+    }
+    syncControls();
   }
 
   function clearThread() {
-    cancel();
+    pending?.controller.abort();
+    pending = undefined;
+    retry = undefined;
+    confirmNavigation = undefined;
+    history = [];
     composer.value = "";
     thread.replaceChildren();
+    syncControls();
+    message("chat-feedback", "");
   }
 
   function modelLabel() {
     const model = draft.engine(engine.value);
     const name = element("chat-engine");
     name.textContent = name.title = model?.label ?? "Local guide";
+    pickModel.hidden = model !== undefined;
+    element("chat-billing").hidden = model === undefined;
+    conversation.dataset["engine"] = model ? "model" : "local";
+    composer.placeholder = model ? "Type a message…" : "Ask Local guide…";
+    element("chat-privacy").textContent = model
+      ? "Sends your message, up to four recent message and reply pairs, and the section to your provider."
+      : "Local guide runs in this tab.";
     const hint = element("chat-mode");
     if (typeof options === "string") {
       hint.textContent =
@@ -103,20 +175,18 @@ export function setupChat(
           : "The model catalog is unavailable. You can still use Local guide.";
       return;
     }
-    if (!options.managed && engine.disabled) {
-      hint.textContent = "This catalog is read-only. You can use Local guide without credits.";
-      return;
-    }
-    hint.textContent = model
-      ? "Replies use this model’s subscription or credits. Changing models clears the conversation."
-      : engine.disabled
+    if (engine.disabled) {
+      hint.textContent = options.managed
         ? "Local guide uses no credits. Connect a provider in Models & harnesses to choose a model."
-        : "Local guide uses no credits. Choosing a connected model uses your plan and clears this conversation.";
+        : "Local guide uses no credits. No connected chat models are available.";
+    } else {
+      hint.textContent =
+        "Connected models use subscription or API credits. Changing models clears the conversation.";
+    }
   }
 
   function setOptions(next: Options) {
     if (engine.value) clearThread();
-    else cancel();
     options = next;
     draft = typeof next === "string" ? empty : next.draft;
     const choices =
@@ -139,8 +209,7 @@ export function setupChat(
 
   function visit(view: View) {
     cancel();
-    // The restricted chat API calls the console home section "overview".
-    section = view === "scoreboard" ? "overview" : view;
+    section = chatView(view);
     const [label, suggestion] = sections[section];
     element("chat-context").textContent = label;
     button("suggestion").textContent = suggestion;
@@ -148,7 +217,7 @@ export function setupChat(
 
   function configure(show: boolean) {
     configuration.hidden = !show;
-    element("chat-conversation").hidden = show;
+    conversation.hidden = show;
     settings.setAttribute("aria-expanded", String(show));
     if (panel.hidden) return;
     if (show) (engine.disabled ? element("chat-manage") : engine).focus();
@@ -172,10 +241,8 @@ export function setupChat(
     open.hidden = false;
     open.setAttribute("aria-expanded", "false");
     configure(false);
-    requests = [];
-    setOptions("unavailable");
     clearThread();
-    engine.replaceChildren();
+    setOptions("unavailable");
   }
 
   open.addEventListener("click", () => {
@@ -190,6 +257,9 @@ export function setupChat(
   settings.addEventListener("click", () => {
     if (signedIn()) configure(configuration.hidden === true);
   });
+  pickModel.addEventListener("click", () => {
+    if (signedIn()) configure(true);
+  });
   button("done").addEventListener("click", () => configure(false));
   button("minimize").addEventListener("click", minimize);
   button("close").addEventListener("click", () => {
@@ -198,7 +268,7 @@ export function setupChat(
   });
   element("chat-manage").addEventListener("click", minimize);
   panel.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.isComposing) return;
     if (configuration.hidden) minimize();
     else configure(false);
   });
@@ -207,21 +277,63 @@ export function setupChat(
     clearThread();
     modelLabel();
   });
-
-  async function submit(raw: string) {
-    if (panel.hidden || !configuration.hidden || pending || !signedIn()) return;
-    const request = resolveChat(raw, draft.choices(), section);
-    composer.value = "";
+  stop.addEventListener("click", () => {
+    cancel();
     composer.focus({ preventScroll: true });
+  });
+  retryButton.addEventListener("click", () => {
+    if (retry) submit(retry.text, retry);
+  });
+  confirmButton.addEventListener("click", () => {
+    if (panel.hidden || !configuration.hidden || pending || !signedIn()) return;
+    const navigate = confirmNavigation;
+    confirmNavigation = undefined;
+    syncControls();
+    navigate?.();
+  });
+
+  function runTool(exchange: Exchange, request: Resolved, tool: Tool, confirmRoute = false) {
+    if (tool === "options" && typeof options === "string") return false;
+    const effect = dispatch(draft, request, tool);
+    if (!effect) return false;
+    if (effect.kind === "navigate") {
+      const [label] = sections[chatView(parseRoute(effect.hash).view)];
+      const currentHash = window.location.hash;
+      const navigate = () => {
+        if (window.location.hash !== currentHash) return;
+        window.location.hash = effect.hash;
+        append(exchange, "tool-call", "Tool call", "Open " + label);
+        append(exchange, "tool-result", "Tool result", "Opened " + label + ".");
+      };
+      if (confirmRoute) {
+        confirmButton.textContent = "Open " + label;
+        confirmNavigation = navigate;
+      } else {
+        navigate();
+      }
+    } else {
+      if (tool === "choose") showSelection();
+      const subject = request.intent.slice(request.intent.indexOf("_") + 1);
+      const action =
+        tool === "help" ? "Look up guide for " : tool === "choose" ? "Choose " : "List ";
+      append(exchange, "tool-call", "Tool call", action + subject);
+      append(exchange, "tool-result", "Tool result", effect.detail ?? chatGuide[request.intent]);
+    }
+    return true;
+  }
+
+  function guide(text: string) {
+    const request = resolveChat(text, draft.choices(), section);
     if (!request) {
       message(
         "chat-feedback",
-        "I can explain console features, show options or open a section. Try “What can I do here?”",
+        "Try “What can I do here?” or choose a chat model for open conversation.",
         "error",
       );
       return;
     }
-    if (typeof options === "string" && chatTool(request.intent) === "options") {
+    const tool = chatTool(request.intent);
+    if (tool === "options" && typeof options === "string") {
       message(
         "chat-feedback",
         options === "loading"
@@ -230,84 +342,108 @@ export function setupChat(
       );
       return;
     }
-    const now = performance.now();
-    requests = requests.filter((at) => now - at < 60000);
-    if (requests.length >= 12) {
-      message("chat-feedback", "Please wait a minute before sending more requests.", "error");
+    composer.value = "";
+    composer.focus({ preventScroll: true });
+    message("chat-feedback", "");
+    const exchange = startExchange(text);
+    if (tool === "help") append(exchange, "from-guide", "Local guide", chatGuide[request.intent]);
+    else if (tool !== "reply") runTool(exchange, request, tool);
+  }
+
+  async function sendToModel(model: Model, text: string, previous?: Exchange) {
+    const error = messageError(text);
+    if (error) {
+      message("chat-feedback", error, "error");
       return;
     }
-    requests.push(now);
+    const command = withChatHistory(
+      {
+        request_id: crypto.randomUUID(),
+        provider: model.provider,
+        model: model.model,
+        message: text,
+        view: section,
+      },
+      history,
+    );
+    if (!command) {
+      message("chat-feedback", "Shorten this message to fit the 16 KiB request limit.", "error");
+      return;
+    }
+    const exchange = previous ?? startExchange(text);
+    if (!previous) composer.value = "";
+    composer.focus({ preventScroll: true });
+    retry = undefined;
+    confirmNavigation = undefined;
     const controller = new AbortController();
-    pending = controller;
-    const valid = () => pending === controller && !controller.signal.aborted && signedIn();
-    const model = draft.engine(engine.value);
-    append("You", raw.trim(), true);
-    busy(true);
-    message("chat-feedback", model ? "Waiting for a reply…" : "");
+    const attempt = { controller, exchange };
+    pending = attempt;
+    const current = () => pending === attempt && signedIn();
+    syncControls();
+    message("chat-feedback", "Thinking…");
+    showLatest();
     try {
-      let text: string;
-      let tool: Api["ChatTool"];
-      if (model) {
-        const result = await ask(
-          {
-            request_id: crypto.randomUUID(),
-            provider: model.provider,
-            model: model.model,
-            intent: request.intent,
-            view: section,
-          },
-          controller.signal,
-        );
-        if (!valid()) return;
-        if (!result?.data) {
-          const detail = result
-            ? apiError(result, "This chat model is unavailable.")
-            : "No reply received.";
-          message("chat-feedback", detail + " No changes were made.", "error");
-          return;
-        }
-        ({ text, tool } = result.data);
-      } else {
-        if (engine.value !== "") throw new Error("Missing chat model");
-        text = chatGuide[request.intent];
-        tool = chatTool(request.intent);
+      const result = await ask(command, controller.signal);
+      if (!current()) return;
+      if (!result?.data) {
+        retry = exchange;
+        message("chat-feedback", result ? chatError(result) : "No reply received.", "error");
+        return;
       }
-      if (!valid()) return;
-      const effect = dispatch(draft, request, tool);
-      if (!effect) throw new Error("Unexpected chat command");
+      const reply = result.data;
+      let feedback = "";
+      if (reply.tool !== "reply") {
+        const choices = draft.choices();
+        const request = modelToolRequest(reply, text, choices);
+        const confirmRoute =
+          reply.tool === "navigate" &&
+          resolveChat(text, choices, section)?.intent !== request?.intent;
+        if (!request || !runTool(exchange, request, reply.tool, confirmRoute)) {
+          feedback =
+            reply.tool === "choose"
+              ? "The suggested change was skipped. Ask for one available option by name."
+              : "The suggested action was skipped.";
+        }
+      }
+      history = rememberChat(history, text, reply.text);
+      append(exchange, "from-model", model.label, reply.text);
+      if (feedback) append(exchange, "from-console", "Console", feedback);
       message("chat-feedback", "");
-      const detail = effect.kind === "reply" && effect.detail;
-      append(
-        model?.label ?? "Local guide",
-        detail ? (model ? text + "\n" + detail : detail) : text,
-      );
-      if (effect.kind === "navigate") window.location.hash = effect.hash;
-      else if (tool === "choose") showSelection();
     } catch {
-      if (valid())
+      if (current()) {
+        retry = exchange;
         message(
           "chat-feedback",
-          "Couldn’t confirm the reply. Try again or choose Local guide.",
+          "Couldn’t load the reply. Try again or choose Local guide.",
           "error",
         );
+      }
     } finally {
-      if (valid()) {
+      if (current()) {
         pending = undefined;
-        busy(false);
+        syncControls();
       }
     }
   }
 
+  function submit(text: string, previous?: Exchange) {
+    if (panel.hidden || !configuration.hidden || pending || !signedIn() || !text.trim()) return;
+    const model = draft.engine(engine.value);
+    if (model) void sendToModel(model, text, previous);
+    else if (!engine.value) guide(text);
+  }
+
   composer.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
     chatForm.requestSubmit();
   });
   chatForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    void submit(composer.value);
+    submit(composer.value);
   });
   for (const example of examples)
-    example.addEventListener("click", () => void submit(example.textContent ?? ""));
+    example.addEventListener("click", () => submit(example.textContent ?? ""));
+  syncControls();
   return { visit, reset, setOptions, cancel, isOpen: () => !panel.hidden };
 }

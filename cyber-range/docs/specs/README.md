@@ -55,6 +55,8 @@ Use [Vite+](../../../vite.config.ts) and [repository conventions](../../../packa
 
 Keep core independent of both products. Extend generic behavior through explicit policy. Preserve teaching requests, responses, errors, access, scores and lifecycle. Limit `apps/web/` changes to required types; regenerate with `vp run supabase:types`.
 
+Teaching and range share the [instance service contract](platform-backend.md#31-task-and-track-publishing). The sandbox worker performs [TCP, HTTP or SSH readiness](platform-backend.md#service-readiness) before ingress can route traffic. Future binary protocols extend that same worker boundary.
+
 Follow the [declarative workflow](../../../supabase/schemas/README.md). Load the range module only in range; generate its API role via the [role generator](../../../supabase/scripts/sync-range-project.mjs) and `vp run supabase:sync-range`. Generate migrations by CLI per affected project. Shared changes require `vp run supabase:test`, `vp run range:supabase:test` and the learner workflow.
 
 ## Local development scope

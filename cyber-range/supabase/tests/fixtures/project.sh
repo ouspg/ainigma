@@ -9,6 +9,10 @@ mkdir "$AINIGMA_DEV_SUPABASE_DIR" "$AINIGMA_DEV_SUPABASE_DIR/supabase"
 cp -R cyber-range/supabase/{roles.sql,migrations} "$AINIGMA_DEV_SUPABASE_DIR/supabase/"
 sed -e "s/^project_id = .*/project_id = \"$project\"/" -e 's/5532/5832/g' \
   cyber-range/supabase/config.toml > "$AINIGMA_DEV_SUPABASE_DIR/supabase/config.toml"
+# Exercise the normal refresh path on the first request in the Vault suite.
+if [[ ${RANGE_TEST_SHORT_JWT:-0} == 1 ]]; then
+  sed -i 's/^jwt_expiry = .*/jwt_expiry = 60/' "$AINIGMA_DEV_SUPABASE_DIR/supabase/config.toml"
+fi
 project_cli() {
   timeout 240 supabase --workdir "$AINIGMA_DEV_SUPABASE_DIR" "$@"
 }

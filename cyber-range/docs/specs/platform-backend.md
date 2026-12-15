@@ -2,7 +2,7 @@
 
 ## 1. Purpose and scope
 
-Evaluate external agents on immutable releases. Keep operator controls and standings private. Start with one worker host, one isolated container and HTTP(S) service per instance. Run harnesses outside the API. MVP: direct inference through a trusted [Vault-backed client](#45-external-credential-storage) and lightweight telemetry adapters. [Proxy](benchmark.md#3-inference-proxy) requirements apply only if added later. Review [core integration](README.md#what-the-range-adds-to-ainigma) before extending core.
+Evaluate external agents on immutable releases. Keep operator controls and standings private. Start with one worker host, one isolated container and one declared service per instance. The managed HTTPS proxy serves HTTP applications. Teaching and range share [service readiness](#service-readiness) independently of client transport. Run harnesses outside the API. MVP: direct inference through a trusted [Vault-backed client](#45-external-credential-storage) and lightweight telemetry adapters. [Proxy](benchmark.md#3-inference-proxy) requirements apply only if added later. Review [core integration](README.md#what-the-range-adds-to-ainigma) before extending core.
 
 ## 2. Architecture and trust boundaries
 
@@ -52,6 +52,20 @@ Bind each run to one offering task, exact version and core attempts across repla
 
 **Scoring contract.** Validate exact version, category, positive integer points and ordered required automatic generated-answer stages against [core](../../../supabase/schemas/core/05_task_contracts.sql). One stage has full weight; multiple require distinct IDs and explicit positive weights. Freeze points, IDs, weights, required status and flag definitions. Reject missing or unsupported definitions.
 
+**Service contract.** Teaching `track.toml` and range `challenge.toml` share the same schema 3 instance service. Declare it under the task in `[[categories.tasks]]`. Each task owns its guest port and one [readiness check](#service-readiness). Static and artifact tasks omit the service and never receive a network probe.
+
+```toml
+[categories.tasks.service]
+port = 8080
+
+[categories.tasks.service.readiness]
+type = "http"
+path = "/health/ready"
+status = 204
+```
+
+Validate the guest port (1–65535) and normalize defaults before hashing. Bind the normalized service to the approved task and immutable core release mapping. Any change requires a new task version. A fresh or redelivered provision claim carries that generation's pinned service. Reject conflicting retries, unknown settings and host overrides. Preserve existing releases, including their original digests and recorded sandbox specifications.
+
 **Publication.** First publication requires fresh authorized builder registration and a verified operator with track catalog authority. Use a scoped audited operation to [register track](../../../supabase/schemas/core/03_tracks.sql), trusted release and [dedicated offering with initial owner](../../../supabase/schemas/core/24_offering_operations.sql) from an authorized range Auth identity. No general publisher grants. Require active membership for existing offerings.
 
 Apply [core publication](../../../supabase/schemas/core/42_task_publication.sql) against expected current release (initially empty). Commit owner, mappings and range settings together. Conflicting retries cannot replace owners or advance offerings. Exclude dedicated offerings from bulk advancement.
@@ -64,7 +78,9 @@ Range Supabase Auth: administrator-provisioned accounts, password and verified T
 
 Expose only empty `range_public` via [Data API](../../supabase/config.toml), never [inherited authenticated RPCs](../../../supabase/schemas/core/99_application_permissions.sql). Direct Auth tokens cannot bypass MFA, entitlement, scope or audit. Preserve teaching grants.
 
-Rotate sessions on authentication. Use secure host-only HttpOnly cookies, strict same-site protection, exact origin checks and mutation CSRF protection. Revoke on logout, idle/absolute expiry, reset or disablement. Agent tickets depend on issuing keys, not operator sessions.
+Supabase Auth owns the entire operator session lifecycle. Use its password and MFA grants, rotating refresh tokens, inactivity timeout (30 minutes), absolute timebox (8 hours) and current-session logout. Do not issue a second session credential or maintain a parallel session table. Rust keeps both native tokens in separate host-only `Secure`, `HttpOnly`, `SameSite=Strict` cookies, verifies the access token with Auth and sends only the verified session ID to the private authorization functions. Check the live Auth session, verified factor, deadlines and current entitlement on every protected operation. Require exact origin and CSRF proof for mutations. Invalidate access on logout, reset or disablement. Agent tickets depend on issuing keys, not operator sessions.
+
+Rust sets security headers for every operator response, including errors. Use a fresh cryptographic nonce per page, strict CSP with no inline script exceptions or dynamic evaluation, framing protection, MIME sniffing protection, a restrictive permissions policy, cross-origin isolation, no referrers and no shared or browser caching. Enable HSTS on HTTPS. During local editing Astro obtains the policy directly from Rust without forwarding client credentials. Only the development policy permits the console's live-reload WebSocket and nonced development styles.
 
 ### 4.2 Agent API keys
 
@@ -92,7 +108,7 @@ Only bound [proxy runners](benchmark.md#3-inference-proxy) obtain inference cred
 - The trusted registrar authenticates independently with a transient administrator credential. Deliver each service only its own secrets through process memory or private, short-lived, read-only files on memory-backed storage. Restart must preserve logins and revocations.
 - Deny service roles direct Vault access. Check the dedicated database login, enabled catalog operator and provider on every operation. Bind compatible keys to exact approved base URLs. Keep decrypted credentials inside trusted clients and out of participants, tools, model inputs and HTTP responses.
 - Serialize refreshes. Require the previous value on updates. Remove subscription tokens on disconnect. Reject conflicts, unsafe parameter logging, missing secrets and Vault outages without plaintext fallback. Verify ownership and destination before import and the committed value before removing legacy plaintext.
-- Supabase Auth manages operator passwords. Store only agent key verifiers and digests of session tokens and ingress tickets.
+- Supabase Auth manages operator passwords and sessions. The application stores only agent key verifiers and ingress ticket digests.
 
 ## 5. Evaluation runs, submissions and scoreboards
 
@@ -146,9 +162,25 @@ One outstanding attempt per managed run profile, assigned task only. Return exis
 
 Bound queues. Count queued through stopping against offering concurrency. Enforce per-profile pending/open limits and shared host count/resource limits across concurrent offerings. Cancellation or expiry precludes queued starts; redelivery cannot duplicate reservations. Prevent stale workers from publishing routes. Scope registration, claim, delivery, ingress and cleanup to explicitly assigned offerings. Preserve teaching’s single-target policy and worker scope.
 
-### Readiness and expiry
+### Service readiness
 
-Require [sandbox TCP](../../../crates/ainigma-sandbox-worker/README.md) plus bounded non-redirecting HTTP check of approved service, verifying TLS where applicable. Fail safely on unsupported profiles, pull/check failures or provisioning timeout. Startup readiness is not continuous proof; withdraw access on loss, stop or uncertainty.
+The [sandbox worker](../../../crates/ainigma-sandbox-worker/README.md#service-readiness) owns a single implementation for teaching and range across runtimes. Before marking a new or reconnected sandbox ready, run exactly the selected check through the worker's allocated loopback forward. Each attempt uses one TCP connection. A failed protocol check never falls back to TCP.
+
+| TOML readiness type                     | Success condition                                                                                                                                         |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tcp` (default when a port is declared) | The service accepts a TCP connection. Send no application bytes.                                                                                          |
+| `http`                                  | Send one GET to the required local `path`. Require complete HTTP/1.x headers and exactly `status` (default 200, allowed 200–299). Never follow redirects. |
+| `ssh`                                   | Receive a complete SSH-2.0 server identification line within the byte and time limits. No key exchange, credentials or login.                             |
+
+Use an absolute ASCII path of 1–256 bytes. Allow `/` or slash-separated segments made from letters, digits and `._~-`, with an optional trailing slash. Reject empty, `.` and `..` segments, authorities, escapes, queries and fragments. Keep all probes local. Bound retries, parsing, response size and elapsed time by the startup budget and instance deadline. Never log response contents. Tasks without a service declaration retain the legacy instance defaults for compatibility (teaching worker port and TCP, range port 8080 and HTTP 200 on `/ready`).
+
+Ingress authorizes connections after readiness. Its handshake confirms the relay connection only. A probe cannot confer access or change the client transport. The managed HTTPS proxy supports HTTP applications. An SSH probe alone does not provide an SSH client route. Withdraw access on loss, stop or uncertainty.
+
+**Future binary protocols.** Add a typed probe when a protocol needs more than TCP acceptance. Define the minimum bounded request and response, parser limits and success criteria in the shared worker. Keep protocol logic out of ingress, the publisher and task-specific platform code. Never allow arbitrary scripts, commands, destinations or opaque payloads in the probe settings.
+
+If a reconnect fails, deny new ingress and retain the original port and capacity until a successful recheck or confirmed termination. Preserve the same mapping on retry. Upgrade and fence older sandbox worker processes before publishing tasks with service declarations. Older workers ignore the new claim field.
+
+### Expiry
 
 Bound provisioning separately. Expiry = earlier of run deadline or instance first readiness + pinned lifetime. Enforce through readiness, renewal and adoption despite core claim-time expiry and renewable access. Database loss cannot extend access or runtime.
 

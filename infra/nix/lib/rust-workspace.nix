@@ -72,6 +72,8 @@
     inherit root;
     fileset = lib.fileset.unions (
       [ workspaceManifests workspaceTargetRoots (crateSources crate) ]
+      ++ lib.optional (builtins.elem crate [ "ainigma-artifact-builder" "ainigma-sandbox-worker" ])
+        (crateSources "ainigma-task-service")
       ++ lib.optional (crate == "ainigma-artifact-builder") artifactBuilderTestInputs
       ++ lib.optional (crate == "ainigma-range-api") rangeChatGuide
       ++ lib.optional (crate == "ainigma-sandbox-worker")
@@ -103,14 +105,14 @@
   rustCache = "$HOME/.cache/ainigma/rust";
   # Compose gets the same compiler, linker and build tools as the dev shell.
   # Supply the exact Nix closure as read-only mounts, never the whole store.
-  builderTools = [ pkgs.cargo pkgs.rustc pkgs.stdenv.cc pkgs.gnumake pkgs.perl ];
+  builderTools = [ pkgs.cargo pkgs.rustc pkgs.stdenv.cc pkgs.gnumake pkgs.perl pkgs.inotify-tools ];
   builderClosure = pkgs.closureInfo { rootPaths = builderTools; };
   builderCompose = pkgs.runCommand "ainigma-rust-compose.json" {} ''
     ${pkgs.jq}/bin/jq -Rn --arg path "${lib.makeBinPath builderTools}:/usr/bin:/bin" '
-      {services:{build:{
+      {
         environment:{PATH:$path},
         volumes:[inputs | . + ":" + . + ":ro"]
-      }}}
+      } as $tools | {services:{build:$tools,watch:$tools}}
     ' < ${builderClosure}/store-paths > "$out"
   '';
   managedCargo = pkgs.writeShellScriptBin "cargo" ''

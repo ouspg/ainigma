@@ -94,16 +94,19 @@ register() {
 # build publishes a new one. SIGTERM ends only the process: the sandbox
 # worker leaves its sandboxes running, and the next process adopts them.
 supervise() {
-  local name=$1 login=$2 url_variable=$3 password binary inode status
+  local name=$1 password binary inode status
   if [[ $name == ainigma-sandbox-worker || $name == ainigma-artifact-builder ]]; then
     [[ $(timeout 10 podman --remote --url unix:///run/ainigma-dev/podman.sock info \
       --format '{{.Host.Security.Rootless}}') == true ]] ||
       die "expected a reachable rootless Podman socket for sibling sandboxes"
   fi
   binary="$bin_dir/$name"
-  password=$(<"$credential_dir/password") || die "missing credential. Restart the worker stack"
-  [[ $password =~ ^[0-9a-f]{64}$ ]] || die "invalid worker credential"
-  export "$url_variable=postgresql://$login:$password@$AINIGMA_DEV_DATABASE_HOST:${AINIGMA_DEV_DATABASE_PORT:-5432}/postgres?sslmode=disable"
+  if [[ $name != ainigma-range-gateway ]]; then
+    local login=$2 url_variable=$3
+    password=$(<"$credential_dir/password") || die "missing credential. Restart the worker stack"
+    [[ $password =~ ^[0-9a-f]{64}$ ]] || die "invalid worker credential"
+    export "$url_variable=postgresql://$login:$password@$AINIGMA_DEV_DATABASE_HOST:${AINIGMA_DEV_DATABASE_PORT:-5432}/postgres?sslmode=disable"
+  fi
   child=
   trap 'stop' TERM INT
   while true; do
@@ -120,7 +123,7 @@ supervise() {
       wait $! || true
       if [[ $(stat -c %i "$binary" 2>/dev/null) != "$inode" ]]; then
         echo "ainigma-dev: new $name binary; restarting it" >&2
-        kill -TERM "$child" 2>/dev/null || true
+        terminate_child
         break
       fi
     done
@@ -139,11 +142,25 @@ supervise() {
   done
 }
 
+terminate_child() {
+  # Keep the sandbox worker's longer shutdown budget for adoption and cleanup.
+  local deadline=$((SECONDS + 8))
+  if [[ $name == ainigma-sandbox-worker ]]; then deadline=$((SECONDS + 40)); fi
+  # Drain HTTP requests (18 s) and any in-flight Vault rotation (60 s).
+  if [[ $name == ainigma-range-api ]]; then deadline=$((SECONDS + 80)); fi
+  kill -TERM "$child" 2>/dev/null || return 0
+  while kill -0 "$child" 2>/dev/null; do
+    if (( SECONDS >= deadline )); then
+      echo "ainigma-dev: forcing $name to stop after its shutdown deadline" >&2
+      kill -KILL "$child" 2>/dev/null || true
+      break
+    fi
+    sleep 0.1
+  done
+}
+
 stop() {
-  if [[ -n ${child:-} ]]; then
-    kill -TERM "$child" 2>/dev/null || true
-    wait "$child" || true
-  fi
+  if [[ -n ${child:-} ]]; then terminate_child; wait "$child" || true; fi
   exit 0
 }
 
@@ -175,7 +192,7 @@ case "${1:-}" in
     exec "$0" supervise ainigma-range-api "$api_login" RANGE_DATABASE_URL
     ;;
   range-gateway)
-    exec "$bin_dir/ainigma-range-gateway"
+    exec "$0" supervise ainigma-range-gateway
     ;;
   supervise)
     shift

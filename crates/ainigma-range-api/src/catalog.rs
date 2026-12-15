@@ -1,5 +1,5 @@
-//! The host owns discovery. Read only the public snapshot and validate every
-//! replacement before exposing it to an authenticated operator.
+//! The API owns plan discovery. Deployments with an external catalog can
+//! instead supply a validated, read-only snapshot of their harnesses.
 use std::{
     collections::HashSet,
     hash::Hash,
@@ -11,11 +11,17 @@ use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 
-use crate::{error::Error, files, model::JsonObject};
+use crate::{
+    error::Error,
+    files,
+    model::JsonObject,
+    plan,
+    subscription::{AccessError, Subscription},
+};
 
 const MAX_BYTES: u64 = 128 * 1024 - 1;
 
-#[derive(Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
 #[schema(pattern = "^[a-z0-9][a-z0-9._-]{0,63}$")]
 #[serde(try_from = "String")]
 pub struct CatalogId(pub(crate) String);
@@ -31,15 +37,15 @@ impl TryFrom<String> for CatalogId {
     }
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[schema(pattern = "^[a-zA-Z0-9+._()/-](?:[a-zA-Z0-9 +._()/-]{0,126}[a-zA-Z0-9+._()/-])?$")]
 struct CatalogName(String);
 
-#[derive(Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
+#[derive(Clone, Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
 #[schema(pattern = "^[a-z0-9][a-z0-9_-]{0,31}$")]
 struct CatalogEffort(String);
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CatalogHarness {
     id: CatalogId,
@@ -56,7 +62,7 @@ struct CatalogHarness {
     provider_ids: Vec<CatalogId>,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum CatalogStatus {
     Discovered,
@@ -68,7 +74,7 @@ enum CatalogStatus {
     Manual,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CatalogProvider {
     id: CatalogId,
@@ -81,7 +87,7 @@ struct CatalogProvider {
     models: Vec<CatalogModel>,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CatalogModel {
     #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")]
@@ -96,7 +102,7 @@ struct CatalogModel {
     efforts: Vec<CatalogEffort>,
 }
 
-#[derive(Default, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     /// Present only for the operator who can manage this host's connection.
@@ -185,7 +191,92 @@ impl CatalogProvider {
     }
 }
 
+const ACP: &str = "ainigma-acp-v2";
+const ACP_NAME: &str = "Ainigma custom harness (ACP v2)";
+
+fn codex_available() -> bool {
+    // The trusted runner can be on the host while the API is in a container.
+    if let Ok(value) = std::env::var("RANGE_CODEX_AVAILABLE") {
+        return value == "1";
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .take(128)
+        .any(|dir| {
+            let path = dir.join("codex");
+            path.is_file() && rustix::fs::access(&path, rustix::fs::Access::EXEC_OK).is_ok()
+        })
+}
+
 impl Catalog {
+    pub async fn discover(subscription: &Subscription) -> (u64, Self) {
+        use CatalogStatus::*;
+        let (version, grant) = subscription.versioned_access().await;
+        let (status, models) = match grant {
+            Ok(access) => match plan::models(&access).await {
+                Ok(models) => (Discovered, models),
+                Err(plan::Error::Throttled) => (Limited, vec![]),
+                Err(_) => (Unavailable, vec![]),
+            },
+            Err(AccessError::SignInRequired) => (SignInRequired, vec![]),
+            Err(AccessError::ConsentRequired) => (ConsentRequired, vec![]),
+            Err(AccessError::Limited) => (Limited, vec![]),
+            Err(AccessError::Unavailable) => (Unavailable, vec![]),
+        };
+        (
+            version,
+            Self::subscription(status, models, codex_available()),
+        )
+    }
+
+    fn subscription(status: CatalogStatus, models: Vec<plan::Model>, codex: bool) -> Self {
+        let provider = CatalogProvider {
+            id: CatalogId("chatgpt".into()),
+            name: CatalogName("ChatGPT subscription".into()),
+            status,
+            models: models
+                .into_iter()
+                .map(|model| CatalogModel {
+                    id: model.id,
+                    name: CatalogName(model.name),
+                    is_default: model.is_default,
+                    default_effort: model.default_effort.map(CatalogEffort),
+                    efforts: model.efforts.into_iter().map(CatalogEffort).collect(),
+                })
+                .collect(),
+        };
+        let mut catalog = Self {
+            observed_at: Some(OffsetDateTime::now_utc()),
+            managed: Some(true),
+            profiles: None,
+            harnesses: [(ACP, ACP_NAME, true), ("codex", "Codex", codex)]
+                .into_iter()
+                .map(|(id, name, available)| CatalogHarness {
+                    id: CatalogId(id.into()),
+                    name: CatalogName(name.into()),
+                    available: Some(available),
+                    provider_ids: vec![provider.id.clone()],
+                })
+                .collect(),
+            providers: vec![provider],
+        };
+        if !catalog.valid_snapshot()
+            || !serde_json::to_vec(&catalog).is_ok_and(|bytes| bytes.len() as u64 <= MAX_BYTES)
+        {
+            catalog.providers[0].status = CatalogStatus::Unavailable;
+            catalog.providers[0].models.clear();
+        }
+        catalog
+    }
+
+    pub fn has_model(&self, provider: &str, model: &str) -> bool {
+        self.providers.iter().any(|entry| {
+            entry.id.0 == provider
+                && matches!(entry.status, CatalogStatus::Discovered)
+                && entry.models.iter().any(|m| m.id == model)
+        })
+    }
     pub fn add_endpoints(
         &mut self,
         data: crate::compatible::CompatibleCatalog,
@@ -196,11 +287,10 @@ impl Catalog {
         }
         // The API schema reserves eight additional providers and one
         // harness so even a full host snapshot remains readable.
-        const ACP: &str = "ainigma-acp-v2";
         if !self.harnesses.iter().any(|h| h.id.0 == ACP) {
             self.harnesses.push(CatalogHarness {
                 id: CatalogId(ACP.into()),
-                name: CatalogName("Ainigma custom harness (ACP v2)".into()),
+                name: CatalogName(ACP_NAME.into()),
                 available: Some(true),
                 provider_ids: vec![],
             });

@@ -182,6 +182,7 @@ alter function private.valid_sha256_hex(text) owner to ainigma_function_owner;
 alter function private.register_track(text) owner to ainigma_function_owner;
 alter function private.jsonb_matches_object_shape(jsonb, jsonb, jsonb) owner to ainigma_function_owner;
 alter function private.jsonb_is_nonnegative_integer(jsonb) owner to ainigma_function_owner;
+alter function private.valid_task_service(jsonb) owner to ainigma_function_owner;
 alter function private.valid_worker_lease_seconds(integer) owner to ainigma_function_owner;
 alter function private.valid_reduced_fraction(integer, integer) owner to ainigma_function_owner;
 alter function private.valid_reduced_rational(numeric, numeric) owner to ainigma_function_owner;
@@ -383,6 +384,7 @@ revoke all on function
   private.register_track(text),
   private.jsonb_matches_object_shape(jsonb, jsonb, jsonb),
   private.jsonb_is_nonnegative_integer(jsonb),
+  private.valid_task_service(jsonb),
   private.valid_worker_lease_seconds(integer),
   private.valid_reduced_fraction(integer, integer),
   private.valid_reduced_rational(numeric, numeric),

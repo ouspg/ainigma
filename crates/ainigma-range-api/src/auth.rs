@@ -1,29 +1,27 @@
 use std::time::Duration;
 
-use ainigma_range_api::{COOKIE, hex_digest};
+use ainigma_range_api::{COOKIE, REFRESH_COOKIE, hex_digest};
 use axum::{
-    extract::FromRequestParts,
+    Extension,
+    extract::{FromRequestParts, Request},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
+    middleware::Next,
+    response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, RequestBuilder};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{App, error::Error, model::Login};
 
 pub const CSRF: &str = "x-csrf-token";
 
-pub fn new_token() -> Result<String, Error> {
-    let mut random = [0; 32];
-    getrandom::fill(&mut random).map_err(|_| Error::Internal)?;
-    Ok(format!("rs_{}", base16ct::lower::encode_string(&random)))
-}
-
-// A separate domain prevents a CSRF proof from becoming a session verifier.
+// Supabase keeps session_id stable across access and refresh token rotation.
 pub fn csrf(token: &str) -> String {
     let hash = Sha256::new()
         .chain_update(b"range-csrf-v1:")
@@ -34,35 +32,56 @@ pub fn csrf(token: &str) -> String {
     format!("rc_{}", base16ct::lower::encode_string(&hash))
 }
 
-pub fn cookie(token: Option<&str>) -> Result<HeaderValue, Error> {
-    let value = format!(
-        "{COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Strict{}",
-        token.unwrap_or_default(),
-        if token.is_none() { "; Max-Age=0" } else { "" },
-    );
-    let mut header = HeaderValue::from_str(&value).map_err(|_| Error::Internal)?;
-    header.set_sensitive(true);
-    Ok(header)
+const MAX_COOKIE: usize = 3800;
+
+fn token_value(value: &str) -> bool {
+    (1..=MAX_COOKIE).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+pub fn set_cookies(response: &mut Response, tokens: Option<&Tokens>) -> Result<(), Error> {
+    for (name, value) in [
+        (COOKIE, tokens.map(|pair| pair.access_token.as_str())),
+        (
+            REFRESH_COOKIE,
+            tokens.map(|pair| pair.refresh_token.as_str()),
+        ),
+    ] {
+        if value.is_some_and(|v| !token_value(v)) {
+            return Err(Error::Unavailable);
+        }
+        let mut cookie = HeaderValue::from_str(&format!(
+            "{name}={}; Path=/; Secure; HttpOnly; SameSite=Strict{}",
+            value.unwrap_or_default(),
+            if value.is_none() { "; Max-Age=0" } else { "" },
+        ))
+        .map_err(|_| Error::Internal)?;
+        cookie.set_sensitive(true);
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(())
 }
 
 fn single<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Error> {
     ainigma_range_api::single(headers, name).map_err(|_| Error::InvalidInput)
 }
 
-fn session(headers: &HeaderMap) -> Result<Option<&str>, Error> {
-    let mut token = None;
-    for cookie in single(headers, "cookie")?.unwrap_or_default().split(';') {
-        if let Some((COOKIE, value)) = cookie.trim().split_once('=')
-            && (token.replace(value).is_some()
-                || !value.strip_prefix("rs_").is_some_and(hex_digest))
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Error> {
+    let mut found = None;
+    for pair in single(headers, "cookie")?.unwrap_or_default().split(';') {
+        if let Some((key, value)) = pair.trim().split_once('=')
+            && key == name
+            && (found.replace(value).is_some() || !token_value(value))
         {
             return Err(Error::Unauthorized);
         }
     }
-    Ok(token)
+    Ok(found)
 }
 
-pub struct LoginOrigin(pub Option<String>);
+pub struct LoginOrigin(pub Option<Tokens>);
 
 impl FromRequestParts<App> for LoginOrigin {
     type Rejection = Error;
@@ -74,8 +93,77 @@ impl FromRequestParts<App> for LoginOrigin {
         {
             return Err(Error::Forbidden);
         }
-        Ok(Self(session(headers)?.map(str::to_owned)))
+        // A fresh login also recovers a missing cookie or a pre-migration browser.
+        let previous = cookie(headers, COOKIE)?
+            .zip(cookie(headers, REFRESH_COOKIE)?)
+            .map(|(access, refresh)| Tokens {
+                access_token: access.to_owned(),
+                refresh_token: refresh.to_owned(),
+            });
+        Ok(Self(previous))
     }
+}
+
+// Only Supabase-verified session IDs reach the private SQL functions. Never
+// accept one from a header, a request body or a merely decoded access token.
+#[derive(Clone)]
+pub struct Verified {
+    pub session_id: Uuid,
+    pub user_id: Uuid,
+    pub access_token: String,
+}
+
+pub async fn authenticate(
+    Extension(app): Extension<App>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, Error> {
+    let headers = req.headers();
+    let access = cookie(headers, COOKIE)?;
+    let refresh = cookie(headers, REFRESH_COOKIE)?;
+    let (access, refresh) = match (access, refresh) {
+        (None, None) => return Ok(next.run(req).await),
+        (Some(a), Some(r)) if !headers.contains_key(header::AUTHORIZATION) => (a, r),
+        _ => return Err(Error::Unauthorized),
+    };
+    let origin = single(headers, "origin")?;
+    let proof = single(headers, CSRF)?;
+    // Reject cross-origin and stale-tab requests before asking Auth to rotate
+    // anything. These untrusted claims never establish identity.
+    let hint = claims(access)?;
+    if origin.is_some_and(|s| s != app.origin)
+        || (requires_csrf(req.method()) && (origin.is_none() || proof.is_none()))
+        || proof.is_some_and(|p| {
+            !bool::from(
+                csrf(&hint.session_id.to_string())
+                    .as_bytes()
+                    .ct_eq(p.as_bytes()),
+            )
+        })
+    {
+        return Err(Error::Forbidden);
+    }
+
+    // Once the origin and proof match, a logout must clear both credentials
+    // even if Auth cannot confirm revocation. Never rotate them back in.
+    let logout = req.method() == Method::POST && req.uri().path() == "/v1/logout";
+    let resolved = app.auth.resolve(access, refresh, hint).await;
+    let (mut response, rotated) = match resolved {
+        Ok((verified, rotated)) => {
+            req.extensions_mut().insert(verified);
+            (next.run(req).await, rotated)
+        }
+        Err(error) if logout => (error.into_response(), None),
+        Err(error) => return Err(error),
+    };
+    if logout {
+        set_cookies(&mut response, None)?;
+    } else if let Some(tokens) = &rotated
+        && response.status() != StatusCode::UNAUTHORIZED
+    {
+        set_cookies(&mut response, Some(tokens))?;
+    }
+    Ok(response)
 }
 
 // These extractors enforce credential type and browser protections. PostgreSQL
@@ -130,27 +218,24 @@ impl FromRequestParts<App> for OperatorOrAgent {
         if origin.is_some_and(|origin| origin != app.origin) {
             return Err(Error::Forbidden);
         }
-        match (session(headers)?, single(headers, "authorization")?) {
-            (Some(token), None) => {
-                let proof = single(headers, CSRF)?;
-                if (requires_csrf(&parts.method) && (origin.is_none() || proof.is_none()))
-                    || proof.is_some_and(|proof| {
-                        !bool::from(csrf(token).as_bytes().ct_eq(proof.as_bytes()))
-                    })
-                {
-                    return Err(Error::Forbidden);
-                }
-                Ok(Self::Operator(Operator(token.to_owned())))
-            }
-            (None, Some(header)) => {
-                let key = header.strip_prefix("Bearer ").ok_or(Error::Unauthorized)?;
-                if !key.strip_prefix("ra_").is_some_and(hex_digest) {
-                    return Err(Error::Unauthorized);
-                }
-                Ok(Self::Agent(Agent(key.to_owned())))
-            }
-            _ => Err(Error::Unauthorized),
+        if let Some(identity) = parts.extensions.get::<Verified>() {
+            return Ok(Self::Operator(Operator(identity.session_id.to_string())));
         }
+        let bearer = single(headers, "authorization")?;
+        if cookie(headers, COOKIE)?.is_some() || cookie(headers, REFRESH_COOKIE)?.is_some() {
+            return Err(if bearer.is_some() {
+                Error::Unauthorized
+            } else {
+                Error::Forbidden
+            });
+        }
+        let key = bearer
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .ok_or(Error::Unauthorized)?;
+        if !key.strip_prefix("ra_").is_some_and(hex_digest) {
+            return Err(Error::Unauthorized);
+        }
+        Ok(Self::Agent(Agent(key.to_owned())))
     }
 }
 
@@ -182,8 +267,15 @@ impl Factor {
 }
 
 #[derive(Deserialize)]
+pub struct Tokens {
+    pub access_token: String,
+    refresh_token: String,
+}
+
+#[derive(Deserialize)]
 struct Grant {
-    access_token: String,
+    #[serde(flatten)]
+    tokens: Tokens,
     user: User,
 }
 
@@ -197,14 +289,13 @@ struct Claims {
     aal: String,
     session_id: Uuid,
     sub: Uuid,
+    exp: i64,
 }
 
-#[derive(Serialize)]
-pub struct VerifiedSession<'a> {
-    pub user_id: Uuid,
-    session_id: Uuid,
-    factor_id: Uuid,
-    previous_token: Option<&'a str>,
+fn claims(token: &str) -> Result<Claims, Error> {
+    payload::<Claims>(token)
+        .filter(|c| c.aal == "aal2")
+        .ok_or(Error::Unauthorized)
 }
 
 fn payload<T: DeserializeOwned>(token: &str) -> Option<T> {
@@ -242,18 +333,22 @@ impl Supabase {
         })
     }
 
-    async fn request<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, Error> {
-        let mut response = request
+    async fn send(&self, request: RequestBuilder) -> Result<reqwest::Response, Error> {
+        let response = request
             .header("apikey", self.key.clone())
             .send()
             .await
             .map_err(|_| Error::Unavailable)?;
         match response.status() {
-            StatusCode::TOO_MANY_REQUESTS => return Err(Error::Throttled),
-            status if status.is_client_error() => return Err(Error::Unauthorized),
-            status if status.is_success() => {}
-            _ => return Err(Error::Unavailable),
+            StatusCode::TOO_MANY_REQUESTS => Err(Error::Throttled),
+            status if status.is_client_error() => Err(Error::Unauthorized),
+            status if status.is_success() => Ok(response),
+            _ => Err(Error::Unavailable),
         }
+    }
+
+    async fn request<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, Error> {
+        let mut response = self.send(request).await?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| Error::Unavailable)? {
             if bytes.len() + chunk.len() > 64 * 1024 {
@@ -264,11 +359,88 @@ impl Supabase {
         serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)
     }
 
-    pub async fn verify<'a>(
+    async fn resolve(
         &self,
-        login: &Login,
-        previous_token: Option<&'a str>,
-    ) -> Result<VerifiedSession<'a>, Error> {
+        access: &str,
+        refresh: &str,
+        hint: Claims,
+    ) -> Result<(Verified, Option<Tokens>), Error> {
+        let rotated = if hint.exp <= OffsetDateTime::now_utc().unix_timestamp() + 60 {
+            Some(self.refresh(refresh).await?)
+        } else {
+            None
+        };
+        let current = rotated.as_ref().map_or(access, |v| v.access_token.as_str());
+        let verified = self.validate(current).await?;
+        if verified.session_id != hint.session_id || verified.user_id != hint.sub {
+            return Err(Error::Unauthorized);
+        }
+        Ok((verified, rotated))
+    }
+
+    pub async fn retire_previous(&self, tokens: &Tokens, replacement: Uuid) -> Result<(), Error> {
+        let hint = claims(&tokens.access_token)?;
+        if hint.session_id == replacement {
+            return Ok(());
+        }
+        let (previous, _) = self
+            .resolve(&tokens.access_token, &tokens.refresh_token, hint)
+            .await?;
+        self.logout(&previous.access_token).await
+    }
+
+    async fn refresh(&self, token: &str) -> Result<Tokens, Error> {
+        self.request(
+            self.client
+                .post(format!("{}/token?grant_type=refresh_token", self.url))
+                .json(&json!({"refresh_token":token})),
+        )
+        .await
+    }
+
+    pub async fn logout(&self, access: &str) -> Result<(), Error> {
+        self.send(
+            self.client
+                .post(format!("{}/logout?scope=local", self.url))
+                .bearer_auth(access),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    // Supabase Auth validates the exact bearer, including its signature and
+    // expiration. The database checks the live session on every operation.
+    async fn validate(&self, access: &str) -> Result<Verified, Error> {
+        let user: User = self
+            .request(
+                self.client
+                    .get(format!("{}/user", self.url))
+                    .bearer_auth(access),
+            )
+            .await?;
+        let verified = claims(access)?;
+        if verified.sub != user.id
+            || verified.exp <= OffsetDateTime::now_utc().unix_timestamp()
+            || !user.factors.iter().any(Factor::verified_totp)
+        {
+            return Err(Error::Unauthorized);
+        }
+        Ok(Verified {
+            user_id: user.id,
+            session_id: verified.session_id,
+            access_token: access.to_owned(),
+        })
+    }
+
+    // No browser received this grant. If Auth is down, preserve the original
+    // denial and let Supabase expire the orphaned session.
+    pub async fn discard_grant(&self, access: &str) {
+        if let Err(Error::Unavailable | Error::Throttled) = self.logout(access).await {
+            tracing::warn!("could not revoke an undelivered Auth grant");
+        }
+    }
+
+    pub async fn login(&self, login: &Login) -> Result<(Verified, Tokens), Error> {
         if !(1..=254).contains(&login.email.len())
             || !(1..=1024).contains(&login.password.len())
             || login.totp.len() != 6
@@ -283,6 +455,14 @@ impl Supabase {
                     .json(&json!({"email":login.email, "password":login.password})),
             )
             .await?;
+        let result = self.verify_factor(&first, &login.totp).await;
+        if result.is_err() {
+            self.discard_grant(&first.tokens.access_token).await;
+        }
+        result
+    }
+
+    async fn verify_factor(&self, first: &Grant, totp: &str) -> Result<(Verified, Tokens), Error> {
         let factor_id = first
             .user
             .factors
@@ -295,7 +475,7 @@ impl Supabase {
             .request(
                 self.client
                     .post(format!("{factor_url}/challenge"))
-                    .bearer_auth(&first.access_token)
+                    .bearer_auth(&first.tokens.access_token)
                     .json(&json!({})),
             )
             .await?;
@@ -303,37 +483,22 @@ impl Supabase {
             .request(
                 self.client
                     .post(format!("{factor_url}/verify"))
-                    .bearer_auth(&first.access_token)
-                    .json(&json!({"challenge_id":challenge.id, "code":login.totp})),
+                    .bearer_auth(&first.tokens.access_token)
+                    .json(&json!({"challenge_id":challenge.id, "code":totp})),
             )
             .await?;
 
-        // Ask the configured Auth service to authenticate this exact access token
-        // before reading its session_id. Neither token comes from the caller.
-        let user: User = self
-            .request(
-                self.client
-                    .get(format!("{}/user", self.url))
-                    .bearer_auth(&second.access_token),
-            )
-            .await?;
-        let claims: Claims = payload(&second.access_token).ok_or(Error::Unauthorized)?;
-        if claims.aal != "aal2"
-            || claims.sub != user.id
-            || first.user.id != user.id
-            || second.user.id != user.id
-            || !user
+        let verified = self.validate(&second.tokens.access_token).await?;
+        if first.user.id != verified.user_id
+            || second.user.id != verified.user_id
+            || !second
+                .user
                 .factors
                 .iter()
                 .any(|f| f.id == factor_id && f.verified_totp())
         {
             return Err(Error::Unauthorized);
         }
-        Ok(VerifiedSession {
-            user_id: user.id,
-            session_id: claims.session_id,
-            factor_id,
-            previous_token,
-        })
+        Ok((verified, second.tokens))
     }
 }

@@ -5,6 +5,7 @@ edition = "2024"
 description = "Reusable durable task artifact-builder engine and output contract"
 
 [dependencies]
+ainigma-task-service.workspace = true
 hmac = "0.13.0"
 libc.workspace = true
 reqwest = { workspace = true, features = ["stream"] }

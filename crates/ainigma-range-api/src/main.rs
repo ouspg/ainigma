@@ -8,7 +8,9 @@ mod error;
 mod evaluation;
 mod files;
 mod model;
+mod plan;
 mod routes;
+mod subscription;
 mod ui;
 mod vault;
 
@@ -73,14 +75,18 @@ async fn main() -> Result<(), &'static str> {
         );
         return Ok(());
     }
-    if args
-        .first()
-        .is_some_and(|arg| matches!(arg.as_str(), "vault-chatgpt" | "vault-compatible"))
-    {
+    if args.first().is_some_and(|arg| {
+        matches!(
+            arg.as_str(),
+            "plan" | "migrate-chatgpt" | "vault-compatible"
+        )
+    }) {
         return vault::command(&args).await;
     }
     if !args.is_empty() {
-        return Err("usage: ainigma-range-api [openapi | vault-compatible PROFILE [--rotate]]");
+        return Err(
+            "usage: ainigma-range-api [openapi | plan | migrate-chatgpt | vault-compatible PROFILE [--rotate]]",
+        );
     }
     tracing_subscriber::fmt()
         .with_env_filter("ainigma_range_api=info")
@@ -93,15 +99,17 @@ async fn main() -> Result<(), &'static str> {
     if !listen.ip().is_loopback() {
         return Err("RANGE_LISTEN must be a loopback address");
     }
-    let catalog_access = connection::Access::from_env()?;
     let db = database().await?;
+    let ui_origin = origin("RANGE_ORIGIN", "http://localhost:55400")?;
+    let catalog_file = env::var_os("RANGE_CATALOG_FILE").map(PathBuf::from);
+    let catalog_access = connection::Access::new(&db, &ui_origin, catalog_file.is_some())?;
     let app = App {
         auth: auth::Supabase::new(
             origin("RANGE_SUPABASE_URL", "http://127.0.0.1:55321")?,
             &env::var("RANGE_PUBLISHABLE_KEY").map_err(|_| "RANGE_PUBLISHABLE_KEY is required")?,
         )?,
-        origin: origin("RANGE_ORIGIN", "http://localhost:55400")?,
-        catalog_file: env::var_os("RANGE_CATALOG_FILE").map(PathBuf::from),
+        origin: ui_origin,
+        catalog_file,
         compatible: compatible::Service::from_env(
             catalog_access.owner,
             vault::Vault::Database(db.clone()),
@@ -121,10 +129,12 @@ async fn main() -> Result<(), &'static str> {
         None => axum::Router::new(),
     };
     let router = routes::router(app.clone(), ui);
-    tokio::select! {
+    let result = tokio::select! {
         result = serve(listener, Duration::from_secs(18), |stream| http(stream, router.clone())) => result,
         _ = expiry(&app.db) => Err("expiry loop ended"),
-    }
+    };
+    app.catalog_access.drain().await?;
+    result
 }
 
 #[cfg(test)]

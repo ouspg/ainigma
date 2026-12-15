@@ -7,6 +7,7 @@
 
 use crate::MAX_DOWNLOAD_OUTPUTS;
 use crate::download::{valid_download_name, valid_media_type, valid_output_key};
+use ainigma_task_service::TaskService;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -58,6 +59,7 @@ pub struct TaskContract {
     version: String,
     range: Option<RangeTask>,
     backend: TaskBackend,
+    service: Option<TaskService>,
     stages: Vec<StageContract>,
     build: Option<BuildContract>,
 }
@@ -233,6 +235,8 @@ struct TaskInput {
     name: String,
     version: Option<String>,
     backend: TaskBackend,
+    // Serde also accepts positional arrays for structs. Require a TOML table.
+    service: Option<toml::Table>,
     // Teaching points can be fractional and are validated by the publisher.
     points: Option<toml::Value>,
     #[serde(default)]
@@ -538,6 +542,7 @@ impl TaskBuildContract {
                     version,
                     range,
                     backend: item.backend,
+                    service: item.service.map(|table| table.try_into()).transpose()?,
                     stages,
                     build,
                 };
@@ -617,9 +622,13 @@ impl TaskContract {
                 })
             })
             .collect();
-        Ok(json!({
+        let mut entry = json!({
             "key": self.key, "version": self.version, "points": range.points, "stages": stages
-        }))
+        });
+        if let Some(service) = &self.service {
+            entry["service"] = json!(service);
+        }
+        Ok(entry)
     }
 
     pub fn key(&self) -> &str {
@@ -639,6 +648,12 @@ impl TaskContract {
     }
 
     fn validate(&self) -> Result<(), ContractError> {
+        if self.service.is_some() && self.backend != TaskBackend::Instance {
+            return invalid(format!(
+                "only instance tasks can declare a service: '{}'",
+                self.key
+            ));
+        }
         if self.stages.len() > MAX_STAGES {
             return invalid(format!("task '{}' exceeds {MAX_STAGES} stages", self.key));
         }

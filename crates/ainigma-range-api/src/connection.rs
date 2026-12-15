@@ -1,93 +1,156 @@
-//! Only the local catalog owner can send commands to the host supervisor.
-//! The import command carries pasted auth material over the owner-only socket.
-//! Never log, persist or expose that command body in API responses.
-use std::{
-    env, io,
-    os::unix::fs::{FileTypeExt, MetadataExt},
-    path::{Path, PathBuf},
-    time::Duration,
-};
+//! The API owns the subscription and its public catalog. Only a live operator
+//! session matching the configured owner may read or change either.
+use std::{env, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::UnixStream,
+    sync::{Mutex, OnceCell},
     time::timeout,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::error::Error;
+use crate::{catalog::Catalog, chat::Turns, error::Error, subscription::Subscription};
 
-const LOCAL_ORIGIN: &str = "http://localhost:55410";
-const MAX_REPLY: u64 = 256;
-const MAX_COMMAND: usize = 17 * 1024;
+pub(crate) const LOCAL_ORIGIN: &str = "http://localhost:55410";
 
 #[derive(Clone, Default)]
 pub struct Access {
     pub(crate) owner: Option<Uuid>,
-    socket: Option<PathBuf>,
+    managed: Option<Arc<Manager>>,
+}
+
+pub(crate) fn owner() -> Result<Option<Uuid>, &'static str> {
+    env::var_os("RANGE_CATALOG_OWNER")
+        .map(|value| {
+            value
+                .to_str()
+                .and_then(|id| Uuid::try_parse(id).ok())
+                .filter(|id| !id.is_nil())
+                .ok_or("invalid RANGE_CATALOG_OWNER")
+        })
+        .transpose()
 }
 
 impl Access {
-    pub fn from_env() -> Result<Self, &'static str> {
-        let owner = env::var_os("RANGE_CATALOG_OWNER")
-            .map(|value| {
-                value
-                    .to_str()
-                    .and_then(|id| Uuid::try_parse(id).ok())
-                    .ok_or("invalid RANGE_CATALOG_OWNER")
-            })
-            .transpose()?;
-        let socket = env::var_os("RANGE_CATALOG_SOCKET").map(PathBuf::from);
-        if socket
-            .as_ref()
-            .is_some_and(|path| !path.is_absolute() || owner.is_none())
-        {
-            return Err("RANGE_CATALOG_SOCKET requires an absolute path and RANGE_CATALOG_OWNER");
-        }
-        Ok(Self { owner, socket })
+    pub fn new(db: &PgPool, origin: &str, external: bool) -> Result<Self, &'static str> {
+        Self::configured(db, origin, external, owner()?)
     }
 
-    /// A personal snapshot stays private even when management is disabled.
-    pub fn authorize(&self, user: Uuid, origin: &str) -> Result<Option<&Path>, Error> {
-        match self.owner {
-            Some(owner) if owner != user => Err(Error::Forbidden),
-            Some(_) if origin == LOCAL_ORIGIN => Ok(self.socket.as_deref()),
-            _ => Ok(None),
+    fn configured(
+        db: &PgPool,
+        origin: &str,
+        external: bool,
+        owner: Option<Uuid>,
+    ) -> Result<Self, &'static str> {
+        // A separately provisioned snapshot remains read-only. Never shadow
+        // its provider IDs with a local subscription.
+        let managed = owner
+            .filter(|_| !external && origin == LOCAL_ORIGIN)
+            .map(|id| {
+                Subscription::new(db.clone(), id, origin.to_owned())
+                    .map(Manager::new)
+                    .map(Arc::new)
+            })
+            .transpose()?;
+        Ok(Self { owner, managed })
+    }
+
+    pub async fn drain(&self) -> Result<(), &'static str> {
+        if let Some(manager) = &self.managed {
+            manager
+                .subscription
+                .drain()
+                .await
+                .map_err(|_| "subscription shutdown deadline reached")?;
+        }
+        Ok(())
+    }
+
+    pub fn authorize(&self, user: Uuid) -> Result<Option<&Manager>, Error> {
+        if self.owner.is_some_and(|id| id != user) {
+            return Err(Error::Forbidden);
+        }
+        Ok(self.managed.as_deref())
+    }
+}
+
+pub struct Manager {
+    pub subscription: Subscription,
+    pub turns: Turns,
+    snapshot: Mutex<Arc<OnceCell<(u64, Catalog)>>>,
+}
+
+impl Manager {
+    fn new(subscription: Subscription) -> Self {
+        Self {
+            subscription,
+            turns: Turns::default(),
+            snapshot: Mutex::default(),
         }
     }
+
+    // The operator explicitly refreshes discovery. Never let a response from
+    // an old grant become the snapshot for a new one.
+    pub async fn catalog(&self) -> Result<Catalog, Error> {
+        let slot = {
+            let mut slot = self.snapshot.lock().await;
+            if slot
+                .get()
+                .is_some_and(|(version, _)| *version != self.subscription.generation())
+            {
+                *slot = Arc::default();
+            }
+            slot.clone()
+        };
+        let (version, catalog) = slot
+            .get_or_init(|| Catalog::discover(&self.subscription))
+            .await;
+        if *version != self.subscription.generation()
+            || !Arc::ptr_eq(&slot, &*self.snapshot.lock().await)
+        {
+            return Err(Error::Unavailable);
+        }
+        Ok(catalog.clone())
+    }
+}
+
+fn object<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    crate::model::JsonObject::<T>::deserialize(d).map(|object| object.0)
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodexAuth {
     #[schema(pattern = "^chatgpt$")]
-    auth_mode: String,
+    pub(crate) auth_mode: String,
     #[serde(rename = "OPENAI_API_KEY", deserialize_with = "Option::deserialize")]
     #[schema(required = true, nullable = true)]
-    openai_api_key: Option<String>,
-    tokens: CodexTokens,
-    last_refresh: String,
+    pub(crate) openai_api_key: Option<String>,
+    #[serde(deserialize_with = "object")]
+    pub(crate) tokens: CodexTokens,
+    pub(crate) last_refresh: String,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodexTokens {
-    id_token: String,
-    access_token: String,
-    refresh_token: String,
-    oauth_provenance: CodexOAuthProvenance,
+    pub(crate) id_token: String,
+    pub(crate) access_token: String,
+    pub(crate) refresh_token: String,
+    #[serde(deserialize_with = "object")]
+    pub(crate) oauth_provenance: CodexOAuthProvenance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    login_owner_id: Option<String>,
-    account_id: String,
+    pub(crate) login_owner_id: Option<String>,
+    pub(crate) account_id: String,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodexOAuthProvenance {
-    issuer: String,
-    client_id: String,
+    pub(crate) issuer: String,
+    pub(crate) client_id: String,
 }
 
 #[derive(Clone, Deserialize, ToSchema)]
@@ -96,15 +159,10 @@ pub enum ConnectionCommand {
     Connect {},
     Refresh {},
     Disconnect {},
-    Import { auth: Box<CodexAuth> },
-}
-
-#[derive(Clone, Copy)]
-enum ConnectionKind {
-    Connect,
-    Refresh,
-    Disconnect,
-    Import,
+    Import {
+        #[serde(deserialize_with = "object")]
+        auth: Box<CodexAuth>,
+    },
 }
 
 #[derive(Serialize, ToSchema)]
@@ -130,102 +188,92 @@ fn continuation(url: &str) -> bool {
         && ainigma_range_api::hex_digest(token)
 }
 
-async fn private_socket(path: &Path) -> io::Result<UnixStream> {
-    let metadata = tokio::fs::symlink_metadata(path).await?;
-    let uid = rustix::process::geteuid().as_raw();
-    if !metadata.file_type().is_socket() || metadata.mode() & 0o077 != 0 || metadata.uid() != uid {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let stream = UnixStream::connect(path).await?;
-    if stream.peer_cred()?.uid() != uid {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(stream)
-}
-
-pub async fn exchange(socket: &Path, line: &str, max_reply: u64) -> Result<String, Error> {
-    let mut reply = String::new();
-    timeout(Duration::from_secs(13), async {
-        let mut stream = private_socket(socket).await?;
-        stream.write_all(line.as_bytes()).await?;
-        stream.take(max_reply + 1).read_to_string(&mut reply).await
-    })
-    .await
-    .map_err(|_| Error::Unavailable)?
-    .map_err(|_| Error::Unavailable)?;
-    if reply.len() as u64 > max_reply || reply.pop() != Some('\n') || reply.contains(['\n', '\r']) {
-        return Err(Error::Unavailable);
-    }
-    Ok(reply)
-}
-
 impl ConnectionCommand {
-    pub async fn execute(self, socket: &Path) -> Result<ConnectionResult, Error> {
-        let (command, kind) = match self {
-            Self::Connect {} => ("connect\n".to_string(), ConnectionKind::Connect),
-            Self::Refresh {} => ("refresh\n".to_string(), ConnectionKind::Refresh),
-            Self::Disconnect {} => ("disconnect\n".to_string(), ConnectionKind::Disconnect),
-            Self::Import { auth } => {
-                let auth = serde_json::to_string(&auth).map_err(|_| Error::InvalidInput)?;
-                let command = format!("import {auth}\n");
-                if command.len() > MAX_COMMAND {
-                    return Err(Error::InvalidInput);
+    pub async fn execute(self, manager: &Manager, token: &str) -> Result<ConnectionResult, Error> {
+        let _permit = manager.subscription.begin_update()?;
+        let mut result = ConnectionResult {
+            continue_url: None,
+            revocation_unconfirmed: false,
+        };
+        let subscription = &manager.subscription;
+        match self {
+            Self::Connect {} => {
+                let url = subscription.connect(token).await?;
+                if !continuation(&url) {
+                    return Err(Error::Internal);
                 }
-                (command, ConnectionKind::Import)
+                result.continue_url = Some(url);
+                return Ok(result);
             }
-        };
-        let line = exchange(socket, &command, MAX_REPLY).await?;
-        let (continue_url, revocation_unconfirmed) = match (kind, line.as_str()) {
-            (ConnectionKind::Connect, url) if continuation(url) => (Some(url.to_owned()), false),
-            (ConnectionKind::Refresh | ConnectionKind::Disconnect, "ok") => (None, false),
-            (ConnectionKind::Import, "ok") => (None, false),
-            (ConnectionKind::Import, "invalid") => return Err(Error::InvalidInput),
-            (ConnectionKind::Disconnect, "unconfirmed") => (None, true),
-            _ => return Err(Error::Unavailable),
-        };
-        Ok(ConnectionResult {
-            continue_url,
-            revocation_unconfirmed,
-        })
+            Self::Refresh {} => {}
+            Self::Disconnect {} => {
+                result.revocation_unconfirmed = !subscription.disconnect().await?
+            }
+            Self::Import { auth } => subscription.import(token, auth).await?,
+        }
+        *manager.snapshot.lock().await = Arc::default();
+        // A provider outage should appear as a catalog status, even when the
+        // preceding credential change already committed.
+        timeout(Duration::from_secs(11), manager.catalog())
+            .await
+            .map_err(|_| Error::Unavailable)??;
+        Ok(result)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt};
-
-    use serde_json::json;
-    use tokio::{
-        io::{AsyncBufReadExt, BufReader},
-        net::UnixListener,
-    };
-
     use super::*;
-    use crate::{chat::ChatCommand, routes};
 
-    #[test]
-    fn only_the_owner_at_the_local_origin_can_manage_a_private_catalog() {
+    #[tokio::test]
+    async fn only_the_owner_can_manage_the_subscription() {
         let owner = Uuid::new_v4();
-        let mut access = Access::default();
-        assert!(matches!(access.authorize(owner, LOCAL_ORIGIN), Ok(None)));
-        access.owner = Some(owner);
-        assert!(matches!(access.authorize(owner, LOCAL_ORIGIN), Ok(None)));
-        access.socket = Some("/private/manager.sock".into());
-        assert!(matches!(access.authorize(owner, LOCAL_ORIGIN), Ok(Some(_))));
-        for origin in [
-            LOCAL_ORIGIN,
-            "http://localhost:55400",
-            "https://example.test",
+        let db = PgPool::connect_lazy("postgresql://localhost/unused").unwrap();
+        for (origin, external) in [
+            (LOCAL_ORIGIN, true),
+            ("http://localhost:55400", false),
+            ("https://example.test", false),
         ] {
+            let access = Access::configured(&db, origin, external, Some(owner)).unwrap();
+            assert!(matches!(access.authorize(owner), Ok(None)));
             assert!(matches!(
-                access.authorize(Uuid::new_v4(), origin),
+                access.authorize(Uuid::new_v4()),
                 Err(Error::Forbidden)
             ));
         }
+        let access = Access::configured(&db, LOCAL_ORIGIN, false, Some(owner)).unwrap();
+        assert!(matches!(access.authorize(owner), Ok(Some(_))));
         assert!(matches!(
-            access.authorize(owner, "http://localhost:55400"),
-            Ok(None)
+            access.authorize(Uuid::new_v4()),
+            Err(Error::Forbidden)
         ));
+        let manager = access.authorize(owner).ok().flatten().unwrap();
+        let turn = manager.subscription.watch().ok().unwrap();
+        let _busy = manager.subscription.begin_update().ok().unwrap();
+        assert!(turn.has_changed().unwrap());
+        assert!(matches!(
+            manager.subscription.watch(),
+            Err(Error::Unavailable)
+        ));
+        assert!(matches!(
+            manager.subscription.begin_update(),
+            Err(Error::Unavailable)
+        ));
+    }
+
+    #[test]
+    fn submitted_objects_accept_a_nullable_login_owner_but_never_arrays() {
+        let mut input = serde_json::json!({"action":"import","auth":{
+            "auth_mode":"chatgpt","OPENAI_API_KEY":null,
+            "tokens":{"id_token":"a.b.c","access_token":"d.e.f","refresh_token":"fixture",
+                "login_owner_id":null,"account_id":"fixture",
+                "oauth_provenance":{"issuer":"https://auth.openai.com","client_id":"oaiapp_fixture"}},
+            "last_refresh":"2026-12-15T12:34:56.123456Z"
+        }});
+        assert!(serde_json::from_value::<ConnectionCommand>(input.clone()).is_ok());
+        input["auth"]["tokens"]["oauth_provenance"] =
+            serde_json::json!(["https://auth.openai.com", "oaiapp_fixture"]);
+        assert!(serde_json::from_value::<ConnectionCommand>(input).is_err());
     }
 
     #[test]
@@ -245,173 +293,6 @@ mod tests {
             format!("http://127.0.0.1:8080/connect/{token}\r"),
         ] {
             assert!(!continuation(&invalid));
-        }
-    }
-
-    async fn supervise<T>(
-        listener: &UnixListener,
-        expected: &str,
-        reply: &str,
-        pending: impl Future<Output = Result<T, Error>>,
-    ) -> Result<T, Error> {
-        let supervisor = async {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut stream = BufReader::new(stream);
-            let mut line = String::new();
-            stream.read_line(&mut line).await.unwrap();
-            assert_eq!(line, format!("{expected}\n"));
-            stream.write_all(reply.as_bytes()).await.unwrap();
-        };
-        let (result, ()) = timeout(Duration::from_secs(2), async {
-            tokio::join!(pending, supervisor)
-        })
-        .await
-        .unwrap();
-        result
-    }
-
-    #[tokio::test]
-    async fn private_socket_accepts_only_bounded_action_specific_replies() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("manager.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
-        assert!(matches!(
-            ConnectionCommand::Refresh {}.execute(&path).await,
-            Err(Error::Unavailable)
-        ));
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let url = format!("http://127.0.0.1:8080/connect/{}", "a".repeat(64));
-        let ok = json!({"continue_url":null,"revocation_unconfirmed":false});
-        for (action, reply, expected) in [
-            (
-                "connect",
-                format!("{url}\n"),
-                Some(json!({"continue_url":url,"revocation_unconfirmed":false})),
-            ),
-            ("refresh", "ok\n".into(), Some(ok.clone())),
-            ("disconnect", "ok\n".into(), Some(ok)),
-            (
-                "disconnect",
-                "unconfirmed\n".into(),
-                Some(json!({"continue_url":null,"revocation_unconfirmed":true})),
-            ),
-            ("refresh", "unconfirmed\n".into(), None),
-            ("refresh", format!("{url}\n"), None),
-            ("connect", "ok\n".into(), None),
-            ("disconnect", "error\n".into(), None),
-            ("refresh", "ok\nok\n".into(), None),
-            ("refresh", "ok".into(), None),
-            ("refresh", "sensitive".repeat(32), None),
-        ] {
-            let command: ConnectionCommand =
-                serde_json::from_value(json!({"action":action})).unwrap();
-            let result = supervise(&listener, action, &reply, command.execute(&path)).await;
-            match expected {
-                Some(body) => assert_eq!(serde_json::to_value(result.ok().unwrap()).unwrap(), body),
-                None => assert!(matches!(result, Err(Error::Unavailable))),
-            }
-        }
-        let auth: CodexAuth = serde_json::from_value(json!({
-            "auth_mode": "chatgpt",
-            "OPENAI_API_KEY": null,
-            "tokens": {
-                "id_token": "one.two.three",
-                "access_token": "four.five.six",
-                "refresh_token": "refresh",
-                "oauth_provenance": {
-                    "issuer": "https://auth.openai.com",
-                    "client_id": "oaiapp_fixture"
-                },
-                "login_owner_id": "login",
-                "account_id": "account"
-            },
-            "last_refresh": "2026-12-15T12:34:56Z"
-        }))
-        .unwrap();
-        let expected = format!("import {}", serde_json::to_string(&auth).unwrap());
-        let import = ConnectionCommand::Import {
-            auth: Box::new(auth),
-        };
-        assert!(
-            supervise(&listener, &expected, "ok\n", import.clone().execute(&path))
-                .await
-                .is_ok()
-        );
-        assert!(matches!(
-            supervise(&listener, &expected, "invalid\n", import.execute(&path)).await,
-            Err(Error::InvalidInput)
-        ));
-    }
-
-    #[tokio::test]
-    async fn chat_sends_only_the_documented_command_and_requires_one_matching_reply() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("manager.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let send = async |intent: &str, reply: &str| {
-            let id = Uuid::new_v4();
-            let command: ChatCommand = serde_json::from_value(json!({
-                "request_id": id, "provider": "p-1", "model": "m_1.2", "intent": intent
-            }))
-            .unwrap();
-            let line = format!(
-                r#"{{"request_id":"{id}","provider":"p-1","model":"m_1.2","intent":"{intent}"}}"#
-            );
-            supervise(&listener, &line, reply, command.execute(&path)).await
-        };
-        let spec = serde_json::to_value(routes::api().1).unwrap();
-        let intents = &spec["components"]["schemas"]["ChatIntent"]["enum"];
-        for intent in intents.as_array().unwrap() {
-            let intent = intent.as_str().unwrap();
-            let (tool, _) = intent.split_once('_').unwrap();
-            let body = json!({"tool":tool,"text":"界".repeat(1800)});
-            let result = send(intent, &format!("{body}\n")).await.ok().unwrap();
-            assert_eq!(serde_json::to_value(result).unwrap(), body);
-        }
-        let views = &spec["components"]["schemas"]["ChatView"]["enum"];
-        for view in views.as_array().unwrap() {
-            let id = Uuid::new_v4();
-            let command: ChatCommand = serde_json::from_value(json!({
-                "request_id": id, "provider": "p", "model": "m", "intent": "help_models", "view": view
-            }))
-            .unwrap();
-            let line = format!(
-                r#"{{"request_id":"{id}","provider":"p","model":"m","intent":"help_models","view":{view}}}"#
-            );
-            let reply = "{\"text\":\"help\",\"tool\":\"help\"}\n";
-            assert!(
-                supervise(&listener, &line, reply, command.execute(&path))
-                    .await
-                    .is_ok()
-            );
-        }
-        assert!(matches!(
-            send("help_models", "limited\n").await,
-            Err(Error::Throttled)
-        ));
-        let valid = json!({"text":"help","tool":"help"});
-        for reply in [
-            "error\n".into(),
-            "limited\nlimited\n".into(),
-            valid.to_string(),
-            format!("{valid}\r\n"),
-            format!("{valid}\n\n"),
-            format!("{valid}{}\n", " ".repeat(24 * 1024)),
-            "[\"help\",\"help\"]\n".into(),
-            "{\"text\":\"help\",\"tool\":\"help\",\"tool\":\"help\"}\n".into(),
-            format!("{}\n", json!({"tool":"help","text":""})),
-            format!("{}\n", json!({"tool":"help","text":"ok","extra":true})),
-            format!("{}\n", json!({"tool":{"help":null},"text":"ok"})),
-            format!("{}\n", json!({"tool":"navigate","text":"ok"})),
-            format!("{}\n", json!({"tool":"help","text":" \t"})),
-            format!("{}\n", json!({"tool":"help","text":"界".repeat(1801)})),
-        ] {
-            assert!(matches!(
-                send("help_models", &reply).await,
-                Err(Error::Unavailable)
-            ));
         }
     }
 }

@@ -18,7 +18,7 @@ use super::{
     wait_for_loopback_service,
 };
 use crate::{ImageRef, InstanceId, Result, SandboxRuntime, SandboxSpec, WorkerError};
-use smolmachines::{ConnectOptions, ErrorKind, Machine, MachineState, Port};
+use smolmachines::{ConnectOptions, ErrorKind, Machine, MachineState};
 use std::path::PathBuf;
 use std::process::Stdio;
 
@@ -79,18 +79,6 @@ fn local_image(source: &ImageRef) -> Result<PreparedImage> {
     })
 }
 
-fn ports(spec: &SandboxSpec) -> Vec<Port> {
-    spec.service
-        .as_ref()
-        .and_then(|service| {
-            service
-                .host_port
-                .map(|host| Port::new(host, service.guest_port))
-        })
-        .into_iter()
-        .collect()
-}
-
 /// The SDK's local builder omits the overlay size. Pass it explicitly so
 /// the engine's larger default cannot exceed the worker's storage accounting.
 fn create_args(spec: &SandboxSpec, image: &PreparedImage) -> Result<Vec<String>> {
@@ -127,8 +115,11 @@ fn create_args(spec: &SandboxSpec, image: &PreparedImage) -> Result<Vec<String>>
     if resources.network {
         args.push("--net".into());
     }
-    for port in ports(spec) {
-        args.extend(["-p".to_string(), format!("{}:{}", port.host, port.guest)]);
+    if let Some(service) = &spec.service {
+        args.extend([
+            "-p".to_string(),
+            format!("{}:{}", service.allocated_port()?, service.guest_port),
+        ]);
     }
     if let Some(launch) = &image.launch {
         for (key, value) in &launch.env {
@@ -371,6 +362,7 @@ mod tests {
             service: Some(ServiceSpec {
                 guest_port: 31337,
                 host_port: Some(40000),
+                readiness: ainigma_task_service::Readiness::Ssh {},
             }),
         }
     }

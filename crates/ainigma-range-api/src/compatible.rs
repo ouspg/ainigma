@@ -7,8 +7,7 @@ use std::{
     collections::BTreeMap,
     env,
     path::Path,
-    sync::{Arc, Mutex, RwLock},
-    time::Instant,
+    sync::{Arc, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
@@ -40,7 +39,7 @@ pub enum CompatibleCommand {
     },
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompatibleCatalog {
     #[schema(max_items = 8)]
@@ -49,7 +48,7 @@ pub struct CompatibleCatalog {
     pub endpoints: Vec<CompatibleEndpoint>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompatibleProfile {
     #[schema(pattern = "^[a-z0-9][a-z0-9._-]{0,31}$")]
@@ -58,7 +57,7 @@ pub struct CompatibleProfile {
     pub base_url: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompatibleEndpoint {
     #[schema(pattern = "^compatible-[a-z0-9][a-z0-9._-]{0,31}$")]
@@ -71,7 +70,7 @@ pub struct CompatibleEndpoint {
     pub models: Vec<CompatibleModel>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompatibleModel {
     #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")]
@@ -93,8 +92,7 @@ struct Host {
     entries: RwLock<Arc<Vec<Entry>>>,
     writer: Arc<Semaphore>,
     requests: Semaphore,
-    chat: Semaphore,
-    recent: Mutex<BTreeMap<Uuid, Instant>>,
+    chat: crate::chat::Turns,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -232,8 +230,7 @@ impl Service {
             entries: RwLock::new(Arc::new(entries)),
             writer: Arc::new(Semaphore::new(1)),
             requests: Semaphore::new(4),
-            chat: Semaphore::new(1),
-            recent: Mutex::default(),
+            chat: crate::chat::Turns::default(),
         }))))
     }
 
@@ -320,24 +317,7 @@ impl Service {
         user: Uuid,
         request: Uuid,
     ) -> Result<tokio::sync::SemaphorePermit<'_>, Error> {
-        let host = self.host(user)?;
-        let permit = host.chat.try_acquire().map_err(|_| Error::Throttled)?;
-        let mut recent = host.recent.lock().map_err(|_| Error::Internal)?;
-        let now = Instant::now();
-        recent.retain(|_, at| now.duration_since(*at).as_secs() < 600);
-        if recent.contains_key(&request) {
-            return Err(Error::Conflict);
-        }
-        if recent
-            .values()
-            .filter(|at| now.duration_since(**at).as_secs() < 60)
-            .count()
-            >= 12
-        {
-            return Err(Error::Throttled);
-        }
-        recent.insert(request, now);
-        Ok(permit)
+        self.host(user)?.chat.begin(request)
     }
 
     pub async fn complete(

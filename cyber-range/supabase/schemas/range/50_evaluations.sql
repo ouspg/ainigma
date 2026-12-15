@@ -4,16 +4,17 @@ create table private.range_operators (
   user_id uuid primary key references auth.users (id) on delete cascade,
   track_key private.track_key not null,
   enabled boolean not null default true,
-  entitlement_version bigint not null default 1
+  entitlement_version bigint not null default 1,
+  entitlement_changed_at timestamptz not null default clock_timestamp()
 );
 
--- A cookie must never regain access after an entitlement changes, even if
--- a concurrent login finishes after the change or the change is reversed.
+-- Fence existing evaluations and Auth sessions even if a change is reversed.
 create function private.range_change_entitlement()
 returns trigger language plpgsql set search_path = ''
 as $function$
 begin
   new.entitlement_version := old.entitlement_version + 1;
+  new.entitlement_changed_at := clock_timestamp();
   return new;
 end
 $function$;
@@ -23,28 +24,20 @@ before update of enabled, track_key on private.range_operators
 for each row when (old.enabled is distinct from new.enabled or old.track_key is distinct from new.track_key)
 execute function private.range_change_entitlement();
 
--- No password or refresh token is exposed to the capability roles.
+-- Auth owns session state. Its timeout checks run at refresh, so also enforce
+-- the configured limits on each operation. Auth records refreshed_at in UTC.
 create view private.range_verified_sessions as
-select s.id as session_id, s.user_id, f.id as factor_id,
-  sha256(convert_to(u.encrypted_password, 'UTF8')) as password_version
+select s.id as session_id, o as actor,
+  least(s.not_after, s.created_at + interval '8 hours',
+    coalesce(s.refreshed_at at time zone 'UTC', s.created_at) + interval '30 minutes') as expires_at
 from auth.sessions s
+join private.range_operators o on o.user_id = s.user_id
 join auth.users u on u.id = s.user_id
 join auth.mfa_factors f on f.user_id = s.user_id and f.id = s.factor_id
 where s.aal = 'aal2' and f.factor_type = 'totp' and f.status = 'verified'
-  and (s.not_after is null or s.not_after > clock_timestamp())
+  and o.enabled and s.created_at > o.entitlement_changed_at
   and u.deleted_at is null and u.email_confirmed_at is not null
   and (u.banned_until is null or u.banned_until <= clock_timestamp());
-
-create table private.range_sessions (
-  verifier bytea primary key,
-  user_id uuid not null references private.range_operators (user_id) on delete cascade,
-  entitlement_version bigint not null default 1,
-  session_id uuid not null unique,
-  factor_id uuid not null,
-  password_version bytea not null,
-  created_at timestamptz not null default clock_timestamp(),
-  last_seen timestamptz not null default clock_timestamp()
-);
 
 -- A new supported runtime profile needs a new, explicit contract. Keep the
 -- exact supported policy in the immutable release as well as in its digest.
@@ -64,6 +57,16 @@ begin atomic
     || '{"flag_delivery":"generation-layer-v1"}'::jsonb;
 end;
 
+-- A release with per-task services has no shared port or probe. Preserve
+-- the original policy and digest for inventories that omit service entirely.
+create function private.range_inventory_policy(p_ticket_ttl_seconds integer, p_tasks jsonb)
+returns jsonb language sql immutable strict set search_path = ''
+begin atomic
+  select case when p_tasks @? '$[*].service'
+    then private.range_layer_policy(p_ticket_ttl_seconds) - 'port' - 'readiness'
+    else private.range_layer_policy(p_ticket_ttl_seconds) end;
+end;
+
 -- The supported flag kind maps to exactly one core verifier contract.
 create function private.range_http_stage(p_key text, p_weight jsonb)
 returns jsonb language sql immutable set search_path = ''
@@ -80,8 +83,9 @@ returns boolean language sql immutable strict set search_path = ''
 begin atomic
   select case when private.jsonb_matches_object_shape(p_task,
     '{"task_key":"string","task_version":"string","backend":"string","category_key":"string","points":"object","stages":"array"}',
-    '{"ingress_policy":"object"}') then
+    '{"ingress_policy":"object","service":"object"}') then
     p_task->>'backend' = 'instance' and p_task->>'category_key' = 'http'
+    and (not p_task ? 'service' or private.valid_task_service(p_task->'service'))
     and private.jsonb_is_nonnegative_integer(p_task#>'{points,numerator}')
     and p_task#>'{points,numerator}' between '1'::jsonb and '1000000'::jsonb
     and (p_task->'points') - 'numerator' = '{"denominator":1}'::jsonb
@@ -115,7 +119,8 @@ declare
   v_contract jsonb;
 begin
   if not private.jsonb_matches_object_shape(p_task,
-    '{"key":"string","digest":"string","points":"number","stages":"array"}') then
+    '{"key":"string","digest":"string","points":"number","stages":"array"}',
+    '{"service":"object"}') then
     raise sqlstate 'PT400' using message = 'invalid_http_task';
   end if;
   if jsonb_array_length(p_task->'stages') not between 1 and 64 or exists (
@@ -129,6 +134,9 @@ begin
     'points', jsonb_build_object('numerator', p_task->'points', 'denominator', 1),
     'stages', jsonb_agg(private.range_http_stage(value->>'id', value->'weight') order by ordinality))
   into v_contract from jsonb_array_elements(p_task->'stages') with ordinality;
+  if p_task ? 'service' then
+    v_contract := v_contract || jsonb_build_object('service', p_task->'service');
+  end if;
   if private.range_valid_http_task(v_contract) is not true then
     raise sqlstate 'PT400' using message = 'invalid_http_task';
   end if;
@@ -188,11 +196,14 @@ create table private.range_manifests (
   duration_seconds integer not null check (duration_seconds between 10 and 3600),
   task jsonb not null,
   constraint range_manifests_contract_check check (private.range_valid_manifest(task, image_digest) is true),
-  policy jsonb not null check (case
+  policy jsonb not null,
+  constraint range_manifests_policy_check check (case
+    -- Older stdin policies always pinned the shared HTTP service.
+    when task @? '$[*].service' and policy ? 'port' then false
     when policy->>'ticket_ttl_seconds' ~ '^[0-9]{1,4}$' then
       (policy->>'ticket_ttl_seconds')::integer between 1 and 3600
       and policy in (private.range_runtime_policy((policy->>'ticket_ttl_seconds')::integer),
-                      private.range_layer_policy((policy->>'ticket_ttl_seconds')::integer))
+                      private.range_inventory_policy((policy->>'ticket_ttl_seconds')::integer, task))
     -- Older immutable approvals carry two display fields instead of a TTL.
     when jsonb_typeof(policy->'description') = 'string' and jsonb_typeof(policy->'difficulty') = 'string' then
       policy - 'description' - 'difficulty' = private.range_runtime_policy(300) - 'ticket_ttl_seconds'

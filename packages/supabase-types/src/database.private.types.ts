@@ -1247,14 +1247,14 @@ isOneToOne: true
                   ]
                 },"track_release_tasks": {
                   Row: {
-                    "created_at": string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
+                    "created_at": string,"service": Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
+                    "created_at"?: string,"service"?: Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   Update: {
-                    "created_at"?: string,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string
+                    "created_at"?: string,"service"?: Json | null,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string
                   }
                   Relationships: [
                     {
@@ -2118,6 +2118,9 @@ isOneToOne: false
                            },
 "valid_task_semver":
 { Args: { "p_value": string }; Returns: boolean
+                           },
+"valid_task_service":
+{ Args: { "p_service": Json }; Returns: boolean
                            },
 "valid_task_stage_contract":
 { Args: { "p_max_answer_bytes": number,"p_normalizer": Database["private"]['Enums']["task_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"p_type": Database["private"]['Enums']["task_stage_type"],"p_verifier_kind": Database["private"]['Enums']["task_verifier_kind"],"p_weight": number }; Returns: boolean

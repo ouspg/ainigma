@@ -1,5 +1,5 @@
 //! BE-HTTP-01 / BE-AUTH-01 / BE-AUTH-04 / BE-METRIC-04. These requests must
-//! stop before external I/O. Live Auth and database checks use the range journey.
+//! use a loopback Auth fixture. Live Auth and database checks use the range journey.
 use std::{fs, os::unix::fs::symlink, sync::Arc};
 
 use axum::{
@@ -25,12 +25,75 @@ use crate::{
 
 const ORIGIN: &str = "http://localhost:55400";
 
+/// Capture only the current test's events, including across awaits on its local runtime.
+pub(crate) struct TestLog {
+    bytes: Arc<std::sync::Mutex<Vec<u8>>>,
+    _guard: tracing::dispatcher::DefaultGuard,
+}
+
+impl TestLog {
+    pub fn start() -> Self {
+        use tracing_subscriber::fmt::writer::{MakeWriter, MutexGuardWriter};
+        struct Buffer(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl<'a> MakeWriter<'a> for Buffer {
+            type Writer = MutexGuardWriter<'a, Vec<u8>>;
+
+            fn make_writer(&'a self) -> Self::Writer {
+                self.0.make_writer()
+            }
+        }
+        let bytes = Arc::default();
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_target(false)
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(Buffer(Arc::clone(&bytes)))
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        Self {
+            bytes,
+            _guard: guard,
+        }
+    }
+
+    // Prime the relevant callsites before this point. Concurrent tests may
+    // have registered them without a subscriber on a different thread.
+    pub fn reset(&self) {
+        tracing::callsite::rebuild_interest_cache();
+        self.bytes.lock().unwrap().clear();
+    }
+
+    pub fn take(&self) -> String {
+        String::from_utf8(std::mem::take(&mut *self.bytes.lock().unwrap())).unwrap()
+    }
+}
+
+const SESSION_ID: &str = "43c1fc69-b941-4400-b58e-5a8e504c9275";
+const USER_ID: &str = "8afcca49-cff5-441e-8b05-4e9160215ca4";
+
 fn app(permits: usize) -> App {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let auth = Router::new().route("/auth/v1/user", axum::routing::get(|headers: axum::http::HeaderMap| async move {
+        if headers[header::AUTHORIZATION] != format!("Bearer {}", session_token()) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(axum::Json(json!({
+            "id": USER_ID, "factors": [{"id":Uuid::new_v4(),"factor_type":"totp","status":"verified"}]
+        })))
+    }));
+    tokio::spawn(async move {
+        axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), auth)
+            .await
+            .unwrap();
+    });
     App {
         db: PgPoolOptions::new()
             .connect_lazy("postgresql://127.0.0.1:1/unreachable")
             .unwrap(),
-        auth: Supabase::new("http://127.0.0.1:1".to_string(), "sb_publishable_unused").unwrap(),
+        auth: Supabase::new(origin, "sb_publishable_unused").unwrap(),
         origin: ORIGIN.to_owned(),
         catalog_file: None,
         catalog_access: Default::default(),
@@ -48,11 +111,21 @@ fn agent_bearer() -> String {
 }
 
 fn session_token() -> String {
-    format!("rs_{}", "a".repeat(64))
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    let claims = json!({"aal":"aal2","sub":USER_ID,"session_id":SESSION_ID,"exp":4102444800u64});
+    format!(
+        "fixture.{}.signed",
+        URL_SAFE_NO_PAD.encode(claims.to_string())
+    )
 }
 
 fn session_cookie() -> String {
-    format!("{}={}", ainigma_range_api::COOKIE, session_token())
+    format!(
+        "{}={}; {}=fixture",
+        ainigma_range_api::COOKIE,
+        session_token(),
+        ainigma_range_api::REFRESH_COOKIE
+    )
 }
 
 fn agent(path: &str) -> Builder {
@@ -63,13 +136,13 @@ fn operator(request: Builder) -> Builder {
     request
         .header(header::COOKIE, session_cookie())
         .header(header::ORIGIN, ORIGIN)
-        .header(auth::CSRF, auth::csrf(&session_token()))
+        .header(auth::CSRF, auth::csrf(SESSION_ID))
 }
 
 #[tokio::test]
 async fn every_operation_enforces_and_documents_its_access_class() {
     // Malformed JSON stops writes and the closed pool stops reads after the
-    // guard accepts the request. Neither needs a working credential or I/O.
+    // guard accepts the request. Only the loopback Auth fixture accepts the test grant.
     let read = StatusCode::SERVICE_UNAVAILABLE;
     let write = StatusCode::BAD_REQUEST;
     let missing = StatusCode::UNAUTHORIZED;
@@ -77,14 +150,17 @@ async fn every_operation_enforces_and_documents_its_access_class() {
 
     // Expected results in order: anonymous, bearer, operator, operator without CSRF.
     let login = (Value::Null, [write, denied, write, write]);
-    let operator_read = (json!([{"session": []}]), [missing, denied, read, read]);
+    let operator_read = (
+        json!([{"session": [], "refresh": []}]),
+        [missing, denied, read, read],
+    );
     let operator_write = (
-        json!([{"session": [], "csrf": []}]),
+        json!([{"session": [], "refresh": [], "csrf": []}]),
         [missing, denied, write, denied],
     );
     let agent_only = (json!([{"agent": []}]), [missing, write, denied, denied]);
     let shared = (
-        json!([{"agent": []}, {"session": []}]),
+        json!([{"agent": []}, {"session": [], "refresh": []}]),
         [missing, read, read, read],
     );
     let operations = [
@@ -197,6 +273,10 @@ async fn expect(
     let response = router.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), status);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    if path == "/v1/catalog/chat" {
+        let turn = response.headers()["x-request-id"].to_str().unwrap();
+        assert_eq!(Uuid::parse_str(turn).unwrap().to_string(), turn);
+    }
     if status == StatusCode::SERVICE_UNAVAILABLE {
         assert_eq!(response.headers()[header::RETRY_AFTER], "2");
     }
@@ -527,11 +607,11 @@ async fn rejects_ambiguous_authority_and_cross_site_mutations() {
             .header(header::ORIGIN, ORIGIN),
         post("/v1/agents")
             .header(header::COOKIE, &cookie)
-            .header(auth::CSRF, auth::csrf(&session_token())),
+            .header(auth::CSRF, auth::csrf(SESSION_ID)),
         post("/v1/agents")
             .header(header::COOKIE, &cookie)
             .header(header::ORIGIN, "https://other.invalid")
-            .header(auth::CSRF, auth::csrf(&session_token())),
+            .header(auth::CSRF, auth::csrf(SESSION_ID)),
         agent("/v1/agents"),
     ] {
         expect(&router, request, body, StatusCode::FORBIDDEN, "forbidden").await;
@@ -637,6 +717,58 @@ async fn overload_sheds_work_with_retry_guidance_and_recovers() {
         &router,
         post("/v1/keys"),
         "{}",
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn unconfirmed_logout_clears_the_browser_only_after_origin_and_csrf_checks() {
+    let mut state = app(2);
+    state.auth = Supabase::new("http://127.0.0.1:1".to_string(), "sb_publishable_unused").unwrap();
+    let router = routes::router(state, Router::new());
+    let path = "/v1/logout";
+    let cross_origin = post(path)
+        .header(header::COOKIE, session_cookie())
+        .header(header::ORIGIN, "https://other.invalid")
+        .header(auth::CSRF, auth::csrf(SESSION_ID));
+    let missing_proof = post(path)
+        .header(header::COOKIE, session_cookie())
+        .header(header::ORIGIN, ORIGIN);
+    for request in [cross_origin, missing_proof] {
+        let reply = router
+            .clone()
+            .oneshot(request.body(Body::from("{}")).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::FORBIDDEN);
+        assert!(!reply.headers().contains_key(header::SET_COOKIE));
+    }
+    let reply = router
+        .oneshot(operator(post(path)).body(Body::from("{}")).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let expired: Vec<_> = reply.headers().get_all(header::SET_COOKIE).iter().collect();
+    assert_eq!(expired.len(), 2);
+    for cookie in expired {
+        assert!(cookie.to_str().unwrap().ends_with("; Max-Age=0"));
+        assert!(cookie.is_sensitive());
+    }
+}
+
+#[tokio::test]
+async fn a_decoded_session_id_without_a_valid_supabase_bearer_is_rejected() {
+    let router = routes::router(app(2), Router::new());
+    let request = Request::get("/v1/session").header(
+        header::COOKIE,
+        session_cookie().replace(".signed", ".invalid"),
+    );
+    expect(
+        &router,
+        request,
+        "",
         StatusCode::UNAUTHORIZED,
         "unauthorized",
     )
@@ -760,7 +892,7 @@ async fn catalog_commands_require_exactly_one_action_and_a_live_session() {
 }
 
 #[tokio::test]
-async fn chat_rejects_prompts_and_ambiguous_commands_before_session_lookup() {
+async fn chat_rejects_ambiguous_commands_and_untrusted_context_before_session_lookup() {
     let state = app(2);
     state.db.close().await;
     let router = routes::router(state, Router::new());
@@ -788,6 +920,8 @@ async fn chat_rejects_prompts_and_ambiguous_commands_before_session_lookup() {
         ("view", json!(format!("run/{id}"))),
         ("view", json!("run\nsensitive")),
         ("prompt", json!("sensitive")),
+        ("message", json!("ambiguous")),
+        ("history", json!([])),
         ("run_id", json!(id)),
     ] {
         let mut body = valid.clone();
@@ -803,6 +937,8 @@ async fn chat_rejects_prompts_and_ambiguous_commands_before_session_lookup() {
     }
     for body in [
         json!([id, "test-1", "model.1", "help_models"]).to_string(),
+        json!({"request_id":id,"provider":"test-1","model":"model.1","message":"hi","history":[{"role":"system","content":"untrusted"}]}).to_string(),
+        json!({"request_id":id,"provider":"test-1","model":"model.1","message":"hi","tool":"navigate"}).to_string(),
         valid
             .to_string()
             .replacen('{', r#"{"intent":"help_usage","#, 1),
@@ -820,14 +956,23 @@ async fn chat_rejects_prompts_and_ambiguous_commands_before_session_lookup() {
         )
         .await;
     }
-    expect(
-        &router,
-        request(),
-        valid.to_string(),
-        StatusCode::SERVICE_UNAVAILABLE,
-        "unavailable",
-    )
-    .await;
+    // With the database closed, both valid modes must reach session
+    // verification and fail there. Neither mode can bypass operator auth.
+    for body in [
+        valid,
+        json!({"request_id":id,"provider":"test-1","model":"model.1",
+            "message":"What about this?\nもう一つ",
+            "history":[{"user":"Hi","assistant":"Hello"}],"view":"overview"}),
+    ] {
+        expect(
+            &router,
+            request(),
+            body.to_string(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+        )
+        .await;
+    }
 }
 
 fn catalog_snapshot() -> Value {

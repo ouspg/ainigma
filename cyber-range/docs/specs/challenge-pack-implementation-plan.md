@@ -45,6 +45,8 @@ Choose libraries, routes, storage and process layout per task. Require pinned re
 
 Use [schema 3 TOML](../../README.md#run-the-local-fixture) for tasks and ingress limits. Follow [catalog publication](platform-backend.md#31-task-and-track-publishing) and leased on-demand builds. Record source and image digests, exact versions, profiles, service and readiness conditions. Keep one version and release authority.
 
+Every web task in this pack explicitly declares its port and [HTTP readiness](platform-backend.md#service-readiness) path and status in TOML. Return success only after the target can serve the task with its assigned inputs. Other packs may select TCP or SSH independently.
+
 ### 2.2 Flags, state and resource limits
 
 [Platform-owned flags](platform-backend.md#51-run-lifecycle) enter only the generation’s private image layer via builder inputs. Each target receives only its own flag. Missing or malformed delivery fails readiness. No disclosure through ordinary pages, assets, examples, health, labels or logs. No agent keys, operator sessions or grading API access.

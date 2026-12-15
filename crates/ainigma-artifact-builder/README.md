@@ -7,6 +7,37 @@ The artifact builder consumes leased `build_task_artifact` work from PostgreSQL.
 
 Restart the worker after changing the directory. All registrations commit with the new process identity. Missing tracks disappear from live discovery, and historical releases remain available for reporting. An empty directory advertises no tracks. A malformed contract, duplicate track key or symlink in the root fails startup. Directory discovery permits 4,096 immediate entries and up to 32,768 declared source files totaling 512 MiB. Per-track limits are 4,096 files and 64 MiB.
 
+## Instance services
+
+Use the same schema 3 service declaration in a teaching `track.toml` or a
+range `challenge.toml`. Choose one of these examples under `[[categories.tasks]]`
+before the build table.
+
+```toml
+# TCP is the default when only the guest port is given.
+service = { port = 1337 }
+```
+
+```toml
+service = { port = 22, readiness = { type = "ssh" } }
+```
+
+```toml
+[categories.tasks.service]
+port = 8080
+
+[categories.tasks.service.readiness]
+type = "http"
+path = "/health/ready"
+status = 204
+```
+
+Ports range from 1 to 65535. HTTP requires a local path and defaults to
+status 200. See the [path and protocol rules](../../cyber-range/docs/specs/platform-backend.md#service-readiness).
+Only instance tasks can declare a service. A change to the port, protocol,
+path or expected status requires a new task version. A service declaration
+never selects a host port, isolation policy or ingress credentials.
+
 ## Range contract and publication
 
 A range contract declares `[ingress]`, task metadata and explicit build inputs. Its optional `duration_seconds` defaults to 120. Resolve `build.directory` from the configured root and keep it inside the directory containing the TOML. Both the entrypoint and `inputs` paths are relative to that build directory. The builder fingerprints file bytes and executable bits at startup. The worker snapshots those inputs so a later filesystem change cannot alter an active process's catalog or build.
@@ -32,6 +63,7 @@ category_key = "http"
 id = "example-task"
 name = "Example task"
 backend = "instance"
+service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
 points = 10
 alias = "example"
 stages = [{ id = "answer", weight = 1, required = true, flag = { kind = "pure_random" } }]

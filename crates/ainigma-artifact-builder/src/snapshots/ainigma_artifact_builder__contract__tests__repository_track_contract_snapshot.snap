@@ -12,6 +12,7 @@ TaskBuildContract {
             version: "1.0.1",
             range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
@@ -50,6 +51,7 @@ TaskBuildContract {
             version: "1.0.1",
             range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
@@ -88,6 +90,7 @@ TaskBuildContract {
             version: "1.0.1",
             range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
@@ -126,6 +129,7 @@ TaskBuildContract {
             version: "1.0.1",
             range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
@@ -164,6 +168,7 @@ TaskBuildContract {
             version: "1.0.3",
             range: None,
             backend: Artifact,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
@@ -205,6 +210,7 @@ TaskBuildContract {
             version: "1.0.2",
             range: None,
             backend: Artifact,
+            service: None,
             stages: [
                 StageContract {
                     key: "malicious_pdf",

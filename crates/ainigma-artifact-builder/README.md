@@ -1,292 +1,125 @@
 # ainigma-artifact-builder
 
-The artifact builder consumes PostgreSQL `build_task_artifact` work through
-the existing lease-fenced queue API. A course contract selects a task's
-shell entrypoint and declares its outputs. Adding another task does not
-require a Rust recipe: publish its DB task, add a TOML entry and provide
-the entrypoint and task files. The entrypoint may call a Nix flake, Podman, a
-compiler, or other task-specific tools.
+The artifact builder consumes leased `build_task_artifact` work from PostgreSQL. Schema 3 TOML contracts select the task recipes and entrypoints. Choose one source configuration.
 
-The worker binary is course-agnostic. At startup it reads the contract named by
-`AINIGMA_TRACK_CONTRACT` and resolves each task's build directory under
-`AINIGMA_PROJECT_ROOT`; nothing about a course is compiled into it, so a
-contract or task change needs no Rust change. It refuses to start without a
-contract.
+- Set `AINIGMA_CHALLENGE_ROOT` to a directory of range tracks. The worker discovers each immediate subdirectory containing `challenge.toml`, ordered by directory name. On NixOS set `ainigma.artifactBuilder.source` to that directory and `contract = null`.
+- For a single contract, set `AINIGMA_TRACK_CONTRACT` and the corresponding `AINIGMA_PROJECT_ROOT`. Teaching deployments use this mode.
 
-## Where a track lives
+Restart the worker after changing the directory. All registrations commit with the new process identity. Missing tracks disappear from live discovery, and historical releases remain available for reporting. An empty directory advertises no tracks. A malformed contract, duplicate track key or symlink in the root fails startup. Directory discovery permits 4,096 immediate entries and up to 32,768 declared source files totaling 512 MiB. Per-track limits are 4,096 files and 64 MiB.
 
-A track has a public part and a private part:
+## Instance services
 
-- `tracks/<track>/` in this repository holds the instructions and the track
-  contract, `track.toml`. The
-  [Software and Hardware Security contract](../../tracks/software-hardware-security/track.toml)
-  covers four shellcoding instances and the week 4 binary and document
-  tasks.
-- `track-builds/<track>/` holds the build files: entrypoints, generators and
-  task flakes. They show how tasks are solved, so each track keeps them in its
-  own private repository, cloned into this checkout at that path. This
-  repository ignores `track-builds/`.
+Use the same schema 3 service declaration in a teaching `track.toml` or a
+range `challenge.toml`. Choose one of these examples under `[[categories.tasks]]`
+before the build table.
 
-The contract's `directory` values are relative to the build repository's root,
-which the worker receives as `AINIGMA_PROJECT_ROOT`. Task flakes resolve
-through Git, so stage or commit new build files before running them.
+```toml
+# TCP is the default when only the guest port is given.
+service = { port = 1337 }
+```
 
-The six published Software and Hardware Security tasks predate this
-split and keep `crates/ainigma-artifact-builder/assignments/...` as their
-`directory`, because that string is part of a published content digest. The
-track's build repository carries a symlink at that path back to its own root.
-New tasks name their task directory directly.
+```toml
+service = { port = 22, readiness = { type = "ssh" } }
+```
 
-## Contract
+```toml
+[categories.tasks.service]
+port = 8080
 
-The worker contract follows `track.toml`'s category, task, stage and
-build structure. Its schema version is 3. `id` is the published DB
-`task_key`; the task's `version` defaults to the top-level version.
-Names and categories organize the contract, while PostgreSQL owns points,
-submission policy, and published stages.
+[categories.tasks.service.readiness]
+type = "http"
+path = "/health/ready"
+status = 204
+```
+
+Ports range from 1 to 65535. HTTP requires a local path and defaults to
+status 200. See the [path and protocol rules](../../cyber-range/docs/specs/platform-backend.md#service-readiness).
+Only instance tasks can declare a service. A change to the port, protocol,
+path or expected status requires a new task version. A service declaration
+never selects a host port, isolation policy or ingress credentials.
+
+## Range contract and publication
+
+A range contract declares `[ingress]`, task metadata and explicit build inputs. Its optional `duration_seconds` defaults to 120. Resolve `build.directory` from the configured root and keep it inside the directory containing the TOML. Both the entrypoint and `inputs` paths are relative to that build directory. The builder fingerprints file bytes and executable bits at startup. The worker snapshots those inputs so a later filesystem change cannot alter an active process's catalog or build.
 
 ```toml
 schema_version = 3
 track_key = "example-course"
 name = "Example course"
 version = "1.0.0"
+duration_seconds = 1800
+
+[ingress]
+ticket_ttl_seconds = 300
+max_concurrent_sessions = 4
+bucket_capacity = 20
 
 [[categories]]
 number = 1
-name = "Labs"
+name = "Web"
+category_key = "http"
 
 [[categories.tasks]]
-id = "example-lab"
-name = "Example lab"
-backend = "instance" # static, artifact, or instance
-stages = [{ id = "answer", answer = { kind = "builder" } }]
+id = "example-task"
+name = "Example task"
+backend = "instance"
+service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
+points = 10
+alias = "example"
+stages = [{ id = "answer", weight = 1, required = true, flag = { kind = "pure_random" } }]
 
 [categories.tasks.build]
-directory = "tasks/example-lab"
+directory = "tasks/example"
+inputs = ["src/server.py", "Containerfile"]
 builder = { shell = { entrypoint = "build.sh" } }
-parameters = { LEVEL = "2" }
 
 [[categories.tasks.build.output]]
 kind = { instance = "image-id.txt" }
-
-[[categories.tasks.build.output]]
-key = "starter"
-kind = { resource = "starter.tar.gz" }
-media_type = "application/gzip"
 ```
 
-`static` has no build or generated stages, and the DB marks it ready without
-queue work. `artifact` needs at least one `resource` output. `instance` needs
-exactly one `instance` output and permits zero or more resources. Its instance
-output is a private local Podman image ID, not a participant download. Up to 16
-resources may be declared. Output paths are relative to `AINIGMA_OUTPUT_DIR`.
-Resources need stable output keys; their download names default to the file
-basename and their media type to `application/octet-stream`.
+The builder includes the entrypoint automatically. Listing it again in `inputs` is a duplicate and fails validation. The worker validates and snapshots the complete declared catalog at startup, then registers it atomically under its current process generation. Catalog registration does not queue builds. Operators publish with `POST /v1/publish` and `{"manifest_digest":"<digest>"}`. A target request creates leased generation work on demand. The builder commits its output and verifier set before the sandbox provisions that generation.
 
-`track_key` is the reusable Git-authored course identity already
-used by PostgreSQL. It is not an offering key: the same contract can be
-published to successive offerings. The worker rejects a leased build whose
-published course definition differs from this value.
+Maintenance provisions a dedicated builder role and host with instance support. The `source_track` label authorizes exactly one track. The `source_catalog` label delegates registration of new tracks to a trusted directory builder. Register the managed sandbox with that same catalog key first. Existing independent tracks and tracks belonging to another catalog cannot be adopted by a directory scan. The operator and its agents share the catalog scope. Build admission still requires a live registration for the exact release digest and task version.
 
-The optional `readme` output reads UTF-8 text and registers
-`{"text":"..."}` as DB `instruction_data`. `meta` reads a JSON object and
-registers it directly. Both need output keys and are limited to 64 KiB of
-encoded JSON. `internal` requires a regular file but does not publish it.
-The current web download view does not render instruction data yet.
+## Entrypoint and output
 
-## Entrypoint protocol
+For range jobs the builder invokes `/bin/sh <entrypoint>` in a private copy of the declared build files. The following variables describe the job.
 
-The runner invokes `/bin/sh <entrypoint>` from the declared `directory`,
-relative to `AINIGMA_PROJECT_ROOT`. The directory strings are part of each
-task's content digest, so changing one requires a republish.
-For `builder = { shell = {} }`, the entrypoint defaults to `entrypoint.sh`.
-Entrypoint paths and output paths must be relative and cannot traverse upward.
-The build directory may itself be a symlink, as in `track.toml`; the resolved
-entrypoint must remain inside that directory. The entrypoint receives only a
-small allowlist of host settings and these task inputs:
+| Variable                 | Meaning                                                           |
+| ------------------------ | ----------------------------------------------------------------- |
+| `AINIGMA_OUTPUT_DIR`     | Private directory for declared output files.                      |
+| `AINIGMA_FLAGS_DIR`      | Private flag files for `pure_random` stages.                      |
+| `AINIGMA_SEED_FILE`      | Private build seed, stable for a generation and retries.          |
+| `AINIGMA_ANSWERS_FILE`   | Private JSON answer-key destination for builder-generated stages. |
+| `AINIGMA_GENERATION_ID`  | Generation UUID, also used to identify the private image layer.   |
+| `AINIGMA_ASSIGNMENT_KEY` | Published task key.                                               |
+| `AINIGMA_PARAM_<NAME>`   | Non-secret TOML parameters.                                       |
 
-| Variable                 | Meaning                                                         |
-| ------------------------ | --------------------------------------------------------------- |
-| `AINIGMA_OUTPUT_DIR`     | Private directory where declared files must be written          |
-| `AINIGMA_FLAGS_DIR`      | Private flag files for legacy `pure_random` stages              |
-| `AINIGMA_SEED_FILE`      | Private 64-hex-character build seed, stable for this generation |
-| `AINIGMA_ANSWERS_FILE`   | Private JSON answer-key destination for `builder` stages        |
-| `AINIGMA_GENERATION_ID`  | Immutable generation UUID for stable image tags                 |
-| `AINIGMA_ASSIGNMENT_KEY` | Published task key                                              |
-| `AINIGMA_PARAM_<NAME>`   | Non-secret values from TOML `parameters`                        |
+For `instance` tasks the shell entrypoint writes the local Podman image ID (`sha256:` followed by 64 lowercase hexadecimal digits) to the declared output. The sandbox must share this private image store. A Dockerfile, Containerfile or Nix flake can be an input to the entrypoint. Keep the base and task layers reusable. Supply private files only to the last layer, outside the Nix store and shared build context. Include a generation marker even when a replacement reuses the same answers. Set the image label `io.ainigma.generation` to `AINIGMA_GENERATION_ID`. The builder verifies the local image ID, layer presence and label before accepting a managed output. The entrypoint owns the contents of the layers.
 
-`TMPDIR` is the shared temporary area and is the only place Podman may be told
-to write. Rootless Podman re-executes into a per-user namespace created once by
-whichever service calls it first, so it never sees this unit's mounts, private
-`/tmp`, or the read-only source bind. In the deployed topology only the sandbox
-worker's state and runtime directories, the shared image store, and the Nix
-store are visible to it, and its `--iidfile` and `podman cp` destinations must
-live under `$TMPDIR` with the declared outputs copied into
-`AINIGMA_OUTPUT_DIR` afterwards.
+The builder derives flags for managed stages from a stable secret and run-specific identity, writes them to the private flags directory and registers private verifiers under its lease. Replacement generations of a run retain the same answers. Keep the salt stable across restarts and replicas.
 
-The build seed is derived with domain-separated HMAC-SHA256 from persistent
-`FLAG_SALT`, generation ID and task ID. A queue retry gets the same seed.
-For `answer = { kind = "builder" }` stages, the entrypoint uses this seed and
-writes a UTF-8 JSON object to `AINIGMA_ANSWERS_FILE`: exactly one string value
-per declared builder stage, keyed by stage ID. The file is capped at 16 KiB;
-each answer must be nonempty and at most 128 UTF-8 bytes. The worker registers
-the answers as private generated verifiers before committing; it never uploads
-the key or includes it in build logs. Entrypoint stderr is suppressed for such
-builds because answers are not known early enough to redact safely.
+Set `PEPPER_KEY_ID` to the registration UUID returned by `register_task_verifier_pepper`. Keep the pepper and its Vault secret UUID in Supabase. Entrypoints do not inherit database credentials, Storage tokens or the builder salt.
 
-Legacy `flag = { kind = "pure_random" }` stages remain supported. The worker
-derives their `flag{<32 hex>}` values and writes them under `AINIGMA_FLAGS_DIR`.
-For a bounded indicator pool that may repeat across generations, a builder
-stage can set `allow_generated_answer_reuse = true`; it defaults to false so
-generated flags remain reuse-protected. This policy becomes part of the
-published immutable stage identity.
+Entrypoints are trusted deployment code. The worker stops the process group on lease loss, shutdown or timeout. The local `generate` command rejects range contracts. Keep committed images available through provisioning and any permitted retries, even when no container references them.
 
-Task 1 patches the one reviewed key literal in its pinned x86_64 ELF
-example and computes its matching ciphertext from the seed. It never executes
-the ELF, so an artifact-only build can run on macOS while still distributing a
-Linux challenge. The task source tree includes a pinned copy of the
-public course example; the adapter rejects unexpected template changes.
-`week4_task1.cpp` remains a readable reference for the XOR transformation.
+## Teaching contracts
 
-The Task 2 adapter uses the reviewed generator in its own `source/` folder with the
-private seed, publishes a deterministic four-document ZIP, and keeps its 12-field
-answer key outside the student bundle. The PDF questions include recovering the
-decoded alert message; the Office questions trace the macro through its encoded
-command and written script to the launched program. The per-generation PDF
-message remains reuse-protected, unlike the bounded indicator pools.
-Its Python with `olefile` and `oletools` comes from the task's own `flake.nix`,
-which `build.sh` runs with `nix run`; neither the worker host nor the dev shell
-provides those packages. The ZIP is unencrypted because it is delivered through
-private Storage, not an antivirus-sensitive email gateway.
-The deployed worker reads two immutable Nix store paths: the contract and the
-course's private build repository, pinned as a `flake = false` flake input.
-The NixOS module points `AINIGMA_TRACK_CONTRACT` and `AINIGMA_PROJECT_ROOT`
-at them; there is no per-file packaging list.
+Teaching uses the same worker. The public contract under `tracks/<track>/track.toml` can select build directories in a separate private checkout under `track-builds/<track>/`. Point `AINIGMA_PROJECT_ROOT` at that checkout. Teaching jobs must match the track key and major version. The worker accepts published versions up to its declared version within that major. Drain older majors or retain a compatible worker. Range jobs also require a matching source registration.
 
-For an instance task, the declared instance file must contain a full
-lowercase `sha256:<64 hex>` local Podman image ID. The entrypoint builds it in
-the same rootless Podman store used by the sandbox. The worker commits this ID
-as the singular runtime artifact; the sandbox checks it before provisioning.
-No OCI registry or image merge step is involved.
-The worker leaves committed images in that store; image retention needs a
-separate maintenance policy so live generations remain usable.
+For `answer = { kind = "builder" }` stages, the entrypoint gets a seed derived from the persistent salt, generation ID and task ID. Retries reuse it. Write one JSON object to `AINIGMA_ANSWERS_FILE` with exactly one nonempty string per builder stage ID. The worker limits each answer to 128 UTF-8 bytes and the file to 16 KiB. It registers private verifiers and suppresses entrypoint diagnostics for these stages.
 
-The worker checks all declared files are regular files within its scratch
-directory, hashes downloads, uploads them to private Storage, registers
-downloads and instruction data under the active DB lease, then commits the
-artifact. An artifact task commits a digest of its output manifest.
-An instance task queues the separate instance worker after commit; its
-downloads become visible when the instance becomes ready. Static tasks
-never enter this worker.
+The worker hashes downloads before uploading them to private Storage. The `readme` and `meta` outputs supply instruction data. An `internal` output stays private. Static tasks use no generation worker.
 
-The host supplies only general tools: a shell, coreutils, Nix and Podman.
-Anything a task needs beyond those, including any interpreter, belongs
-in a flake inside its own build directory, pinned by that directory's
-`flake.lock`, so adding a dependency never touches the worker's NixOS module.
+## Worker configuration and local checks
 
-Entrypoints are trusted course code. They do not inherit `DATABASE_URL`, the
-Storage token or `FLAG_SALT`; sensitive task inputs are private files rather
-than command-line arguments. The runner stops the entrypoint's process group
-when the lease is lost or the job times out.
+Set `DATABASE_URL`, `PEPPER_KEY_ID`, `FLAG_SALT` and one of the source configurations above. For downloads set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and a scoped `AINIGMA_ARTIFACT_STORAGE_TOKEN` together. Omit all three for an instance-only host. Keep service credentials in a secret manager.
 
-## Versions
-
-Task versions are plain `MAJOR.MINOR.PATCH`. On every claim the worker
-declares each contract task with its version, and the database hands it
-a job only when the published version has the same major and is not newer.
-Operator-registered `worker_task_support` carries no versions: it
-authorizes a host for a backend and the capabilities and labels it satisfies.
-
-- Patch: task internals only (toolchain, refactor); the same seed produces
-  the same answers and files.
-- Minor: generated content or added outputs may change; stage IDs, answer
-  format, scoring and worker requirements stay the same.
-- Major: anything the newest code cannot build correctly for an older version
-  of the same major, such as an added, removed or renamed stage, a changed
-  answer format, a removed or renamed output, or new required capabilities or
-  labels.
-
-Release a patch or minor by deploying the worker, then publishing. Published
-work that no deployed worker declares stays queued rather than failing, so the
-order is safe to get wrong. After a major, queued work of the previous major
-waits for a worker that still declares it: drain it first, or keep the old
-contract and build files deployed until the queue is empty. An archived
-offering that must keep building an old major needs the same.
-
-## Generating one task locally
-
-`generate` builds a single task through the same entrypoint protocol and
-output checks as the worker, without a database, Storage or a registered host:
+Run local checks in the range development shell.
 
 ```sh
-export AINIGMA_TRACK_CONTRACT="$PWD/tracks/software-hardware-security/track.toml"
-export AINIGMA_PROJECT_ROOT="$PWD/course-builds/software-hardware-security"
-nix develop -c cargo run -p ainigma-artifact-builder -- \
-  generate week4-malware-task-2 /tmp/ainigma-generated
+nix develop .#range -c cargo test --locked -p ainigma-artifact-builder --all-targets
+nix develop .#range -c cargo clippy --locked -p ainigma-artifact-builder --all-targets -- -D warnings
 ```
 
-It derives the seed and flags from a throwaway secret created for that run, so
-its answers verify nothing. For that reason it prints them, along with each
-download's path and digest, and shows the entrypoint's standard error. The
-output directory is created if needed and each run adds a new generation
-directory to it. Shellcoding instances still need a Linux Podman host.
-
-## Running and verification
-
-For the local software/hardware-security offering, start Supabase CLI first,
-then run this from the repository root on macOS or Linux:
-
-```sh
-vp run local:artifact-builder
-```
-
-This is the registered Rust worker, not a direct task adapter. The command
-creates or reuses a dedicated local database login, an artifact-builder host,
-`artifact` backend support, and persistent login/salt/pepper
-secrets in local Supabase Vault. It signs the same scoped Storage upload token
-as the deployed worker from the local CLI key, then runs the Rust binary
-through `nix develop`.
-Leave it running while a local participant starts either Week 4 task in the
-web workspace; it polls the queue and stores the generated files in private
-Storage. Deactivating the host revokes its Storage upload authority.
-`vp run local:artifact-builder --once` claims at most one job and exits;
-`--setup-only` registers the worker without starting it. This local host
-advertises no instance support, so queued Week 3 shellcoding work is untouched.
-The command refuses non-loopback Supabase endpoints and never resets the DB.
-
-The host needs a dedicated `ainigma_artifact_builder` database login,
-`worker_hosts` registration, and `worker_task_support` for each backend
-it builds. Downloads additionally need the scoped Storage uploader credential.
-The runtime image and sandbox must share the local Podman store. Week 3
-shellcoding tasks use worker-supplied `pure_random` flags; the Week 4
-artifact tasks use builder-supplied answers.
-
-```sh
-export DATABASE_URL='postgresql://builder-login:***@127.0.0.1:5432/postgres'
-export PEPPER_KEY_ID='<active verifier pepper UUID>'
-export FLAG_SALT='<persistent secret of at least 32 bytes>'
-export SUPABASE_URL='https://supabase.example.invalid'
-export SUPABASE_PUBLISHABLE_KEY='<publishable key>'
-export AINIGMA_ARTIFACT_STORAGE_TOKEN='<scoped worker upload JWT>'
-export AINIGMA_TRACK_CONTRACT="$PWD/tracks/software-hardware-security/track.toml"
-export AINIGMA_PROJECT_ROOT="$PWD/course-builds/software-hardware-security"
-nix develop -c cargo run -p ainigma-artifact-builder
-```
-
-`AINIGMA_TRACK_CONTRACT` is required. `AINIGMA_PROJECT_ROOT` is the course's
-build repository and defaults to the current directory.
-`WORKDIR` selects the worker scratch root. `AINIGMA_ARTIFACT_BUILDER_ONCE=1`
-claims at most one job for testing. The shellcoding script accepts
-`EXTRA_PLATFORMS`; shellcoding instance builds still need a Linux Podman host.
-Both Week 4 artifact builds can run as host processes on macOS.
-
-Run `nix develop -c cargo test -p ainigma-artifact-builder --all-targets` for
-contract, entrypoint, output and lease-loss tests. Run each Week 4 task's
-Python unittests with its own toolchain, from its build directory:
-`nix run path:.#python -- -m unittest`. The shared `seeded_flag.py` tests run
-from the course root with Task 1's:
-`nix run path:week-04-reverse-engineering#python -- -m unittest`. The disposable database
-and Storage flow is `vp run supabase:test:storage`; it runs the Rust worker on
-the host, analyzes the participant downloads, and grades every Task 2 stage.
-Correct submissions do not consume the failed-attempt budget, so all 12 Task 2
-answers are checked consecutively without sleeps or rate-limit bypasses.
+The end-to-end tests use a disposable Supabase project and the same Compose services as local development. See [range fixture instructions](../../cyber-range/README.md#run-the-local-fixture) and the [shared development stack](../../infra/dev/README.md). Tests do not require private challenge content or an LLM. A new run requires a current builder registration and an authorized, live sandbox and ingress route.

@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import personas from "../../dev-personas.json" with { type: "json" };
+import { totp } from "./totp.mjs";
+
+const staff = personas.find((persona) => persona.key === "staff");
+
+function unwrap({ data, error }) {
+  if (error) throw new Error(`Supabase Auth failed (${error.status}, ${error.code})`);
+  return data;
+}
+
+// Only the account belongs to the fixture. The platform owns worker identities,
+// challenge discovery, publication, runs and all state derived from them.
+export async function seedRangeOperator({ status, sql }, track) {
+  assert.match(track, /^[a-z][a-z0-9-]{2,63}$/, "Invalid operator scope");
+  assert.match(status.API_URL, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const auth = (key) =>
+    createClient(status.API_URL, key, {
+      auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+      global: {
+        fetch: (url, init) =>
+          fetch(url, { ...init, signal: AbortSignal.timeout(10_000), redirect: "error" }),
+      },
+    }).auth;
+  const credentials = { email: staff.email, password: randomBytes(32).toString("hex") + "Ab1!" };
+  const admin = auth(status.SECRET_KEY).admin;
+  const userId = staff.userId;
+  const friendlyName = "Ainigma development";
+  const existing = await admin.getUserById(userId);
+  if (existing.error?.status === 404) {
+    const { user } = unwrap(
+      await admin.createUser({
+        id: userId,
+        ...credentials,
+        email_confirm: true,
+        app_metadata: { range_dev_track: track },
+      }),
+    );
+    assert.equal(user.id, userId);
+  } else {
+    // Deleting an Auth user does not release its verified identity. Resume
+    // only this fixture's unfinished enrollment, never an existing operator.
+    const { user } = unwrap(existing);
+    assert.equal(user.email, staff.email);
+    assert.equal(user.app_metadata.range_dev_track, track);
+    const registered = sql(
+      `select exists(select from private.range_operators where user_id = :'id')
+          or exists(select from private.range_audit where action = 'provision_operator' and resource_id = :'id');`,
+      { id: userId },
+    );
+    assert.equal(registered, "f", "The development operator already exists");
+    const { factors } = unwrap(await admin.mfa.listFactors({ userId }));
+    assert.ok(factors.every((factor) => factor.friendly_name === friendlyName));
+    for (const factor of factors) {
+      unwrap(await admin.mfa.deleteFactor({ userId, id: factor.id }));
+    }
+    unwrap(await admin.updateUserById(userId, { password: credentials.password }));
+  }
+  const client = auth(status.PUBLISHABLE_KEY);
+  unwrap(await client.signInWithPassword(credentials));
+  const factor = unwrap(await client.mfa.enroll({ factorType: "totp", friendlyName }));
+  const { secret } = factor.totp;
+  unwrap(await client.mfa.challengeAndVerify({ factorId: factor.id, code: totp(secret) }));
+  unwrap(await client.signOut({ scope: "local" }));
+  const assigned = sql(
+    `begin;
+     set local role ainigma_maintenance;
+     select private.register_range_operator(:'user_id', :'track');
+     commit;`,
+    { user_id: userId, track },
+  );
+  assert.equal(assigned, userId);
+  return { credentials, secret };
+}

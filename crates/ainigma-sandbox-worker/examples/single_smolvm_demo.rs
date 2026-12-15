@@ -185,6 +185,7 @@ fn parse_service(spec: &str) -> Result<ServiceSpec> {
     Ok(ServiceSpec {
         guest_port,
         host_port: Some(host_port),
+        readiness: Default::default(),
     })
 }
 

@@ -2,7 +2,7 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
 
 export type Database = {
-  
+
   "private": {
           Tables: {
             "auth_user_links": {
@@ -37,7 +37,7 @@ isOneToOne: true
                     "category_key"?: string,"created_at"?: string,"id"?: string,"offering_id"?: string,"submission_deadline"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"category_deadline_events": {
                   Row: {
@@ -123,7 +123,7 @@ isOneToOne: false
                     "action"?: string | null,"attempt_count"?: number,"created_at"?: string,"delivery_id"?: string,"event_name"?: string,"last_error"?: string | null,"lease_token"?: string | null,"payload"?: NonNullable<Json>,"processed_at"?: string | null,"provider_kind"?: string,"state"?: Database["private"]['Enums']["external_platform_webhook_state"],"updated_at"?: string,"work_message_id"?: number | null,"work_receipt"?: number | null
                   }
                   Relationships: [
-                    
+
                   ]
                 },"ingress_allowed_worker_endpoints": {
                   Row: {
@@ -163,18 +163,18 @@ isOneToOne: false
                     "created_at"?: string,"current_process_generation"?: string | null,"database_login_role"?: unknown,"expected_peer_uid"?: number,"host_label"?: string,"ingress_host_id"?: string,"last_seen_at"?: string | null,"status"?: Database["private"]['Enums']["ingress_host_status"],"updated_at"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"ingress_sessions": {
                   Row: {
-                    "activated_at": string | null,"admitted_at": string,"close_reason": string | null,"closed_at": string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at": string | null,"ingress_host_id": string,"ingress_input_bytes": number,"ingress_lease_expires_at": string,"ingress_output_bytes": number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome": string | null,"policy_revision": number,"profile_id": string,"service_name": string,"session_id": string,"state": Database["private"]['Enums']["ingress_session_state"],"task_id": string,"ticket_generation": number,"updated_at": string,"worker_closed_at": string | null,"worker_host_id": string,"worker_input_bytes": number,"worker_lease_expires_at": string | null,"worker_output_bytes": number,"worker_process_generation": string | null
+                    "activated_at": string | null,"admitted_at": string,"close_reason": string | null,"closed_at": string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at": string | null,"ingress_host_id": string,"ingress_input_bytes": number,"ingress_lease_expires_at": string,"ingress_output_bytes": number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"managed_ticket_digest": string | null,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome": string | null,"policy_revision": number,"profile_id": string,"service_name": string,"session_id": string,"state": Database["private"]['Enums']["ingress_session_state"],"task_id": string,"ticket_generation": number | null,"updated_at": string,"worker_closed_at": string | null,"worker_host_id": string,"worker_input_bytes": number,"worker_lease_expires_at": string | null,"worker_output_bytes": number,"worker_process_generation": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "activated_at"?: string | null,"admitted_at": string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at"?: string | null,"ingress_host_id": string,"ingress_input_bytes"?: number,"ingress_lease_expires_at": string,"ingress_output_bytes"?: number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome"?: string | null,"policy_revision": number,"profile_id": string,"service_name"?: string,"session_id": string,"state"?: Database["private"]['Enums']["ingress_session_state"],"task_id": string,"ticket_generation": number,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id": string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
+                    "activated_at"?: string | null,"admitted_at": string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation": string,"endpoint_id": string,"generation_id": string,"hard_deadline_at": string,"idle_timeout_seconds": number,"ingress_closed_at"?: string | null,"ingress_host_id": string,"ingress_input_bytes"?: number,"ingress_lease_expires_at": string,"ingress_output_bytes"?: number,"ingress_process_generation": string,"instance_id": string,"instance_incarnation": string,"managed_ticket_digest"?: string | null,"max_input_bytes": number,"max_output_bytes": number,"offering_id": string,"outcome"?: string | null,"policy_revision": number,"profile_id": string,"service_name"?: string,"session_id": string,"state"?: Database["private"]['Enums']["ingress_session_state"],"task_id": string,"ticket_generation"?: number | null,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id": string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
                   }
                   Update: {
-                    "activated_at"?: string | null,"admitted_at"?: string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation"?: string,"endpoint_id"?: string,"generation_id"?: string,"hard_deadline_at"?: string,"idle_timeout_seconds"?: number,"ingress_closed_at"?: string | null,"ingress_host_id"?: string,"ingress_input_bytes"?: number,"ingress_lease_expires_at"?: string,"ingress_output_bytes"?: number,"ingress_process_generation"?: string,"instance_id"?: string,"instance_incarnation"?: string,"max_input_bytes"?: number,"max_output_bytes"?: number,"offering_id"?: string,"outcome"?: string | null,"policy_revision"?: number,"profile_id"?: string,"service_name"?: string,"session_id"?: string,"state"?: Database["private"]['Enums']["ingress_session_state"],"task_id"?: string,"ticket_generation"?: number,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id"?: string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
+                    "activated_at"?: string | null,"admitted_at"?: string,"close_reason"?: string | null,"closed_at"?: string | null,"endpoint_generation"?: string,"endpoint_id"?: string,"generation_id"?: string,"hard_deadline_at"?: string,"idle_timeout_seconds"?: number,"ingress_closed_at"?: string | null,"ingress_host_id"?: string,"ingress_input_bytes"?: number,"ingress_lease_expires_at"?: string,"ingress_output_bytes"?: number,"ingress_process_generation"?: string,"instance_id"?: string,"instance_incarnation"?: string,"managed_ticket_digest"?: string | null,"max_input_bytes"?: number,"max_output_bytes"?: number,"offering_id"?: string,"outcome"?: string | null,"policy_revision"?: number,"profile_id"?: string,"service_name"?: string,"session_id"?: string,"state"?: Database["private"]['Enums']["ingress_session_state"],"task_id"?: string,"ticket_generation"?: number | null,"updated_at"?: string,"worker_closed_at"?: string | null,"worker_host_id"?: string,"worker_input_bytes"?: number,"worker_lease_expires_at"?: string | null,"worker_output_bytes"?: number,"worker_process_generation"?: string | null
                   }
                   Relationships: [
                     {
@@ -233,7 +233,125 @@ isOneToOne: false
                     "created_at"?: string,"generation"?: number,"profile_id"?: string,"revoked_at"?: string | null,"rotated_at"?: string | null,"token"?: string,"token_digest"?: string,"updated_at"?: string
                   }
                   Relationships: [
-                    
+
+                  ]
+                },"managed_ingress_grants": {
+                  Row: {
+                    "expires_at": string,"instance_id": string,"issuer_id": string | null,"profile_id": string,"token_digest": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "expires_at": string,"instance_id": string,"issuer_id"?: string | null,"profile_id": string,"token_digest": string
+                  }
+                  Update: {
+                    "expires_at"?: string,"instance_id"?: string,"issuer_id"?: string | null,"profile_id"?: string,"token_digest"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "managed_ingress_grants_instance_id_fkey"
+      columns: ["instance_id"]
+isOneToOne: false
+      referencedRelation: "task_instances"
+      referencedColumns: ["instance_id"]
+    },{
+      foreignKeyName: "managed_ingress_grants_profile_id_fkey"
+      columns: ["profile_id"]
+isOneToOne: false
+      referencedRelation: "managed_participants"
+      referencedColumns: ["profile_id"]
+    }
+                  ]
+                },"managed_offerings": {
+                  Row: {
+                    "offering_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "offering_id": string
+                  }
+                  Update: {
+                    "offering_id"?: string
+                  }
+                  Relationships: [
+
+                  ]
+                },"managed_participants": {
+                  Row: {
+                    "deadline": string,"flag_key_id": string | null,"offering_id": string,"profile_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "deadline": string,"flag_key_id"?: string | null,"offering_id": string,"profile_id": string
+                  }
+                  Update: {
+                    "deadline"?: string,"flag_key_id"?: string | null,"offering_id"?: string,"profile_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "managed_participants_flag_key_fkey"
+      columns: ["flag_key_id"]
+isOneToOne: false
+      referencedRelation: "task_flag_keys"
+      referencedColumns: ["vault_secret_id"]
+    },{
+      foreignKeyName: "managed_participants_membership_fkey"
+      columns: ["offering_id","profile_id"]
+isOneToOne: false
+      referencedRelation: "active_participants"
+      referencedColumns: ["offering_id","profile_id"]
+    },{
+      foreignKeyName: "managed_participants_offering_fkey"
+      columns: ["offering_id"]
+isOneToOne: false
+      referencedRelation: "managed_offerings"
+      referencedColumns: ["offering_id"]
+    }
+                  ]
+                },"managed_track_members": {
+                  Row: {
+                    "scope_key": string,"track_key": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "scope_key": string,"track_key": string
+                  }
+                  Update: {
+                    "scope_key"?: string,"track_key"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "managed_track_members_scope_key_fkey"
+      columns: ["scope_key"]
+isOneToOne: false
+      referencedRelation: "tracks"
+      referencedColumns: ["track_key"]
+    }
+                  ]
+                },"managed_worker_hosts": {
+                  Row: {
+                    "track_key": string,"worker_host_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "track_key": string,"worker_host_id": string
+                  }
+                  Update: {
+                    "track_key"?: string,"worker_host_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "managed_worker_hosts_track_key_fkey"
+      columns: ["track_key"]
+isOneToOne: false
+      referencedRelation: "tracks"
+      referencedColumns: ["track_key"]
+    },{
+      foreignKeyName: "managed_worker_hosts_worker_host_id_fkey"
+      columns: ["worker_host_id"]
+isOneToOne: true
+      referencedRelation: "worker_hosts"
+      referencedColumns: ["worker_host_id"]
+    }
                   ]
                 },"offering_access_requests": {
                   Row: {
@@ -247,7 +365,7 @@ isOneToOne: false
                     "decided_at"?: string | null,"decided_by"?: string | null,"decision_reason"?: string | null,"decision_source"?: Database["private"]['Enums']["offering_access_decision_source"],"id"?: string,"offering_id"?: string,"reason"?: string | null,"requested_at"?: string,"requested_role"?: Database["private"]['Enums']["offering_membership_role"],"requester_profile_id"?: string,"status"?: "pending"|"approved"|"rejected"|"cancelled"
                   }
                   Relationships: [
-                    
+
                   ]
                 },"offering_access_settings": {
                   Row: {
@@ -261,7 +379,7 @@ isOneToOne: false
                     "enrollment_mode"?: "approval_required"|"allowlist_auto"|"closed","membership_verification"?: Database["private"]['Enums']["offering_membership_verification"],"offering_id"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"offering_announcements": {
                   Row: {
@@ -275,7 +393,7 @@ isOneToOne: false
                     "announcement_key"?: string,"created_at"?: string,"id"?: string,"offering_id"?: string,"published_at"?: string,"title"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"offering_membership_events": {
                   Row: {
@@ -289,7 +407,7 @@ isOneToOne: false
                     "actor_profile_id"?: string | null,"created_at"?: string,"event_kind"?: never,"id"?: never,"new_role"?: Database["private"]['Enums']["offering_membership_role"],"new_status"?: Database["private"]['Enums']["offering_membership_status"],"offering_id"?: string,"previous_role"?: Database["private"]['Enums']["offering_membership_role"] | null,"previous_status"?: Database["private"]['Enums']["offering_membership_status"] | null,"profile_id"?: string,"reason"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"offering_repository_provisioning": {
                   Row: {
@@ -329,7 +447,7 @@ isOneToOne: false
                     "id"?: string,"identifier_issuer"?: string,"identifier_kind"?: Database["private"]['Enums']["profile_identifier_kind"],"identifier_scheme_version"?: number,"imported_at"?: string,"imported_by"?: string | null,"normalized_identifier_value"?: string,"offering_id"?: string,"revoked_at"?: string | null,"role"?: Database["private"]['Enums']["offering_membership_role"],"source"?: string,"status"?: Database["private"]['Enums']["offering_roster_allowlist_status"]
                   }
                   Relationships: [
-                    
+
                   ]
                 },"participant_activity_events": {
                   Row: {
@@ -387,6 +505,26 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "participant_activity_events"
       referencedColumns: ["profile_id","event_id"]
+    }
+                  ]
+                },"prebuilt_task_images": {
+                  Row: {
+                    "image_digest": string,"image_ref": string,"task_version_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "image_digest": string,"image_ref": string,"task_version_id": string
+                  }
+                  Update: {
+                    "image_digest"?: string,"image_ref"?: string,"task_version_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "prebuilt_task_images_task_version_id_fkey"
+      columns: ["task_version_id"]
+isOneToOne: true
+      referencedRelation: "task_versions"
+      referencedColumns: ["id"]
     }
                   ]
                 },"profile_identifiers": {
@@ -466,6 +604,20 @@ isOneToOne: false
       referencedRelation: "tracks"
       referencedColumns: ["track_key"]
     }
+                  ]
+                },"task_flag_keys": {
+                  Row: {
+                    "created_at": string,"key_commitment": string,"vault_secret_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"key_commitment": string,"vault_secret_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"key_commitment"?: string,"vault_secret_id"?: string
+                  }
+                  Relationships: [
+
                   ]
                 },"task_generation_artifacts": {
                   Row: {
@@ -641,7 +793,7 @@ isOneToOne: false
                     "capacity_key"?: boolean,"global_resource_limit"?: number,"max_absolute_lifetime_seconds"?: number,"max_concurrent_provisioning"?: number,"max_lifetime_seconds"?: number,"provisioning_timeout_seconds"?: number,"updated_at"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"task_instance_control_operations": {
                   Row: {
@@ -745,7 +897,7 @@ isOneToOne: false
                     "profile_id"?: string,"recent_requests"?: (string)[],"scope_key"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"task_score_events": {
                   Row: {
@@ -923,7 +1075,7 @@ isOneToOne: false
                     "algorithm"?: Database["private"]['Enums']["task_verifier_algorithm"],"created_at"?: string,"pepper_key_id"?: string,"retired_at"?: string | null,"status"?: Database["private"]['Enums']["task_verifier_pepper_status"],"vault_secret_id"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"task_verifiers": {
                   Row: {
@@ -1095,14 +1247,14 @@ isOneToOne: true
                   ]
                 },"track_release_tasks": {
                   Row: {
-                    "created_at": string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
+                    "created_at": string,"service": Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
+                    "created_at"?: string,"service"?: Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   Update: {
-                    "created_at"?: string,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string
+                    "created_at"?: string,"service"?: Json | null,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string
                   }
                   Relationships: [
                     {
@@ -1157,7 +1309,7 @@ isOneToOne: false
                     "created_at"?: string,"track_key"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"worker_hosts": {
                   Row: {
@@ -1171,7 +1323,7 @@ isOneToOne: false
                     "created_at"?: string,"current_process_generation"?: string | null,"database_login_role"?: unknown,"host_label"?: string,"last_seen_at"?: string | null,"offering_id"?: string | null,"status"?: Database["private"]['Enums']["worker_host_status"],"updated_at"?: string,"worker_host_id"?: string,"worker_kind"?: Database["private"]['Enums']["worker_kind"]
                   }
                   Relationships: [
-                    
+
                   ]
                 },"worker_ingress_endpoints": {
                   Row: {
@@ -1187,6 +1339,26 @@ isOneToOne: false
                   Relationships: [
                     {
       foreignKeyName: "worker_ingress_endpoints_worker_host_id_fkey"
+      columns: ["worker_host_id"]
+isOneToOne: false
+      referencedRelation: "worker_hosts"
+      referencedColumns: ["worker_host_id"]
+    }
+                  ]
+                },"worker_release_registrations": {
+                  Row: {
+                    "process_generation": string,"release_digest": string,"worker_host_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "process_generation": string,"release_digest": string,"worker_host_id": string
+                  }
+                  Update: {
+                    "process_generation"?: string,"release_digest"?: string,"worker_host_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "worker_release_registrations_worker_host_id_fkey"
       columns: ["worker_host_id"]
 isOneToOne: false
       referencedRelation: "worker_hosts"
@@ -1228,7 +1400,7 @@ isOneToOne: false
                            "offering_id"?: string | null,"profile_id"?: string | null
                          }
                         Relationships: [
-                    
+
                   ]
                 },"auth_identities": {
                   Row: {
@@ -1242,7 +1414,13 @@ isOneToOne: false
                            "created_at"?: string | null,"id"?: string | null,"identity_data"?: Json | null,"provider"?: string | null,"provider_id"?: string | null,"updated_at"?: string | null,"user_id"?: string | null
                          }
                         Relationships: [
-                    
+                    {
+      foreignKeyName: "identities_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "auth_users"
+      referencedColumns: ["id"]
+    }
                   ]
                 },"auth_users": {
                   Row: {
@@ -1256,7 +1434,15 @@ isOneToOne: false
                            "created_at"?: string | null,"deleted_at"?: string | null,"id"?: string | null
                          }
                         Relationships: [
-                    
+
+                  ]
+                },"task_instance_images": {
+                  Row: {
+                    "generation_id": string,"image_digest": string,"image_ref": string
+                  }
+                  ComputedFields: never
+                  Relationships: [
+
                   ]
                 },"task_submission_details": {
                   Row: {
@@ -1278,6 +1464,9 @@ isOneToOne: false
             "activate_offering_membership_from_request":
 { Args: { "p_access_request_id": string,"p_reason": string }; Returns: undefined
                            },
+"active_task_verifier_pepper":
+{ Args: Record<PropertyKey, never>; Returns: string
+                           },
 "add_offering_membership":
 { Args: { "p_actor_profile_id": string,"p_offering_id": string,"p_profile_id": string,"p_reason": string,"p_role": Database["private"]['Enums']["offering_membership_role"] }; Returns: undefined
                            },
@@ -1291,6 +1480,11 @@ isOneToOne: false
       } },
 "admit_ingress_connection":
 { Args: { "p_process_generation": string,"p_session_id": string,"p_token_digest": string }; Returns: {
+              "admitted": boolean,"endpoint_generation": string,"endpoint_id": string,"expected_peer_uid": number,"hard_deadline_at": string,"idle_timeout_seconds": number,"max_input_bytes": number,"max_output_bytes": number,"policy_revision": number,"result_code": string,"retry_at": string,"session_id": string,"unix_socket_path": string
+            }[]
+                           },
+"admit_managed_ingress_connection":
+{ Args: { "p_expected_instance_id": string,"p_process_generation": string,"p_session_id": string,"p_token_digest": string }; Returns: {
               "admitted": boolean,"endpoint_generation": string,"endpoint_id": string,"expected_peer_uid": number,"hard_deadline_at": string,"idle_timeout_seconds": number,"max_input_bytes": number,"max_output_bytes": number,"policy_revision": number,"result_code": string,"retry_at": string,"session_id": string,"unix_socket_path": string
             }[]
                            },
@@ -1318,6 +1512,9 @@ isOneToOne: false
                            },
 "build_offering_repository_name":
 { Args: { "p_offering_key": string,"p_user_handle": string }; Returns: string
+                           },
+"builder_supports_track":
+{ Args: { "p_labels": Json,"p_track": string }; Returns: boolean
                            },
 "can_download_task_object":
 { Args: { "p_bucket_id": string,"p_object_name": string }; Returns: boolean
@@ -1365,13 +1562,16 @@ isOneToOne: false
                            },
 "claim_worker_ingress_session":
 { Args: { "p_process_generation": string,"p_session_id": string }; Returns: {
-              "claimed": boolean,"expected_ingress_peer_uid": number,"hard_deadline_at": string,"idle_timeout_seconds": number,"instance_id": string,"instance_incarnation": string,"max_input_bytes": number,"max_output_bytes": number,"result_code": string,"service_name": string,"worker_lease_expires_at": string
+              "claimed": boolean,"expected_ingress_peer_uid": number,"hard_deadline_at": string,"idle_timeout_seconds": number,"instance_id": string,"instance_incarnation": string,"managed_deadline_epoch": number,"managed_image_digest": string,"max_input_bytes": number,"max_output_bytes": number,"result_code": string,"service_name": string,"worker_lease_expires_at": string
             }[]
                            },
 "close_ingress_sessions":
 { Args: { "p_process_generation": string,"p_reports": Json }; Returns: {
               "session_id": string,"state": Database["private"]['Enums']["ingress_session_state"]
             }[]
+                           },
+"close_managed_participant":
+{ Args: { "p_offering_id": string,"p_profile_id": string }; Returns: undefined
                            },
 "complete_external_invitation":
 { Args: { "p_error": string,"p_invitation_id": string,"p_member_login": string,"p_message_id": number,"p_offering_id": string,"p_profile_id": string,"p_receipt": number,"p_retryable": boolean }; Returns: undefined
@@ -1442,6 +1642,9 @@ isOneToOne: false
 "enqueue_task_operation":
 { Args: { "p_generation_id": string,"p_operation_kind": Database["private"]['Enums']["task_generation_operation_kind"] }; Returns: string
                            },
+"enroll_managed_participant":
+{ Args: { "p_deadline": string,"p_offering_id": string }; Returns: string
+                           },
 "ensure_auth_user_profile":
 { Args: { "p_auth_user_id": string }; Returns: string
                            },
@@ -1464,6 +1667,11 @@ isOneToOne: false
 "finish_work":
 { Args: { "p_delay"?: number,"p_message_id": number,"p_queue": string,"p_receipt": number }; Returns: boolean
                            },
+"get_task_instance_input":
+{ Args: { "p_lease_token": string,"p_operation_id": string }; Returns: {
+              "deadline_epoch": number,"image_digest": string,"image_ref": string
+            }[]
+                           },
 "get_task_work_input":
 { Args: { "p_lease_token": string,"p_operation_id": string }; Returns: {
               "backend": string,"generation_id": string,"image_digest": string,"image_ref": string,"input_schema_version": number,"source_digest": string,"source_ref": string,"task_key": string,"task_version": string,"track_key": string
@@ -1472,10 +1680,27 @@ isOneToOne: false
 "has_offering_role":
 { Args: { "p_offering_id": string,"p_roles": (Database["private"]['Enums']["offering_membership_role"])[] }; Returns: boolean
                            },
+"heartbeat_ingress_process":
+{ Args: { "p_process_generation": string }; Returns: undefined
+                           },
+"heartbeat_worker_process":
+{ Args: { "p_process_generation": string }; Returns: undefined
+                           },
 "holds_worker_lease":
 { Args: { "p_host": Omit<Database["private"]['Tables']["worker_hosts"]['Row'], Database["private"]['Tables']["worker_hosts"]['ComputedFields']>,"p_lease_token": string,"p_leased": Omit<Database["private"]['Tables']["task_generation_operations"]['Row'], Database["private"]['Tables']["task_generation_operations"]['ComputedFields']> }; Returns: boolean
                            } |
 { Args: { "p_host": Omit<Database["private"]['Tables']["worker_hosts"]['Row'], Database["private"]['Tables']["worker_hosts"]['ComputedFields']>,"p_lease_token": string,"p_leased": Omit<Database["private"]['Tables']["task_instance_control_operations"]['Row'], Database["private"]['Tables']["task_instance_control_operations"]['ComputedFields']> }; Returns: boolean
+                           },
+"ingress_credential_valid":
+{ Args: { "p_session_id": string }; Returns: boolean
+                           },
+"instance_worker_serves_generation":
+{ Args: { "p_generation_id": string,"p_worker_host_id": string }; Returns: boolean
+                           },
+"issue_managed_ingress_ticket":
+{ Args: { "p_expires_at": string,"p_issuer_id": string,"p_profile_id": string,"p_task_id": string }; Returns: {
+              "expires_at": string,"ticket": string
+            }[]
                            },
 "jsonb_is_nonnegative_integer":
 { Args: { "p_value": Json }; Returns: boolean
@@ -1495,6 +1720,14 @@ isOneToOne: false
                            },
 "lock_active_participant":
 { Args: { "p_offering_id": string,"p_profile_id": string }; Returns: undefined
+                           },
+"lock_ingress_participants":
+{ Args: { "p_reports": Json }; Returns: (string)[]
+                           },
+"lock_ingress_route":
+{ Args: { "p_ingress_host_id": string,"p_worker_host_id": string }; Returns: {
+              "endpoint_generation": string,"endpoint_id": string,"expected_ingress_peer_uid": number,"expected_peer_uid": number,"ingress_caller": boolean,"ingress_process_generation": string,"unix_socket_path": string,"worker_caller": boolean,"worker_process_generation": string
+            }[]
                            },
 "lock_offering_key":
 { Args: { "p_offering_key": string,"p_track_key": string }; Returns: undefined
@@ -1532,6 +1765,28 @@ isOneToOne: false
 "lock_work":
 { Args: { "p_message_id": number,"p_queue": string,"p_receipt": number }; Returns: boolean
                            },
+"lock_worker_host":
+{ Args: { "p_kind": Database["private"]['Enums']["worker_kind"],"p_process_generation"?: string }; Returns: {
+              "created_at": string,
+"current_process_generation": string | null,
+"database_login_role": unknown,
+"host_label": string,
+"last_seen_at": string | null,
+"offering_id": string | null,
+"status": Database["private"]['Enums']["worker_host_status"],
+"updated_at": string,
+"worker_host_id": string,
+"worker_kind": Database["private"]['Enums']["worker_kind"]
+            }
+                          SetofOptions: {
+        from: "*"
+        to: "worker_hosts"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
+"managed_track_allowed":
+{ Args: { "p_scope": string,"p_track": string }; Returns: boolean
+                           },
 "new_ingress_ticket":
 { Args: Record<PropertyKey, never>; Returns: {
               "token": string,"token_digest": string
@@ -1559,6 +1814,9 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"pin_managed_offering":
+{ Args: { "p_offering_id": string }; Returns: undefined
+                           },
 "provision_live_offering":
 { Args: { "p_code": string,"p_ends_at"?: string,"p_external_url"?: string,"p_offering_key": string,"p_owner_auth_user_id": string,"p_starts_at"?: string,"p_status"?: Database["private"]['Enums']["offering_status"],"p_track_key": string }; Returns: string
                            },
@@ -1633,6 +1891,12 @@ isOneToOne: false
 "register_ingress_host":
 { Args: { "p_database_login_role": unknown,"p_expected_peer_uid": number,"p_host_label": string,"p_ingress_host_id": string }; Returns: string
                            },
+"register_managed_worker_host":
+{ Args: { "p_database_login_role": unknown,"p_host_label": string,"p_track_key": string,"p_worker_host_id": string }; Returns: string
+                           },
+"register_scoped_worker_host":
+{ Args: { "p_database_login_role": unknown,"p_host_label": string,"p_managed_track": string,"p_offering_id": string,"p_worker_host_id": string,"p_worker_kind": Database["private"]['Enums']["worker_kind"] }; Returns: string
+                           },
 "register_shared_task_verifier":
 { Args: { "p_expected_answer": string,"p_pepper_key_id": string,"p_stage_key": string,"p_task_version_id": string }; Returns: string
                            },
@@ -1694,6 +1958,12 @@ isOneToOne: false
 "request_auth_user_id":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
+"request_managed_task_generation":
+{ Args: { "p_idempotency_key": string,"p_profile_id": string,"p_task_id": string,"p_task_version_id": string }; Returns: string
+                           },
+"require_artifact_build_scope":
+{ Args: { "p_generation_id": string,"p_host_id": string }; Returns: string
+                           },
 "require_offering":
 { Args: { "p_offering_route_key": string,"p_roles": (Database["private"]['Enums']["offering_membership_role"])[] }; Returns: string
                            },
@@ -1716,6 +1986,16 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"reserve_ingress_connection":
+{ Args: { "p_expected_instance_id": string,"p_process_generation": string,"p_session_id": string,"p_token_digest": string }; Returns: {
+              "admitted": boolean,"endpoint_generation": string,"endpoint_id": string,"expected_peer_uid": number,"hard_deadline_at": string,"idle_timeout_seconds": number,"max_input_bytes": number,"max_output_bytes": number,"policy_revision": number,"result_code": string,"retry_at": string,"session_id": string,"unix_socket_path": string
+            }[]
+                           },
+"score_task_answer":
+{ Args: { "p_answer": string,"p_idempotency_key": string,"p_profile_id": string,"p_stage_key": string,"p_task_id": string }; Returns: {
+              "attempt_number": number,"generation_id": string,"points_awarded_denominator": string,"points_awarded_numerator": string,"stage_key": string,"submission_id": string,"submitted_at": string,"task_id": string,"verdict": Database["private"]['Enums']["task_submission_verdict"]
+            }[]
+                           },
 "send_participant_activity_broadcast":
 { Args: { "p_event_id": number,"p_profile_id": string }; Returns: undefined
                            },
@@ -1734,8 +2014,20 @@ isOneToOne: false
 "start_worker_process":
 { Args: { "p_process_generation": string }; Returns: string
                            },
+"submit_managed_task_answer":
+{ Args: { "p_answer": string,"p_idempotency_key": string,"p_profile_id": string,"p_task_id": string }; Returns: {
+              "attempt_number": number,"generation_id": string,"points_awarded_denominator": string,"points_awarded_numerator": string,"stage_key": string,"submission_id": string,"submitted_at": string,"task_id": string,"verdict": Database["private"]['Enums']["task_submission_verdict"]
+            }[]
+                           } |
+{ Args: { "p_answer": string,"p_idempotency_key": string,"p_profile_id": string,"p_stage_key": string,"p_task_id": string }; Returns: {
+              "attempt_number": number,"generation_id": string,"points_awarded_denominator": string,"points_awarded_numerator": string,"stage_key": string,"submission_id": string,"submitted_at": string,"task_id": string,"verdict": Database["private"]['Enums']["task_submission_verdict"]
+            }[]
+                           },
 "sync_auth_identity":
 { Args: { "p_identity_id": string }; Returns: string
+                           },
+"task_digest_matches":
+{ Args: { "p_left": unknown,"p_right": unknown }; Returns: boolean
                            },
 "task_download_object_name":
 { Args: { "p_generation_id": string,"p_object_digest": string,"p_output_key": string }; Returns: string
@@ -1827,6 +2119,9 @@ isOneToOne: false
 "valid_task_semver":
 { Args: { "p_value": string }; Returns: boolean
                            },
+"valid_task_service":
+{ Args: { "p_service": Json }; Returns: boolean
+                           },
 "valid_task_stage_contract":
 { Args: { "p_max_answer_bytes": number,"p_normalizer": Database["private"]['Enums']["task_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"p_type": Database["private"]['Enums']["task_stage_type"],"p_verifier_kind": Database["private"]['Enums']["task_verifier_kind"],"p_weight": number }; Returns: boolean
                            },
@@ -1841,12 +2136,21 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"worker_builds_release":
+{ Args: { "p_host_id": string,"p_release_id": string }; Returns: boolean
+                           },
+"worker_recent":
+{ Args: { "p_last_seen": string }; Returns: boolean
+                           },
+"worker_route_ready":
+{ Args: { "p_worker_host_id": string }; Returns: boolean
+                           },
 "worker_supports_task_version":
 { Args: { "p_version_id": string,"p_worker_host_id": string }; Returns: boolean
                            }
           }
           Enums: {
-            "external_invitation_method": "email"|"external_user_id","external_offering_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","external_platform_webhook_state": "queued"|"processing"|"processed"|"blocked","ingress_host_status": "active"|"draining"|"disabled","ingress_session_state": "reserved"|"active"|"closing"|"closed","ingress_transport_kind": "local_unix"|"remote_mtls","offering_access_authorization_status": "preauthorized"|"not_preauthorized"|"unverified","offering_access_decision_source": "owner"|"allowlist","offering_membership_event_kind": "created"|"transitioned","offering_membership_revocation_source": "staff"|"eligibility_check","offering_membership_role": "owner"|"staff"|"participant","offering_membership_status": "active"|"suspended"|"revoked","offering_membership_verification": "external_membership"|"approval_only","offering_roster_allowlist_status": "active"|"revoked","offering_status": "draft"|"published"|"archived","participant_activity_kind": "artifact_ready"|"instance_ready"|"repository_ready"|"offering_access_granted"|"task_completed","profile_identifier_kind": "email"|"external_user_id"|"external_user_handle"|"student_identifier","repository_provisioning_state": "queued"|"provisioning"|"retry_wait"|"ready"|"blocked","task_availability": "draft"|"enabled"|"disabled","task_backend": "static"|"artifact"|"instance","task_completion_source": "bookmark"|"solve"|"review","task_generation_operation_kind": "build_task_artifact"|"provision_instance","task_generation_operation_status": "queued"|"claimed"|"completed"|"failed"|"cancelled","task_generation_output_kind": "download"|"instruction_data","task_generation_slot": "current"|"pending","task_generation_status": "pending"|"ready"|"failed"|"cancelled"|"superseded","task_instance_control_kind": "stop"|"restart","task_instance_control_status": "queued"|"claimed"|"completed"|"cancelled","task_instance_state": "provisioning"|"ready"|"cleanup_pending"|"stopped","task_normalizer": "exact-v1"|"trim-v1","task_progress_source": "solve"|"review","task_progress_status": "not_started"|"in_progress"|"completed","task_score_event_kind": "solve"|"revoke"|"restore"|"review","task_scoring_mode": "automatic"|"manual","task_stage_type": "generated_answer"|"shared_answer"|"bookmark","task_submission_verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review","task_verifier_algorithm": "hmac-sha256-v1","task_verifier_kind": "shared"|"generated","task_verifier_pepper_status": "active"|"retired","worker_host_status": "active"|"draining"|"disabled","worker_kind": "artifact_builder"|"instance_worker"
+            "external_invitation_method": "email"|"external_user_id","external_offering_access_state": "not_started"|"invitation_pending"|"sso_required"|"active"|"failed"|"revoked","external_platform_webhook_state": "queued"|"processing"|"processed"|"blocked","ingress_host_status": "active"|"draining"|"disabled","ingress_session_state": "reserved"|"active"|"closing"|"closed","ingress_transport_kind": "local_unix"|"remote_mtls","offering_access_authorization_status": "preauthorized"|"not_preauthorized"|"unverified","offering_access_decision_source": "owner"|"allowlist","offering_membership_event_kind": "created"|"transitioned","offering_membership_revocation_source": "staff"|"eligibility_check"|"managed_closure","offering_membership_role": "owner"|"staff"|"participant","offering_membership_status": "active"|"suspended"|"revoked","offering_membership_verification": "external_membership"|"approval_only","offering_roster_allowlist_status": "active"|"revoked","offering_status": "draft"|"published"|"archived","participant_activity_kind": "artifact_ready"|"instance_ready"|"repository_ready"|"offering_access_granted"|"task_completed","profile_identifier_kind": "email"|"external_user_id"|"external_user_handle"|"student_identifier","repository_provisioning_state": "queued"|"provisioning"|"retry_wait"|"ready"|"blocked","task_availability": "draft"|"enabled"|"disabled","task_backend": "static"|"artifact"|"instance","task_completion_source": "bookmark"|"solve"|"review","task_generation_operation_kind": "build_task_artifact"|"provision_instance","task_generation_operation_status": "queued"|"claimed"|"completed"|"failed"|"cancelled","task_generation_output_kind": "download"|"instruction_data","task_generation_slot": "current"|"pending","task_generation_status": "pending"|"ready"|"failed"|"cancelled"|"superseded","task_instance_control_kind": "stop"|"restart","task_instance_control_status": "queued"|"claimed"|"completed"|"cancelled","task_instance_state": "provisioning"|"ready"|"cleanup_pending"|"stopped","task_normalizer": "exact-v1"|"trim-v1","task_progress_source": "solve"|"review","task_progress_status": "not_started"|"in_progress"|"completed","task_score_event_kind": "solve"|"revoke"|"restore"|"review","task_scoring_mode": "automatic"|"manual","task_stage_type": "generated_answer"|"shared_answer"|"bookmark","task_submission_verdict": "correct"|"incorrect"|"invalid_format"|"verifier_error"|"submitted_for_review","task_verifier_algorithm": "hmac-sha256-v1","task_verifier_kind": "shared"|"generated","task_verifier_pepper_status": "active"|"retired","worker_host_status": "active"|"draining"|"disabled","worker_kind": "artifact_builder"|"instance_worker"
           }
           CompositeTypes: {
             "exact_fraction_input": {
@@ -1968,7 +2272,7 @@ export type CompositeTypes<
 export const Constants = {
   "private": {
           Enums: {
-            "external_invitation_method": ["email", "external_user_id"],"external_offering_access_state": ["not_started", "invitation_pending", "sso_required", "active", "failed", "revoked"],"external_platform_webhook_state": ["queued", "processing", "processed", "blocked"],"ingress_host_status": ["active", "draining", "disabled"],"ingress_session_state": ["reserved", "active", "closing", "closed"],"ingress_transport_kind": ["local_unix", "remote_mtls"],"offering_access_authorization_status": ["preauthorized", "not_preauthorized", "unverified"],"offering_access_decision_source": ["owner", "allowlist"],"offering_membership_event_kind": ["created", "transitioned"],"offering_membership_revocation_source": ["staff", "eligibility_check"],"offering_membership_role": ["owner", "staff", "participant"],"offering_membership_status": ["active", "suspended", "revoked"],"offering_membership_verification": ["external_membership", "approval_only"],"offering_roster_allowlist_status": ["active", "revoked"],"offering_status": ["draft", "published", "archived"],"participant_activity_kind": ["artifact_ready", "instance_ready", "repository_ready", "offering_access_granted", "task_completed"],"profile_identifier_kind": ["email", "external_user_id", "external_user_handle", "student_identifier"],"repository_provisioning_state": ["queued", "provisioning", "retry_wait", "ready", "blocked"],"task_availability": ["draft", "enabled", "disabled"],"task_backend": ["static", "artifact", "instance"],"task_completion_source": ["bookmark", "solve", "review"],"task_generation_operation_kind": ["build_task_artifact", "provision_instance"],"task_generation_operation_status": ["queued", "claimed", "completed", "failed", "cancelled"],"task_generation_output_kind": ["download", "instruction_data"],"task_generation_slot": ["current", "pending"],"task_generation_status": ["pending", "ready", "failed", "cancelled", "superseded"],"task_instance_control_kind": ["stop", "restart"],"task_instance_control_status": ["queued", "claimed", "completed", "cancelled"],"task_instance_state": ["provisioning", "ready", "cleanup_pending", "stopped"],"task_normalizer": ["exact-v1", "trim-v1"],"task_progress_source": ["solve", "review"],"task_progress_status": ["not_started", "in_progress", "completed"],"task_score_event_kind": ["solve", "revoke", "restore", "review"],"task_scoring_mode": ["automatic", "manual"],"task_stage_type": ["generated_answer", "shared_answer", "bookmark"],"task_submission_verdict": ["correct", "incorrect", "invalid_format", "verifier_error", "submitted_for_review"],"task_verifier_algorithm": ["hmac-sha256-v1"],"task_verifier_kind": ["shared", "generated"],"task_verifier_pepper_status": ["active", "retired"],"worker_host_status": ["active", "draining", "disabled"],"worker_kind": ["artifact_builder", "instance_worker"]
+            "external_invitation_method": ["email", "external_user_id"],"external_offering_access_state": ["not_started", "invitation_pending", "sso_required", "active", "failed", "revoked"],"external_platform_webhook_state": ["queued", "processing", "processed", "blocked"],"ingress_host_status": ["active", "draining", "disabled"],"ingress_session_state": ["reserved", "active", "closing", "closed"],"ingress_transport_kind": ["local_unix", "remote_mtls"],"offering_access_authorization_status": ["preauthorized", "not_preauthorized", "unverified"],"offering_access_decision_source": ["owner", "allowlist"],"offering_membership_event_kind": ["created", "transitioned"],"offering_membership_revocation_source": ["staff", "eligibility_check", "managed_closure"],"offering_membership_role": ["owner", "staff", "participant"],"offering_membership_status": ["active", "suspended", "revoked"],"offering_membership_verification": ["external_membership", "approval_only"],"offering_roster_allowlist_status": ["active", "revoked"],"offering_status": ["draft", "published", "archived"],"participant_activity_kind": ["artifact_ready", "instance_ready", "repository_ready", "offering_access_granted", "task_completed"],"profile_identifier_kind": ["email", "external_user_id", "external_user_handle", "student_identifier"],"repository_provisioning_state": ["queued", "provisioning", "retry_wait", "ready", "blocked"],"task_availability": ["draft", "enabled", "disabled"],"task_backend": ["static", "artifact", "instance"],"task_completion_source": ["bookmark", "solve", "review"],"task_generation_operation_kind": ["build_task_artifact", "provision_instance"],"task_generation_operation_status": ["queued", "claimed", "completed", "failed", "cancelled"],"task_generation_output_kind": ["download", "instruction_data"],"task_generation_slot": ["current", "pending"],"task_generation_status": ["pending", "ready", "failed", "cancelled", "superseded"],"task_instance_control_kind": ["stop", "restart"],"task_instance_control_status": ["queued", "claimed", "completed", "cancelled"],"task_instance_state": ["provisioning", "ready", "cleanup_pending", "stopped"],"task_normalizer": ["exact-v1", "trim-v1"],"task_progress_source": ["solve", "review"],"task_progress_status": ["not_started", "in_progress", "completed"],"task_score_event_kind": ["solve", "revoke", "restore", "review"],"task_scoring_mode": ["automatic", "manual"],"task_stage_type": ["generated_answer", "shared_answer", "bookmark"],"task_submission_verdict": ["correct", "incorrect", "invalid_format", "verifier_error", "submitted_for_review"],"task_verifier_algorithm": ["hmac-sha256-v1"],"task_verifier_kind": ["shared", "generated"],"task_verifier_pepper_status": ["active", "retired"],"worker_host_status": ["active", "draining", "disabled"],"worker_kind": ["artifact_builder", "instance_worker"]
           }
         }
 } as const

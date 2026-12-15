@@ -1,0 +1,27 @@
+<section class="card section-card" id="run-comparison" aria-labelledby="comparison-heading" hidden>
+  <div class="section-header">
+    <h2 id="comparison-heading">Compare ranked runs</h2>
+    <button class="button secondary" id="clear-comparison" type="button" disabled>Clear comparison</button>
+  </div>
+  <div class="comparison-selects">
+    <div>
+      <label for="compare-first">First run</label>
+      <select id="compare-first"></select>
+    </div>
+    <div>
+      <label for="compare-second">Second run</label>
+      <select id="compare-second"></select>
+    </div>
+  </div>
+  <p class="feedback" id="comparison-status" role="status"></p>
+  <table class="comparison-table" id="comparison-table" aria-label="Run comparison" hidden>
+    <thead>
+      <tr>
+        <th scope="col">Measurement</th>
+        <th scope="col">First run</th>
+        <th scope="col">Second run</th>
+      </tr>
+    </thead>
+    <tbody id="comparison-rows"></tbody>
+  </table>
+</section>

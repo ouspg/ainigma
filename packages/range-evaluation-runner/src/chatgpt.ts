@@ -1,0 +1,177 @@
+import { execFile } from "node:child_process";
+import { isAbsolute, join } from "node:path";
+import { z } from "zod";
+import { usageSchema } from "./lifecycle.ts";
+import {
+  modelSelection,
+  type ModelProvider,
+  type ModelResponse,
+  type ModelSelection,
+} from "./model.ts";
+import { answer } from "./protocol.ts";
+
+// Stable public codes cross the host bundle boundary. The controller stops the
+// batch, settles the current trial and leaves later trials pending.
+export class SignInRequired extends Error {
+  readonly code = "PLAN_SIGN_IN";
+}
+export class PlanLimit extends Error {
+  readonly code = "PLAN_LIMIT";
+}
+export class PlanUnavailable extends Error {
+  readonly code = "PLAN_UNAVAILABLE";
+}
+
+const maxMessageBytes = 256 * 1024;
+type Request = ModelSelection &
+  ({ action: "complete"; prompt: string; schema?: object } | { action: "prepare_codex" });
+const failure = z.strictObject({
+  error: z.enum([
+    "limited",
+    "sign_in_required",
+    "unavailable",
+    "invalid_selection",
+    "inference_failed",
+  ]),
+});
+const completion = z.strictObject({
+  text: z.string().min(1),
+  usage: usageSchema.refine((value) => value.tool_calls === 0),
+});
+const grant = z.strictObject({
+  access_token: z
+    .string()
+    .max(32_768)
+    .regex(/^[\w.~/+-]+=*$/),
+  account_id: z
+    .string()
+    .regex(/^[A-Za-z0-9._-]{1,255}$/)
+    .optional(),
+});
+export type CodexGrant = z.infer<typeof grant>;
+
+// One command per decision. Only the trusted Rust executable receives the
+// database settings. Never return process diagnostics, raw bytes or parse errors.
+async function command(request: Request, signal: AbortSignal): Promise<unknown> {
+  const binary =
+    process.env["RANGE_API_BIN"] ??
+    join(process.env["CARGO_TARGET_DIR"] ?? "", "debug", "ainigma-range-api");
+  const owner = process.env["RANGE_CATALOG_OWNER"];
+  const url = process.env["RANGE_DATABASE_URL"];
+  if (!isAbsolute(binary) || !owner || !z.guid().safeParse(owner).success || !url)
+    throw new Error("Missing or invalid plan settings");
+  const input = JSON.stringify(request);
+  if (Buffer.byteLength(input) > maxMessageBytes) throw new Error("Oversized plan command");
+  signal.throwIfAborted();
+  const output = await new Promise<Buffer>((resolve, reject) => {
+    let stopping = false;
+    let grace: NodeJS.Timeout | undefined;
+    const child = execFile(
+      binary,
+      ["plan"],
+      {
+        env: { RANGE_CATALOG_OWNER: owner, RANGE_DATABASE_URL: url },
+        encoding: "buffer",
+        killSignal: "SIGKILL",
+        maxBuffer: maxMessageBytes,
+      },
+      (error, stdout) => {
+        signal.removeEventListener("abort", stop);
+        clearTimeout(grace);
+        if (error || stopping) reject(new Error("Plan command failed"));
+        else resolve(stdout);
+      },
+    );
+    // Rust may need to finish saving a single-use refresh token. Wait for
+    // close even when cancelled, with a hard limit on that final write.
+    function stop() {
+      if (stopping) return;
+      stopping = true;
+      if (child.kill("SIGTERM")) grace = setTimeout(() => child.kill("SIGKILL"), 60_000);
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    child.stdin!.once("error", stop);
+    child.stdin!.end(input);
+  });
+  const reply: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(output));
+  const result = failure.safeParse(reply);
+  if (!result.success) return reply;
+  switch (result.data.error) {
+    case "limited":
+      throw new PlanLimit();
+    case "sign_in_required":
+      throw new SignInRequired();
+    case "unavailable":
+      throw new PlanUnavailable();
+    case "invalid_selection":
+    case "inference_failed":
+      throw new Error("ChatGPT inference failed");
+  }
+}
+
+export function responseText(text: string, schema: z.ZodType | undefined) {
+  if (schema === undefined) {
+    if (Buffer.byteLength(text) > 64 * 1024) throw new Error("Oversized text");
+    return text;
+  }
+  const decision = schema.parse(JSON.parse(answer.shape.text.parse(text)));
+  return answer.shape.text.parse(JSON.stringify(decision));
+}
+
+export function planProvider(
+  requested: ModelSelection,
+  name: "ChatGPT" | "Codex",
+  turn: (selection: ModelSelection, prompt: string, signal: AbortSignal) => Promise<ModelResponse>,
+): ModelProvider {
+  const parsed = modelSelection.safeParse(requested);
+  if (!parsed.success) throw new Error("Invalid " + name + " model");
+  const selection = parsed.data;
+  return {
+    id: "chatgpt:" + selection.model,
+    ...(selection.effort === undefined ? {} : { effort: selection.effort }),
+    async infer(prompt, parent) {
+      const signal = AbortSignal.any([parent, AbortSignal.timeout(90_000)]);
+      try {
+        signal.throwIfAborted();
+        if (typeof prompt !== "string" || Buffer.byteLength(prompt) > 32 * 1024 || !prompt.trim())
+          throw new Error("Invalid prompt");
+        const response = await turn(selection, prompt, signal);
+        signal.throwIfAborted();
+        return response;
+      } catch (error) {
+        if (error instanceof PlanLimit)
+          throw new PlanLimit("Check ChatGPT usage at https://chatgpt.com/settings/usage");
+        if (error instanceof PlanUnavailable) throw new PlanUnavailable("ChatGPT plan unavailable");
+        if (error instanceof SignInRequired)
+          throw new SignInRequired("Connect ChatGPT in the operator catalog");
+        throw new Error(
+          signal.aborted ? "ChatGPT cancelled or timed out" : "ChatGPT inference failed",
+        );
+      }
+    },
+  };
+}
+
+export async function prepareCodex(
+  selection: ModelSelection,
+  signal: AbortSignal,
+): Promise<CodexGrant> {
+  return grant.parse(await command({ action: "prepare_codex", ...selection }, signal));
+}
+
+/** The direct path never receives a credential. Rust checks the selection and runs the turn. */
+export function chatgpt(requested: ModelSelection, schema?: z.ZodType): ModelProvider {
+  return planProvider(requested, "ChatGPT", async (selection, prompt, signal) => {
+    const reply = await command(
+      {
+        action: "complete",
+        ...selection,
+        prompt,
+        ...(schema === undefined ? {} : { schema: z.toJSONSchema(schema) }),
+      },
+      signal,
+    );
+    const { text, usage } = completion.parse(reply);
+    return { text: responseText(text, schema), usage };
+  });
+}

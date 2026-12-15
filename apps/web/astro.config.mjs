@@ -111,6 +111,9 @@ export default defineConfig({
     ],
   },
   vite: {
+    define: {
+      "import.meta.env.AINIGMA_BUILD_FINNISH": featureFlags.finnish,
+    },
     build: {
       rolldownOptions: {
         onLog(level, log, defaultHandler) {

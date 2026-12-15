@@ -10,21 +10,28 @@
 pub(crate) mod fake;
 mod podman;
 mod podman_cli;
+mod readiness;
 #[cfg(feature = "smolvm")]
 pub mod smolvm;
 
-use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec, WorkerError};
-use std::net::{SocketAddr, TcpStream};
+use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec, ServiceSpec, WorkerError};
+use readiness::wait_for_loopback_service;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 pub use podman::PodmanBackend;
 #[cfg(feature = "smolvm")]
 pub use smolvm::SmolVmBackend;
 
-/// The label every sandbox of this worker carries; nothing else is touched.
-pub(crate) const MANAGED_LABEL: (&str, &str) = ("io.ainigma.sandbox.managed", "v1");
+// Only the Podman-only infra/dev build can use the development socket.
+// Builds that include SmolVM (including --all-features) stay local.
+const DEV_PODMAN: bool = cfg!(all(feature = "dev-podman", not(feature = "smolvm")));
+
+/// Keep development inventory separate even when the host runs both workers.
+pub(crate) const MANAGED_LABEL: (&str, &str) = (
+    "io.ainigma.sandbox.managed",
+    if DEV_PODMAN { "dev-v1" } else { "v1" },
+);
 /// The label that records a sandbox's [`SandboxSpec`] as JSON.
 pub(crate) const SPEC_LABEL: &str = "io.ainigma.sandbox.spec";
 
@@ -48,7 +55,7 @@ impl ListedSandbox {
     ) -> Self {
         let name = InstanceId::from(name.into());
         let spec = spec_label
-            .and_then(|label| serde_json::from_str::<SandboxSpec>(label).ok())
+            .and_then(parse_spec_label)
             .filter(|spec| spec.instance_id() == name);
         Self {
             name,
@@ -56,6 +63,30 @@ impl ListedSandbox {
             running,
         }
     }
+}
+
+/// Both engines store the same JSON. Older labels have no readiness field.
+/// Restore their original policy before comparing immutable specifications.
+fn parse_spec_label(label: &str) -> Option<SandboxSpec> {
+    if let Ok(spec) = serde_json::from_str(label) {
+        return Some(spec);
+    }
+    let mut old: serde_json::Value = serde_json::from_str(label).ok()?;
+    let isolation = serde_json::from_value(old["isolation"].clone()).ok()?;
+    let service = old.get_mut("service")?.as_object_mut()?;
+    if service.contains_key("readiness") {
+        return None;
+    }
+    let guest_port = serde_json::from_value(service.get("guest_port")?.clone()).ok()?;
+    let legacy = ServiceSpec::legacy(isolation, guest_port);
+    if legacy.guest_port != guest_port {
+        return None;
+    }
+    service.insert(
+        "readiness".into(),
+        serde_json::to_value(legacy.readiness).ok()?,
+    );
+    serde_json::from_value(old).ok()
 }
 
 /// The [`SPEC_LABEL`] value that records `spec`.
@@ -118,55 +149,10 @@ pub(crate) fn state_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/var/lib/ainigma-sandbox-worker"))
 }
 
-/// Verify the declared service through the exact loopback route handed to
-/// ingress. This runs on a bounded provisioning thread, never the async
-/// coordinator. A TCP accept is the runtime-neutral readiness contract.
-pub(crate) fn wait_for_loopback_service(spec: &SandboxSpec, runtime: &'static str) -> Result<()> {
-    const READY_TIMEOUT: Duration = Duration::from_secs(30);
-    wait_for_loopback_service_with_timeout(spec, runtime, READY_TIMEOUT)
-}
-
-fn wait_for_loopback_service_with_timeout(
-    spec: &SandboxSpec,
-    runtime: &'static str,
-    ready_timeout: Duration,
-) -> Result<()> {
-    const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
-    const RETRY_DELAY: Duration = Duration::from_millis(50);
-
-    let Some(host_port) = spec.service.as_ref().and_then(|service| service.host_port) else {
-        return Ok(());
-    };
-    let address = SocketAddr::from(([127, 0, 0, 1], host_port));
-    let deadline = Instant::now() + ready_timeout;
-    let mut last_error = None;
-    while Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match TcpStream::connect_timeout(&address, remaining.min(PROBE_TIMEOUT)) {
-            Ok(stream) => {
-                drop(stream);
-                return Ok(());
-            }
-            Err(error) => last_error = Some(error),
-        }
-        std::thread::sleep(RETRY_DELAY.min(deadline.saturating_duration_since(Instant::now())));
-    }
-    Err(crate::WorkerError::SandboxRuntime {
-        runtime,
-        detail: format!(
-            "service on {address} did not accept a connection within {}s: {}",
-            ready_timeout.as_secs_f64(),
-            last_error
-                .map(|error| error.to_string())
-                .unwrap_or_else(|| "no probe completed".into())
-        ),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ImageRef, IsolationProfile, ResourceSpec, ServiceSpec};
+    use crate::{ImageRef, IsolationProfile, ResourceSpec};
 
     fn service_spec(host_port: Option<u16>) -> SandboxSpec {
         SandboxSpec {
@@ -181,6 +167,7 @@ mod tests {
             service: Some(ServiceSpec {
                 guest_port: 31337,
                 host_port,
+                readiness: Default::default(),
             }),
         }
     }
@@ -207,6 +194,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn old_labels_restore_their_original_probe_and_never_mask_invalid_readiness() {
+        use ainigma_task_service::Readiness;
+
+        for (profile, port, expected) in [
+            (IsolationProfile::Standard, 31337, Readiness::Tcp {}),
+            (IsolationProfile::SetuidExercise, 31337, Readiness::Tcp {}),
+            (
+                IsolationProfile::RangeHttp {
+                    deadline_epoch: 4_000_000_000,
+                },
+                8080,
+                Readiness::legacy_http(),
+            ),
+        ] {
+            let mut spec = service_spec(Some(40000));
+            spec.isolation = profile;
+            let service = spec.service.as_mut().unwrap();
+            service.guest_port = port;
+            service.readiness = expected;
+            let mut label = serde_json::to_value(&spec).unwrap();
+            label["service"]
+                .as_object_mut()
+                .unwrap()
+                .remove("readiness");
+            let listed = |label: &serde_json::Value| {
+                ListedSandbox::new(
+                    spec.instance_id().as_str(),
+                    Some(&label.to_string()),
+                    Some(true),
+                )
+                .spec
+            };
+            assert_eq!(listed(&label).as_ref(), Some(&spec));
+            if matches!(profile, IsolationProfile::RangeHttp { .. }) {
+                label["service"]["guest_port"] = 8081.into();
+                assert!(listed(&label).is_none());
+                label["service"]["guest_port"] = port.into();
+            }
+            label["service"]["readiness"] = serde_json::Value::Null;
+            assert!(listed(&label).is_none());
+            label["service"]["readiness"] = serde_json::json!({"type":"ssh","key":"private"});
+            assert!(listed(&label).is_none());
+        }
+    }
+
     #[cfg(feature = "smolvm")]
     #[test]
     fn the_vm_runtime_selects_the_vm_backend() {
@@ -222,31 +255,5 @@ mod tests {
             backend_for(SandboxRuntime::Podman).runtime(),
             SandboxRuntime::Podman
         );
-    }
-
-    #[test]
-    fn readiness_uses_the_worker_owned_loopback_port() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        wait_for_loopback_service_with_timeout(
-            &service_spec(Some(port)),
-            "test",
-            Duration::from_millis(100),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn readiness_fails_closed_when_the_service_is_absent() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let error = wait_for_loopback_service_with_timeout(
-            &service_spec(Some(port)),
-            "test",
-            Duration::from_millis(20),
-        )
-        .expect_err("an absent service must not become ready");
-        assert!(error.to_string().contains("did not accept"));
     }
 }

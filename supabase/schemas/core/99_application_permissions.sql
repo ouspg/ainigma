@@ -10,6 +10,13 @@
 grant select on private.auth_users, private.auth_identities to ainigma_function_owner;
 grant select on private.task_submission_details to ainigma_function_owner;
 grant select on private.active_participants to ainigma_function_owner;
+grant select on private.task_instance_images to ainigma_function_owner;
+grant select, insert on private.managed_offerings, private.managed_participants to ainigma_function_owner;
+-- Only historical identifiers are readable. The old payloads cannot be
+-- used to deliver an image or to issue a flag.
+grant select (vault_secret_id) on private.task_flag_keys to ainigma_function_owner;
+grant select (task_version_id) on private.prebuilt_task_images to ainigma_function_owner;
+grant select, insert, update, delete on private.managed_ingress_grants to ainigma_function_owner;
 grant select, insert, update on public.profiles to ainigma_function_owner;
 grant select, insert on private.auth_user_links to ainigma_function_owner;
 grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
@@ -28,6 +35,9 @@ grant select, insert, update on private.category_participant_extensions to ainig
 grant select, insert on private.category_deadline_events to ainigma_function_owner;
 grant select, insert, update on private.tasks to ainigma_function_owner;
 grant select, insert, update on private.worker_hosts to ainigma_function_owner;
+grant select, insert on private.managed_worker_hosts to ainigma_function_owner;
+grant select, insert, delete on private.worker_release_registrations to ainigma_function_owner;
+grant select on private.managed_track_members to ainigma_function_owner;
 grant select, insert, update on private.worker_task_support to ainigma_function_owner;
 grant select, insert, update on private.task_participant_states to ainigma_function_owner;
 grant select, insert, update on private.task_generations to ainigma_function_owner;
@@ -56,6 +66,7 @@ grant usage, select on sequence private.task_score_events_score_event_id_seq to 
 -- WORKER AND PUBLISHER API
 grant execute on function private.claim_next_task_work(uuid, text, integer, jsonb), private.get_task_work_input(uuid, uuid)
   to ainigma_artifact_builder, ainigma_instance_worker;
+grant execute on function private.get_task_instance_input(uuid, uuid) to ainigma_instance_worker;
 grant execute on function private.register_task_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb)
   to ainigma_artifact_builder;
 grant execute on function private.task_download_object_name(uuid, text, text)
@@ -88,7 +99,9 @@ to authenticated;
 grant usage on schema private to ainigma_ingress;
 grant execute on function
   private.start_ingress_process(uuid),
+  private.heartbeat_ingress_process(uuid),
   private.admit_ingress_connection(bytea, uuid, uuid),
+  private.admit_managed_ingress_connection(bytea, uuid, uuid, uuid),
   private.renew_ingress_sessions(uuid, jsonb),
   private.close_ingress_sessions(uuid, jsonb)
 to ainigma_ingress;
@@ -142,10 +155,12 @@ grant execute on function private.publish_offering_tasks(text, jsonb) to ainigma
 grant execute on function private.register_shared_task_verifier(uuid, text, text, uuid) to ainigma_publisher;
 
 grant execute on function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) to ainigma_maintenance;
+grant execute on function private.register_managed_worker_host(uuid, name, text, text) to ainigma_maintenance;
 grant execute on function private.bind_instance_worker_offering(uuid, uuid) to ainigma_maintenance;
 grant execute on function private.register_worker_task_support(uuid, private.task_backend, private.task_capability[], jsonb) to ainigma_maintenance;
 grant usage on schema private to ainigma_artifact_builder, ainigma_instance_worker;
 grant execute on function private.start_worker_process(uuid) to ainigma_artifact_builder, ainigma_instance_worker;
+grant execute on function private.heartbeat_worker_process(uuid) to ainigma_artifact_builder, ainigma_instance_worker;
 grant execute on function private.validate_task_bookmark_stage() to ainigma_function_owner;
 grant execute on function private.normalize_task_answer(private.task_normalizer, text),
   private.task_hmac_digest(uuid, text),

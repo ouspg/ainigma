@@ -1,7 +1,9 @@
 use crate::error::{Result, WorkerError};
+use ainigma_task_service::Readiness;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub const DEFAULT_CPUS: u8 = 1;
@@ -61,6 +63,26 @@ pub enum IsolationProfile {
     /// Shellcode exercises whose intended path executes a setuid binary.
     /// This omits only `no-new-privileges`; all other containment remains.
     SetuidExercise,
+    /// Assigned by a fenced range delivery. Only the public deadline enters
+    /// engine state. Generation images already contain their private inputs.
+    /// The historical name is part of the engine label, independent of the probe.
+    RangeHttp { deadline_epoch: u64 },
+}
+
+impl IsolationProfile {
+    /// Also used when routing an adopted sandbox. A stale engine record
+    /// cannot extend the absolute deadline supplied by the database.
+    pub(crate) fn remaining(self) -> Result<Option<Duration>> {
+        let Self::RangeHttp { deadline_epoch } = self else {
+            return Ok(None);
+        };
+        let remaining = UNIX_EPOCH
+            .checked_add(Duration::from_secs(deadline_epoch))
+            .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| WorkerError::InvalidSpec("range deadline expired".into()))?;
+        Ok(Some(remaining))
+    }
 }
 
 impl FromStr for IsolationProfile {
@@ -173,11 +195,38 @@ impl ResourceSpec {
 
 /// A guest TCP service mapped to a worker-owned loopback host port.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ServiceSpec {
     /// Port the guest's service listens on.
     pub guest_port: u16,
     /// Host loopback port allocated from the worker-owned range.
     pub host_port: Option<u16>,
+    /// Checked on both initial launch and reconnect.
+    pub readiness: Readiness,
+}
+
+impl ServiceSpec {
+    /// Host-port allocation is optional only before the supervisor admits a launch.
+    pub(crate) fn allocated_port(&self) -> Result<u16> {
+        self.host_port.ok_or_else(|| {
+            WorkerError::InvalidSpec("service requires an allocated host port".into())
+        })
+    }
+
+    /// Defaults for releases and engine labels predating service declarations.
+    pub(crate) fn legacy(isolation: IsolationProfile, teaching_port: u16) -> Self {
+        let (guest_port, readiness) = match isolation {
+            IsolationProfile::RangeHttp { .. } => (8080, Readiness::legacy_http()),
+            IsolationProfile::Standard | IsolationProfile::SetuidExercise => {
+                (teaching_port, Readiness::Tcp {})
+            }
+        };
+        Self {
+            guest_port,
+            host_port: None,
+            readiness,
+        }
+    }
 }
 
 /// Runtime-neutral image inputs. Backends resolve these without giving a
@@ -246,6 +295,17 @@ impl SandboxSpec {
     pub fn validate(&self) -> Result<()> {
         self.image.validate()?;
         self.resources.validate()?;
+        self.isolation.remaining()?;
+        if matches!(self.isolation, IsolationProfile::RangeHttp { .. })
+            && (self.runtime != SandboxRuntime::Podman
+                || !matches!(self.image, ImageRef::Local(_))
+                || self.resources != ResourceSpec::default()
+                || self.service.is_none())
+        {
+            return Err(WorkerError::InvalidSpec(
+                "unsupported range sandbox profile".into(),
+            ));
+        }
         self.validate_service()
     }
 
@@ -323,6 +383,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(PORT_RANGE_START),
+            readiness: Readiness::Ssh {},
         });
         let recorded = serde_json::to_string(&value).expect("serialize");
         assert_eq!(
@@ -385,6 +446,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 0,
             host_port: None,
+            readiness: Readiness::Tcp {},
         });
         let error = value
             .validate()
@@ -398,6 +460,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(9999),
+            readiness: Readiness::Tcp {},
         });
         let error = value
             .validate()
@@ -411,6 +474,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: Some(PORT_RANGE_START),
+            readiness: Readiness::Tcp {},
         });
         value
             .validate()
@@ -452,6 +516,7 @@ mod tests {
         value.service = Some(ServiceSpec {
             guest_port: 31337,
             host_port: None,
+            readiness: Readiness::Tcp {},
         });
         value
             .validate()

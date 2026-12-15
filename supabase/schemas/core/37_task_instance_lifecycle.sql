@@ -475,10 +475,11 @@ begin
   if p_control_operation_id is null or p_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_renewal'; end if;
-  v_host := private.require_worker_host('instance_worker');
+  v_host := private.lock_worker_host('instance_worker');
   update private.task_instance_control_operations as control
   set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
   where control.control_operation_id = p_control_operation_id and control.status = 'claimed'
+    and private.instance_worker_serves_generation(v_host.worker_host_id, control.generation_id)
     and private.holds_worker_lease(v_host, control, p_lease_token) and control.lease_expires_at > clock_timestamp()
   returning control.lease_expires_at into v_expires_at;
   if not found then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
@@ -507,14 +508,16 @@ begin
   if p_control_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_cleanup_claim'; end if;
-  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  v_host := private.lock_worker_host('instance_worker', p_process_generation);
   v_worker_host_id := v_host.worker_host_id;
   select control.* into v_control from private.task_instance_control_operations as control
   where control.control_operation_id = p_control_operation_id for update;
   if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
   select instance.* into v_instance from private.task_instances as instance
   where instance.instance_id = v_control.instance_id and instance.instance_incarnation = v_control.instance_incarnation
-    and instance.worker_host_id = v_worker_host_id for update;
+    and instance.worker_host_id = v_worker_host_id
+    and private.instance_worker_serves_generation(v_worker_host_id, instance.generation_id)
+  for update;
   if not found then raise sqlstate 'PT403' using message = 'instance_cleanup_host_mismatch'; end if;
   if v_control.status = 'claimed' and v_control.worker_host_id = v_worker_host_id
     and v_control.process_generation = p_process_generation and v_control.lease_expires_at > clock_timestamp()
@@ -590,11 +593,12 @@ begin
   from private.task_instance_control_operations as target where target.control_operation_id = p_control_operation_id;
   if p_control_operation_id is null or p_lease_token is null or p_instance_id is null or p_instance_incarnation is null
   then raise sqlstate 'PT400' using message = 'instance_cleanup_completion_required'; end if;
-  v_host := private.require_worker_host('instance_worker');
+  v_host := private.lock_worker_host('instance_worker');
   select control.* into v_control from private.task_instance_control_operations as control
   where control.control_operation_id = p_control_operation_id for update;
   if not found then raise sqlstate 'PT404' using message = 'instance_control_operation_not_found'; end if;
-  if not private.holds_worker_lease(v_host, v_control, p_lease_token)
+  if not private.instance_worker_serves_generation(v_host.worker_host_id, v_control.generation_id)
+    or not private.holds_worker_lease(v_host, v_control, p_lease_token)
   then raise sqlstate 'PT409' using message = 'instance_cleanup_lease_conflict'; end if;
   select instance.* into v_instance from private.task_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
@@ -636,7 +640,8 @@ begin
   v_host := private.require_worker_host('instance_worker', p_process_generation);
   return query select instance.instance_id, instance.instance_incarnation
     from private.task_instances as instance
-    where instance.worker_host_id = v_host.worker_host_id and instance.state = 'ready';
+    where instance.worker_host_id = v_host.worker_host_id and instance.state = 'ready'
+      and private.instance_worker_serves_generation(v_host.worker_host_id, instance.generation_id);
 end
 $function$;
 
@@ -662,10 +667,11 @@ begin
   then raise sqlstate 'PT400' using message = 'instance_loss_report_required'; end if;
   perform private.lock_participant(target.offering_id, target.profile_id)
   from private.task_instances as target where target.instance_id = p_instance_id;
-  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  v_host := private.lock_worker_host('instance_worker', p_process_generation);
   select instance.* into v_instance from private.task_instances as instance
   where instance.instance_id = p_instance_id and instance.instance_incarnation = p_instance_incarnation
     and instance.worker_host_id = v_host.worker_host_id
+    and private.instance_worker_serves_generation(v_host.worker_host_id, instance.generation_id)
   for update;
   if not found then return false; end if;
   if v_instance.state = 'ready' then

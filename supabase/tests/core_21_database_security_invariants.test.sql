@@ -135,6 +135,9 @@ select extensions.is_empty(
       -- The teaching module's Realtime adapter exists only where it is loaded.
       and procedure.oid is distinct from
         pg_catalog.to_regprocedure('private.send_participant_activity_broadcast(uuid,bigint)')
+      -- Only the range module needs to mutate Vault through the installer.
+      and procedure.oid is distinct from
+        pg_catalog.to_regprocedure('private.range_provider_write(uuid,text,text,text)')
       and procedure.oid not in (
         'private.send_work(text,jsonb,integer)'::regprocedure,
         'private.read_work(text,jsonb)'::regprocedure,

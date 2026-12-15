@@ -9,6 +9,7 @@
   crateVersion = crate:
     (builtins.fromTOML (builtins.readFile (root + "/crates/${crate}/Cargo.toml"))).package.version;
 
+  rangeChatGuide = root + "/cyber-range/client/src/chat-guide.json";
   artifactBuilderTestInputs = lib.fileset.unions [
     (root + "/tracks/software-hardware-security/track.toml")
     (root + "/crates/ainigma-artifact-builder/src/snapshots/ainigma_artifact_builder__contract__tests__repository_track_contract_snapshot.snap")
@@ -25,6 +26,7 @@
       (root + "/.sqlx")
       (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
       artifactBuilderTestInputs
+      rangeChatGuide
     ];
   };
 
@@ -70,7 +72,10 @@
     inherit root;
     fileset = lib.fileset.unions (
       [ workspaceManifests workspaceTargetRoots (crateSources crate) ]
+      ++ lib.optional (builtins.elem crate [ "ainigma-artifact-builder" "ainigma-sandbox-worker" ])
+        (crateSources "ainigma-task-service")
       ++ lib.optional (crate == "ainigma-artifact-builder") artifactBuilderTestInputs
+      ++ lib.optional (crate == "ainigma-range-api") rangeChatGuide
       ++ lib.optional (crate == "ainigma-sandbox-worker")
         (crateSources "ainigma-ingress-worker")
       ++ lib.optional (crate == "ainigma-external-access-worker")
@@ -95,6 +100,25 @@
       cargoExtraArgs = "--locked --workspace";
     };
   dependencies = craneLib.buildDepsOnly dependencyArgs;
+
+  # Keep the interactive wrapper out of Crane's hermetic derivations.
+  rustCache = "$HOME/.cache/ainigma/rust";
+  # Compose gets the same compiler, linker and build tools as the dev shell.
+  # Supply the exact Nix closure as read-only mounts, never the whole store.
+  builderTools = [ pkgs.cargo pkgs.rustc pkgs.stdenv.cc pkgs.gnumake pkgs.perl ];
+  builderClosure = pkgs.closureInfo { rootPaths = builderTools; };
+  builderCompose = pkgs.runCommand "ainigma-rust-compose.json" {} ''
+    ${pkgs.jq}/bin/jq -Rn --arg path "${lib.makeBinPath builderTools}:/usr/bin:/bin" '
+      {services:{build:{
+        environment:{PATH:$path},
+        volumes:[inputs | . + ":" + . + ":ro"]
+      }}}
+    ' < ${builderClosure}/store-paths > "$out"
+  '';
+  managedCargo = pkgs.writeShellScriptBin "cargo" ''
+    exec python3 -I "''${AINIGMA_CARGO_POLICY:?enter nix develop from the workspace}" \
+      "${rustCache}" ${pkgs.cargo}/bin/cargo "$@"
+  '';
 
   pinnedRustc =
     (builtins.fromTOML (builtins.readFile (root + "/rust-toolchain.toml"))).toolchain.channel;
@@ -143,8 +167,17 @@ in {
       pkgs.rustfmt
     ];
     shellHook = ''
-      export CARGO_TARGET_DIR="''${CARGO_TARGET_DIR:-$HOME/.cache/ainigma/cargo-target}"
-      export PATH="$PWD/node_modules/.bin:$PATH"
+      export AINIGMA_CARGO_POLICY="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/infra/dev/cargo-cache.py"
+      export AINIGMA_RUST_CACHE="${rustCache}"
+      export CARGO_TARGET_DIR="$AINIGMA_RUST_CACHE/target"
+      export CARGO_HOME="$AINIGMA_RUST_CACHE/cargo"
+      export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+      export PATH="${managedCargo}/bin:''${AINIGMA_CARGO_POLICY%/*}/bin:$PWD/node_modules/.bin:$PATH"
+    '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      export AINIGMA_RUST_COMPOSE=${builderCompose}
+      export AINIGMA_RUST_LIBC=${pkgs.stdenv.cc.libc}
+      export AINIGMA_RUST_CC_LIB=${pkgs.stdenv.cc.cc.lib}
+      export AINIGMA_RUST_LIBGCC=${pkgs.stdenv.cc.cc.libgcc}
     '';
   };
 }

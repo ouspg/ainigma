@@ -1,0 +1,25 @@
+---
+const glyph = {
+  A: "M0 9V2H1V1H2V0H5V1H6V2H7V9H5V6H2V9ZM2 2V4H5V2Z",
+  I: "M0 0H6V2H4V7H6V9H0V7H2V2H0Z",
+  N: "M0 9V0H2V2H3V3H4V4H5V0H7V9H5V7H4V6H3V5H2V9Z",
+  G: "M7 2H2V7H5V5H4V4H7V8H6V9H1V8H0V1H1V0H7Z",
+  M: "M0 9V0H2V1H3V2H4V3H5V2H6V1H7V0H9V9H7V4H6V5H5V6H4V5H3V4H2V9Z",
+  R: "M0 9V0H6V1H7V5H5V6H6V7H7V9H5V8H4V7H3V6H2V9ZM2 2V4H5V2Z",
+  E: "M0 0H7V2H2V3H6V5H2V7H7V9H0Z",
+};
+const name = [
+  [glyph.A, 0], [glyph.I, 8], [glyph.N, 15], [glyph.I, 23], [glyph.G, 30],
+  [glyph.M, 38], [glyph.A, 48], [glyph.R, 60], [glyph.A, 68], [glyph.N, 76],
+  [glyph.G, 84], [glyph.E, 92],
+] as const;
+---
+<svg class="wordmark" viewBox="0 0 99 11" fill-rule="evenodd" aria-hidden="true">
+  {name.map(([d, x]) => (
+    <g transform={`translate(${x})`}>
+      <path d={d} fill={x < 60 ? "#614ab9" : "#b44828"} transform="translate(0 1.4)" />
+      <path d={d} fill={x < 60 ? "#c4c6ff" : "#ff9627"} transform="translate(0 .72)" />
+      <path d={d} fill={x < 60 ? "#faf7ff" : "#ffdf46"} />
+    </g>
+  ))}
+</svg>

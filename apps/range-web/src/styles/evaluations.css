@@ -1,0 +1,202 @@
+#evaluation-start {
+  margin-top: 0.75rem;
+}
+
+#evaluation-start > fieldset,
+.evaluation-results {
+  gap: 1.15rem;
+}
+
+.evaluation-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  align-items: start;
+  gap: 0.6rem 1rem;
+}
+
+.evaluation-field {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+}
+
+.evaluation-field .button-row:has(button[hidden]) {
+  display: none;
+}
+
+.evaluation-field .feedback {
+  margin-top: 0;
+}
+
+.evaluation-challenges,
+.evaluation-configuration {
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.evaluation-challenges legend {
+  padding-inline: 0.35rem;
+  font-weight: 600;
+}
+
+.evaluation-tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: 0.3rem;
+}
+
+.evaluation-tasks label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.45rem;
+  background: var(--field);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-tasks label:has(:checked) {
+  background: var(--accent-surface);
+}
+
+.evaluation-task-meta {
+  display: block;
+  font-size: 0.87rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.evaluation-configuration {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.evaluation-actions,
+.evaluation-submit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.evaluation-submit {
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+  justify-content: space-between;
+}
+
+.evaluation-total {
+  font-size: 1.16rem;
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.evaluation-plan-preview {
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}
+
+.evaluation-configurations {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evaluation-configurations li {
+  display: flex;
+  gap: 0.35rem 0.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 0.45rem;
+}
+
+.evaluation-configurations li + li {
+  border-top: 1px solid var(--line);
+}
+
+.evaluation-engine {
+  overflow-wrap: anywhere;
+}
+
+#evaluation-current-preview:empty {
+  display: none;
+}
+
+#evaluation-retry,
+#evaluation-record,
+#evaluation-cancel-button {
+  margin-top: 0.75rem;
+}
+
+.evaluation-detail-header {
+  margin-top: 0.75rem;
+}
+
+.evaluation-detail-header a {
+  margin-top: 0;
+}
+
+.evaluation-results {
+  display: grid;
+  margin-top: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.evaluation-result {
+  min-width: 0;
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.evaluation-result summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: 0.3rem;
+}
+
+.evaluation-result table {
+  font-size: 0.9rem;
+}
+
+.evaluation-result :is(th, td) {
+  padding: 0.35rem 0.5rem;
+}
+
+.evaluation-result td:first-child {
+  min-width: 11ch;
+}
+
+.evaluation-result .table-wrap {
+  background: var(--field);
+}
+
+.evaluation-state:is([data-state="completed"], [data-state="running"]) {
+  color: var(--accent);
+}
+
+.evaluation-state:is([data-state="expired"], [data-state="cancelled"]) {
+  color: var(--warning);
+}
+
+@media (max-width: 480px) {
+  .evaluation-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .evaluation-challenges,
+  .evaluation-configuration,
+  .evaluation-result {
+    padding-inline: 0.6rem;
+  }
+}

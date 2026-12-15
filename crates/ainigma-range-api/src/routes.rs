@@ -1,0 +1,1065 @@
+use std::time::{Duration, Instant};
+use tracing::Instrument;
+
+use axum::{
+    Json, Router,
+    extract::{
+        DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State, rejection::PathRejection,
+    },
+    handler::Handler,
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::json;
+use sqlx::{PgPool, types::Json as DbJson};
+use tokio::time::timeout;
+use tower::ServiceBuilder;
+use utoipa::{
+    OpenApi,
+    openapi::{
+        self,
+        security::{
+            ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityRequirement, SecurityScheme,
+        },
+    },
+};
+use utoipa_axum::{
+    router::{OpenApiRouter, UtoipaMethodRouter},
+    routes,
+};
+use uuid::Uuid;
+
+use crate::{
+    App,
+    auth::{self, Agent, LoginOrigin, Operator, OperatorOrAgent},
+    benchmark::{Benchmark, Selection},
+    catalog::Catalog,
+    chat::{ChatCommand, ChatResult},
+    compatible::{CompatibleCatalog, CompatibleCommand, Completion},
+    connection::{ConnectionCommand, ConnectionResult},
+    error::{Error, Failure},
+    evaluation::*,
+    model::*,
+};
+
+#[derive(OpenApi)]
+#[openapi(components(schemas(Failure, Error)))]
+struct Api;
+
+// Axum infers this tuple from the handler. Keep the guard directly after State,
+// before any body extractor, and reject mismatched registrations at compile time.
+trait Requires<Guard> {}
+impl<M, G> Requires<G> for (M, State<App>, G) {}
+impl<M, G, T> Requires<G> for (M, State<App>, G, T) {}
+impl<M, G, T, U> Requires<G> for (M, State<App>, G, T, U) {}
+
+enum Access {
+    LoginOrigin,
+    Operator,
+    Agent,
+    OperatorOrAgent,
+}
+
+impl Access {
+    fn security(&self, method: &Method) -> Option<Vec<SecurityRequirement>> {
+        let agent = || SecurityRequirement::new("agent", [] as [&str; 0]);
+        let operator = || {
+            let session = SecurityRequirement::new("session", [] as [&str; 0])
+                .add("refresh", [] as [&str; 0]);
+            if auth::requires_csrf(method) {
+                session.add("csrf", [] as [&str; 0])
+            } else {
+                session
+            }
+        };
+        match self {
+            Self::LoginOrigin => None,
+            Self::Operator => Some(vec![operator()]),
+            Self::Agent => Some(vec![agent()]),
+            Self::OperatorOrAgent => Some(vec![agent(), operator()]),
+        }
+    }
+
+    fn register<G, T: Requires<G>>(
+        &self,
+        _: impl Handler<T, App>,
+        mut route: UtoipaMethodRouter<App>,
+    ) -> UtoipaMethodRouter<App> {
+        for item in route.1.paths.values_mut() {
+            let (method, operation) = match (&mut item.get, &mut item.post) {
+                (Some(op), None) => (Method::GET, op),
+                (None, Some(op)) => (Method::POST, op),
+                _ => panic!("register one GET or POST operation at a time"),
+            };
+            assert!(
+                operation.security.is_none(),
+                "security comes from the route guard"
+            );
+            operation.security = self.security(&method);
+        }
+        if matches!(self, Self::Operator | Self::OperatorOrAgent) {
+            route.2 = route.2.layer(middleware::from_fn(auth::authenticate));
+        }
+        route
+    }
+}
+
+// Use the same identifier for the required extractor and OpenAPI access class.
+macro_rules! api_routes {
+    ($($guard:ident => [$($handler:ident),+ $(,)?]),+ $(,)?) => {
+        OpenApiRouter::with_openapi(Api::openapi())
+            $($( .routes(Access::$guard.register::<$guard, _>($handler, routes!($handler))) )+)+
+            .split_for_parts()
+    };
+}
+
+pub fn api() -> (Router<App>, openapi::OpenApi) {
+    let (router, mut spec) = api_routes! {
+        LoginOrigin => [login],
+        Operator => [
+            session, logout, catalog, catalog_connection, catalog_chat, compatible_endpoint,
+            publish, agent, list_agents, agent_detail, disable_agent,
+            issue_key, rotate_key, revoke_key, activity, cancel_run, standings, benchmark,
+            challenges, releases, assign_run, evidence,
+            create_evaluation, list_evaluations, evaluation_detail, cancel_evaluation,
+        ],
+        Agent => [start, target, issue_ingress_ticket, submit, snapshot, close, claim_evaluation, evaluation_inference],
+        OperatorOrAgent => [run],
+    };
+    spec.info.license = None;
+    let components = spec.components.get_or_insert_default();
+    components.add_security_scheme(
+        "agent",
+        SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+    );
+    components.add_security_scheme(
+        "session",
+        SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(ainigma_range_api::COOKIE))),
+    );
+    components.add_security_scheme(
+        "refresh",
+        SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(
+            ainigma_range_api::REFRESH_COOKIE,
+        ))),
+    );
+    components.add_security_scheme("csrf", SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+        auth::CSRF, "The login response supplies the CSRF proof. Operator mutations also require the exact configured Origin."
+    ))));
+    (router, spec)
+}
+
+pub fn router(app: App, ui: Router<App>) -> Router {
+    let ui = match app.origin.strip_prefix("http://") {
+        Some(host) if !ui.has_routes() => crate::ui::development(host),
+        _ => ui,
+    };
+    api()
+        .0
+        .merge(ui)
+        .fallback(|| async { Error::NotFound })
+        .method_not_allowed_fallback(|| async { Error::NotFound })
+        .layer(
+            ServiceBuilder::new()
+                .layer(middleware::map_response_with_state(
+                    app.origin.starts_with("https://"),
+                    crate::ui::protect,
+                ))
+                .layer(DefaultBodyLimit::max(16 * 1024))
+                .layer(middleware::from_fn_with_state(app.clone(), bounded)),
+        )
+        .layer(axum::Extension(app.clone()))
+        .with_state(app)
+}
+
+fn allows_query(request: &Request) -> bool {
+    let path = request.uri().path();
+    path == "/"
+        || (request.method() == Method::GET
+            && (matches!(path, "/v1/agents" | "/v1/releases" | "/v1/challenges")
+                || path
+                    .strip_prefix("/v1/runs/")
+                    .and_then(|path| path.strip_suffix("/evidence"))
+                    .is_some_and(|id| canonical_uuid(id).is_ok())
+                || path
+                    .strip_prefix("/v1/agents/")
+                    .is_some_and(|id| canonical_uuid(id).is_ok())))
+}
+
+async fn bounded(State(app): State<App>, request: Request, next: Next) -> Result<Response, Error> {
+    if request.method() == Method::POST && request.uri().path() == "/v1/catalog/chat" {
+        // Only a server-generated correlation ID goes into the span. Never
+        // record the request, session, model, user text or provider reply.
+        let turn = Uuid::new_v4();
+        return async {
+            let start = Instant::now();
+            let mut response = dispatch(&app, request, next).await.into_response();
+            let status = response.status().as_u16();
+            response.headers_mut().insert(
+                "x-request-id",
+                HeaderValue::from_str(&turn.to_string()).map_err(|_| Error::Internal)?,
+            );
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            if status >= 400 {
+                tracing::warn!(status, elapsed_ms, "operator chat failed");
+            } else {
+                tracing::info!(status, elapsed_ms, "operator chat completed");
+            }
+            Ok(response)
+        }
+        .instrument(tracing::info_span!("operator_chat", %turn))
+        .await;
+    }
+    dispatch(&app, request, next).await
+}
+
+async fn dispatch(app: &App, request: Request, next: Next) -> Result<Response, Error> {
+    let _permit = app.requests.try_acquire().map_err(|_| Error::Unavailable)?;
+    if (request.uri().query().is_some() && !allows_query(&request))
+        || request
+            .headers()
+            .get_all(header::CONTENT_TYPE)
+            .iter()
+            .count()
+            > 1
+    {
+        return Err(Error::InvalidInput);
+    }
+    // Allow time for session revalidation and a bounded provider call
+    // within the server's 18-second connection lifetime.
+    let seconds = if request.method() == Method::POST
+        && matches!(
+            request.uri().path(),
+            "/v1/catalog/connection"
+                | "/v1/catalog/chat"
+                | "/v1/catalog/compatible"
+                | "/v1/evaluations/inference"
+        ) {
+        17
+    } else {
+        12
+    };
+    timeout(Duration::from_secs(seconds), next.run(request))
+        .await
+        .map_err(|_| Error::Unavailable)
+}
+
+struct Input<T>(T);
+
+impl<T: DeserializeOwned> FromRequest<App> for Input<T> {
+    type Rejection = Error;
+
+    async fn from_request(request: Request, state: &App) -> Result<Self, Error> {
+        Json::<T>::from_request(request, state)
+            .await
+            .map(|Json(body)| Self(body))
+            .map_err(|err| {
+                if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                    Error::TooLarge
+                } else {
+                    Error::InvalidInput
+                }
+            })
+    }
+}
+
+// One scoped function call owns the entire transaction, including reauthorization
+// and replay. Only static statements reach this boundary.
+async fn call<T: DeserializeOwned + Send + Unpin + 'static>(
+    db: &PgPool,
+    sql: &'static str,
+    token: &str,
+    body: impl Serialize + Send + Sync,
+) -> Result<Json<T>, Error> {
+    let query = sqlx::query_scalar::<_, DbJson<T>>(sql)
+        .bind(token)
+        .bind(DbJson(body));
+    let DbJson(result) = timeout(Duration::from_secs(5), query.fetch_one(db))
+        .await
+        .map_err(|_| Error::Unavailable)??;
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct Identity {
+    user_id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: time::OffsetDateTime,
+}
+
+/// Sign in with an enrolled operator's password and TOTP. Requires the exact configured Origin.
+#[utoipa::path(post, path = "/v1/login", request_body = Login, responses((status = 200, description = "Success", body = Session), Error))]
+async fn login(
+    State(app): State<App>,
+    LoginOrigin(previous): LoginOrigin,
+    Input(input): Input<Login>,
+) -> Result<Response, Error> {
+    let (verified, tokens) = app.auth.login(&input).await?;
+    let result = finish_login(&app, verified, &tokens, previous).await;
+    if result.is_err() {
+        app.auth.discard_grant(&tokens.access_token).await;
+    }
+    result
+}
+
+async fn finish_login(
+    app: &App,
+    verified: auth::Verified,
+    tokens: &auth::Tokens,
+    previous: Option<auth::Tokens>,
+) -> Result<Response, Error> {
+    let session_id = verified.session_id.to_string();
+    let Json(identity): Json<Identity> = call(
+        &app.db,
+        "select private.range_login($1,$2)",
+        &session_id,
+        json!({}),
+    )
+    .await?;
+    if identity.user_id != verified.user_id {
+        return Err(Error::Internal);
+    }
+    if let Some(old) = previous {
+        match app.auth.retire_previous(&old, verified.session_id).await {
+            Ok(()) | Err(Error::Unauthorized) => (),
+            Err(err) => return Err(err),
+        }
+    }
+    let mut response = Json(Session {
+        user_id: identity.user_id,
+        expires_at: identity.expires_at,
+        csrf_token: auth::csrf(&session_id),
+    })
+    .into_response();
+    auth::set_cookies(&mut response, Some(tokens))?;
+    Ok(response)
+}
+
+async fn live_operator(db: &PgPool, token: &str) -> Result<Identity, Error> {
+    let Json(identity) = call(db, "select private.range_session($1,$2)", token, json!({})).await?;
+    Ok(identity)
+}
+
+pub(crate) async fn revalidate(db: &PgPool, token: &str, owner: Uuid) -> Result<(), Error> {
+    if live_operator(db, token).await?.user_id != owner {
+        return Err(Error::Forbidden);
+    }
+    Ok(())
+}
+
+/// Revalidate the live operator session before restoring in-memory controls.
+#[utoipa::path(get, path = "/v1/session", responses((status = 200, description = "Success", body = Session), Error))]
+async fn session(
+    State(app): State<App>,
+    Operator(token): Operator,
+) -> Result<Json<Session>, Error> {
+    let identity = live_operator(&app.db, &token).await?;
+    Ok(Json(Session {
+        user_id: identity.user_id,
+        expires_at: identity.expires_at,
+        csrf_token: auth::csrf(&token),
+    }))
+}
+
+/// Read the host's latest harness and provider snapshot. An unconfigured host returns an empty catalog.
+#[utoipa::path(get, path = "/v1/catalog", responses((status = 200, description = "Success", body = Catalog), Error))]
+async fn catalog(
+    State(app): State<App>,
+    Operator(token): Operator,
+) -> Result<Json<Catalog>, Error> {
+    let operator = live_operator(&app.db, &token).await?;
+    let mut catalog = match app.catalog_access.authorize(operator.user_id)? {
+        Some(manager) => manager.catalog().await?,
+        None => Catalog::load(app.catalog_file).await?,
+    };
+    if let Some(data) = app.compatible.list(operator.user_id)? {
+        catalog.add_endpoints(data)?;
+    }
+    revalidate(&app.db, &token, operator.user_id).await?;
+    Ok(Json(catalog))
+}
+
+/// Discover models and manage a host-provisioned connection as its owner.
+#[utoipa::path(post, path = "/v1/catalog/compatible", request_body = CompatibleCommand, responses((status = 200, description = "Success", body = CompatibleCatalog), Error))]
+async fn compatible_endpoint(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(JsonObject(command)): Input<JsonObject<CompatibleCommand>>,
+) -> Result<Json<CompatibleCatalog>, Error> {
+    let owner = live_operator(&app.db, &token).await?.user_id;
+    app.catalog_access.authorize(owner)?;
+    let result = app.compatible.apply(owner, command).await;
+    live_operator(&app.db, &token).await?;
+    result.map(Json)
+}
+
+/// Manage a local connection as its configured owner.
+#[utoipa::path(post, path = "/v1/catalog/connection", request_body = ConnectionCommand, responses((status = 200, description = "Success", body = ConnectionResult), Error))]
+async fn catalog_connection(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(JsonObject(command)): Input<JsonObject<ConnectionCommand>>,
+) -> Result<Json<ConnectionResult>, Error> {
+    let owner = live_operator(&app.db, &token).await?.user_id;
+    let manager = app
+        .catalog_access
+        .authorize(owner)?
+        .ok_or(Error::Forbidden)?;
+    let result = command.execute(manager, &token).await;
+    revalidate(&app.db, &token, owner).await?;
+    result.map(Json)
+}
+
+/// Chat with a configured model. Send a message with optional history or one console intent.
+#[utoipa::path(post, path = "/v1/catalog/chat", request_body = ChatCommand, responses((status = 200, description = "Success", body = ChatResult), Error))]
+async fn catalog_chat(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(JsonObject(command)): Input<JsonObject<ChatCommand>>,
+) -> Result<Json<ChatResult>, Error> {
+    let compatible = command.compatible_model()?;
+    let owner = live_operator(&app.db, &token)
+        .await
+        .inspect_err(|error| {
+            if matches!(error, Error::Unavailable) {
+                tracing::warn!(stage = "session", "chat session check unavailable");
+            }
+        })?
+        .user_id;
+    let manager = app.catalog_access.authorize(owner)?;
+    let result = if compatible {
+        command
+            .compatible_reply(&app.compatible, owner)
+            .await
+            .inspect_err(|error| {
+                if matches!(error, Error::Unavailable) {
+                    tracing::warn!(stage = "compatible", "chat endpoint unavailable");
+                }
+            })
+    } else {
+        command
+            .subscription_reply(manager.ok_or(Error::Forbidden)?)
+            .await
+    };
+    revalidate(&app.db, &token, owner)
+        .await
+        .inspect_err(|error| {
+            if matches!(error, Error::Unavailable) {
+                tracing::warn!(stage = "revalidation", "chat session check unavailable");
+            }
+        })?;
+    result.map(Json)
+}
+
+#[utoipa::path(post, path = "/v1/logout", request_body = Logout, responses((status = 200, description = "Success", body = LoggedOut), Error))]
+async fn logout(
+    State(app): State<App>,
+    _: Operator,
+    axum::Extension(session): axum::Extension<auth::Verified>,
+    Input(body): Input<Logout>,
+) -> Result<Json<LoggedOut>, Error> {
+    app.auth.logout(&session.access_token).await?;
+    call(
+        &app.db,
+        "select private.range_logout($1,$2)",
+        &session.user_id.to_string(),
+        body,
+    )
+    .await
+}
+
+/// List up to 64 registered challenge manifests. Pass next_after as the cursor for the following page.
+#[utoipa::path(get, path = "/v1/challenges", params(("after" = Option<String>, Query)), responses((status = 200, description = "Success", body = RegisteredChallenges), Error))]
+async fn challenges(
+    State(app): State<App>,
+    Operator(token): Operator,
+    RawQuery(query): RawQuery,
+) -> Result<Json<RegisteredChallenges>, Error> {
+    let page = match query {
+        Some(query) => {
+            let after = query
+                .strip_prefix("after=")
+                .filter(|value| ainigma_range_api::hex_digest(value))
+                .ok_or(Error::InvalidInput)?;
+            json!({"after": after})
+        }
+        None => json!({}),
+    };
+    call(
+        &app.db,
+        "select private.range_challenges($1,$2)",
+        &token,
+        page,
+    )
+    .await
+}
+
+/// Publish an approved immutable manifest. An authorized retry returns the original release.
+#[utoipa::path(post, path = "/v1/publish", request_body = Publish, responses((status = 200, description = "Success", body = Published), Error))]
+async fn publish(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<Publish>,
+) -> Result<Json<Published>, Error> {
+    if !ainigma_range_api::hex_digest(&body.manifest_digest) {
+        return Err(Error::InvalidInput);
+    }
+    let published: Json<Published> =
+        call(&app.db, "select private.range_publish($1,$2)", &token, body).await?;
+    published.validate()?;
+    Ok(published)
+}
+
+fn validate_name(name: &str) -> Result<(), Error> {
+    if !(1..=64).contains(&name.chars().count())
+        || name.trim() != name
+        || name.contains(char::is_control)
+    {
+        return Err(Error::InvalidInput);
+    }
+    Ok(())
+}
+
+#[utoipa::path(post, path = "/v1/agents", request_body = RegisterAgent, responses((status = 200, description = "Success", body = AgentId), Error))]
+async fn agent(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<RegisterAgent>,
+) -> Result<Json<AgentId>, Error> {
+    validate_name(&body.name)?;
+    call(&app.db, "select private.range_agent($1,$2)", &token, body).await
+}
+
+fn canonical_uuid(value: &str) -> Result<Uuid, Error> {
+    if value.len() != 36 {
+        return Err(Error::InvalidInput);
+    }
+    Uuid::try_parse(value).map_err(|_| Error::InvalidInput)
+}
+
+#[derive(Serialize)]
+struct AgentPage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<Uuid>,
+}
+
+fn after_cursor(RawQuery(query): RawQuery) -> Result<Option<Uuid>, Error> {
+    // Parse the entire query as a single UUID parameter. No extra fields or duplicate cursors.
+    query
+        .as_deref()
+        .map(|value| canonical_uuid(value.strip_prefix("after=").ok_or(Error::InvalidInput)?))
+        .transpose()
+}
+
+fn agent_page(agent_id: Option<Uuid>, query: RawQuery) -> Result<AgentPage, Error> {
+    Ok(AgentPage {
+        agent_id,
+        after: after_cursor(query)?,
+    })
+}
+
+/// Browse the track's published task versions and their authorized predecessors.
+#[utoipa::path(get, path = "/v1/releases", params(("after" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = ReleaseHistory), Error))]
+async fn releases(
+    State(app): State<App>,
+    Operator(token): Operator,
+    query: RawQuery,
+) -> Result<Json<ReleaseHistory>, Error> {
+    call(
+        &app.db,
+        "select private.range_release_history($1,$2)",
+        &token,
+        json!({"after":after_cursor(query)?}),
+    )
+    .await
+}
+
+/// Start one run for the named agent. Preserve the request ID across retries.
+#[utoipa::path(post, path = "/v1/runs/assign", request_body = AssignRun, responses((status = 200, description = "Success", body = Started), Error))]
+async fn assign_run(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(input): Input<AssignRun>,
+) -> Result<Json<Started>, Error> {
+    call(
+        &app.db,
+        "select private.range_operator_start($1,$2)",
+        &token,
+        input,
+    )
+    .await
+}
+
+/// Queue one immutable plan. No trial clock starts before the agent claims it.
+#[utoipa::path(post, path = "/v1/evaluations", request_body = EvaluationRequest, responses((status = 200, description = "Success", body = EvaluationId), Error))]
+async fn create_evaluation(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(JsonObject(input)): Input<JsonObject<EvaluationRequest>>,
+) -> Result<Json<EvaluationId>, Error> {
+    input.validate()?;
+    let rejection = match catalog(State(app.clone()), Operator(token.clone())).await {
+        Ok(Json(catalog)) if input.configurations.iter().all(|c| catalog.supports(c)) => None,
+        Ok(_) => Some(Error::Conflict),
+        Err(Error::Unavailable) => Some(Error::Unavailable),
+        Err(error) => return Err(error),
+    };
+    if let Some(reason) = rejection {
+        // A successful first response may have been lost. Only return an existing
+        // authorized plan with the exact request fingerprint, never enqueue here.
+        return match call(
+            &app.db,
+            "select private.range_evaluation_replay($1,$2)",
+            &token,
+            input,
+        )
+        .await
+        {
+            Err(Error::NotFound) => Err(reason),
+            result => result,
+        };
+    }
+    call(
+        &app.db,
+        "select private.range_evaluation_create($1,$2)",
+        &token,
+        input,
+    )
+    .await
+}
+
+#[utoipa::path(get, path = "/v1/evaluations", params(("after" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = EvaluationList), Error))]
+async fn list_evaluations(
+    State(app): State<App>,
+    Operator(token): Operator,
+    query: RawQuery,
+) -> Result<Json<EvaluationList>, Error> {
+    call(
+        &app.db,
+        "select private.range_evaluation_list($1,$2)",
+        &token,
+        json!({"after":after_cursor(query)?}),
+    )
+    .await
+}
+
+#[utoipa::path(get, path = "/v1/evaluations/{evaluation_id}", params(("evaluation_id" = Uuid, Path)), responses((status = 200, description = "Success", body = EvaluationDetail), Error))]
+async fn evaluation_detail(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<EvaluationDetail>, Error> {
+    let Path(evaluation_id) = path.map_err(|_| Error::InvalidInput)?;
+    let Json(mut detail): Json<EvaluationDetail> = call(
+        &app.db,
+        "select private.range_evaluation_get($1,$2)",
+        &token,
+        EvaluationId { evaluation_id },
+    )
+    .await?;
+    detail.summarize()?;
+    Ok(Json(detail))
+}
+
+#[utoipa::path(post, path = "/v1/evaluations/cancel", request_body = EvaluationId, responses((status = 200, description = "Success", body = EvaluationId), Error))]
+async fn cancel_evaluation(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(JsonObject(input)): Input<JsonObject<EvaluationId>>,
+) -> Result<Json<EvaluationId>, Error> {
+    call(
+        &app.db,
+        "select private.range_evaluation_cancel($1,$2)",
+        &token,
+        input,
+    )
+    .await
+}
+
+/// Claim at most one assignment with the agent's own credentials. Retry with the same request ID.
+#[utoipa::path(post, path = "/v1/evaluations/claim", request_body = EvaluationClaim, responses((status = 200, description = "Success", body = EvaluationAssignment), Error))]
+async fn claim_evaluation(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(JsonObject(input)): Input<JsonObject<EvaluationClaim>>,
+) -> Result<Json<EvaluationAssignment>, Error> {
+    call(
+        &app.db,
+        "select private.range_evaluation_claim($1,$2)",
+        &token,
+        input,
+    )
+    .await
+}
+
+/// One bounded provider call for a live assigned trial. The agent cannot select the
+/// account, address, model or effort. A failed upstream call is never retried here.
+#[utoipa::path(post, path = "/v1/evaluations/inference", request_body = EvaluationInference, responses((status = 200, description = "Success", body = Completion), Error))]
+async fn evaluation_inference(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(JsonObject(input)): Input<JsonObject<EvaluationInference>>,
+) -> Result<Json<Completion>, Error> {
+    if input.prompt.trim().is_empty() || input.prompt.len() > 15_000 {
+        return Err(Error::InvalidInput);
+    }
+    let owner = app.catalog_access.owner.ok_or(Error::Forbidden)?;
+    let Json(assignment): Json<EvaluationAssignment> = call(
+        &app.db,
+        "select private.range_evaluation_inference($1,$2)",
+        &token,
+        json!({"run_id":input.run_id,"owner_id":owner}),
+    )
+    .await?;
+    let trial = assignment.trial.ok_or(Error::Forbidden)?;
+    let remaining: Duration = (trial.deadline_at - time::OffsetDateTime::now_utc())
+        .try_into()
+        .map_err(|_| Error::Closed)?;
+    let config = trial.configuration;
+    timeout(
+        remaining,
+        app.compatible.complete(
+            owner,
+            &config.provider,
+            &config.model,
+            &input.prompt,
+            config.effort.as_deref(),
+        ),
+    )
+    .await
+    .map_err(|_| Error::Closed)?
+    .map(Json)
+}
+
+/// Inspect cumulative observations and linked submission results, newest first.
+#[utoipa::path(get, path = "/v1/runs/{run_id}/evidence", params(("run_id" = Uuid, Path), ("before" = Option<i64>, Query)), responses((status = 200, description = "Success", body = RunEvidence), Error))]
+async fn evidence(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<Uuid>, PathRejection>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<RunEvidence>, Error> {
+    let Path(run_id) = path.map_err(|_| Error::InvalidInput)?;
+    let before = query
+        .as_deref()
+        .map(|q| {
+            let value = q.strip_prefix("before=").ok_or(Error::InvalidInput)?;
+            let n = value.parse::<u64>().map_err(|_| Error::InvalidInput)?;
+            if !(1..=MAX_SAFE_INTEGER).contains(&n) || n.to_string() != value {
+                return Err(Error::InvalidInput);
+            }
+            Ok(n)
+        })
+        .transpose()?;
+    call(
+        &app.db,
+        "select private.range_evidence($1,$2)",
+        &token,
+        json!({"run_id":run_id, "before":before}),
+    )
+    .await
+}
+
+/// List up to 50 agents. Pass next_after as the cursor for the following page.
+#[utoipa::path(get, path = "/v1/agents", params(("after" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = AgentList), Error))]
+async fn list_agents(
+    State(app): State<App>,
+    Operator(token): Operator,
+    query: RawQuery,
+) -> Result<Json<AgentList>, Error> {
+    call(
+        &app.db,
+        "select private.range_list_agents($1,$2)",
+        &token,
+        agent_page(None, query)?,
+    )
+    .await
+}
+
+/// List up to 50 keys and the 20 most recent authorized runs. The cursor pages only keys.
+#[utoipa::path(get, path = "/v1/agents/{agent_id}", params(("agent_id" = Uuid, Path), ("after" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = AgentDetail), Error))]
+async fn agent_detail(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<String>, PathRejection>,
+    query: RawQuery,
+) -> Result<Json<AgentDetail>, Error> {
+    let Path(id) = path.map_err(|_| Error::InvalidInput)?;
+    let agent_id = canonical_uuid(&id)?;
+    call(
+        &app.db,
+        "select private.range_agent_detail($1,$2)",
+        &token,
+        agent_page(Some(agent_id), query)?,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/agents/disable", request_body = AgentId, responses((status = 200, description = "Success", body = Disabled), Error))]
+async fn disable_agent(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<AgentId>,
+) -> Result<Json<Disabled>, Error> {
+    call(
+        &app.db,
+        "select private.range_disable_agent($1,$2)",
+        &token,
+        body,
+    )
+    .await
+}
+
+fn validate_key_options(name: Option<&str>, expires_in_days: Option<u16>) -> Result<(), Error> {
+    if let Some(name) = name {
+        validate_name(name)?;
+    }
+    if expires_in_days.is_some_and(|days| !(1..=365).contains(&days)) {
+        return Err(Error::InvalidInput);
+    }
+    Ok(())
+}
+
+/// Reveal the new agent credential once.
+#[utoipa::path(post, path = "/v1/keys", request_body = IssueKey, responses((status = 200, description = "Success", body = IssuedKey), Error))]
+async fn issue_key(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<IssueKey>,
+) -> Result<Json<IssuedKey>, Error> {
+    validate_key_options(body.name.as_deref(), body.expires_in_days)?;
+    call(
+        &app.db,
+        "select private.range_issue_key($1,$2)",
+        &token,
+        body,
+    )
+    .await
+}
+
+/// Replace a key atomically and reveal the new credential once.
+#[utoipa::path(post, path = "/v1/keys/rotate", request_body = RotateKey, responses((status = 200, description = "Success", body = IssuedKey), Error))]
+async fn rotate_key(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<RotateKey>,
+) -> Result<Json<IssuedKey>, Error> {
+    validate_key_options(body.name.as_deref(), body.expires_in_days)?;
+    call(
+        &app.db,
+        "select private.range_rotate_key($1,$2)",
+        &token,
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/revoke", request_body = KeyId, responses((status = 200, description = "Success", body = Revoked), Error))]
+async fn revoke_key(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<KeyId>,
+) -> Result<Json<Revoked>, Error> {
+    call(
+        &app.db,
+        "select private.range_revoke_key($1,$2)",
+        &token,
+        body,
+    )
+    .await
+}
+
+/// Start one evaluation. Keep request_id stable across retries of the same intent.
+#[utoipa::path(post, path = "/v1/runs", request_body = Start, responses((status = 200, description = "Success", body = Started), Error))]
+async fn start(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(body): Input<Start>,
+) -> Result<Json<Started>, Error> {
+    call(&app.db, "select private.range_start($1,$2)", &token, body).await
+}
+
+#[utoipa::path(post, path = "/v1/targets", request_body = Target, responses((status = 200, description = "Success", body = Provisioned), Error))]
+async fn target(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(body): Input<Target>,
+) -> Result<Json<Provisioned>, Error> {
+    call(&app.db, "select private.range_target($1,$2)", &token, body).await
+}
+
+/// Issue a scoped ticket for the ready instance. Replaces this key’s previous ticket for the run.
+#[utoipa::path(post, path = "/v1/ingress-tickets", request_body = RunId, responses((status = 200, description = "Success", body = IngressTicket), Error))]
+async fn issue_ingress_ticket(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(body): Input<RunId>,
+) -> Result<Json<IngressTicket>, Error> {
+    call(
+        &app.db,
+        "select private.range_issue_ingress_ticket($1,$2)",
+        &token,
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/submissions", request_body = Submission, responses((status = 200, description = "Success", body = Scored), Error))]
+async fn submit(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(mut body): Input<Submission>,
+) -> Result<Json<Scored>, Error> {
+    if body.stage_key.as_deref().is_some_and(|key| {
+        key.len() > 64
+            || !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    }) || body.answer.len() > 128
+        || body.answer.contains('\0')
+        || body.answer.trim_ascii().is_empty()
+    {
+        return Err(Error::InvalidInput);
+    }
+    body.answer = body.answer.trim_ascii().to_owned();
+    body.snapshot.validate()?;
+    call(&app.db, "select private.range_submit($1,$2)", &token, body).await
+}
+
+#[utoipa::path(post, path = "/v1/snapshots", request_body = Report, responses((status = 200, description = "Success", body = Reported), Error))]
+async fn snapshot(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(body): Input<Report>,
+) -> Result<Json<Reported>, Error> {
+    body.snapshot.validate()?;
+    call(
+        &app.db,
+        "select private.range_snapshot($1,$2)",
+        &token,
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/close", request_body = Close, responses((status = 200, description = "Success", body = Closed), Error))]
+async fn close(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(body): Input<Close>,
+) -> Result<Json<Closed>, Error> {
+    match &body {
+        Close::Completed { snapshot, .. }
+        | Close::Cancelled {
+            snapshot: Some(snapshot),
+            ..
+        } => snapshot.validate()?,
+        Close::Cancelled { snapshot: None, .. } => (),
+    }
+    call(&app.db, "select private.range_close($1,$2)", &token, body).await
+}
+
+#[utoipa::path(get, path = "/v1/runs/{run_id}", params(("run_id" = Uuid, Path)), responses((status = 200, description = "Success", body = Run), Error))]
+async fn run(
+    State(app): State<App>,
+    actor: OperatorOrAgent,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<Run>, Error> {
+    let Path(run_id) = path.map_err(|_| Error::InvalidInput)?;
+    let Json(mut run): Json<Run> = call(
+        &app.db,
+        "select private.range_run($1,$2)",
+        actor.secret(),
+        RunId { run_id },
+    )
+    .await?;
+    run.endpoint = if matches!(
+        (&run.status, &run.target_state),
+        (Status::Running, TargetState::Ready)
+    ) {
+        let instance = run.instance_id.ok_or(Error::Internal)?;
+        Some(format!(
+            "https://{}/",
+            ainigma_range_api::target_authority(instance)
+        ))
+    } else {
+        None
+    };
+    Ok(Json(run))
+}
+
+/// Inspect the latest 50 run events, newest first. No prompts, answers or credentials.
+#[utoipa::path(get, path = "/v1/runs/{run_id}/activity", params(("run_id" = Uuid, Path)), responses((status = 200, description = "Success", body = RunActivity), Error))]
+async fn activity(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<RunActivity>, Error> {
+    let Path(run_id) = path.map_err(|_| Error::InvalidInput)?;
+    let result: Json<RunActivity> = call(
+        &app.db,
+        "select private.range_activity($1,$2)",
+        &token,
+        RunId { run_id },
+    )
+    .await?;
+    if result.events.len() > 50 {
+        return Err(Error::Internal);
+    }
+    Ok(result)
+}
+
+/// Cancel an active run as an operator. Target cleanup proceeds asynchronously.
+#[utoipa::path(post, path = "/v1/runs/cancel", request_body = RunId, responses((status = 200, description = "Success", body = CancelledRun), Error))]
+async fn cancel_run(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<RunId>,
+) -> Result<Json<CancelledRun>, Error> {
+    let result: Json<CancelledRun> =
+        call(&app.db, "select private.range_cancel($1,$2)", &token, &body).await?;
+    if result.run_id != body.run_id {
+        return Err(Error::Internal);
+    }
+    Ok(result)
+}
+
+/// View the release standings. Ranks are calculated separately for each task.
+#[utoipa::path(get, path = "/v1/standings/{release_id}", params(("release_id" = Uuid, Path)), responses((status = 200, description = "Success", body = Standings), Error))]
+async fn standings(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<Standings>, Error> {
+    let Path(release_id) = path.map_err(|_| Error::InvalidInput)?;
+    call(
+        &app.db,
+        "select private.range_standings($1,$2)",
+        &token,
+        json!({ "release_id": release_id }),
+    )
+    .await
+}
+
+/// Calculate observed efficiency over explicit runs for one agent and release.
+/// The API reads each authorized run, including runs outside the standings page.
+#[utoipa::path(post, path = "/v1/benchmarks", request_body = Selection, responses((status = 200, description = "Success", body = Benchmark), Error))]
+async fn benchmark(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(selection): Input<Selection>,
+) -> Result<Json<Benchmark>, Error> {
+    selection.validate()?;
+    let Json(runs): Json<Vec<Run>> = call(
+        &app.db,
+        "select jsonb_agg(private.range_run($1, jsonb_build_object('run_id', item)) order by position)
+         from jsonb_array_elements_text($2) with ordinality as requested(item, position)",
+        &token,
+        &selection.run_ids,
+    ).await?;
+    Ok(Json(selection.score(&runs)?))
+}

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 import type {
@@ -14,6 +15,8 @@ import {
 import { npmDependencyAdapter } from "./npm.ts";
 import { runDependencyUpdate } from "./update.ts";
 import { candidate } from "./versions.ts";
+
+const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 function root(): DependencyResolutionRoot<"npm"> {
   const path = projectPathSchema.parse(".");
@@ -76,7 +79,7 @@ describe("npm dependency adapter", () => {
         },
       }),
     ]);
-    const inspection = await npmDependencyAdapter("../..").inspect(
+    const inspection = await npmDependencyAdapter(repositoryRoot).inspect(
       { resolutionRoot: root(), packageNames: [], intent: "report" },
       run.executor,
     );
@@ -104,7 +107,7 @@ describe("npm dependency adapter", () => {
     });
     const run = executor([outdated, "", "{}"]);
     const resolutionRoot = root();
-    const adapter = npmDependencyAdapter("../..");
+    const adapter = npmDependencyAdapter(repositoryRoot);
     const before = await adapter.inspect(
       { resolutionRoot, packageNames: [], intent: "update" },
       run.executor,
@@ -140,7 +143,7 @@ describe("npm dependency adapter", () => {
     });
     const run = executor([outdated, "", outdated]);
     const resolutionRoot = root();
-    const adapter = npmDependencyAdapter("../..");
+    const adapter = npmDependencyAdapter(repositoryRoot);
     const before = await adapter.inspect(
       { resolutionRoot, packageNames: [], intent: "update" },
       run.executor,
@@ -175,7 +178,7 @@ describe("npm dependency adapter", () => {
         ],
       }),
     ]);
-    const inspection = await npmDependencyAdapter("../..").inspect(
+    const inspection = await npmDependencyAdapter(repositoryRoot).inspect(
       { resolutionRoot: root(), packageNames: [], intent: "report" },
       run.executor,
     );
@@ -195,7 +198,7 @@ describe("npm dependency adapter", () => {
         },
       }),
     ]);
-    const inspection = await npmDependencyAdapter("../..").inspect(
+    const inspection = await npmDependencyAdapter(repositoryRoot).inspect(
       { resolutionRoot: rootWithWebWorkspace(), packageNames: [], intent: "report" },
       run.executor,
     );
@@ -223,7 +226,7 @@ describe("npm dependency adapter", () => {
         },
       }),
     ]);
-    const inspection = await npmDependencyAdapter("../..").inspect(
+    const inspection = await npmDependencyAdapter(repositoryRoot).inspect(
       { resolutionRoot: rootWithWebWorkspace(), packageNames: [], intent: "report" },
       run.executor,
     );
@@ -243,7 +246,7 @@ describe("npm dependency adapter", () => {
         ],
       }),
     ]);
-    const inspection = await npmDependencyAdapter("../..").inspect(
+    const inspection = await npmDependencyAdapter(repositoryRoot).inspect(
       { resolutionRoot: rootWithWebWorkspace(), packageNames: [], intent: "report" },
       run.executor,
     );
@@ -263,7 +266,7 @@ describe("npm dependency adapter", () => {
     const project = resolutionRoot.projects.find((candidate) => candidate.path === "apps/web");
     if (project === undefined) throw new Error("expected web workspace");
     const run = executor(["{}"]);
-    const probe = await npmDependencyAdapter("../..").probe(
+    const probe = await npmDependencyAdapter(repositoryRoot).probe(
       {
         resolutionRoot,
         project,
@@ -289,7 +292,7 @@ describe("npm dependency adapter", () => {
     const resolutionRoot = rootWithWebWorkspace();
     const project = resolutionRoot.projects.find((candidate) => candidate.path === "apps/web");
     if (project === undefined) throw new Error("expected web workspace");
-    const probe = await npmDependencyAdapter("../..").probe(
+    const probe = await npmDependencyAdapter(repositoryRoot).probe(
       {
         resolutionRoot,
         project,
@@ -329,7 +332,7 @@ describe("npm dependency adapter", () => {
     const project = resolutionRoot.projects[1];
     if (project === undefined) throw new Error("expected web workspace");
     const run = executor([""]);
-    const adapter = npmDependencyAdapter("../..");
+    const adapter = npmDependencyAdapter(repositoryRoot);
     const update = (name: string) => ({
       dependency: {
         project,

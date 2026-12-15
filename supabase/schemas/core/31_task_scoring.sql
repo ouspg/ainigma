@@ -17,6 +17,14 @@ create table private.task_verifier_peppers (
 create index task_verifier_peppers_active_idx
   on private.task_verifier_peppers (status, created_at desc);
 
+create function private.active_task_verifier_pepper()
+returns uuid
+language sql stable set search_path = ''
+begin atomic
+  select pepper_key_id from private.task_verifier_peppers where status = 'active'
+  order by created_at desc, pepper_key_id desc limit 1;
+end;
+
 create function private.register_task_verifier_pepper(
   p_vault_secret_id uuid
 )
@@ -28,6 +36,10 @@ as $function$
 declare
   v_pepper_key_id uuid;
 begin
+  perform pg_advisory_xact_lock(hashtextextended('task-key:' || p_vault_secret_id::text, 0));
+  if exists (select 1 from private.task_flag_keys where vault_secret_id = p_vault_secret_id) then
+    raise sqlstate 'PT409' using message = 'task_key_conflict';
+  end if;
   if p_vault_secret_id is null
     or not exists (
       select 1
@@ -93,6 +105,22 @@ begin atomic
   where pepper.pepper_key_id = p_pepper_key_id
     and pepper.algorithm = 'hmac-sha256-v1';
 end;
+
+-- Compare all 32 bytes of these fixed-width HMACs. No branch or index
+-- depends on which bytes differ, including when the first byte is wrong.
+create function private.task_digest_matches(p_left private.sha256_digest, p_right private.sha256_digest)
+returns boolean
+language plpgsql immutable strict set search_path = ''
+as $function$
+declare
+  v_difference integer := 0;
+begin
+  for i in 0..31 loop
+    v_difference := v_difference | (get_byte(p_left, i) # get_byte(p_right, i));
+  end loop;
+  return v_difference = 0;
+end
+$function$;
 
 create function private.task_submission_fingerprint(
   p_pepper_key_id uuid,

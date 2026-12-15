@@ -1,0 +1,87 @@
+import createClient from "openapi-fetch";
+import { validators } from "./validators.generated.js";
+import type { paths } from "./api.generated.ts";
+
+export {
+  chatGuide,
+  chatTool,
+  chatViewHelp,
+  isChatIntent,
+  isChatView,
+  type ChatIntent,
+  type ChatView,
+} from "./chat.ts";
+export type { paths, components, operations } from "./api.generated.ts";
+
+async function checkedBody(
+  response: Response,
+  validate: (value: unknown) => boolean,
+  limit: number,
+) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing range response");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        throw new Error("Oversized range response");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    if (!validate(JSON.parse(text))) throw new Error();
+  } catch {
+    // Parser diagnostics may contain credentials or a fragment of a response.
+    throw new Error("Invalid range response");
+  } finally {
+    reader.releaseLock();
+  }
+  return new Response(text, { status: response.status, headers: response.headers });
+}
+
+/** Supply credentials per request. Keep independent agents and operator sessions separate. */
+export function createRangeClient(origin: string) {
+  const url = new URL(origin);
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (
+    origin !== url.origin ||
+    !(url.protocol === "https:" || (local && url.protocol === "http:"))
+  ) {
+    throw new Error("Invalid range origin");
+  }
+  const client = createClient<paths>({ baseUrl: origin, redirect: "error", cache: "no-store" });
+  client.use({
+    onRequest({ request }) {
+      if (new URL(request.url).origin !== origin || request.redirect !== "error") {
+        throw new Error("Invalid range destination");
+      }
+      return new Request(request, {
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(18_000)]),
+      });
+    },
+    onResponse({ request, schemaPath, response }) {
+      const validate = validators.get(`${request.method} ${schemaPath} ${response.status}`);
+      if (!validate || response.headers.get("content-type")?.split(";")[0] !== "application/json") {
+        throw new Error("Unexpected range response");
+      }
+      // Boards include up to 150 staged runs. History includes up to 640 task
+      // versions per page or 50 observations with their linked attempts.
+      const large =
+        schemaPath === "/v1/challenges" ||
+        schemaPath === "/v1/standings/{release_id}" ||
+        schemaPath === "/v1/releases" ||
+        schemaPath === "/v1/runs/{run_id}/evidence";
+      // Up to eight endpoints with 256 models and 16 thinking levels each.
+      const catalog = schemaPath === "/v1/catalog" || schemaPath === "/v1/catalog/compatible";
+      const limit = catalog ? 3 * 1024 * 1024 : large ? 2 * 1024 * 1024 : 256 * 1024;
+      return checkedBody(response, validate, limit);
+    },
+  });
+  return client;
+}

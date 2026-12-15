@@ -2,7 +2,7 @@
   pkgs,
   src,
   nodejs,
-  npmHash,
+  npm,
   npmDepsHash,
   publicAuthMode,
   publicFeatureFinnish,
@@ -34,29 +34,10 @@ let
 
   rootManifest = builtins.fromJSON (builtins.readFile (src + "/package.json"));
   webManifest = builtins.fromJSON (builtins.readFile (src + "/${webApp}/package.json"));
-  npmVersion = rootManifest.devEngines.packageManager.version;
 
   # `nodejs` is the nixpkgs attribute pinned in flake.nix.
   nodePackage = pkgs.${nodejs};
 
-  # NPM 12 not yet default in Node (TODO remove when it is)
-  npm = pkgs.stdenv.mkDerivation {
-    pname = "npm";
-    version = npmVersion;
-    src = pkgs.fetchurl {
-      url = "https://registry.npmjs.org/npm/-/npm-${npmVersion}.tgz";
-      hash = npmHash;
-    };
-    nativeBuildInputs = [ nodePackage ];
-    dontBuild = true;
-    installPhase = ''
-      mkdir -p "$out/lib/node_modules/npm" "$out/bin"
-      cp -R . "$out/lib/node_modules/npm/"
-      ln -s "$out/lib/node_modules/npm/bin/npm-cli.js" "$out/bin/npm"
-      ln -s "$out/lib/node_modules/npm/bin/npx-cli.js" "$out/bin/npx"
-      patchShebangs "$out/lib/node_modules/npm/bin"
-    '';
-  };
   # npm validates the workspace set of the root manifest against
   # package-lock.json while installing, so every workspace directory and its
   # manifest has to be present even when the application does not build it.

@@ -10,19 +10,13 @@ splice-prototype = ["dep:rustix"]
 
 [dependencies]
 base64.workspace = true
-clap = { version = "4.6", features = ["derive"] }
+clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11.1"
-sqlx = { version = "0.9.0", default-features = false, features = [
-  "json",
-  "postgres",
-  "runtime-tokio",
-  "tls-rustls",
-  "uuid",
-] }
+sha2.workspace = true
+sqlx = { workspace = true, features = ["json"] }
 thiserror.workspace = true
-tokio = { version = "1.54.1", features = [
+tokio = { workspace = true, features = [
   "io-util",
   "macros",
   "net",
@@ -32,11 +26,11 @@ tokio = { version = "1.54.1", features = [
   "time",
 ] }
 tracing.workspace = true
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1.29.2", features = ["serde", "v4"] }
+tracing-subscriber.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1.1.6", optional = true, features = ["pipe", "time"] }
+rustix = { version = "1.1.6", optional = true, features = ["net", "pipe", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }

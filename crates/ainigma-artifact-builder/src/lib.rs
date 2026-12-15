@@ -18,6 +18,7 @@
 pub mod configured;
 pub mod contract;
 mod download;
+mod source;
 
 pub use download::{
     DownloadOutput, DownloadOutputError, MAX_DOWNLOAD_OUTPUTS, MAX_DOWNLOAD_SIZE_BYTES,
@@ -27,13 +28,15 @@ pub use download::{
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use sqlx::postgres::{PgPool, PgPoolOptions};
+use std::collections::BTreeMap;
 use std::io::SeekFrom;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::time::{Duration, sleep};
+use tokio::time::{Duration, Instant, sleep, sleep_until, timeout};
 use tokio_util::io::ReaderStream;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Operation lease duration (s); the DB allows 30..=3600.
@@ -42,7 +45,15 @@ const LEASE_SECONDS: i32 = 300;
 const POLL_SECONDS: u64 = 15;
 /// Lease renewal cadence during a build.
 const RENEW_EVERY: Duration = Duration::from_secs(60);
-/// Hard bound on one blocking build; a timeout aborts, the DB redelivers.
+/// Leave time for the command supervisor's 25 ms polling loop and child reap.
+const STOP_MARGIN: Duration = Duration::from_millis(250);
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound the entire registration transaction, including catalogs with many tracks.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+/// Mirrors private.valid_task_buildable. Larger catalogs poll in batches.
+const MAX_BUILDABLE_VERSIONS: usize = 256;
+/// Hard bound on one blocking build, even with a healthy lease.
 const JOB_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 const STORAGE_REQUEST_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const STORAGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -61,6 +72,7 @@ pub struct WorkerConfig {
     pub workdir: PathBuf,
     /// Omitted only when this worker will never emit downloadable files.
     storage: Option<StorageConfig>,
+    shutdown: CancellationToken,
 }
 
 impl WorkerConfig {
@@ -71,7 +83,13 @@ impl WorkerConfig {
             pepper,
             workdir,
             storage: None,
+            shutdown: CancellationToken::new(),
         }
+    }
+
+    /// Cancel this token to stop claiming jobs and reap any active build.
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.shutdown.clone()
     }
 
     /// Enable downloadable-file delivery with separately scoped Storage credentials.
@@ -186,11 +204,28 @@ impl StorageConfig {
 /// generation.
 #[derive(Clone)]
 pub struct Job {
+    /// A range profile belongs to one run. Its replacements share the flag scope.
+    pub managed_profile_id: Option<Uuid>,
     pub operation_id: Uuid,
     pub lease_token: Uuid,
     pub generation_id: Uuid,
     /// Task contract selected by the immutable generation input.
     pub task_key: String,
+}
+
+/// Catalog fields resolved together with `Job::task_key` under the active
+/// operation lease. Neither routing nor validation trusts the queue payload.
+pub struct LeasedTask {
+    pub track_key: String,
+    pub version: String,
+    pub backend: String,
+    pub source_digest: String,
+}
+
+struct ClaimedJob {
+    task: LeasedTask,
+    job: Job,
+    deadline: Instant,
 }
 
 /// One generated verifier: stage key and expected answer (never log the
@@ -261,9 +296,8 @@ pub struct BuildOutput {
     pub instructions: Vec<InstructionOutput>,
 }
 
-/// One task version a deployed contract builds. The worker declares the
-/// list on every claim; the database hands it only published versions with the
-/// same major that are not newer (`private.task_version_compatible`).
+/// One version in a claim. Teaching accepts compatible published versions
+/// (`private.task_version_compatible`), range builds require exact versions.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct BuildableVersion {
     pub track_key: String,
@@ -273,14 +307,16 @@ pub struct BuildableVersion {
 
 /// A build strategy for the engine.
 pub trait TaskBuild: Send + Sync {
-    /// The task versions declared on every claim.
+    /// One track owns its contract, sources and registration.
+    fn track_key(&self) -> &str;
+    /// The task versions available for claims.
     fn buildable(&self) -> Vec<BuildableVersion>;
+    /// Range contracts publish availability under this process's database identity.
+    fn range_inventory(&self) -> Option<&serde_json::Value> {
+        None
+    }
     /// Fail-closed gate: `Err(reason)` fails the job without building.
-    fn gate<'a>(
-        &'a self,
-        pool: &'a PgPool,
-        job: &'a Job,
-    ) -> impl std::future::Future<Output = Result<(), String>> + Send + 'a;
+    fn gate(&self, job: &Job, task: &LeasedTask, registered: Option<&str>) -> Result<(), String>;
     /// Blocking build; check `abort` (lease lost or timeout) before each
     /// slow step and stop promptly once it is set.
     fn build(
@@ -293,34 +329,124 @@ pub trait TaskBuild: Send + Sync {
     fn cleanup(&self, _job: &Job, _cfg: &WorkerConfig) {}
 }
 
-/// The worker loop: start the process generation (fencing the predecessor),
-/// then claim and process jobs until the process is killed (the DB
-/// recovers what it leaves).
-pub async fn run_worker<B: TaskBuild + 'static>(
-    cfg: WorkerConfig,
-    build: Arc<B>,
-) -> Result<(), Box<dyn std::error::Error>> {
+/// One process serves either an explicit contract or a discovered directory.
+pub struct WorkerCatalog<B>(BTreeMap<String, Arc<B>>);
+
+impl<B: TaskBuild> From<Arc<B>> for WorkerCatalog<B> {
+    fn from(build: Arc<B>) -> Self {
+        Self(BTreeMap::from([(build.track_key().to_owned(), build)]))
+    }
+}
+
+impl<B> From<BTreeMap<String, B>> for WorkerCatalog<B> {
+    fn from(builds: BTreeMap<String, B>) -> Self {
+        Self(
+            builds
+                .into_iter()
+                .map(|(key, build)| (key, Arc::new(build)))
+                .collect(),
+        )
+    }
+}
+
+// Source loading and validation happen before this transaction. If registration
+// fails, the previous authorized process keeps its epoch and leases.
+async fn start(
+    cfg: &WorkerConfig,
+    builds: &BTreeMap<String, Arc<impl TaskBuild>>,
+) -> Result<(PgPool, Uuid, BTreeMap<String, String>), Box<dyn std::error::Error>> {
     let pool = PgPoolOptions::new()
         .max_connections(4)
+        .acquire_timeout(Duration::from_secs(5))
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::raw_sql("set statement_timeout = '10s'; set lock_timeout = '3s'")
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
         .connect(&cfg.db_url)
         .await?;
-    let process_generation = Uuid::new_v4();
-    sqlx::query("select 1 from private.start_worker_process($1)")
-        .bind(process_generation)
-        .execute(&pool)
+    let process = Uuid::new_v4();
+    let mut transaction = pool.begin().await?;
+    sqlx::query("select private.start_worker_process($1)")
+        .bind(process)
+        .execute(&mut *transaction)
         .await?;
-    tracing::info!(%process_generation, "artifact builder started");
-    let buildable = build.buildable();
-    loop {
-        match claim_next(&pool, process_generation, &buildable).await {
-            Err(e) => {
-                tracing::warn!(%e, "claim failed; retrying");
-                sleep(Duration::from_secs(POLL_SECONDS)).await;
-            }
-            Ok(None) => sleep(Duration::from_secs(POLL_SECONDS)).await,
-            Ok(Some(job)) => process(&pool, &cfg, &build, job).await,
+    let mut registered = BTreeMap::new();
+    for (track, build) in builds {
+        if let Some(inventory) = build.range_inventory() {
+            let digest =
+                sqlx::query_scalar::<_, String>("select private.register_range_inventory($1, $2)")
+                    .bind(process)
+                    .bind(sqlx::types::Json(inventory))
+                    .fetch_one(&mut *transaction)
+                    .await?;
+            registered.insert(track.clone(), digest);
         }
     }
+    timeout(HEARTBEAT_TIMEOUT, heartbeat(&mut *transaction, process)).await??;
+    transaction.commit().await?;
+    tracing::info!(%process, tracks = builds.len(), "artifact builder started");
+    for (track, manifest) in &registered {
+        tracing::info!(%process, %track, %manifest, "range inventory registered");
+    }
+    Ok((pool, process, registered))
+}
+
+async fn heartbeat(db: impl sqlx::PgExecutor<'_>, process: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("select private.heartbeat_worker_process($1)")
+        .bind(process)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+async fn heartbeats(pool: &PgPool, process: Uuid) -> Result<(), sqlx::Error> {
+    let mut ticks = tokio::time::interval_at(Instant::now() + HEARTBEAT_EVERY, HEARTBEAT_EVERY);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        match timeout(HEARTBEAT_TIMEOUT, heartbeat(pool, process)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let code = error.as_database_error().and_then(|db| db.code());
+                match code.as_deref() {
+                    // A normal replacement must not trigger a restart that
+                    // would immediately fence its successor.
+                    Some("PT409") => {
+                        tracing::info!(%process, "artifact builder superseded");
+                        return Ok(());
+                    }
+                    Some("PT403") => return Err(error),
+                    _ => tracing::warn!(%error, "artifact builder heartbeat failed; retrying"),
+                }
+            }
+            Err(_) => tracing::warn!("artifact builder heartbeat timed out; retrying"),
+        }
+    }
+}
+
+/// Fence the predecessor and process jobs until shutdown or loss of authority.
+pub async fn run_worker<B: TaskBuild + 'static>(
+    cfg: WorkerConfig,
+    builds: impl Into<WorkerCatalog<B>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Keep failed claims on the normal retry interval even when a short-lived
+    // development worker is configured for low-latency generation requests.
+    let idle = match std::env::var("AINIGMA_ARTIFACT_IDLE_MS") {
+        Ok(value) => Duration::from_millis(
+            value
+                .parse::<u64>()
+                .ok()
+                .filter(|ms| (250..=60_000).contains(ms))
+                .ok_or("AINIGMA_ARTIFACT_IDLE_MS must be between 250 and 60000")?,
+        ),
+        Err(std::env::VarError::NotPresent) => Duration::from_secs(POLL_SECONDS),
+        Err(error) => return Err(error.into()),
+    };
+    serve(cfg, builds.into(), Some(idle)).await.map(|_| ())
 }
 
 /// Start one fenced worker process, claim at most one job, and return whether
@@ -328,133 +454,186 @@ pub async fn run_worker<B: TaskBuild + 'static>(
 /// tests; it uses the same claim/build/upload/commit path as [`run_worker`].
 pub async fn run_worker_once<B: TaskBuild + 'static>(
     cfg: WorkerConfig,
-    build: Arc<B>,
+    builds: impl Into<WorkerCatalog<B>>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
-    let pool = PgPoolOptions::new()
-        .max_connections(4)
-        .connect(&cfg.db_url)
-        .await?;
-    let process_generation = Uuid::new_v4();
-    sqlx::query("select 1 from private.start_worker_process($1)")
-        .bind(process_generation)
-        .execute(&pool)
-        .await?;
-    let Some(job) = claim_next(&pool, process_generation, &build.buildable()).await? else {
-        return Ok(false);
+    serve(cfg, builds.into(), None).await
+}
+
+async fn serve<B: TaskBuild + 'static>(
+    mut cfg: WorkerConfig,
+    WorkerCatalog(builds): WorkerCatalog<B>,
+    idle: Option<Duration>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut buildable = Vec::new();
+    for (track, build) in &builds {
+        if track != build.track_key() || (builds.len() > 1 && build.range_inventory().is_none()) {
+            return Err("invalid worker track catalog".into());
+        }
+        buildable.extend(build.buildable());
+    }
+    // A fence stops only this generation, even if its caller reuses the config.
+    cfg.shutdown = cfg.shutdown.child_token();
+    let (pool, generation, registration) = tokio::select! {
+        biased;
+        () = cfg.shutdown.cancelled() => return Ok(false),
+        result = timeout(STARTUP_TIMEOUT, start(&cfg, &builds)) => result??,
     };
-    process(&pool, &cfg, &build, job).await;
-    Ok(true)
+    let work = async {
+        let batches = buildable.chunks(MAX_BUILDABLE_VERSIONS);
+        let count = batches.len();
+        let mut batches = batches.cycle();
+        loop {
+            let claimed = tokio::select! {
+                biased;
+                () = cfg.shutdown.cancelled() => return Ok(false),
+                result = claim_next(&mut batches, count, |batch| claim_batch(&pool, generation, batch)) => result,
+            };
+            let delay = match claimed {
+                Err(e) if idle.is_none() => return Err(e.into()),
+                Err(e) => {
+                    tracing::warn!(%e, "claim failed; retrying");
+                    Duration::from_secs(POLL_SECONDS)
+                }
+                Ok(None) => match idle {
+                    Some(delay) => delay,
+                    None => return Ok(false),
+                },
+                Ok(Some(job)) => {
+                    process(&pool, &cfg, &builds, &registration, job).await;
+                    if idle.is_none() {
+                        return Ok(true);
+                    }
+                    continue;
+                }
+            };
+            tokio::select! {
+                () = cfg.shutdown.cancelled() => return Ok(false),
+                () = sleep(delay) => {}
+            }
+        }
+    };
+    tokio::pin!(work);
+    tokio::select! {
+        result = &mut work => result,
+        stopped = heartbeats(&pool, generation) => {
+            cfg.shutdown.cancel();
+            let claimed = work.await?;
+            stopped?;
+            Ok(claimed)
+        }
+    }
 }
 
 async fn process<B: TaskBuild + 'static>(
     pool: &PgPool,
     cfg: &WorkerConfig,
-    build: &Arc<B>,
-    job: Job,
+    builds: &BTreeMap<String, Arc<B>>,
+    registrations: &BTreeMap<String, String>,
+    ClaimedJob {
+        task,
+        job,
+        deadline,
+    }: ClaimedJob,
 ) {
-    if let Err(e) = build.gate(pool, &job).await {
-        fail(pool, &job, &e).await;
+    // Losing authority leaves the job for recovery, never a terminal failure.
+    if cfg.shutdown.is_cancelled() || Instant::now() >= deadline {
         return;
     }
-    // Renew the lease while the long blocking build runs; a lost lease
-    // aborts the build before any commit.
-    let aborted = Arc::new(AtomicBool::new(false));
-    let renewer = {
-        let (pool, abort, renew_job) = (pool.clone(), Arc::clone(&aborted), job.clone());
-        tokio::spawn(async move {
-            loop {
-                sleep(RENEW_EVERY).await;
-                if abort.load(Ordering::Relaxed) {
-                    break;
-                }
-                if renew(&pool, &renew_job).await.is_err() {
-                    abort.store(true, Ordering::Relaxed);
-                }
-            }
-        })
+    let Some(build) = builds.get(&task.track_key) else {
+        fail(
+            pool,
+            &job,
+            "claimed track is absent from the worker catalog",
+        )
+        .await;
+        return;
     };
-    let built: Result<BuildOutput, String> = {
-        let (cfg, strategy, abort, build_job) = (
-            cfg.clone(),
-            Arc::clone(build),
-            Arc::clone(&aborted),
-            job.clone(),
-        );
-        let mut future =
-            tokio::task::spawn_blocking(move || strategy.build(&cfg, &build_job, &abort));
-        match tokio::time::timeout(JOB_TIMEOUT, &mut future).await {
-            Ok(Ok(Ok(output))) => Ok(output),
-            Ok(Ok(Err(join_error))) => Err(join_error.to_string()),
-            Ok(Err(join_error)) => Err(join_error.to_string()),
-            Err(_) => {
-                aborted.store(true, Ordering::Relaxed);
-                // spawn_blocking cannot be cancelled by dropping its handle.
-                // Wait for the strategy to stop its process group before
-                // cleaning scratch or claiming another job.
-                if let Err(error) = future.await {
-                    tracing::error!(%error, "timed-out build task failed to stop cleanly");
-                }
-                Err("build timeout".to_owned())
-            }
+    let digest = registrations.get(&task.track_key).map(String::as_str);
+    if let Err(error) = build.gate(&job, &task, digest) {
+        fail(pool, &job, &error).await;
+        return;
+    }
+    // Keep the same lease monitor through blocking work and uploads.
+    let stop = async {
+        tokio::select! {
+            () = cfg.shutdown.cancelled() => "worker shutdown".to_owned(),
+            reason = watch_lease(deadline, || renew(pool, &job)) => reason,
         }
     };
-    match built {
-        Err(reason) => fail(pool, &job, &reason).await,
-        Ok(_) if aborted.load(Ordering::Relaxed) => {
-            fail(pool, &job, "lease lost or build timeout").await;
-        }
-        Ok(output) => {
-            let mut error = String::new();
-            for verifier in &output.verifiers {
-                if let Err(e) = register_verifier(
-                    pool,
-                    &job,
-                    &verifier.stage_key,
-                    &verifier.expected_answer,
-                    cfg.pepper,
-                )
-                .await
-                {
-                    error = e;
-                    break;
-                }
-            }
-            if error.is_empty() {
-                match upload_downloads(cfg, &job, &output.downloads).await {
-                    Ok(uploaded) => {
-                        for download in uploaded {
-                            if let Err(e) = register_download_output(pool, &job, &download).await {
-                                error = e;
-                                break;
-                            }
-                        }
-                    }
-                    Err(e) => error = e,
-                }
-            }
-            if error.is_empty() {
-                for instruction in &output.instructions {
-                    if let Err(e) = register_instruction_output(pool, &job, instruction).await {
-                        error = e;
-                        break;
-                    }
-                }
-            }
-            if error.is_empty() {
-                match complete(pool, &job, &output.artifact_ref, &output.digest).await {
+    tokio::pin!(stop);
+    if let Some(result) = run_build(cfg, build, &job, &mut stop).await {
+        tokio::select! {
+            biased;
+            reason = stop => tracing::warn!(generation = %job.generation_id, %reason, "stopping publication"),
+            result = async { publish(pool, cfg, &job, result?).await } => {
+                match result {
                     Ok(()) => tracing::info!(generation = %job.generation_id, "artifact committed"),
-                    Err(e) => error = e,
+                    Err(e) => fail(pool, &job, &e).await,
                 }
-            }
-            if !error.is_empty() {
-                fail(pool, &job, &error).await;
             }
         }
     }
-    // Keep the lease renewal task alive through private-file upload and output
-    // registration; those steps are network-bound.
-    renewer.abort();
     build.cleanup(&job, cfg);
+}
+
+/// None means interruption, which must not terminally fail the job.
+async fn run_build<B: TaskBuild + 'static>(
+    cfg: &WorkerConfig,
+    build: &Arc<B>,
+    job: &Job,
+    stop: impl Future<Output = String>,
+) -> Option<Result<BuildOutput, String>> {
+    let abort = Arc::new(AtomicBool::new(false));
+    let mut task = {
+        let (cfg, strategy, job, abort) = (
+            cfg.clone(),
+            Arc::clone(build),
+            job.clone(),
+            Arc::clone(&abort),
+        );
+        tokio::task::spawn_blocking(move || strategy.build(&cfg, &job, &abort))
+    };
+    let outcome = tokio::select! {
+        biased;
+        reason = stop => {
+            tracing::warn!(generation = %job.generation_id, %reason, "stopping build");
+            None
+        }
+        result = &mut task => return Some(result.unwrap_or_else(|error| Err(error.to_string()))),
+        () = sleep(JOB_TIMEOUT) => Some(Err("build timeout".to_owned())),
+    };
+    // A dropped spawn_blocking handle does not stop the subprocess. Wait for
+    // its group to be killed and reaped before removing scratch or moving on.
+    abort.store(true, Ordering::Relaxed);
+    if let Err(error) = task.await {
+        tracing::error!(%error, "interrupted build task failed to stop cleanly");
+    }
+    outcome
+}
+
+async fn publish(
+    pool: &PgPool,
+    cfg: &WorkerConfig,
+    job: &Job,
+    output: BuildOutput,
+) -> Result<(), String> {
+    for verifier in &output.verifiers {
+        register_verifier(
+            pool,
+            job,
+            &verifier.stage_key,
+            &verifier.expected_answer,
+            cfg.pepper,
+        )
+        .await?;
+    }
+    for download in upload_downloads(cfg, job, &output.downloads).await? {
+        register_download_output(pool, job, &download).await?;
+    }
+    for instruction in &output.instructions {
+        register_instruction_output(pool, job, instruction).await?;
+    }
+    complete(pool, job, &output.artifact_ref, &output.digest).await
 }
 
 async fn upload_downloads(
@@ -621,13 +800,61 @@ fn is_duplicate_upload(status: reqwest::StatusCode, body: &str) -> bool {
             })
 }
 
-async fn claim_next(
+// PostgreSQL caps the lease at the managed run's deadline. Measure the budget
+// on that same clock and anchor it before sending the request, so network and
+// pool delays can only shorten our local, monotonic authorization.
+fn lease_deadline(request_started: Instant, lease_ms: i64) -> Result<Instant, String> {
+    if !(0..=i64::from(LEASE_SECONDS) * 1000).contains(&lease_ms) {
+        return Err("invalid artifact build lease duration".into());
+    }
+    Ok(request_started + Duration::from_millis(lease_ms as u64).saturating_sub(STOP_MARGIN))
+}
+
+async fn watch_lease<F: Future<Output = Result<Instant, String>>>(
+    mut deadline: Instant,
+    mut renew: impl FnMut() -> F,
+) -> String {
+    while Instant::now() < deadline {
+        // The last confirmed deadline also bounds an in-flight renewal.
+        tokio::select! {
+            biased;
+            () = sleep_until(deadline) => break,
+            result = async { sleep(RENEW_EVERY).await; renew().await } => {
+                match result {
+                    Ok(next) => deadline = next,
+                    Err(error) => return format!("artifact lease renewal failed: {error}"),
+                }
+            }
+        }
+    }
+    "artifact build lease expired".to_owned()
+}
+
+// Poll each batch at most once before sleeping. Resume after the last attempt
+// so continuously busy tracks cannot starve tracks in other batches.
+async fn claim_next<'a, T, F: Future<Output = Result<Option<T>, String>>>(
+    batches: &mut impl Iterator<Item = &'a [BuildableVersion]>,
+    count: usize,
+    mut claim: impl FnMut(&'a [BuildableVersion]) -> F,
+) -> Result<Option<T>, String> {
+    for batch in batches.take(count) {
+        if let Some(job) = claim(batch).await? {
+            return Ok(Some(job));
+        }
+    }
+    Ok(None)
+}
+
+async fn claim_batch(
     pool: &PgPool,
     process: Uuid,
     buildable: &[BuildableVersion],
-) -> Result<Option<Job>, String> {
+) -> Result<Option<ClaimedJob>, String> {
+    let started = Instant::now();
     let row = sqlx::query(
-        "select operation_id, claim from private.claim_next_task_work($1, 'build_task_artifact', $2, $3)",
+        "select operation_id, claim,
+            floor(extract(epoch from ((claim->>'lease_expires_at')::timestamptz - clock_timestamp())) * 1000)::bigint as lease_ms
+         from private.claim_next_task_work($1, 'build_task_artifact', $2, $3)",
     )
     .bind(process)
     .bind(LEASE_SECONDS)
@@ -638,22 +865,43 @@ async fn claim_next(
     let Some(row) = row else {
         return Ok(None);
     };
+    let deadline = lease_deadline(started, row.try_get("lease_ms").map_err(|e| e.to_string())?)?;
     let operation_id: Uuid = row.try_get("operation_id").map_err(|e| e.to_string())?;
     let claim: serde_json::Value = row.try_get("claim").map_err(|e| e.to_string())?;
     let lease_token = parse_claim_uuid(&claim, "lease_token")?;
     let generation_id = parse_claim_uuid(&claim, "generation_id")?;
-    let task = sqlx::query("select task_key from private.get_task_work_input($1, $2)")
-        .bind(operation_id)
-        .bind(lease_token)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    let task_key: String = task.try_get("task_key").map_err(|e| e.to_string())?;
-    Ok(Some(Job {
+    let input = sqlx::query(
+        "select track_key, task_key, task_version, backend, source_digest
+         from private.get_task_work_input($1, $2)
+         where input_schema_version = 1 and generation_id = $3",
+    )
+    .bind(operation_id)
+    .bind(lease_token)
+    .bind(generation_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let field = |key| input.try_get(key).map_err(|error| error.to_string());
+    let task = LeasedTask {
+        track_key: field("track_key")?,
+        version: field("task_version")?,
+        backend: field("backend")?,
+        source_digest: field("source_digest")?,
+    };
+    let job = Job {
+        managed_profile_id: claim
+            .get("managed_profile_id")
+            .map(|_| parse_claim_uuid(&claim, "managed_profile_id"))
+            .transpose()?,
         operation_id,
         lease_token,
         generation_id,
-        task_key,
+        task_key: field("task_key")?,
+    };
+    Ok(Some(ClaimedJob {
+        task,
+        job,
+        deadline,
     }))
 }
 
@@ -667,15 +915,19 @@ fn parse_claim_uuid(claim: &serde_json::Value, key: &str) -> Result<Uuid, String
         .map_err(|_| format!("claim contained an invalid {key}"))
 }
 
-async fn renew(pool: &PgPool, job: &Job) -> Result<(), String> {
-    sqlx::query("select 1 from private.renew_task_artifact_build($1, $2, $3)")
-        .bind(job.operation_id)
-        .bind(job.lease_token)
-        .bind(LEASE_SECONDS)
-        .execute(pool)
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+async fn renew(pool: &PgPool, job: &Job) -> Result<Instant, String> {
+    let started = Instant::now();
+    let lease_ms: i64 = sqlx::query_scalar(
+        "select floor(extract(epoch from (expires_at - clock_timestamp())) * 1000)::bigint
+         from private.renew_task_artifact_build($1, $2, $3) as lease(expires_at)",
+    )
+    .bind(job.operation_id)
+    .bind(job.lease_token)
+    .bind(LEASE_SECONDS)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    lease_deadline(started, lease_ms)
 }
 
 async fn register_verifier(
@@ -781,6 +1033,90 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    #[tokio::test]
+    async fn claims_rotate_between_busy_batches_and_check_all_before_idling() {
+        let versions: Vec<_> = (0..513)
+            .map(|index| BuildableVersion {
+                track_key: format!("track-{index}"),
+                task_key: "shared-task".into(),
+                version: "1.0.0".into(),
+            })
+            .collect();
+        let batches = versions.chunks(MAX_BUILDABLE_VERSIONS);
+        let count = batches.len();
+        let mut batches = batches.cycle();
+        for expected in [0, 256, 512, 0] {
+            let claimed = claim_next(&mut batches, count, |batch| {
+                std::future::ready(Ok(Some(&batch[0])))
+            })
+            .await
+            .unwrap();
+            assert_eq!(claimed, Some(&versions[expected]));
+        }
+        let mut checked = Vec::new();
+        let empty = claim_next(&mut batches, count, |batch| {
+            checked.push(batch.len());
+            std::future::ready(Ok(None::<()>))
+        })
+        .await
+        .unwrap();
+        assert_eq!(empty, None);
+        assert_eq!(checked, [256, 1, 256]);
+        let mut empty = [].chunks(MAX_BUILDABLE_VERSIONS).cycle();
+        let claimed = claim_next(&mut empty, 0, |_| async {
+            panic!("empty catalog must never claim a job");
+        })
+        .await
+        .unwrap();
+        assert_eq!(claimed, None::<()>);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_lease_includes_claim_latency_and_time_to_reap() {
+        let started = Instant::now();
+        let deadline = lease_deadline(started, 2_000).unwrap();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        watch_lease(deadline, || async { panic!("no renewal before expiry") }).await;
+        assert_eq!(started.elapsed(), Duration::from_secs(2) - STOP_MARGIN);
+        assert!(lease_deadline(started, -1).is_err());
+        assert!(lease_deadline(started, i64::MAX).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_renewal_can_extend_or_shorten_the_build_budget() {
+        let started = Instant::now();
+        let mut renewals = 0;
+        watch_lease(started + RENEW_EVERY + Duration::from_secs(1), || {
+            renewals += 1;
+            let budget = if renewals == 1 { 300_000 } else { 1_000 };
+            std::future::ready(lease_deadline(Instant::now(), budget))
+        })
+        .await;
+        assert_eq!(renewals, 2);
+        assert_eq!(
+            started.elapsed(),
+            2 * RENEW_EVERY + Duration::from_secs(1) - STOP_MARGIN
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_renewal_cannot_outlive_the_previous_lease() {
+        let deadline = Instant::now() + RENEW_EVERY + Duration::from_secs(1);
+        watch_lease(deadline, std::future::pending).await;
+        assert_eq!(Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_renewal_stops_the_build_immediately() {
+        let started = Instant::now();
+        let error = watch_lease(started + 2 * RENEW_EVERY, || async {
+            Err("worker fenced".into())
+        })
+        .await;
+        assert!(error.contains("worker fenced"));
+        assert_eq!(started.elapsed(), RENEW_EVERY);
+    }
+
     #[test]
     fn instruction_output_accepts_only_bounded_objects() {
         assert!(InstructionOutput::new("parameters", serde_json::json!({"port": 1337})).is_ok());
@@ -831,6 +1167,7 @@ mod tests {
     #[test]
     fn storage_object_names_are_canonical_and_strict() {
         let job = Job {
+            managed_profile_id: None,
             operation_id: Uuid::nil(),
             lease_token: Uuid::nil(),
             generation_id: Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap(),
@@ -937,6 +1274,7 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         let cfg = WorkerConfig {
+            shutdown: CancellationToken::new(),
             db_url: "postgresql://unused".to_owned(),
             pepper: Uuid::nil(),
             workdir: std::env::temp_dir(),
@@ -950,6 +1288,7 @@ mod tests {
             ),
         };
         let job = Job {
+            managed_profile_id: None,
             operation_id: Uuid::nil(),
             lease_token: Uuid::nil(),
             generation_id: Uuid::new_v4(),

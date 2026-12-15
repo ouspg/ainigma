@@ -46,6 +46,19 @@ create trigger ingress_tickets_set_updated_at
 before update on private.ingress_tickets
 for each row execute function private.set_updated_at();
 
+-- An issuer may hold one current ticket per managed participant. Only the
+-- digest is stored. Historical one-use grants have no issuer and fail closed.
+create table private.managed_ingress_grants (
+  token_digest private.sha256_digest primary key,
+  profile_id uuid not null references private.managed_participants (profile_id) on delete restrict,
+  instance_id uuid not null references private.task_instances (instance_id) on delete restrict,
+  expires_at timestamptz not null,
+  issuer_id uuid,
+  unique (issuer_id, profile_id)
+);
+
+create index managed_ingress_grants_profile_idx on private.managed_ingress_grants (profile_id);
+
 create table private.task_ingress_policies (
   task_id uuid not null references private.tasks (id) on delete restrict,
   revision private.positive_integer not null,
@@ -191,12 +204,31 @@ create table private.ingress_allowed_worker_endpoints (
   primary key (ingress_host_id, endpoint_id)
 );
 
+-- A route belongs to a specific sandbox host. Another worker on the same
+-- track may have no listener, no authorized ingress or an expired heartbeat.
+create function private.worker_route_ready(p_worker_host_id uuid)
+returns boolean language sql stable set search_path = ''
+begin atomic
+  select exists (
+    select from private.worker_hosts h
+    join private.worker_ingress_endpoints e using (worker_host_id)
+    join private.ingress_allowed_worker_endpoints route using (endpoint_id)
+    join private.ingress_hosts i using (ingress_host_id)
+    where h.worker_host_id = p_worker_host_id and h.worker_kind = 'instance_worker'
+      and h.status = 'active' and i.status = 'active' and e.enabled and e.transport = 'local_unix'
+      and h.current_process_generation is not null and i.current_process_generation is not null
+      and private.worker_recent(h.last_seen_at) and private.worker_recent(i.last_seen_at)
+  );
+end;
+
 create table private.ingress_sessions (
   session_id uuid primary key,
   profile_id uuid not null references public.profiles (id) on delete restrict,
   task_id uuid not null,
   offering_id uuid not null,
-  ticket_generation private.positive_integer not null,
+  -- Teaching sessions pin a generation. Managed sessions pin the exact
+  -- digest so replacing or deleting a grant also fences existing sessions.
+  ticket_generation private.positive_integer,
   instance_id uuid not null,
   instance_incarnation uuid not null,
   generation_id uuid not null,
@@ -227,6 +259,9 @@ create table private.ingress_sessions (
   close_reason text,
   closed_at timestamptz,
   updated_at timestamptz not null default clock_timestamp(),
+  managed_ticket_digest private.sha256_digest,
+  -- Both are null only for historical sessions with a consumed grant.
+  constraint ingress_sessions_ticket_check check (ticket_generation is null or managed_ticket_digest is null),
   constraint ingress_sessions_task_fkey foreign key (
     task_id, offering_id
   ) references private.tasks (id, offering_id) on delete restrict,
@@ -324,7 +359,7 @@ begin
     select 1
     from private.active_participants as membership
     where membership.profile_id = p_profile_id
-  ) then
+  ) or exists (select 1 from private.managed_participants where profile_id = p_profile_id) then
     raise sqlstate 'PT409' using message = 'active_participant_membership_required';
   end if;
 
@@ -356,6 +391,7 @@ as $function$
 begin
   if new.role = 'participant' and new.status = 'active'
     and (tg_op = 'INSERT' or old.role is distinct from new.role or old.status is distinct from new.status)
+    and not exists (select 1 from private.managed_participants where profile_id = new.profile_id)
   then
     perform private.ensure_ingress_ticket(new.profile_id);
   end if;
@@ -387,7 +423,10 @@ begin
   for v_profile_id in
     select distinct membership.profile_id
     from private.active_participants as membership
-    where p_after_profile_id is null or membership.profile_id > p_after_profile_id
+    where (p_after_profile_id is null or membership.profile_id > p_after_profile_id)
+      and not exists (
+        select 1 from private.managed_participants as managed where managed.profile_id = membership.profile_id
+      )
     order by membership.profile_id
     limit p_limit
   loop
@@ -749,13 +788,30 @@ begin
   v_ingress_host_id := private.current_ingress_host_id();
   update private.ingress_hosts as host
   set current_process_generation = p_process_generation,
-      last_seen_at = clock_timestamp()
+      last_seen_at = null
   where host.ingress_host_id = v_ingress_host_id
     and host.status = 'active';
   if not found then
     raise sqlstate 'PT403' using message = 'ingress_host_not_active';
   end if;
   return v_ingress_host_id;
+end
+$function$;
+
+create function private.heartbeat_ingress_process(p_process_generation uuid)
+returns void language plpgsql security definer set search_path = ''
+as $function$
+begin
+  update private.ingress_hosts h set last_seen_at = clock_timestamp()
+  where h.database_login_role = session_user::name and h.status = 'active'
+    and h.current_process_generation = p_process_generation;
+  if not found then
+    if not exists (select from private.ingress_hosts h
+      where h.database_login_role = session_user::name and h.status = 'active') then
+      raise sqlstate 'PT403' using message = 'ingress_host_not_active';
+    end if;
+    raise sqlstate 'PT409' using message = 'ingress_process_fenced';
+  end if;
 end
 $function$;
 
@@ -787,7 +843,10 @@ begin
     select 1 from private.worker_hosts as host
     where host.worker_host_id = p_worker_host_id
       and host.worker_kind = 'instance_worker'
-      and host.offering_id is not null
+      and (host.offering_id is not null or exists (
+        select 1 from private.managed_worker_hosts as scope
+        where scope.worker_host_id = host.worker_host_id
+      ))
       and host.status <> 'disabled'
   ) then
     raise sqlstate 'PT404' using message = 'instance_worker_not_found';
@@ -911,6 +970,71 @@ as $function$
   )
 $function$;
 
+create function private.issue_managed_ingress_ticket(
+  p_profile_id uuid, p_task_id uuid, p_issuer_id uuid, p_expires_at timestamptz
+)
+returns table (ticket text, expires_at timestamptz)
+language plpgsql set search_path = ''
+as $function$
+declare
+  v_instance_id uuid;
+  v_offering_id uuid;
+  v_now timestamptz;
+  v_ticket record;
+begin
+  perform private.lock_active_participant(managed.offering_id, managed.profile_id)
+  from private.managed_participants as managed where managed.profile_id = p_profile_id;
+  select instance.instance_id, instance.offering_id, least(p_expires_at, instance.expires_at, managed.deadline)
+  into v_instance_id, v_offering_id, expires_at
+  from private.task_instances as instance
+  join private.managed_participants as managed using (profile_id, offering_id)
+  where instance.profile_id = p_profile_id and instance.task_id = p_task_id
+    and instance.state = 'ready'
+  for no key update of instance;
+  v_now := clock_timestamp();
+  if not found or p_issuer_id is null or p_expires_at is null or expires_at <= v_now
+    or not private.task_execution_eligible(p_profile_id, p_task_id, v_offering_id, v_now)
+  then
+    raise sqlstate 'PT404' using message = 'instance_not_available';
+  end if;
+  delete from private.managed_ingress_grants as managed
+  where managed.profile_id = p_profile_id and managed.expires_at <= v_now;
+  if (select count(*) from private.managed_ingress_grants
+      where profile_id = p_profile_id and issuer_id <> p_issuer_id) >= 16 then
+    raise sqlstate 'PT429' using message = 'ingress_grant_limit';
+  end if;
+  select * into strict v_ticket from private.new_ingress_ticket();
+  insert into private.managed_ingress_grants (token_digest, profile_id, instance_id, issuer_id, expires_at)
+  values (v_ticket.token_digest, p_profile_id, v_instance_id, p_issuer_id, expires_at)
+  on conflict (issuer_id, profile_id) do update
+  set token_digest = excluded.token_digest, instance_id = excluded.instance_id, expires_at = excluded.expires_at;
+  ticket := v_ticket.token;
+  return next;
+end
+$function$;
+
+-- Claim and renewal check the original credential, including revocations
+-- between admission and the worker's first claim.
+create function private.ingress_credential_valid(p_session_id uuid)
+returns boolean
+language sql volatile set search_path = ''
+begin atomic
+  select exists (
+    select 1 from private.ingress_sessions as session
+    where session.session_id = p_session_id and case when session.ticket_generation is null then exists (
+      select 1 from private.managed_ingress_grants as managed
+      where managed.token_digest = session.managed_ticket_digest
+        and managed.profile_id = session.profile_id and managed.instance_id = session.instance_id
+        and managed.issuer_id is not null and managed.expires_at > clock_timestamp()
+        and session.hard_deadline_at <= managed.expires_at
+    ) else exists (
+      select 1 from private.ingress_tickets as ticket
+      where ticket.profile_id = session.profile_id and ticket.generation = session.ticket_generation
+        and ticket.revoked_at is null
+    ) end
+  );
+end;
+
 -- Resolve expired observations before concurrency accounting. An unclaimed
 -- reservation has no worker relay to confirm; its worker side is therefore
 -- complete when the ingress reservation lease expires.
@@ -937,7 +1061,8 @@ begin
       closed_at = coalesce(session.closed_at, p_now)
   where session.profile_id = p_profile_id
     and session.task_id = p_task_id
-    and session.state = 'reserved'
+    and session.state in ('reserved', 'closing')
+    and session.worker_process_generation is null
     and least(session.ingress_lease_expires_at, session.hard_deadline_at) <= p_now;
   get diagnostics v_count = row_count;
 
@@ -1105,6 +1230,7 @@ begin
   if old.role = 'participant' and old.status = 'active'
     and (new.role <> 'participant' or new.status <> 'active')
   then
+    delete from private.managed_ingress_grants where profile_id = new.profile_id;
     update private.ingress_sessions as session
     set state = 'closing', outcome = coalesce(session.outcome, 'membership_revoked'),
         close_reason = coalesce(session.close_reason, 'active participant membership ended')
@@ -1217,6 +1343,72 @@ as $function$
   from pg_catalog.jsonb_array_elements(p_reports) as report(value)
 $function$;
 
+-- Lock hosts only after the participant and its work. Shared locks permit
+-- parallel relays, but a process change or route revocation must serialize
+-- with the authorization. Return the caller's fence even if its peer is gone.
+create function private.lock_ingress_route(p_ingress_host_id uuid, p_worker_host_id uuid)
+returns table (
+  ingress_caller boolean, ingress_process_generation uuid, expected_ingress_peer_uid bigint,
+  worker_caller boolean, worker_process_generation uuid,
+  endpoint_id uuid, endpoint_generation uuid, unix_socket_path text, expected_peer_uid bigint
+)
+language plpgsql set search_path = ''
+as $function$
+begin
+  select host.database_login_role = session_user::name, host.current_process_generation,
+    host.expected_peer_uid::bigint
+  into ingress_caller, ingress_process_generation, expected_ingress_peer_uid
+  from private.ingress_hosts as host
+  where host.ingress_host_id = p_ingress_host_id and host.status = 'active'
+  for share;
+
+  select host.database_login_role = session_user::name, host.current_process_generation
+  into worker_caller, worker_process_generation
+  from private.worker_hosts as host
+  where host.worker_host_id = p_worker_host_id and host.status = 'active'
+    and host.worker_kind = 'instance_worker'
+  for share;
+
+  if ingress_process_generation is not null and worker_process_generation is not null then
+    select endpoint.endpoint_id, endpoint.endpoint_generation, endpoint.unix_socket_path,
+      endpoint.expected_peer_uid::bigint
+    into endpoint_id, endpoint_generation, unix_socket_path, expected_peer_uid
+    from private.worker_ingress_endpoints as endpoint
+    join private.ingress_allowed_worker_endpoints as allowed
+      on allowed.endpoint_id = endpoint.endpoint_id and allowed.ingress_host_id = p_ingress_host_id
+    where endpoint.worker_host_id = p_worker_host_id
+      and endpoint.enabled and endpoint.transport = 'local_unix'
+    for share of endpoint, allowed;
+  end if;
+  return next;
+end
+$function$;
+
+-- A batch must not wait on another participant while holding a host lock.
+-- Keep the set of sessions discovered here so a concurrent new reservation
+-- cannot enter the batch without its participant lock.
+create function private.lock_ingress_participants(p_reports jsonb)
+returns uuid[] language plpgsql set search_path = ''
+as $function$
+declare
+  v_participant record;
+  v_sessions uuid[] := array[]::uuid[];
+begin
+  for v_participant in
+    select session.offering_id, session.profile_id,
+      array_agg(distinct session.session_id order by session.session_id) as ids
+    from pg_catalog.jsonb_to_recordset(p_reports) as report(session_id uuid)
+    join private.ingress_sessions as session on session.session_id = report.session_id
+    group by session.offering_id, session.profile_id
+    order by session.offering_id, session.profile_id
+  loop
+    perform private.lock_participant(v_participant.offering_id, v_participant.profile_id);
+    v_sessions := v_sessions || v_participant.ids;
+  end loop;
+  return v_sessions;
+end
+$function$;
+
 create function private.renew_ingress_sessions(
   p_process_generation uuid,
   p_reports jsonb
@@ -1240,9 +1432,10 @@ declare
   v_ingress_id uuid;
   v_worker_id uuid;
   v_current_generation uuid;
+  v_locked_sessions uuid[];
+  v_route record;
   v_session_id uuid;
-  v_offering_id uuid;
-  v_profile_id uuid;
+  v_known boolean;
   v_input_bytes bigint;
   v_output_bytes bigint;
   v_session private.ingress_sessions%rowtype;
@@ -1280,36 +1473,23 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_ingress_renewal_report';
   end if;
 
-  -- Participants are locked in lock order (24_task_operations), whatever
-  -- order the relay sent, so concurrent batches never wait on each other in a
-  -- cycle. Each result row names its session and comes back in that order.
-  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes in
-    select report.session_id, session.offering_id, session.profile_id,
-      report.input_bytes, report.output_bytes
+  v_locked_sessions := private.lock_ingress_participants(p_reports);
+  for v_session_id, v_known, v_input_bytes, v_output_bytes in
+    select report.session_id, locked.session_id is not null, report.input_bytes, report.output_bytes
     from pg_catalog.jsonb_to_recordset(p_reports)
       as report(session_id uuid, input_bytes bigint, output_bytes bigint)
-    left join private.ingress_sessions as session
-      on session.session_id = report.session_id
-    order by session.offering_id, session.profile_id, report.session_id
+    left join pg_catalog.unnest(v_locked_sessions) with ordinality as locked(session_id, position)
+      on locked.session_id = report.session_id
+    order by locked.position, report.session_id
   loop
-    if v_offering_id is null then
+    if not v_known then
       return query select v_session_id, false, 'session_not_found'::text,
         null::timestamptz, null::timestamptz, null::integer, null::bigint, null::bigint;
       continue;
     end if;
-    perform private.lock_participant(v_offering_id, v_profile_id);
     select session.* into strict v_session
     from private.ingress_sessions as session
     where session.session_id = v_session_id for update;
-    -- Cleanup takes the same participant and instance locks. Once it changes the
-    -- state, no renewal may extend or revive that incarnation.
-    select instance.* into v_instance
-    from private.task_instances as instance
-    where instance.instance_id = v_session.instance_id
-      and instance.instance_incarnation = v_session.instance_incarnation
-    for update;
-    v_now := clock_timestamp();
-
     -- A worker owns a session only once it has claimed it; an unclaimed
     -- reservation has no worker process, so it never matches.
     if (v_side = 'ingress' and (
@@ -1326,6 +1506,24 @@ begin
       continue;
     end if;
 
+    -- Check both process generations after any wait for cleanup or another
+    -- participant operation. Only the authenticated owner may close a session.
+    select instance.* into v_instance
+    from private.task_instances as instance
+    where instance.instance_id = v_session.instance_id
+      and instance.instance_incarnation = v_session.instance_incarnation
+      and instance.worker_host_id = v_session.worker_host_id
+    for update;
+    select * into strict v_route
+    from private.lock_ingress_route(v_session.ingress_host_id, v_session.worker_host_id);
+    if (v_side = 'ingress' and (v_route.ingress_caller is not true
+        or v_route.ingress_process_generation is distinct from p_process_generation))
+      or (v_side = 'worker' and (v_route.worker_caller is not true
+        or v_route.worker_process_generation is distinct from p_process_generation))
+    then
+      raise sqlstate 'PT409' using message = 'relay_process_fenced';
+    end if;
+    v_now := clock_timestamp();
     select policy.* into v_policy
     from private.tasks as task
     join private.task_ingress_policies as policy
@@ -1334,6 +1532,10 @@ begin
     where task.id = v_session.task_id;
 
     if v_session.state <> 'active'
+      or v_route.ingress_process_generation is distinct from v_session.ingress_process_generation
+      or v_route.worker_process_generation is distinct from v_session.worker_process_generation
+      or v_route.endpoint_id is distinct from v_session.endpoint_id
+      or v_route.endpoint_generation is distinct from v_session.endpoint_generation
       or (v_side = 'ingress' and v_session.ingress_lease_expires_at <= v_now)
       or (v_side = 'worker' and v_session.worker_lease_expires_at <= v_now)
       or v_session.hard_deadline_at <= v_now
@@ -1342,12 +1544,8 @@ begin
       or not private.task_execution_eligible(
         v_session.profile_id, v_session.task_id, v_session.offering_id, v_now
       )
-      or not exists (
-        select 1 from private.ingress_tickets as ingress_ticket
-        where ingress_ticket.profile_id = v_session.profile_id
-          and ingress_ticket.generation = v_session.ticket_generation
-          and ingress_ticket.revoked_at is null
-      )
+      or not private.ingress_credential_valid(v_session.session_id)
+      or not private.instance_worker_serves_generation(v_session.worker_host_id, v_session.generation_id)
       or v_instance.instance_id is null
       or v_instance.state <> 'ready'
       or v_instance.expires_at <= v_now
@@ -1412,7 +1610,10 @@ begin
     -- Only the authenticated sandbox relay extends a live lab. Recheck the
     -- threshold under the instance lock so retries and concurrent connections
     -- cannot stack extensions. The original authorization time anchors the cap.
-    if v_side = 'worker' and v_instance.expires_at < v_now + interval '5 minutes' then
+    -- Managed instances receive an immutable deadline at launch. Only
+    -- renewable profile tickets can request a longer teaching session.
+    if v_side = 'worker' and v_session.ticket_generation is not null
+      and v_instance.expires_at < v_now + interval '5 minutes' then
       select least(
         v_instance.expires_at + interval '15 minutes',
         v_instance.authorized_at + pg_catalog.make_interval(secs => capacity.max_absolute_lifetime_seconds),
@@ -1478,9 +1679,8 @@ declare
   v_ingress_id uuid;
   v_worker_id uuid;
   v_current_generation uuid;
+  v_locked_sessions uuid[];
   v_session_id uuid;
-  v_offering_id uuid;
-  v_profile_id uuid;
   v_input_bytes bigint;
   v_output_bytes bigint;
   v_outcome text;
@@ -1524,20 +1724,31 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_ingress_closure_report';
   end if;
 
-  -- Participants are locked in lock order, as in renew_ingress_sessions.
-  for v_session_id, v_offering_id, v_profile_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
-    select report.session_id, session.offering_id, session.profile_id,
-      report.input_bytes, report.output_bytes, report.outcome, report.reason
+  -- A draining process can still close its own sessions after a peer or
+  -- route disappears. Fence only the reporting side after the batch lock.
+  v_locked_sessions := private.lock_ingress_participants(p_reports);
+  if v_side = 'ingress' then
+    perform 1 from private.ingress_hosts as host
+    where host.ingress_host_id = v_ingress_id and host.database_login_role = session_user::name
+      and host.status <> 'disabled' and host.current_process_generation = p_process_generation
+    for share;
+  else
+    perform 1 from private.worker_hosts as host
+    where host.worker_host_id = v_worker_id and host.database_login_role = session_user::name
+      and host.status <> 'disabled' and host.current_process_generation = p_process_generation
+    for share;
+  end if;
+  if not found then
+    raise sqlstate 'PT409' using message = 'relay_process_fenced';
+  end if;
+  for v_session_id, v_input_bytes, v_output_bytes, v_outcome, v_reason in
+    select report.session_id, report.input_bytes, report.output_bytes, report.outcome, report.reason
     from pg_catalog.jsonb_to_recordset(p_reports)
       as report(session_id uuid, input_bytes bigint, output_bytes bigint, outcome text, reason text)
-    left join private.ingress_sessions as session
-      on session.session_id = report.session_id
-    order by session.offering_id, session.profile_id, report.session_id
+    join pg_catalog.unnest(v_locked_sessions) with ordinality as locked(session_id, position)
+      on locked.session_id = report.session_id
+    order by locked.position
   loop
-    if v_offering_id is null then
-      continue;
-    end if;
-    perform private.lock_participant(v_offering_id, v_profile_id);
     select session.* into v_session
     from private.ingress_sessions as session
     where session.session_id = v_session_id for update;
@@ -1567,10 +1778,10 @@ begin
           ingress_output_bytes = v_output_bytes,
           ingress_closed_at = coalesce(session.ingress_closed_at, v_now),
           worker_closed_at = case
-            when session.state = 'reserved' then coalesce(session.worker_closed_at, v_now)
+            when session.worker_process_generation is null then coalesce(session.worker_closed_at, v_now)
             else session.worker_closed_at end,
           state = case
-            when session.state = 'reserved'
+            when session.worker_process_generation is null
               or session.worker_closed_at is not null
               or session.worker_lease_expires_at <= v_now
             then 'closed'::private.ingress_session_state
@@ -1578,7 +1789,7 @@ begin
           outcome = coalesce(session.outcome, v_outcome),
           close_reason = coalesce(session.close_reason, v_reason),
           closed_at = case
-            when session.state = 'reserved'
+            when session.worker_process_generation is null
               or session.worker_closed_at is not null
               or session.worker_lease_expires_at <= v_now
             then coalesce(session.closed_at, v_now)
@@ -1610,10 +1821,13 @@ begin
 end
 $function$;
 
-create function private.admit_ingress_connection(
+-- Both ingress transports share policy, route selection and accounting.
+-- Only the teaching entry point may omit the expected instance.
+create function private.reserve_ingress_connection(
   p_token_digest bytea,
   p_session_id uuid,
-  p_process_generation uuid
+  p_process_generation uuid,
+  p_expected_instance_id uuid
 )
 returns table (
   admitted boolean,
@@ -1631,17 +1845,18 @@ returns table (
   policy_revision integer
 )
 language plpgsql
-security definer
 set search_path = ''
 as $function$
 declare
   v_now timestamptz;
   v_ingress private.ingress_hosts%rowtype;
-  v_ingress_ticket private.ingress_tickets%rowtype;
+  v_profile_id uuid;
+  v_ticket_generation integer;
+  v_grant private.managed_ingress_grants%rowtype;
   v_instance private.task_instances%rowtype;
   v_task private.tasks%rowtype;
   v_policy private.task_ingress_policies%rowtype;
-  v_endpoint private.worker_ingress_endpoints%rowtype;
+  v_route record;
   v_account private.task_ingress_accounting%rowtype;
   v_old_policy private.task_ingress_policies%rowtype;
   v_existing private.ingress_sessions%rowtype;
@@ -1671,42 +1886,73 @@ begin
 
   -- These first reads discover the participant to lock. They establish no
   -- authority; every value is re-read after the participant is locked.
-  select ingress_ticket.* into v_ingress_ticket
-  from private.ingress_tickets as ingress_ticket
-  where ingress_ticket.token_digest = p_token_digest
-    and ingress_ticket.revoked_at is null;
-  -- A refusal is the output row with only its verdict and reason set; every
-  -- other output column stays NULL.
+  if p_expected_instance_id is not null then
+    select managed.profile_id into v_profile_id from private.managed_ingress_grants as managed
+    where managed.token_digest = p_token_digest and managed.instance_id = p_expected_instance_id
+      and managed.issuer_id is not null and managed.expires_at > clock_timestamp();
+  else
+    select ticket.profile_id into v_profile_id from private.ingress_tickets as ticket
+    where ticket.token_digest = p_token_digest and ticket.revoked_at is null
+      and not exists (
+        select 1 from private.managed_participants as managed where managed.profile_id = ticket.profile_id
+      );
+  end if;
   if not found then
     admitted := false; result_code := 'invalid_ticket'; return next; return;
   end if;
   select instance.* into v_instance
   from private.task_instances as instance
-  where instance.profile_id = v_ingress_ticket.profile_id
-    and instance.state = 'ready';
+  where instance.profile_id = v_profile_id and instance.state = 'ready'
+    and (p_expected_instance_id is null or instance.instance_id = p_expected_instance_id);
   if not found then
-    admitted := false; result_code := 'backend_unavailable'; return next; return;
+    admitted := false;
+    result_code := case when p_expected_instance_id is null then 'backend_unavailable' else 'access_closed' end;
+    return next; return;
   end if;
 
-  perform private.lock_participant(v_instance.offering_id, v_ingress_ticket.profile_id);
-  v_now := clock_timestamp();
-  select ingress_ticket.* into v_ingress_ticket
-  from private.ingress_tickets as ingress_ticket
-  where ingress_ticket.profile_id = v_ingress_ticket.profile_id
-    and ingress_ticket.token_digest = p_token_digest
-    and ingress_ticket.revoked_at is null
-  for update;
+  perform private.lock_participant(v_instance.offering_id, v_profile_id);
+  if p_expected_instance_id is not null then
+    select managed.* into v_grant from private.managed_ingress_grants as managed
+    where managed.token_digest = p_token_digest and managed.profile_id = v_profile_id
+      and managed.instance_id = p_expected_instance_id and managed.issuer_id is not null
+      and managed.expires_at > clock_timestamp()
+    for share;
+  else
+    select ticket.generation into v_ticket_generation from private.ingress_tickets as ticket
+    where ticket.profile_id = v_profile_id and ticket.token_digest = p_token_digest
+      and ticket.revoked_at is null
+    for update;
+  end if;
   if not found then
     admitted := false; result_code := 'invalid_ticket'; return next; return;
   end if;
   select instance.* into v_instance
   from private.task_instances as instance
-  where instance.profile_id = v_ingress_ticket.profile_id
-    and instance.offering_id = v_instance.offering_id
-    and instance.state = 'ready'
+  where instance.instance_id = v_instance.instance_id
+    and instance.profile_id = v_profile_id and instance.state = 'ready'
   for update;
-  if not found or v_instance.expires_at <= v_now then
-    admitted := false; result_code := 'backend_unavailable'; return next; return;
+  if found then
+    select session.* into v_existing
+    from private.ingress_sessions as session
+    where session.session_id = p_session_id
+    for update;
+    select * into strict v_route
+    from private.lock_ingress_route(v_ingress.ingress_host_id, v_instance.worker_host_id);
+    if v_route.ingress_caller is not true then
+      raise sqlstate 'PT403' using message = 'ingress_host_not_active';
+    end if;
+    if v_route.ingress_process_generation is distinct from p_process_generation then
+      raise sqlstate 'PT409' using message = 'ingress_process_fenced';
+    end if;
+  end if;
+  v_now := clock_timestamp();
+  if v_instance.instance_id is null or v_instance.expires_at <= v_now then
+    admitted := false;
+    result_code := case when p_expected_instance_id is null then 'backend_unavailable' else 'access_closed' end;
+    return next; return;
+  end if;
+  if v_grant.expires_at <= v_now then
+    admitted := false; result_code := 'invalid_ticket'; return next; return;
   end if;
 
   select task.* into strict v_task
@@ -1714,7 +1960,7 @@ begin
   where task.id = v_instance.task_id
     and task.offering_id = v_instance.offering_id;
   if not private.task_execution_eligible(
-    v_ingress_ticket.profile_id, v_task.id, v_task.offering_id, v_now
+    v_profile_id, v_task.id, v_task.offering_id, v_now
   ) then
     admitted := false; result_code := 'access_closed'; return next; return;
   end if;
@@ -1727,39 +1973,34 @@ begin
   end if;
 
   -- A routable local endpoint is required before accounting is touched.
-  select endpoint.* into v_endpoint
-  from private.worker_ingress_endpoints as endpoint
-  join private.ingress_allowed_worker_endpoints as allowed
-    on allowed.endpoint_id = endpoint.endpoint_id
-   and allowed.ingress_host_id = v_ingress.ingress_host_id
-  join private.worker_hosts as worker
-    on worker.worker_host_id = endpoint.worker_host_id
-  where endpoint.worker_host_id = v_instance.worker_host_id
-    and endpoint.enabled
-    and endpoint.transport = 'local_unix'
-    and worker.worker_kind = 'instance_worker'
-    and worker.status = 'active'
-    and worker.offering_id = v_instance.offering_id;
-  if not found then
+  if v_route.endpoint_id is null
+    or not private.instance_worker_serves_generation(v_instance.worker_host_id, v_instance.generation_id)
+  then
     admitted := false; result_code := 'route_unavailable'; return next; return;
   end if;
 
-  select session.* into v_existing
-  from private.ingress_sessions as session
-  where session.session_id = p_session_id
-  for update;
-  if found then
-    if v_existing.profile_id <> v_ingress_ticket.profile_id
-      or v_existing.ticket_generation <> v_ingress_ticket.generation
+  if v_existing.session_id is not null then
+    if v_existing.profile_id <> v_profile_id
+      or v_existing.ticket_generation is distinct from v_ticket_generation
+      or v_existing.managed_ticket_digest is distinct from v_grant.token_digest
+      or v_existing.instance_id <> v_instance.instance_id
       or v_existing.ingress_host_id <> v_ingress.ingress_host_id
       or v_existing.ingress_process_generation <> p_process_generation
     then
       admitted := false; result_code := 'connection_id_conflict'; return next; return;
     end if;
+    if v_existing.worker_host_id <> v_instance.worker_host_id
+      or v_existing.endpoint_id <> v_route.endpoint_id
+      or v_existing.endpoint_generation <> v_route.endpoint_generation
+      or (v_existing.worker_process_generation is not null
+        and v_existing.worker_process_generation is distinct from v_route.worker_process_generation)
+    then
+      admitted := false; result_code := 'route_unavailable'; return next; return;
+    end if;
     return query select v_existing.state in ('reserved', 'active'),
       case when v_existing.state in ('reserved', 'active') then 'admitted' else 'session_closed' end,
       null::timestamptz, v_existing.session_id, v_existing.endpoint_id,
-      v_existing.endpoint_generation, v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint,
+      v_existing.endpoint_generation, v_route.unix_socket_path, v_route.expected_peer_uid,
       v_existing.hard_deadline_at, v_existing.idle_timeout_seconds::integer,
       v_existing.max_input_bytes, v_existing.max_output_bytes,
       v_existing.policy_revision::integer;
@@ -1767,17 +2008,17 @@ begin
   end if;
 
   perform private.reap_ingress_sessions(
-    v_ingress_ticket.profile_id, v_task.id, v_now
+    v_profile_id, v_task.id, v_now
   );
   insert into private.task_ingress_accounting (
     profile_id, task_id, applied_revision, bucket_tokens, bucket_updated_at
   ) values (
-    v_ingress_ticket.profile_id, v_task.id, v_policy.revision,
+    v_profile_id, v_task.id, v_policy.revision,
     v_policy.bucket_capacity, v_now
   ) on conflict (profile_id, task_id) do nothing;
   select accounting.* into strict v_account
   from private.task_ingress_accounting as accounting
-  where accounting.profile_id = v_ingress_ticket.profile_id
+  where accounting.profile_id = v_profile_id
     and accounting.task_id = v_task.id
   for update;
 
@@ -1815,7 +2056,7 @@ begin
 
   select count(*) into v_active_count
   from private.ingress_sessions as session
-  where session.profile_id = v_ingress_ticket.profile_id
+  where session.profile_id = v_profile_id
     and session.task_id = v_task.id
     and session.state in ('reserved', 'active', 'closing')
     and not (
@@ -1842,7 +2083,7 @@ begin
   select count(*), min(session.admitted_at) + interval '1 hour'
   into v_hour_count, v_hour_retry
   from private.ingress_sessions as session
-  where session.profile_id = v_ingress_ticket.profile_id
+  where session.profile_id = v_profile_id
     and session.task_id = v_task.id
     and session.admitted_at > v_now - interval '1 hour';
 
@@ -1904,29 +2145,71 @@ begin
   -- live instead: the lab never outlives it, leases never outlive the lab, and
   -- every renewal rechecks eligibility. An extension thus reaches live sessions;
   -- a deadline moved earlier ends them at their next renewal, within one lease.
-  v_hard_deadline := v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds);
+  -- A reusable managed ticket can span many requests. Bound each relay to
+  -- the revocation window even if the next lease renewal would happen later.
+  v_hard_deadline := least(v_now + pg_catalog.make_interval(secs => v_policy.session_duration_seconds),
+                           v_grant.expires_at,
+                           case when p_expected_instance_id is not null then v_now + interval '5 seconds' end);
+  if v_hard_deadline <= clock_timestamp() then
+    admitted := false; result_code := 'invalid_ticket'; return next; return;
+  end if;
   insert into private.ingress_sessions (
-    session_id, profile_id, task_id, offering_id, ticket_generation,
+    session_id, profile_id, task_id, offering_id, ticket_generation, managed_ticket_digest,
     instance_id, instance_incarnation, generation_id, ingress_host_id, ingress_process_generation,
     worker_host_id, endpoint_id, endpoint_generation, policy_revision,
     admitted_at, hard_deadline_at, idle_timeout_seconds,
     max_input_bytes, max_output_bytes, ingress_lease_expires_at
   ) values (
-    p_session_id, v_ingress_ticket.profile_id, v_task.id, v_task.offering_id,
-    v_ingress_ticket.generation, v_instance.instance_id, v_instance.instance_incarnation,
+    p_session_id, v_profile_id, v_task.id, v_task.offering_id,
+    v_ticket_generation, v_grant.token_digest, v_instance.instance_id, v_instance.instance_incarnation,
     v_instance.generation_id,
     v_ingress.ingress_host_id, p_process_generation, v_instance.worker_host_id,
-    v_endpoint.endpoint_id, v_endpoint.endpoint_generation, v_policy.revision,
+    v_route.endpoint_id, v_route.endpoint_generation, v_policy.revision,
     v_now, v_hard_deadline, v_policy.idle_timeout_seconds,
     v_policy.max_input_bytes, v_policy.max_output_bytes,
     least(v_now + interval '30 seconds', v_hard_deadline, v_instance.expires_at)
   );
 
   return query select true, 'admitted'::text, null::timestamptz,
-    p_session_id, v_endpoint.endpoint_id, v_endpoint.endpoint_generation,
-    v_endpoint.unix_socket_path, v_endpoint.expected_peer_uid::bigint, v_hard_deadline,
+    p_session_id, v_route.endpoint_id, v_route.endpoint_generation,
+    v_route.unix_socket_path, v_route.expected_peer_uid, v_hard_deadline,
     v_policy.idle_timeout_seconds::integer, v_policy.max_input_bytes,
     v_policy.max_output_bytes, v_policy.revision::integer;
+end
+$function$;
+
+create function private.admit_ingress_connection(
+  p_token_digest bytea, p_session_id uuid, p_process_generation uuid
+)
+returns table (
+  admitted boolean, result_code text, retry_at timestamptz, session_id uuid,
+  endpoint_id uuid, endpoint_generation uuid, unix_socket_path text, expected_peer_uid bigint,
+  hard_deadline_at timestamptz, idle_timeout_seconds integer,
+  max_input_bytes bigint, max_output_bytes bigint, policy_revision integer
+)
+language sql security definer set search_path = ''
+begin atomic
+  select * from private.reserve_ingress_connection(p_token_digest, p_session_id, p_process_generation, null);
+end;
+
+create function private.admit_managed_ingress_connection(
+  p_token_digest bytea, p_session_id uuid, p_process_generation uuid, p_expected_instance_id uuid
+)
+returns table (
+  admitted boolean, result_code text, retry_at timestamptz, session_id uuid,
+  endpoint_id uuid, endpoint_generation uuid, unix_socket_path text, expected_peer_uid bigint,
+  hard_deadline_at timestamptz, idle_timeout_seconds integer,
+  max_input_bytes bigint, max_output_bytes bigint, policy_revision integer
+)
+language plpgsql security definer set search_path = ''
+as $function$
+begin
+  if p_expected_instance_id is null then
+    raise sqlstate 'PT400' using message = 'invalid_ingress_admission_request';
+  end if;
+  return query select * from private.reserve_ingress_connection(
+    p_token_digest, p_session_id, p_process_generation, p_expected_instance_id
+  );
 end
 $function$;
 
@@ -1945,7 +2228,9 @@ returns table (
   max_input_bytes bigint,
   max_output_bytes bigint,
   worker_lease_expires_at timestamptz,
-  expected_ingress_peer_uid bigint
+  expected_ingress_peer_uid bigint,
+  managed_image_digest text,
+  managed_deadline_epoch bigint
 )
 language plpgsql
 security definer
@@ -1956,6 +2241,7 @@ declare
   v_worker private.worker_hosts%rowtype;
   v_session private.ingress_sessions%rowtype;
   v_instance private.task_instances%rowtype;
+  v_route record;
 begin
   if p_session_id is null or p_process_generation is null then
     raise sqlstate 'PT400' using message = 'invalid_worker_session_claim';
@@ -1976,49 +2262,65 @@ begin
     raise sqlstate 'PT404' using message = 'ingress_session_not_found';
   end if;
   perform private.lock_participant(v_session.offering_id, v_session.profile_id);
+  select session.* into strict v_session
+  from private.ingress_sessions as session
+  where session.session_id = p_session_id for update;
+  if v_session.worker_host_id <> v_worker.worker_host_id then
+    raise sqlstate 'PT403' using message = 'ingress_session_worker_mismatch';
+  end if;
   select instance.* into v_instance
   from private.task_instances as instance
   where instance.instance_id = v_session.instance_id
     and instance.instance_incarnation = v_session.instance_incarnation
     and instance.worker_host_id = v_worker.worker_host_id
   for update;
-  v_now := clock_timestamp();
-  select session.* into strict v_session
-  from private.ingress_sessions as session
-  where session.session_id = p_session_id for update;
-
-  if v_session.worker_host_id <> v_worker.worker_host_id
-    or v_session.offering_id <> v_worker.offering_id
-  then
+  select * into strict v_route
+  from private.lock_ingress_route(v_session.ingress_host_id, v_session.worker_host_id);
+  if v_route.worker_caller is not true then
+    raise sqlstate 'PT403' using message = 'worker_host_not_active';
+  end if;
+  if v_route.worker_process_generation is distinct from p_process_generation then
+    raise sqlstate 'PT409' using message = 'worker_process_fenced';
+  end if;
+  if not private.instance_worker_serves_generation(v_worker.worker_host_id, v_session.generation_id) then
     raise sqlstate 'PT403' using message = 'ingress_session_worker_mismatch';
   end if;
   if v_session.state <> 'reserved' then
     return query select false, 'session_not_claimable'::text, null::uuid, null::uuid,
       null::text, null::timestamptz, null::integer, null::bigint, null::bigint,
-      null::timestamptz, null::bigint;
+      null::timestamptz, null::bigint, null::text, null::bigint;
     return;
   end if;
+  -- A recovered container must still match the generation admitted here.
+  -- Never accept its self-reported labels as the source of authorization.
+  if v_session.ticket_generation is null then
+    select image.image_digest, floor(extract(epoch from v_instance.expires_at))::bigint
+    into managed_image_digest, managed_deadline_epoch
+    from private.task_instance_images as image
+    where image.generation_id = v_instance.generation_id
+      and image.image_ref = 'sha256:' || image.image_digest;
+  end if;
+  v_now := clock_timestamp();
   if v_session.ingress_lease_expires_at <= v_now or v_session.hard_deadline_at <= v_now
+    or v_route.ingress_process_generation is distinct from v_session.ingress_process_generation
+    or v_route.endpoint_id is distinct from v_session.endpoint_id
+    or v_route.endpoint_generation is distinct from v_session.endpoint_generation
+    or (v_session.ticket_generation is null and managed_image_digest is null)
     or not private.task_execution_eligible(
       v_session.profile_id, v_session.task_id, v_session.offering_id, v_now
     )
-    or not exists (
-      select 1 from private.ingress_tickets as ingress_ticket
-      where ingress_ticket.profile_id = v_session.profile_id
-        and ingress_ticket.generation = v_session.ticket_generation
-        and ingress_ticket.revoked_at is null
-    )
+    or not private.ingress_credential_valid(v_session.session_id)
     or v_instance.instance_id is null
     or v_instance.state <> 'ready'
     or v_instance.expires_at <= v_now
   then
     update private.ingress_sessions as session
-    set state = 'closing', outcome = 'claim_denied',
+    set state = 'closing', outcome = 'claim_denied', worker_closed_at = v_now,
         close_reason = 'session authorization changed before backend claim'
     where session.session_id = p_session_id;
     return query select false, 'authorization_expired'::text, null::uuid, null::uuid,
       null::text, null::timestamptz, null::integer, null::bigint, null::bigint,
-      null::timestamptz, null::bigint;
+      null::timestamptz, null::bigint, null::text, null::bigint;
     return;
   end if;
 
@@ -2034,9 +2336,7 @@ begin
     v_session.instance_incarnation, v_session.service_name,
     v_session.hard_deadline_at, v_session.idle_timeout_seconds::integer,
     v_session.max_input_bytes, v_session.max_output_bytes,
-    v_session.worker_lease_expires_at,
-    (select ingress.expected_peer_uid::bigint
-     from private.ingress_hosts as ingress
-     where ingress.ingress_host_id = v_session.ingress_host_id);
+    v_session.worker_lease_expires_at, v_route.expected_ingress_peer_uid,
+    managed_image_digest, managed_deadline_epoch;
 end
 $function$;

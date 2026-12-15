@@ -1,0 +1,99 @@
+<section class="card section-card" aria-labelledby="history-heading">
+  <div class="section-header">
+    <h2 id="history-heading">Release history</h2>
+    <div class="button-row">
+      <button class="button secondary compact" type="button" id="latest-releases" hidden>Latest releases</button>
+      <button class="button secondary compact" type="button" id="older-releases" hidden>Older releases</button>
+    </div>
+  </div>
+  <p class="feedback" role="status" id="history-message"></p>
+  <div id="release-inventory" hidden>
+    <label for="history-release">Published release</label>
+    <select id="history-release"></select>
+    <p id="version-summary" role="status"></p>
+    <table class="version-table" aria-label="Challenge versions" aria-describedby="version-summary">
+      <thead>
+        <tr>
+          <th scope="col">Challenge</th>
+          <th scope="col" id="version-heading">Version</th>
+          <th scope="col">Points</th>
+        </tr>
+      </thead>
+      <tbody id="release-tasks"></tbody>
+    </table>
+    <p class="hint" id="release-limits"></p>
+  </div>
+</section>
+
+<style is:global>
+  #release-inventory {
+    margin-top: 0.75rem;
+  }
+  #history-release {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 2.4rem;
+    margin-top: 0.25rem;
+    padding: 0.36rem 0.56rem;
+    border: 1px solid var(--control-line);
+    border-radius: var(--radius);
+    background: var(--field);
+    color: var(--text);
+    font: 1rem/1.3 var(--sans);
+    text-overflow: ellipsis;
+  }
+  #version-summary {
+    margin-block: 0.5rem 0.25rem;
+    font-weight: 650;
+    text-wrap: balance;
+  }
+  #release-limits {
+    margin-block: 0.25rem 0.6rem;
+  }
+  .version-table {
+    table-layout: fixed;
+    font-variant-numeric: tabular-nums;
+  }
+  .version-table :is(td, th) {
+    min-width: 0;
+    padding: 0.32rem 0.55rem;
+    vertical-align: middle;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .version-table :is(td, th):last-child {
+    width: 5rem;
+    text-align: right;
+  }
+  .version-table tbody th {
+    background: transparent;
+    color: inherit;
+  }
+  .version-table tr:is([data-change="updated"], [data-change="added"]) td:first-of-type {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .version-table tr[data-change="removed"] {
+    color: var(--muted);
+  }
+  .version-table tr[data-change="removed"] th {
+    text-decoration: line-through;
+  }
+  #publish-panel summary {
+    cursor: pointer;
+    font-weight: 650;
+  }
+  #publish-panel form {
+    margin-top: 0.9rem;
+  }
+  @media (max-width: 480px) {
+    .version-table :is(td, th) {
+      padding-inline: 0.25rem;
+      font-size: 0.8rem;
+    }
+    .version-table :is(td, th):last-child {
+      width: 3.6rem;
+    }
+  }
+</style>

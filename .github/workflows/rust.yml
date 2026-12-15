@@ -36,3 +36,22 @@ jobs:
             .#packages.x86_64-linux.external-access-worker \
             .#packages.x86_64-linux.ingress-worker \
             .#packages.x86_64-linux.sandbox-worker
+      - uses: voidzero-dev/setup-vp@v1.21.1
+        with:
+          node-version: "24"
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - name: Build and test the range services and verify the HTTP contract
+        shell: bash
+        run: |
+          package=$(nix build --no-link --print-out-paths --print-build-logs .#packages.x86_64-linux.range-api)
+          "$package/bin/ainigma-range-api" openapi | vp fmt --stdin-filepath cyber-range/openapi.json > cyber-range/openapi.json
+          vp run range:client
+          git diff --exit-code -- cyber-range/openapi.json cyber-range/client/src/api.generated.ts cyber-range/client/src/validators.generated.js
+          vp run range:check-client
+          vp run range:check-runner
+          nix develop .#range -c python3 -B -m unittest discover -s cyber-range/tests/challenges/http
+          vp run --filter @ainigma/range-operator check
+          vp run --filter @ainigma/range-operator test
+          vp run --filter @ainigma/range-operator build

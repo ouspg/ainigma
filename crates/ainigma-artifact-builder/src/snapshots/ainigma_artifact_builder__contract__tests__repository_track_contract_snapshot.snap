@@ -5,15 +5,19 @@ expression: repository_track_contract()
 TaskBuildContract {
     track_key: "software-hardware-security",
     version: "1.0.1",
+    ingress: None,
     tasks: [
         TaskContract {
             key: "shellcoding-lab3-task-1",
             version: "1.0.1",
+            range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
                     source: PureRandom,
+                    weight: 1,
                 },
             ],
             build: Some(
@@ -45,11 +49,14 @@ TaskBuildContract {
         TaskContract {
             key: "shellcoding-lab3-task-2",
             version: "1.0.1",
+            range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
                     source: PureRandom,
+                    weight: 1,
                 },
             ],
             build: Some(
@@ -81,11 +88,14 @@ TaskBuildContract {
         TaskContract {
             key: "shellcoding-lab3-task-3a",
             version: "1.0.1",
+            range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
                     source: PureRandom,
+                    weight: 1,
                 },
             ],
             build: Some(
@@ -117,11 +127,14 @@ TaskBuildContract {
         TaskContract {
             key: "shellcoding-lab3-task-3b",
             version: "1.0.1",
+            range: None,
             backend: Instance,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
                     source: PureRandom,
+                    weight: 1,
                 },
             ],
             build: Some(
@@ -153,11 +166,14 @@ TaskBuildContract {
         TaskContract {
             key: "week4-malware-task-1",
             version: "1.0.3",
+            range: None,
             backend: Artifact,
+            service: None,
             stages: [
                 StageContract {
                     key: "answer",
                     source: Builder,
+                    weight: 1,
                 },
             ],
             build: Some(
@@ -192,55 +208,69 @@ TaskBuildContract {
         TaskContract {
             key: "week4-malware-task-2",
             version: "1.0.2",
+            range: None,
             backend: Artifact,
+            service: None,
             stages: [
                 StageContract {
                     key: "malicious_pdf",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "pdf_auto_execution_key",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "pdf_action_type",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "pdf_decoded_message",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "pdf_javascript_method",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "pdf_target",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "malicious_doc",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "macro_entrypoint",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "interpreter",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "powershell_option",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "written_filename",
                     source: Builder,
+                    weight: 1,
                 },
                 StageContract {
                     key: "executed_program",
                     source: Builder,
+                    weight: 1,
                 },
             ],
             build: Some(

@@ -360,5 +360,102 @@ select extensions.is(
   where task_key = 'publication-structured-task'
     and allow_generated_answer_reuse),
   11, 'all eleven generated indicator policies are stored');
+select t.remember('service_release',
+  t.value('ainigma_publisher', $$select private.register_track_release(
+    (t.offering_row('a')).track_key, repeat('e',40), repeat('e',64), 'artifact://publication-service')::text$$));
+select t.remember('service_task', '{
+  "task_key":"publication-service","task_version":"1.0.0","backend":"instance","category_key":"service",
+  "submission_deadline":"2099-01-01T00:00:00Z","points":{"numerator":1,"denominator":1},
+  "stages":[{"stage_key":"flag","stage_type":"generated_answer","weight":1,"is_required":true,
+    "normalizer":"exact-v1","verifier_kind":"generated","max_answer_bytes":128}],
+  "service":{"port":9443,"readiness":{"type":"http","path":"/health/v1/","status":204}}
+}');
+select t.denied('ainigma_publisher', format(
+  $sql$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(jsonb_set(t.ref('service_task')::jsonb, '{service}', %L::jsonb)), t.id('structured_release'))$sql$,
+  service), 'PT400', message, 'service publication rejects ' || reason)
+from (values
+  ('null'::jsonb, 'invalid_task_service', 'explicit null'),
+  ('[]', 'invalid_task_publication', 'a non-object service'),
+  ('{"port":8080}', 'invalid_task_service', 'missing readiness'),
+  ('{"port":0,"readiness":{"type":"tcp"}}', 'invalid_task_service', 'zero port'),
+  ('{"port":65536,"readiness":{"type":"tcp"}}', 'invalid_task_service', 'out-of-range port'),
+  ('{"port":8080.5,"readiness":{"type":"tcp"}}', 'invalid_task_service', 'fractional port'),
+  ('{"port":"8080","readiness":{"type":"tcp"}}', 'invalid_task_service', 'string port'),
+  ('{"port":8080,"readiness":{"type":"tcp"},"host":"localhost"}', 'invalid_task_service', 'a host override'),
+  ('{"port":22,"readiness":{"type":"ssh","path":"/"}}', 'invalid_task_service', 'an SSH path'),
+  ('{"port":8080,"readiness":{"type":"udp"}}', 'invalid_task_service', 'an unknown readiness type'),
+  ('{"port":8080,"readiness":{"type":"http","path":"/health"}}', 'invalid_task_service', 'missing HTTP status'),
+  ('{"port":8080,"readiness":{"type":"http","path":"/health","status":301}}', 'invalid_task_service', 'HTTP redirects')
+) as invalid(service, message, reason);
+select t.denied('ainigma_publisher', format(
+  $sql$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(jsonb_set(t.ref('service_task')::jsonb, '{service,readiness,path}', to_jsonb(%L::text))),
+    t.id('structured_release'))$sql$, path),
+  'PT400', 'invalid_task_service', 'HTTP readiness rejects ' || reason)
+from (values
+  ('health', 'relative paths'),
+  ('/health//next', 'empty path segments'),
+  ('/health/../next', 'parent path segments'),
+  ('/health/./next', 'dot path segments'),
+  ('/health?ok', 'query strings'),
+  ('/health#ok', 'fragments'),
+  ('/health/%20', 'percent escapes'),
+  ('/état', 'non-ASCII characters'),
+  ('/' || repeat('a', 256), 'paths exceeding 256 characters')
+) as invalid(path, reason);
+select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(jsonb_set(t.ref('service_task')::jsonb, '{backend}', '"artifact"')), t.id('structured_release'))$$,
+  'PT400', 'invalid_task_service', 'a service requires an instance task');
+select t.row_count('private.track_release_tasks',
+  jsonb_build_object('track_release_id', t.id('service_release')), 0,
+  'invalid service contracts leave no release mapping');
+select t.is('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(t.ref('service_task')::jsonb), t.id('structured_release'))$$,
+  1, 'an instance can publish an explicit HTTP readiness contract');
+select t.is('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(t.ref('service_task')::jsonb), t.id('structured_release'))$$,
+  0, 'an identical service contract is safe to republish');
+select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(t.ref('service_task')::jsonb - 'service'), t.id('structured_release'))$$,
+  'PT409', 'release_task_mapping_conflict', 'a publication retry cannot omit its service');
+select t.denied('ainigma_publisher',
+  $$select private.publish_track_release_tasks(t.id('service_release'),
+    '[{"task_key":"publication-service","task_version":"1.0.0","service":{"port":22,"readiness":{"type":"ssh"}}}]')$$,
+  'PT409', 'release_task_mapping_conflict', 'the release mapping publisher cannot replace a service');
+select extensions.is(
+  (select service from private.track_release_tasks
+    where track_release_id = t.id('service_release') and task_key = 'publication-service'),
+  t.ref('service_task')::jsonb->'service', 'the original service is pinned to the release');
+
+select t.remember('next_service_release',
+  t.value('ainigma_publisher', $$select private.register_track_release(
+    (t.offering_row('a')).track_key, repeat('f',40), repeat('f',64), 'artifact://publication-service-next')::text$$));
+select t.remember('changed_service_task',
+  jsonb_set(t.ref('service_task')::jsonb, '{service,port}', '8443')::text);
+select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('next_service_release'),
+    jsonb_build_array(t.ref('changed_service_task')::jsonb), t.id('service_release'))$$,
+  'PT409', 'release_task_mapping_conflict', 'a new release cannot change the service of an existing task version');
+select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('next_service_release'),
+    jsonb_build_array(t.ref('service_task')::jsonb - 'service'), t.id('service_release'))$$,
+  'PT409', 'release_task_mapping_conflict', 'a new release cannot omit the service of an existing task version');
+select t.row_count('private.track_release_tasks',
+  jsonb_build_object('track_release_id', t.id('next_service_release')), 0,
+  'a task version conflict leaves the new release unpublished');
+select t.is('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('next_service_release'),
+    jsonb_build_array(jsonb_set(t.ref('changed_service_task')::jsonb, '{task_version}', '"1.0.1"')),
+    t.id('service_release'))$$,
+  0, 'a new task version can change the service while retaining the offering task');
+select extensions.is(
+  (select service from private.track_release_tasks
+    where track_release_id = t.id('next_service_release') and task_key = 'publication-service'),
+  t.ref('changed_service_task')::jsonb->'service', 'the new release pins the new service');
 select * from extensions.finish();
 rollback;

@@ -1,0 +1,81 @@
+---
+import "../styles/chat.css";
+---
+
+<div class="chat-widget">
+  <button type="button" class="chat-launcher" id="chat-open" aria-label="Open chat" aria-controls="chat-panel" aria-expanded="false">
+    <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <path d="M4 3.5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9L5 22v-4.5H4a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2Z"/>
+      <path stroke-width="2.4" d="M6.5 10.5h2m2.5 0h2m2.5 0h2"/>
+    </svg>
+    <span>Chat</span>
+  </button>
+  <section id="chat-panel" class="chat-panel" aria-labelledby="chat-title" hidden>
+    <header class="chat-header">
+      <div class="chat-identity">
+        <h2 id="chat-title">Range chat</h2>
+        <span id="chat-context" aria-live="polite"></span>
+      </div>
+      <button type="button" class="chat-icon" id="chat-settings" aria-label="Chat settings" aria-controls="chat-configuration" aria-expanded="false" title="Chat settings">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M9.6 2h4.8l.7 2.8 1.8 1 2.8-.8 2.3 4-2.1 2v2l2.1 2-2.3 4-2.8-.8-1.8 1-.7 2.8H9.6l-.7-2.8-1.8-1-2.8.8L2 15l2.1-2v-2L2 9l2.3-4 2.8.8 1.8-1Z"/>
+          <circle cx="12" cy="12" r="3.3"/>
+        </svg>
+      </button>
+      <button type="button" class="chat-icon" id="chat-minimize" aria-label="Minimize chat" title="Minimize chat">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.7"><path d="M3 13h12"/></svg>
+      </button>
+      <button type="button" class="chat-icon" id="chat-close" aria-label="Close chat" title="Close and clear chat">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.7"><path d="m3 3 12 12M3 15 15 3"/></svg>
+      </button>
+    </header>
+    <div id="chat-configuration" hidden>
+      <h3>Chat settings</h3>
+      <label for="chat-model">Chat model</label>
+      <select id="chat-model" aria-describedby="chat-mode chat-disclosure"></select>
+      <p class="hint" id="chat-mode"></p>
+      <p class="hint" id="chat-disclosure">
+        A connected provider receives the selected model ID, your message, up to four previous
+        message and reply pairs, the current section name, and a built-in guide with available
+        actions. Page data, tool results, and saved credentials stay in the console. Keep secrets
+        out of messages.
+      </p>
+      <a href="#catalog" id="chat-manage">Manage models &amp; subscriptions <span aria-hidden="true">→</span></a>
+      <button type="button" class="button secondary compact" id="chat-done">Back to chat</button>
+    </div>
+    <div id="chat-conversation">
+      <div id="chat-welcome">
+        <h3>How can I help?</h3>
+        <p>Ask about the range, find options, or open a section.</p>
+      </div>
+      <div id="chat-thread" aria-live="polite" aria-label="Conversation" role="log" tabindex="0"></div>
+      <div id="chat-examples" aria-label="Suggested requests">
+        <button type="button">What can I do here?</button>
+        <button type="button" id="chat-suggestion"></button>
+      </div>
+      <div class="chat-status">
+        <p class="feedback" id="chat-feedback" role="status"></p>
+        <button type="button" class="button secondary compact" id="chat-retry" hidden>Retry</button>
+        <button type="button" class="button secondary compact" id="chat-confirm-navigation" hidden></button>
+      </div>
+      <form id="chat-form" autocomplete="off">
+        <label class="sr-only" for="chat-input">Message</label>
+        <textarea id="chat-input" rows="2" enterkeyhint="send" placeholder="Ask Local guide…" autocomplete="off" spellcheck="false" required aria-describedby="chat-privacy"></textarea>
+        <button type="submit" id="chat-send" aria-label="Send message">
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 18V2M3 9l7-7 7 7"/></svg>
+        </button>
+        <button type="button" id="chat-stop" aria-label="Stop response" title="Stop response" hidden>
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="1"/></svg>
+        </button>
+      </form>
+      <div class="chat-meta">
+        <div class="chat-meta-engine">
+          <span id="chat-engine">Local guide</span>
+          <button type="button" id="chat-pick-model" aria-controls="chat-configuration">Choose a chat model</button>
+          <span id="chat-billing" hidden>Uses plan or credits</span>
+        </div>
+        <p id="chat-privacy">Local guide runs in this tab.</p>
+      </div>
+    </div>
+  </section>
+</div>

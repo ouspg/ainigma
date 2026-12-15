@@ -56,3 +56,33 @@ create index offerings_status_window_idx
 create trigger offerings_set_updated_at
 before update on public.offerings
 for each row execute function private.set_updated_at();
+
+-- Dedicated offerings take their first release once and use a separate
+-- server-controlled execution window per managed participant.
+create table private.managed_offerings (
+  offering_id uuid primary key references public.offerings (id) on delete restrict
+);
+
+alter table private.managed_participants
+  add constraint managed_participants_offering_fkey foreign key (offering_id)
+  references private.managed_offerings (offering_id) on delete restrict;
+
+create function private.pin_managed_offering(p_offering_id uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  perform 1 from public.offerings as offering where offering.id = p_offering_id
+    and offering.track_release_id is null and offering.status <> 'archived'
+  for no key update;
+  if not found then
+    if exists (select 1 from private.managed_offerings where offering_id = p_offering_id) then
+      return;
+    end if;
+    raise sqlstate 'PT409' using message = 'empty_offering_required';
+  end if;
+  insert into private.managed_offerings (offering_id) values (p_offering_id)
+  on conflict do nothing;
+end
+$function$;

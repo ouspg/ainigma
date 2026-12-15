@@ -1,7 +1,9 @@
 [workspace]
 members = [
+  "crates/ainigma-task-service",
   "crates/ainigma-external-access-worker",
   "crates/ainigma-ingress-worker",
+  "crates/ainigma-range-api",
   "crates/ainigma-sandbox-worker",
   "crates/ainigma-artifact-builder",
 ]
@@ -16,8 +18,33 @@ version = "0.1.0"
 name = "ainigma-rust"
 
 [workspace.dependencies]
-base64 = "0.23"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.154"
-thiserror = "2"
-tracing = "0.1.44"
+ainigma-task-service = { path = "crates/ainigma-task-service" }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+getrandom = "0.4.4"
+hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["service", "tokio"] }
+libc = "0.2.191"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "postgres",
+  "runtime-tokio",
+  "tls-rustls",
+  "uuid",
+] }
+subtle = "2.6.1"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["serde-well-known", "parsing", "formatting"] }
+tokio = "1.54.2"
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.6.11", features = ["set-header"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+utoipa = { version = "=6.0.0", features = ["axum_extras", "uuid", "time"] }
+utoipa-axum = "=0.3.0"
+uuid = { version = "1.29.3", features = ["v4"] }

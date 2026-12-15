@@ -72,6 +72,17 @@ create table public.profiles (
 comment on table public.profiles is
   'Provider-neutral application identities. Authorization claims remain private.';
 
+-- A system-managed identity belongs to one timed membership for its entire
+-- lifetime. The identity survives membership closure.
+create table private.managed_participants (
+  profile_id uuid primary key references public.profiles (id) on delete restrict,
+  offering_id uuid not null,
+  deadline timestamptz not null check (isfinite(deadline)),
+  -- Preserved only for historical enrollments.
+  flag_key_id uuid,
+  unique (profile_id, deadline)
+);
+
 create table private.auth_user_links (
   auth_user_id uuid primary key references auth.users (id) on delete cascade,
   profile_id uuid not null references public.profiles (id) on delete restrict,
@@ -556,6 +567,10 @@ begin atomic
     from private.auth_user_links as link
     where link.profile_id = profile.id
   )
+    and not exists (
+      select 1 from private.managed_participants as managed
+      where managed.profile_id = profile.id
+    )
 
   union all
 
@@ -602,7 +617,11 @@ begin
   select link.profile_id
   into v_profile_id
   from private.auth_user_links as link
-  where link.auth_user_id = v_auth_user_id;
+  where link.auth_user_id = v_auth_user_id
+    and not exists (
+      select 1 from private.managed_participants as managed
+      where managed.profile_id = link.profile_id
+    );
 
   if v_profile_id is null then
     raise sqlstate 'PT403' using message = 'profile_not_provisioned';

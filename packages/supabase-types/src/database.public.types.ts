@@ -2,19 +2,19 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
 
 export type Database = {
-  
+
   "public": {
           Tables: {
             "offering_memberships": {
                   Row: {
-                    "created_at": string,"created_from_access_request_id": string | null,"offering_id": string,"profile_id": string,"revocation_source": "staff"|"eligibility_check" | null,"revoked_at": string | null,"role": "owner"|"staff"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string | null
+                    "created_at": string,"created_from_access_request_id": string | null,"offering_id": string,"profile_id": string,"revocation_source": "staff"|"eligibility_check"|"managed_closure" | null,"revoked_at": string | null,"role": "owner"|"staff"|"participant","status": "active"|"suspended"|"revoked","suspended_at": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id": string,"profile_id": string,"revocation_source"?: "staff"|"eligibility_check" | null,"revoked_at"?: string | null,"role": "owner"|"staff"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
+                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id": string,"profile_id": string,"revocation_source"?: "staff"|"eligibility_check"|"managed_closure" | null,"revoked_at"?: string | null,"role": "owner"|"staff"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
                   }
                   Update: {
-                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id"?: string,"profile_id"?: string,"revocation_source"?: "staff"|"eligibility_check" | null,"revoked_at"?: string | null,"role"?: "owner"|"staff"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
+                    "created_at"?: string,"created_from_access_request_id"?: string | null,"offering_id"?: string,"profile_id"?: string,"revocation_source"?: "staff"|"eligibility_check"|"managed_closure" | null,"revoked_at"?: string | null,"role"?: "owner"|"staff"|"participant","status"?: "active"|"suspended"|"revoked","suspended_at"?: string | null
                   }
                   Relationships: [
                     {
@@ -43,7 +43,7 @@ isOneToOne: false
                     "code"?: string,"created_at"?: string,"ends_at"?: string | null,"external_url"?: string | null,"id"?: string,"offering_key"?: string,"route_key"?: never,"starts_at"?: string | null,"status"?: "draft"|"published"|"archived","track_key"?: string,"track_release_id"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 },"profiles": {
                   Row: {
@@ -57,7 +57,7 @@ isOneToOne: false
                     "created_at"?: string,"display_name"?: string,"id"?: string,"updated_at"?: string
                   }
                   Relationships: [
-                    
+
                   ]
                 }
           }

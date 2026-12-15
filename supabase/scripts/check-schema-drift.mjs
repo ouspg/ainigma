@@ -3,7 +3,7 @@
 // The Supabase CLI has no check-only mode: it writes the difference as a new
 // migration. This script reports that file and exits non-zero, leaving it in
 // place for review, since generating it is also the fix. Apply it locally with
-// `vp exec supabase --workdir <project> migration up --local`.
+// `vp exec supabase --workdir <project> migration up`.
 // Run: node supabase/scripts/check-schema-drift.mjs [--project ainigma|range]
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
@@ -24,7 +24,7 @@ if (generated.length > 0) {
   console.error(
     `Schema drift: the ${project} declarative schema differs from its migrations.\n` +
       `The CLI generated ${generated.map((name) => `${workdir}/supabase/migrations/${name}`).join(", ")}.\n` +
-      `Review it, then apply it locally with: vp exec supabase --workdir ${workdir} migration up --local`,
+      `Review it, then apply it locally with: vp exec supabase --workdir ${workdir} migration up`,
   );
   process.exit(1);
 }

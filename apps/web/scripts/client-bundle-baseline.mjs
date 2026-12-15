@@ -88,12 +88,17 @@ function readBuildManifest() {
     if (start < 0) return [];
     const end = source.indexOf(");\nvar manifestRoutes", start);
     if (end < 0) fail(`Found an unrecognized serialized build manifest in ${file}.`);
-    return [source.slice(start + prefix.length, end)];
+    const args = source.slice(start + prefix.length, end);
+    return [args.replace(/, void 0, import\.meta\.url$/, "")];
   });
   if (manifests.length !== 1) {
     fail(`Expected one serialized Astro build manifest, found ${manifests.length}.`);
   }
-  return JSON.parse(manifests[0]);
+  try {
+    return JSON.parse(manifests[0]);
+  } catch {
+    fail("Could not parse the serialized Astro build manifest.");
+  }
 }
 
 function findEntry(entryModules, suffix) {

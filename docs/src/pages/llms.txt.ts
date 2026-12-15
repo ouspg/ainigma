@@ -25,9 +25,10 @@ export async function GET() {
 
   for (const leaf of leaves) {
     const description = leaf.description ? ` — ${leaf.description}` : "";
+    const path = withDocsBase(leaf.markdownUrl ?? leaf.url, docsVersions.current.base);
     rows.push({
       key: withDocsBase(leaf.url, docsVersions.current.base),
-      line: `- [${leaf.title}](${new URL(withDocsBase(leaf.markdownUrl, docsVersions.current.base), config.site).href})${description}`,
+      line: `- [${leaf.title}](${new URL(path, config.site).href})${description}`,
     });
   }
 

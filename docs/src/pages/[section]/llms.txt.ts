@@ -54,9 +54,8 @@ export async function GET({ props }: { props: SectionProps }) {
 
   for (const item of members) {
     const description = item.description ? ` — ${item.description}` : "";
-    lines.push(
-      `- [${item.title}](${new URL(withDocsBase(item.markdownUrl, docsVersions.current.base), config.site).href})${description}`,
-    );
+    const path = withDocsBase(item.markdownUrl ?? item.url, docsVersions.current.base);
+    lines.push(`- [${item.title}](${new URL(path, config.site).href})${description}`);
   }
 
   lines.push("");

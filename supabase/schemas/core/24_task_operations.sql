@@ -257,6 +257,8 @@ create table private.task_generation_artifacts (
   ) on delete restrict
 );
 
+create index task_generation_artifacts_digest_idx
+  on private.task_generation_artifacts (artifact_digest);
 create index task_generation_artifacts_offering_idx
   on private.task_generation_artifacts (offering_id, task_id, committed_at desc);
 

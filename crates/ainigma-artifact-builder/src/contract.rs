@@ -2,17 +2,24 @@
 //!
 //! The publisher treats this TOML as the source of truth for points, categories
 //! and submission policy and stores the published version in PostgreSQL. This
-//! worker consumes build entrypoints, generated flags and outputs, while
-//! explicitly accepting the publisher-owned metadata it does not use.
+//! worker consumes build entrypoints, generated flags and outputs. A range
+//! contract also declares ingress and supplies the public release inventory.
 
 use crate::MAX_DOWNLOAD_OUTPUTS;
 use crate::download::{valid_download_name, valid_media_type, valid_output_key};
-use serde::Deserialize;
-use std::collections::{BTreeMap, HashSet};
+use ainigma_task_service::TaskService;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path};
 use thiserror::Error;
 
-const MAX_TASKS: usize = 256;
+const MAX_RANGE_TASKS: usize = 64;
+const MAX_RANGE_BYTES: usize = 65_536;
+const MAX_SCORE: u32 = 1_000_000;
 const MAX_STAGES: usize = 64;
 const MAX_OUTPUTS: usize = 64;
 
@@ -28,16 +35,41 @@ pub enum ContractError {
 pub struct TaskBuildContract {
     track_key: String,
     version: String,
+    ingress: Option<RangeIngress>,
     tasks: Vec<TaskContract>,
+}
+
+#[derive(Clone, Debug)]
+struct RangeIngress {
+    policy: Ingress,
+    duration_seconds: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Ingress {
+    ticket_ttl_seconds: u32,
+    max_concurrent_sessions: u32,
+    bucket_capacity: u32,
 }
 
 #[derive(Clone, Debug)]
 pub struct TaskContract {
     key: String,
     version: String,
+    range: Option<RangeTask>,
     backend: TaskBackend,
+    service: Option<TaskService>,
     stages: Vec<StageContract>,
     build: Option<BuildContract>,
+}
+
+#[derive(Clone, Debug)]
+struct RangeTask {
+    alias: Option<String>,
+    points: u32,
+    /// Validated paths relative to the build directory, including the entrypoint.
+    inputs: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -62,6 +94,7 @@ impl TaskBackend {
 pub struct StageContract {
     key: String,
     source: AnswerSource,
+    weight: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -178,6 +211,8 @@ struct ContractInput {
     track_key: String,
     name: String,
     version: String,
+    ingress: Option<toml::Table>,
+    duration_seconds: Option<u32>,
     categories: Vec<CategoryInput>,
 }
 
@@ -188,8 +223,7 @@ struct CategoryInput {
     name: String,
     // Used by the publisher to group tasks; optional for older worker
     // contracts that predate publication grouping.
-    #[serde(rename = "category_key")]
-    _category_key: Option<String>,
+    category_key: Option<String>,
     tasks: Vec<TaskInput>,
 }
 
@@ -197,19 +231,18 @@ struct CategoryInput {
 #[serde(deny_unknown_fields)]
 struct TaskInput {
     id: String,
+    alias: Option<String>,
     name: String,
     version: Option<String>,
     backend: TaskBackend,
-    // Publication metadata is validated by the publisher. Keep these fields
-    // explicit so genuinely unknown contract keys still fail closed here.
-    #[serde(rename = "points")]
-    _points: Option<toml::Value>,
+    // Serde also accepts positional arrays for structs. Require a TOML table.
+    service: Option<toml::Table>,
+    // Teaching points can be fractional and are validated by the publisher.
+    points: Option<toml::Value>,
     #[serde(default)]
-    #[serde(rename = "required_capabilities")]
-    _required_capabilities: Vec<String>,
+    required_capabilities: Vec<String>,
     #[serde(default)]
-    #[serde(rename = "required_labels")]
-    _required_labels: BTreeMap<String, String>,
+    required_labels: BTreeMap<String, String>,
     #[serde(default)]
     stages: Vec<StageInput>,
     build: Option<BuildInput>,
@@ -219,24 +252,12 @@ struct TaskInput {
 #[serde(deny_unknown_fields)]
 struct StageInput {
     id: String,
-    #[serde(default = "default_stage_weight")]
-    #[serde(rename = "weight")]
-    _weight: u32,
-    #[serde(default = "default_stage_required")]
-    #[serde(rename = "required")]
-    _required: bool,
+    weight: Option<u32>,
+    required: Option<bool>,
     flag: Option<FlagContract>,
     answer: Option<BuilderAnswerContract>,
     #[serde(default)]
     allow_generated_answer_reuse: bool,
-}
-
-fn default_stage_weight() -> u32 {
-    1
-}
-
-fn default_stage_required() -> bool {
-    true
 }
 
 #[derive(Deserialize)]
@@ -244,6 +265,7 @@ fn default_stage_required() -> bool {
 struct BuildInput {
     directory: String,
     builder: Builder,
+    inputs: Option<Vec<String>>,
     #[serde(default)]
     parameters: BTreeMap<String, String>,
     #[serde(default)]
@@ -269,7 +291,132 @@ enum OutputKind {
     Internal(String),
 }
 
+impl Ingress {
+    fn parse(table: toml::Table) -> Result<Self, ContractError> {
+        let ingress: Self = table.try_into()?;
+        for (name, value, max) in [
+            ("ticket_ttl_seconds", ingress.ticket_ttl_seconds, 3600),
+            (
+                "max_concurrent_sessions",
+                ingress.max_concurrent_sessions,
+                16,
+            ),
+            ("bucket_capacity", ingress.bucket_capacity, 60),
+        ] {
+            if !(1..=max).contains(&value) {
+                return invalid(format!("ingress {name} must be between 1 and {max}"));
+            }
+        }
+        Ok(ingress)
+    }
+}
+
+impl TaskInput {
+    fn range_metadata(&self) -> Result<RangeTask, ContractError> {
+        if !self.required_labels.is_empty() || !self.required_capabilities.is_empty() {
+            return invalid(format!(
+                "range task '{}' declares unsupported worker requirements",
+                self.id
+            ));
+        }
+        let Some(build) = &self.build else {
+            return invalid(format!("range task '{}' requires a build", self.id));
+        };
+        // The shared build validator also checks the instance output kind and
+        // parameter names. The release format has no other output channels.
+        if self.backend != TaskBackend::Instance || build.output.len() != 1 {
+            return invalid(format!(
+                "range task '{}' requires one instance output",
+                self.id
+            ));
+        }
+        if build.parameters.len() > 16
+            || build.parameters.values().any(|value| {
+                !(1..=128).contains(&value.len())
+                    || !value.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-')
+                    })
+            })
+        {
+            return invalid(format!("invalid range parameters for '{}'", self.id));
+        }
+        let Builder::Shell(shell) = &build.builder;
+        validate_range_path(&build.directory, "build directory")?;
+        validate_range_path(shell.entrypoint(), "shell entrypoint")?;
+        let mut inputs = BTreeSet::from([shell.entrypoint().to_owned()]);
+        for path in build.inputs.as_deref().unwrap_or_default() {
+            validate_range_path(path, "build input")?;
+            if !inputs.insert(path.clone()) {
+                return invalid(format!("duplicate build input '{path}' for '{}'", self.id));
+            }
+        }
+        let points = self
+            .points
+            .as_ref()
+            .and_then(toml::Value::as_integer)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| (1..=MAX_SCORE).contains(value))
+            .ok_or_else(|| ContractError::Invalid(format!("invalid points for '{}'", self.id)))?;
+        if self.stages.is_empty()
+            || self.stages.iter().any(|stage| {
+                stage.required != Some(true)
+                    || !matches!(stage.weight, Some(1..=MAX_SCORE))
+                    || !matches!(
+                        stage.flag.map(FlagContract::kind),
+                        Some(FlagKind::PureRandom)
+                    )
+            })
+        {
+            return invalid(format!(
+                "range task '{}' requires weighted, required pure_random stages",
+                self.id
+            ));
+        }
+        Ok(RangeTask {
+            alias: self.alias.clone(),
+            points,
+            inputs,
+        })
+    }
+}
+
 impl TaskBuildContract {
+    /// Explicit teaching and single-track deployments can use a larger file.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let file = File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        Self::read_file(file, 1024 * 1024)
+    }
+
+    pub(crate) fn read_range(file: File) -> Result<Self, String> {
+        let contract = Self::read_file(file, MAX_RANGE_BYTES)?;
+        if !contract.is_range() {
+            return Err("challenge.toml must declare a range contract with [ingress]".into());
+        }
+        Ok(contract)
+    }
+
+    fn read_file(file: File, limit: usize) -> Result<Self, String> {
+        if !file
+            .metadata()
+            .map_err(|error| error.to_string())?
+            .is_file()
+        {
+            return Err("contract must be a regular file".into());
+        }
+        let mut source = String::new();
+        file.take(limit as u64 + 1)
+            .read_to_string(&mut source)
+            .map_err(|error| error.to_string())?;
+        if source.len() > limit {
+            return Err(format!("contract exceeds {limit} bytes"));
+        }
+        Self::parse(&source).map_err(|error| error.to_string())
+    }
+
     pub fn parse(source: &str) -> Result<Self, ContractError> {
         let input: ContractInput = toml::from_str(source)?;
         if input.schema_version != 3 {
@@ -281,6 +428,30 @@ impl TaskBuildContract {
         validate_track_key(&input.track_key)?;
         validate_name(&input.name, "track name")?;
         validate_version(&input.version)?;
+        let ingress = match (input.ingress, input.duration_seconds) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                return invalid("duration_seconds requires a range contract".to_owned());
+            }
+            (Some(table), duration) => {
+                let duration_seconds = duration.unwrap_or(120);
+                if !(10..=3600).contains(&duration_seconds) {
+                    return invalid("duration_seconds must be between 10 and 3600".to_owned());
+                }
+                Some(RangeIngress {
+                    policy: Ingress::parse(table)?,
+                    duration_seconds,
+                })
+            }
+        };
+        let max_tasks = if ingress.is_some() {
+            if source.len() > MAX_RANGE_BYTES {
+                return invalid("range contract exceeds 64 KiB".to_owned());
+            }
+            MAX_RANGE_TASKS
+        } else {
+            crate::MAX_BUILDABLE_VERSIONS
+        };
         if input.categories.is_empty() {
             return invalid("at least one category is required".to_owned());
         }
@@ -292,18 +463,46 @@ impl TaskBuildContract {
                 return invalid(format!("invalid or duplicate category {}", category.number));
             }
             validate_name(&category.name, "category name")?;
+            if ingress.is_some()
+                && category
+                    .category_key
+                    .as_deref()
+                    .is_some_and(|key| key != "http")
+            {
+                return invalid("the range supports only the http runtime category".to_owned());
+            }
             if category.tasks.is_empty() {
                 return invalid(format!("category {} has no tasks", category.number));
             }
             for item in category.tasks {
-                if tasks.len() >= MAX_TASKS {
-                    return invalid(format!("contract exceeds {MAX_TASKS} tasks"));
+                if tasks.len() >= max_tasks {
+                    return invalid(format!("contract exceeds {max_tasks} tasks"));
                 }
                 validate_task_key(&item.id)?;
                 validate_name(&item.name, "task name")?;
                 if !task_keys.insert(item.id.clone()) {
-                    return invalid(format!("duplicate task id '{}'", item.id));
+                    return invalid(format!("duplicate task id or alias '{}'", item.id));
                 }
+                if let Some(alias) = &item.alias {
+                    if ingress.is_none() || !valid_selector(alias) {
+                        return invalid(format!("invalid range alias for '{}'", item.id));
+                    }
+                    if !task_keys.insert(alias.clone()) {
+                        return invalid(format!("duplicate task id or alias '{alias}'"));
+                    }
+                }
+                let range = if ingress.is_some() {
+                    Some(item.range_metadata()?)
+                } else {
+                    if item
+                        .build
+                        .as_ref()
+                        .is_some_and(|build| build.inputs.is_some())
+                    {
+                        return invalid("build.inputs requires a range contract".to_owned());
+                    }
+                    None
+                };
                 let version = item.version.unwrap_or_else(|| input.version.clone());
                 validate_version(&version)?;
                 let stages = item
@@ -333,6 +532,7 @@ impl TaskBuildContract {
                         Ok(StageContract {
                             key: stage.id,
                             source,
+                            weight: stage.weight.unwrap_or(1),
                         })
                     })
                     .collect::<Result<Vec<_>, ContractError>>()?;
@@ -340,7 +540,9 @@ impl TaskBuildContract {
                 let task = TaskContract {
                     key: item.id,
                     version,
+                    range,
                     backend: item.backend,
+                    service: item.service.map(|table| table.try_into()).transpose()?,
                     stages,
                     build,
                 };
@@ -351,6 +553,7 @@ impl TaskBuildContract {
         Ok(Self {
             track_key: input.track_key,
             version: input.version,
+            ingress,
             tasks,
         })
     }
@@ -370,9 +573,64 @@ impl TaskBuildContract {
     pub fn tasks(&self) -> &[TaskContract] {
         &self.tasks
     }
+
+    /// The complete range catalog, in declaration order. Source fingerprints
+    /// and optional aliases are added when the worker snapshots the inputs.
+    pub(crate) fn inventory(&self) -> Result<Value, ContractError> {
+        let ingress = self.ingress.as_ref().ok_or_else(|| {
+            ContractError::Invalid("range inventory requires [ingress]".to_owned())
+        })?;
+        let tasks = self
+            .tasks
+            .iter()
+            .map(TaskContract::inventory_entry)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({
+            "track_key": self.track_key,
+            "version": self.version,
+            "duration_seconds": ingress.duration_seconds,
+            "ingress": ingress.policy,
+            "tasks": tasks
+        }))
+    }
+
+    pub fn is_range(&self) -> bool {
+        self.ingress.is_some()
+    }
 }
 
 impl TaskContract {
+    pub(crate) fn range_inputs(&self) -> Option<&BTreeSet<String>> {
+        self.range.as_ref().map(|range| &range.inputs)
+    }
+
+    pub(crate) fn range_alias(&self) -> Option<&str> {
+        self.range.as_ref()?.alias.as_deref()
+    }
+
+    fn inventory_entry(&self) -> Result<Value, ContractError> {
+        let range = self.range.as_ref().ok_or_else(|| {
+            ContractError::Invalid(format!("missing range metadata for '{}'", self.key))
+        })?;
+        let stages: Vec<_> = self
+            .stages
+            .iter()
+            .map(|stage| {
+                json!({
+                    "id": stage.key, "weight": stage.weight, "required": true,
+                    "flag": { "kind": "pure_random" }
+                })
+            })
+            .collect();
+        let mut entry = json!({
+            "key": self.key, "version": self.version, "points": range.points, "stages": stages
+        });
+        if let Some(service) = &self.service {
+            entry["service"] = json!(service);
+        }
+        Ok(entry)
+    }
+
     pub fn key(&self) -> &str {
         &self.key
     }
@@ -390,6 +648,12 @@ impl TaskContract {
     }
 
     fn validate(&self) -> Result<(), ContractError> {
+        if self.service.is_some() && self.backend != TaskBackend::Instance {
+            return invalid(format!(
+                "only instance tasks can declare a service: '{}'",
+                self.key
+            ));
+        }
         if self.stages.len() > MAX_STAGES {
             return invalid(format!("task '{}' exceeds {MAX_STAGES} stages", self.key));
         }
@@ -609,15 +873,17 @@ fn reject_download_metadata(
 }
 
 fn validate_task_key(value: &str) -> Result<(), ContractError> {
-    if !(3..=128).contains(&value.len())
-        || !value.as_bytes()[0].is_ascii_lowercase()
-        || !value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
-        })
-    {
+    if value.len() < 3 || !value.as_bytes()[0].is_ascii_lowercase() || !valid_selector(value) {
         return invalid(format!("invalid task id '{value}'"));
     }
     Ok(())
+}
+
+fn valid_selector(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
 }
 
 fn validate_track_key(value: &str) -> Result<(), ContractError> {
@@ -643,6 +909,20 @@ fn validate_relative_path(value: &str, label: &str) -> Result<(), ContractError>
             .any(|part| !matches!(part, Component::Normal(_)))
     {
         return invalid(format!("invalid relative {label} '{value}'"));
+    }
+    Ok(())
+}
+
+fn validate_range_path(value: &str, label: &str) -> Result<(), ContractError> {
+    validate_relative_path(value, label)?;
+    // Path::components normalizes empty segments and interior "." segments.
+    // Range inputs must have one spelling for both hashing and materialization.
+    if value.contains(['*', '?', '[', ']', '{', '}', ':'])
+        || value
+            .split('/')
+            .any(|part| matches!(part, "" | ".") || part.len() > 255)
+    {
+        return invalid(format!("invalid range {label} '{value}'"));
     }
     Ok(())
 }
@@ -705,6 +985,257 @@ builder = { shell = {} }
 key = "binary"
 kind = { resource = "task.bin" }
 "#;
+
+    pub(crate) const RANGE: &str = r#"
+schema_version = 3
+track_key = "test-range"
+name = "Range"
+version = "1.2.3"
+[ingress]
+ticket_ttl_seconds = 120
+max_concurrent_sessions = 4
+bucket_capacity = 20
+[[categories]]
+number = 1
+name = "Workflows"
+"#;
+
+    pub(crate) const INSTANCE: &str = r#"
+[[categories.tasks]]
+id = "task-one"
+alias = "first"
+name = "First"
+backend = "instance"
+points = 37
+stages = [
+    { id = "flag", weight = 1, required = true, flag = { kind = "pure_random" } },
+    { id = "bonus", weight = 2, required = true, flag = { kind = "pure_random" } }
+]
+[categories.tasks.build]
+directory = "private/tasks"
+builder = { shell = {} }
+parameters = { INPUT = "private/file" }
+[[categories.tasks.build.output]]
+kind = { instance = "image-id.txt" }
+"#;
+
+    #[test]
+    fn range_inputs_are_explicit_unique_relative_files() {
+        let add_inputs = |task: &str, inputs: &str| {
+            task.replace("builder =", &format!("inputs = {inputs}\nbuilder ="))
+        };
+        assert!(TaskBuildContract::parse(&add_inputs(VALID, "[]")).is_err());
+        let range = format!("{RANGE}{INSTANCE}");
+        for inputs in [
+            r#"["file", "file"]"#,
+            r#"["entrypoint.sh"]"#,
+            r#"["../file"]"#,
+            r#"["/file"]"#,
+            r#"["C:/file"]"#,
+            r#"['dir\file']"#,
+            r#"["./file"]"#,
+            r#"["dir/./file"]"#,
+            r#"["dir//file"]"#,
+            r#"["dir/"]"#,
+            r#"["dir/*"]"#,
+            r#"["dir/?"]"#,
+            r#"["dir/[abc]"]"#,
+            r#"[""]"#,
+        ] {
+            assert!(
+                TaskBuildContract::parse(&add_inputs(&range, inputs)).is_err(),
+                "{inputs}"
+            );
+        }
+        assert!(
+            TaskBuildContract::parse(&range.replace("private/tasks", "private//tasks")).is_err()
+        );
+        assert!(
+            TaskBuildContract::parse(
+                &range.replace("shell = {}", "shell = { entrypoint = \"*.sh\" }")
+            )
+            .is_err()
+        );
+        let parsed =
+            TaskBuildContract::parse(&add_inputs(&range, r#"["src/file", "data"]"#)).unwrap();
+        assert_eq!(
+            parsed.tasks()[0].range_inputs().unwrap(),
+            &BTreeSet::from(["entrypoint.sh".into(), "data".into(), "src/file".into()])
+        );
+        assert!(!parsed.inventory().unwrap().to_string().contains("src/file"));
+    }
+
+    #[test]
+    fn inventory_preserves_versions_and_scores_and_omits_build_inputs() {
+        let second = INSTANCE.replace("task-one", "task-two").replace(
+            "alias = \"first\"",
+            "alias = \"second\"\nversion = \"2.0.0\"",
+        );
+        let contract = TaskBuildContract::parse(&format!("{RANGE}{INSTANCE}{second}")).unwrap();
+        let all = contract.inventory().unwrap();
+        let stages = json!([
+            {"id":"flag", "weight":1, "required":true, "flag":{"kind":"pure_random"}},
+            {"id":"bonus", "weight":2, "required":true, "flag":{"kind":"pure_random"}}
+        ]);
+        assert_eq!(
+            all,
+            json!({
+                "track_key": "test-range",
+                "version": "1.2.3",
+                "duration_seconds": 120,
+                "ingress": {"ticket_ttl_seconds":120, "max_concurrent_sessions":4, "bucket_capacity":20},
+                "tasks": [
+                    {"key":"task-one", "version":"1.2.3", "points":37, "stages":stages},
+                    {"key":"task-two", "version":"2.0.0", "points":37, "stages":stages},
+                ]
+            })
+        );
+        assert!(contract.task("first").is_none());
+    }
+
+    #[test]
+    fn range_validates_every_task() {
+        let category = RANGE.replace("number = 1", "number = 1\ncategory_key = \"unsupported\"");
+        assert!(TaskBuildContract::parse(&format!("{category}{INSTANCE}")).is_err());
+        let second = INSTANCE
+            .replace("task-one", "task-two")
+            .replace("first", "second");
+        for (from, to) in [
+            ("task-two", "task-one"),
+            ("task-two", "first"),
+            ("second", "first"),
+            ("second", "task-one"),
+            ("second", "task-two"),
+            ("second", "bad/alias"),
+            ("second", ""),
+            ("points = 37", "version = \"02.0.0\"\npoints = 37"),
+            (
+                "points = 37",
+                "points = 37\nrequired_capabilities = [\"feature\"]",
+            ),
+            (
+                "points = 37",
+                "points = 37\nrequired_labels = { zone = \"a\" }",
+            ),
+            ("points = 37", ""),
+            ("points = 37", "points = \"1/2\""),
+            ("points = 37", "points = true"),
+            ("points = 37", "points = 0"),
+            ("points = 37", "points = 1000001"),
+            ("weight = 2, ", ""),
+            ("weight = 2", "weight = 0"),
+            ("weight = 2", "weight = 1000001"),
+            ("required = true, ", ""),
+            ("required = true", "required = false"),
+            ("bonus", "flag"),
+            (
+                "flag = { kind = \"pure_random\" }",
+                "answer = { kind = \"builder\" }",
+            ),
+            ("private/file", "two words"),
+            ("private/file", ""),
+            ("backend = \"instance\"", "backend = \"artifact\""),
+        ] {
+            let invalid = second.replace(from, to);
+            assert_ne!(second, invalid);
+            assert!(
+                TaskBuildContract::parse(&format!("{RANGE}{INSTANCE}{invalid}")).is_err(),
+                "{from} -> {to}"
+            );
+        }
+        let extra = "[[categories.tasks.build.output]]\nkind = { internal = \"file\" }";
+        assert!(TaskBuildContract::parse(&format!("{RANGE}{INSTANCE}{extra}")).is_err());
+        let (before, tail) = INSTANCE.split_once("stages = ").unwrap();
+        let (_, build) = tail.split_once("[categories.tasks.build]").unwrap();
+        assert!(
+            TaskBuildContract::parse(&format!(
+                "{RANGE}{before}stages = []\n[categories.tasks.build]{build}"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn duration_is_bounded_and_range_only() {
+        assert!(TaskBuildContract::parse(&format!("duration_seconds = 120\n{VALID}")).is_err());
+        let range = format!("{RANGE}{INSTANCE}");
+        let parsed = TaskBuildContract::parse(&range).unwrap();
+        assert_eq!(parsed.inventory().unwrap()["duration_seconds"], 120);
+        for duration in ["9", "3601", "true", "\"40\"", "40.0"] {
+            assert!(
+                TaskBuildContract::parse(&format!("duration_seconds = {duration}\n{range}"))
+                    .is_err()
+            );
+        }
+        for duration in [10, 40, 3600] {
+            let parsed =
+                TaskBuildContract::parse(&format!("duration_seconds = {duration}\n{range}"))
+                    .unwrap();
+            assert_eq!(parsed.inventory().unwrap()["duration_seconds"], duration);
+        }
+    }
+
+    #[test]
+    fn ingress_requires_exact_integer_fields_within_limits() {
+        for (original, max) in [
+            ("ticket_ttl_seconds = 120", 3600),
+            ("max_concurrent_sessions = 4", 16),
+            ("bucket_capacity = 20", 60),
+        ] {
+            let (field, _) = original.split_once(" = ").unwrap();
+            for value in [
+                "1",
+                &max.to_string(),
+                "0",
+                &(max + 1).to_string(),
+                "-1",
+                "true",
+                "\"1\"",
+                "1.0",
+            ] {
+                let source = RANGE.replace(original, &format!("{field} = {value}")) + INSTANCE;
+                let expected = value == "1" || value == max.to_string();
+                assert_eq!(
+                    TaskBuildContract::parse(&source).is_ok(),
+                    expected,
+                    "{field} = {value}"
+                );
+            }
+        }
+        for bad in ["", "bucket_capacity = 20\nextra = true"] {
+            assert!(
+                TaskBuildContract::parse(&(RANGE.replace("bucket_capacity = 20", bad) + INSTANCE))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn range_bounds_are_independent_of_teaching_contracts() {
+        let mut source = RANGE.to_owned();
+        for index in 0..MAX_RANGE_TASKS {
+            source.push_str(
+                &INSTANCE
+                    .replace("one", &index.to_string())
+                    .replace("alias = \"first\"", ""),
+            );
+        }
+        assert!(TaskBuildContract::parse(&(source.clone() + INSTANCE)).is_err());
+        source.push_str(&" ".repeat(MAX_RANGE_BYTES - source.len()));
+        assert_eq!(
+            TaskBuildContract::parse(&source).unwrap().tasks().len(),
+            MAX_RANGE_TASKS
+        );
+        assert!(TaskBuildContract::parse(&(source + " ")).is_err());
+        let teaching =
+            VALID.replace("stages =", "points = \"1/2\"\nstages =") + &" ".repeat(MAX_RANGE_BYTES);
+        assert!(
+            TaskBuildContract::parse(&teaching)
+                .unwrap()
+                .inventory()
+                .is_err()
+        );
+    }
 
     /// The published track contract kept beside its instructions. It is read
     /// at test time because it lives outside this crate's packaged source.

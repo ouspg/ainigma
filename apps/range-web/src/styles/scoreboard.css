@@ -1,0 +1,297 @@
+.board-filters {
+  display: grid;
+  grid-template-columns: 1.24fr 1fr 0.85fr;
+  gap: 0.55rem 1.25rem;
+  margin: 0.95rem 0 0.6rem;
+}
+.board-filters label {
+  min-width: 0;
+  display: grid;
+  gap: 0.22rem;
+}
+.board-filters select {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
+  background: var(--field);
+  color: var(--text);
+  font: 1rem/1.35 var(--serif);
+  text-overflow: ellipsis;
+}
+.board-toolbar,
+.board-price-summary,
+.board-group header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+}
+.board-price-summary {
+  margin-top: 0.6rem;
+}
+#board-price-total {
+  font-variant-numeric: tabular-nums;
+}
+.board-toolbar {
+  border-bottom: 1px solid var(--line);
+}
+#board-states {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.25rem;
+}
+#board-states button {
+  min-height: 2.35rem;
+  padding: 0.28rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-size: 1.04rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+#board-states button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+#board-states [aria-pressed="true"] {
+  color: var(--gold);
+  border-color: currentColor;
+}
+#board-results > p {
+  margin-block: 1rem;
+}
+.board-group {
+  margin-block: 1.25rem 1.55rem;
+}
+.board-group header {
+  margin-bottom: 0.45rem;
+}
+.board-group h2 {
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.board-group header p {
+  color: var(--muted);
+  font-size: 1rem;
+}
+.board-group table :is(th, td) {
+  min-width: 0;
+  padding: 0.42rem 0.38rem;
+  text-align: right;
+  vertical-align: middle;
+}
+.board-group tbody td {
+  white-space: nowrap;
+}
+.board-group thead th {
+  white-space: normal;
+  line-height: 1.14;
+  vertical-align: bottom;
+}
+.board-group tbody small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.89rem;
+  font-weight: normal;
+}
+.board-group td[data-label="Total price"] {
+  font-weight: 600;
+}
+.board-group td[data-label="Total price"][title] {
+  color: var(--muted);
+  font-weight: normal;
+}
+.board-group td[data-label="Cache hit"] {
+  white-space: normal;
+}
+.board-group tbody th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 7rem;
+  text-align: left;
+  background: none;
+  color: var(--text);
+}
+.board-group thead .board-identity,
+.board-group td[data-label="Harness"] {
+  text-align: left;
+}
+.board-group .board-rank {
+  text-align: center;
+}
+.board-group td.board-rank {
+  color: var(--gold);
+  font-weight: 600;
+}
+.board-group tbody tr:is(:hover, :focus-within) {
+  background: var(--surface);
+}
+.board-group .table-wrap:focus-visible {
+  outline-offset: -2px;
+}
+#board-run-title,
+#board-run-context {
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+.board-evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem 2.5rem;
+}
+.board-evidence-grid h3 {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.3rem;
+  margin-bottom: 0.6rem;
+}
+.board-evidence-grid dl {
+  gap: 0.35rem;
+}
+.board-evidence-grid dl > div {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.board-evidence-grid dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+#board-run-price :is(th, td) {
+  padding: 0.18rem 0.3rem;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#board-run-price :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+}
+#board-run-price tbody th {
+  background: none;
+  color: var(--text);
+  font-weight: normal;
+}
+#board-run-price tfoot {
+  font-weight: bold;
+}
+#board-run-price :is(details, .hint) {
+  margin-top: 0.42rem;
+  font-size: 0.95rem;
+}
+#board-run-price details {
+  overflow-wrap: anywhere;
+}
+#board-run-price summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+@media (max-width: 830px) {
+  .board-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 0.6rem;
+  }
+  .board-filters label:first-child {
+    grid-column: 1/-1;
+  }
+  .board-toolbar {
+    border: 0;
+    margin-top: 0.25rem;
+  }
+  #board-states {
+    width: 100%;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 0.15rem;
+    column-gap: clamp(0.35rem, 3vw, 1.2rem);
+  }
+  #board-states button {
+    font-size: clamp(0.87rem, 4vw, 1.04rem);
+  }
+  .board-evidence-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1250px) {
+  .board-group table :is(th, td) {
+    padding-inline: 0.25rem;
+    font-size: 0.95rem;
+  }
+}
+@media (max-width: 1099px) {
+  .board-group thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .board-group table,
+  .board-group tbody {
+    display: block;
+  }
+  .board-group tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    row-gap: 0.32rem;
+    border-top: 1px solid var(--line);
+    padding-block: 0.65rem;
+  }
+  .board-group tbody :is(td, th) {
+    padding: 0;
+    min-width: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border: 0;
+    font-size: 1rem;
+  }
+  .board-group tbody th {
+    flex: 1;
+    font-size: 1.1rem;
+  }
+  .board-group td.board-rank {
+    margin-right: 0.65rem;
+  }
+  .board-group .board-rank::before {
+    content: "#";
+  }
+  /* Keep the model and evidence together above the measurements. */
+  .board-group tbody tr::before {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+  }
+  .board-group td[data-label] {
+    order: 2;
+    flex-basis: 25%;
+  }
+  .board-group td[data-label]::before {
+    display: block;
+    content: attr(data-label);
+    font-size: 0.87rem;
+    color: var(--muted);
+  }
+}
+@media (max-width: 470px) {
+  .board-group td[data-label] {
+    flex-basis: 33.33%;
+  }
+  #board-states {
+    justify-content: space-between;
+    column-gap: 0.2rem;
+  }
+  #board-run-price :is(th, td) {
+    font-size: 0.91rem;
+    padding-inline: 0.18rem;
+  }
+}
+@media (max-width: 359px) {
+  .board-group td[data-label] {
+    flex-basis: 50%;
+  }
+}

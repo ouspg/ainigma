@@ -1,0 +1,129 @@
+---
+import EvaluationSelection from "./EvaluationSelection.astro";
+import "../styles/evaluations.css";
+---
+
+<section id="view-evaluations" data-view="evaluations" aria-labelledby="heading-evaluations" hidden>
+  <h1 id="heading-evaluations" tabindex="-1">Evaluations</h1>
+  <div id="evaluation-index">
+    <p class="lede">Choose challenges and compare configurations. Each trial’s timer starts when the assigned agent claims it.</p>
+
+    <section class="section-card" aria-labelledby="evaluation-plan-heading">
+      <div class="section-header">
+        <h2 id="evaluation-plan-heading">New evaluation</h2>
+        <button class="button secondary compact" id="evaluation-options-refresh" type="button">Refresh options</button>
+      </div>
+      <form id="evaluation-start" method="post" action="/" novalidate>
+        <fieldset disabled>
+          <div class="evaluation-options">
+            <div class="evaluation-field">
+              <label for="evaluation-release">Published release</label>
+              <select id="evaluation-release" required></select>
+              <div class="button-row">
+                <button class="button secondary compact" id="evaluation-more-releases" type="button" hidden>Older releases</button>
+              </div>
+              <p class="feedback" role="status" id="evaluation-release-message"></p>
+            </div>
+            <div class="evaluation-field">
+              <label for="evaluation-agent">Enabled agent</label>
+              <select id="evaluation-agent" required></select>
+              <div class="button-row">
+                <button class="button secondary compact" id="evaluation-more-agents" type="button" hidden>More agents</button>
+              </div>
+              <p class="feedback" role="status" id="evaluation-agent-message"></p>
+            </div>
+          </div>
+
+          <fieldset id="evaluation-challenges" class="evaluation-challenges" hidden>
+            <legend>Challenges</legend>
+            <div class="section-header">
+              <p class="hint" id="evaluation-release-limits"></p>
+              <button class="button secondary compact" id="evaluation-toggle-tasks" type="button">Select all</button>
+            </div>
+            <ul id="evaluation-tasks" class="evaluation-tasks" role="list"></ul>
+          </fieldset>
+
+          <section class="evaluation-configuration" aria-labelledby="evaluation-configuration-heading">
+            <h3 id="evaluation-configuration-heading">Configuration</h3>
+            <EvaluationSelection />
+            <div class="evaluation-options">
+              <div class="evaluation-field">
+                <label for="evaluation-timeout">Timeout per trial (seconds)</label>
+                <input type="number" id="evaluation-timeout" min="1" step="1" aria-describedby="evaluation-timeout-limit" required />
+                <p class="hint" id="evaluation-timeout-limit"></p>
+              </div>
+              <div class="evaluation-field">
+                <label for="evaluation-repetitions">Repetitions per challenge</label>
+                <input type="number" id="evaluation-repetitions" min="1" step="1" value="1" required />
+              </div>
+            </div>
+            <div class="evaluation-actions">
+              <button class="button secondary" id="evaluation-add" type="button">Add configuration</button>
+              <p class="hint" id="evaluation-configuration-hint"></p>
+            </div>
+            <p class="hint evaluation-engine" id="evaluation-current-preview"></p>
+
+            <div id="evaluation-plan-preview" class="evaluation-plan-preview" hidden>
+              <h3>Configurations in this plan</h3>
+              <ol id="evaluation-configurations" class="evaluation-configurations" role="list"></ol>
+            </div>
+          </section>
+
+          <div class="evaluation-submit">
+            <div>
+              <p class="evaluation-total" id="evaluation-total" role="status"></p>
+              <p class="hint" id="evaluation-plan-message"></p>
+            </div>
+            <button class="button primary" id="evaluation-submit" type="submit">Start evaluation</button>
+          </div>
+        </fieldset>
+      </form>
+      <p class="feedback" role="status" id="evaluation-start-message"></p>
+      <button class="button secondary" id="evaluation-retry" type="button" hidden>Retry the same start request</button>
+    </section>
+
+    <section class="section-card" aria-labelledby="evaluation-history-heading">
+      <div class="section-header">
+        <h2 id="evaluation-history-heading">Recent evaluations</h2>
+        <button class="button secondary compact" id="evaluation-history-refresh" type="button">Refresh history</button>
+      </div>
+      <p class="feedback" role="status" id="evaluation-history-message"></p>
+      <ol class="record-list" id="evaluation-history-list" role="list"></ol>
+      <button class="button secondary compact" id="evaluation-history-more" type="button" hidden>Older evaluations</button>
+    </section>
+  </div>
+
+  <div id="evaluation-detail" hidden>
+    <div class="section-header evaluation-detail-header">
+      <a class="text-link" href="#evaluations">Back to evaluations</a>
+      <button class="button secondary compact" id="evaluation-detail-refresh" type="button">Refresh evaluation</button>
+    </div>
+    <p class="feedback" role="status" id="evaluation-detail-message"></p>
+    <div id="evaluation-detail-result" hidden>
+      <section class="section-card" aria-labelledby="evaluation-record-heading">
+        <h2 id="evaluation-record-heading">Evaluation record</h2>
+        <dl id="evaluation-record"></dl>
+        <div class="button-row">
+          <button class="button danger" id="evaluation-cancel-button" type="button" hidden>Cancel evaluation</button>
+        </div>
+        <p class="feedback" role="status" id="evaluation-cancel-message"></p>
+      </section>
+      <section class="section-card" aria-labelledby="evaluation-results-heading">
+        <h2 id="evaluation-results-heading">Results by configuration</h2>
+        <p class="hint">Averages include completed and expired trials.</p>
+        <div id="evaluation-results" class="evaluation-results"></div>
+      </section>
+    </div>
+  </div>
+
+  <dialog class="operator-dialog" id="evaluation-cancel-dialog" aria-labelledby="evaluation-cancel-heading">
+    <form id="evaluation-cancel" method="dialog">
+      <h2 id="evaluation-cancel-heading">Cancel this evaluation?</h2>
+      <p>Pending trials will be cancelled and running trials will stop. Finished results will remain available.</p>
+      <div class="button-row">
+        <button class="button secondary" value="dismiss" autofocus>Keep evaluation</button>
+        <button class="button danger" value="confirm">Cancel evaluation</button>
+      </div>
+    </form>
+  </dialog>
+</section>

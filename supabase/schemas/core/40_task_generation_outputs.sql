@@ -98,6 +98,8 @@ begin
   where operation_id = p_operation_id and operation_kind = 'build_task_artifact'
   for update;
   if not found then raise sqlstate 'PT404' using message = 'task_work_not_found'; end if;
+  if exists (select from private.managed_participants m where m.profile_id = v_operation.profile_id)
+  then raise sqlstate 'PT403' using message = 'managed_instance_output_only'; end if;
 
   if v_output_kind = 'download' then
     begin

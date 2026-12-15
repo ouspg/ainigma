@@ -80,6 +80,53 @@ function trackPages(directory: string): string[] {
 }
 
 describe("TOML task publication", () => {
+  it("binds the normalized instance service to the published content", () => {
+    const withService = (declaration: string) =>
+      parsed(fixture.replace('backend = "instance"', `backend = "instance"\n${declaration}`))
+        .tasks[0]!;
+    const tcp = withService("service = { port = 2222 }");
+    expect(tcp.service).toEqual({ port: 2222, readiness: { type: "tcp" } });
+    expect(tcp.content_digest).toBe(
+      withService('service = { port = 2222, readiness = { type = "tcp" } }').content_digest,
+    );
+    const ssh = withService('service = { port = 2222, readiness = { type = "ssh" } }');
+    expect(ssh.service?.readiness).toEqual({ type: "ssh" });
+    expect(ssh.content_digest).not.toBe(tcp.content_digest);
+    const http = withService(
+      'service = { port = 8080, readiness = { type = "http", path = "/health/" } }',
+    );
+    expect(http.service?.readiness).toEqual({ type: "http", path: "/health/", status: 200 });
+    expect(parsed(fixture).tasks[0]).not.toHaveProperty("service");
+  });
+
+  it.each([
+    "port = 0",
+    "port = 22.0",
+    'port = 80, readiness = { type = "http", path = "/", status = 2e2 }',
+    "port = 65536",
+    'port = 80, host = "example.org"',
+    'port = 22, readiness = { type = "ssh", user = "operator" }',
+    'port = 80, readiness = { type = "http" }',
+    'port = 80, readiness = { type = "http", path = "//elsewhere" }',
+    'port = 80, readiness = { type = "http", path = "/a/../b" }',
+    'port = 80, readiness = { type = "http", path = "/path?query" }',
+    'port = 80, readiness = { type = "http", path = "/", status = 302 }',
+  ])("rejects invalid service settings %s", (service) => {
+    const source = fixture.replace(
+      'backend = "instance"',
+      `backend = "instance"\nservice = { ${service} }`,
+    );
+    expect(parseTaskContract(source).ok).toBe(false);
+  });
+
+  it("rejects services on non-instance tasks", () => {
+    const source = fixture.replace(
+      'backend = "artifact"',
+      'backend = "artifact"\nservice = { port = 80 }',
+    );
+    expect(parseTaskContract(source).ok).toBe(false);
+  });
+
   it("publishes exact points, labels and generated stages with their reuse policy", () => {
     const contract = parsed(fixture);
     expect(contract.trackKey).toBe("test-course");

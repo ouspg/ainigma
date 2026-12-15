@@ -1,122 +1,159 @@
-# Headless dev stack
+# Local workers
 
-One Compose project that runs Ainigma's challenge backend on a single Linux host
-for development: the **sandbox worker** (Podman runtime) and the **challenge
-ingress**, against the database of Ainigma's Supabase CLI project. No web front
-end or edge proxy.
-
-Requires Docker Engine or Podman with Compose v2, cgroup v2, Linux ≥ 5.13, and
-Ainigma's Supabase running (`vp exec supabase start`). Not for staging or
-production: those use `infra/nix/modules/challenge-workers.nix`.
-
-## Use
+The [development stack](compose.yaml) runs the Rust services for either Supabase project.
+From the repository root, enter `nix develop .#range` on Linux or use nix-direnv,
+then run `vp install --frozen-lockfile`. Use a dedicated rootless Podman account
+with cgroup v2, subordinate UIDs and GIDs, and a working Nix daemon.
+Use [`ainigma dev`](bin/ainigma) for local development. From outside the
+shell, `infra/dev/bin/ainigma dev` enters the flake automatically. Each mode
+has its own database, Compose project, worker lock and sandbox resources.
 
 ```sh
-cd infra/dev
-echo 'AINIGMA_DEV_OFFERING=test-course-a-test-course-a-local' > .env  # gitignored
-docker compose up -d              # build, register, start both workers
-docker compose run --rm build     # after a source change; changed workers restart
-docker compose run --rm register && docker compose restart ingress  # after supabase db reset
-docker compose logs -f
-docker compose down               # keeps caches and credentials; `down -v` removes all
+ainigma dev doctor
+ainigma dev check rust
+ainigma dev test rust
+ainigma dev status
 ```
 
-`up` runs the build and registration first, so a failure in either stops it.
+## Teaching
 
-## Settings (`.env` or the environment)
-
-| Variable                                          | Default                                              | Meaning                                                                                                                |
-| ------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `AINIGMA_DEV_OFFERING`                            | required                                             | Route key (survives a reseed) or ID of the offering the worker serves                                                  |
-| `AINIGMA_DEV_PUBLIC_HOST`                         | `challenge.local.test`                               | Host participants are told to connect to; never loopback                                                               |
-| `AINIGMA_DEV_INGRESS_PORT`                        | `31337`                                              | Published and advertised ingress port                                                                                  |
-| `AINIGMA_DEV_GUEST_PORT`                          | `1337`                                               | TCP port the service listens on inside the sandbox image                                                               |
-| `AINIGMA_DEV_INGRESS_BIND`                        | `127.0.0.1`                                          | Host address ingress is published on; `0.0.0.0` exposes it                                                             |
-| `AINIGMA_DEV_ARTIFACTS`                           | volume `artifacts`                                   | Host directory of `file://` challenge archives, mounted at `/var/lib/ainigma-artifacts` (files must be world-readable) |
-| `AINIGMA_DEV_WORKER_CPUS` / `_MEMORY`             | `4` / `4g`                                           | Cap on the whole sandbox-worker container                                                                              |
-| `AINIGMA_DEV_TARGET_LIMIT_GIB`                    | `10`                                                 | Build output size that triggers a clean build                                                                          |
-| `AINIGMA_DEV_SUPABASE_NETWORK` / `_DATABASE_HOST` | `supabase_network_supabase` / `supabase_db_supabase` | From `project_id` in `supabase/config.toml`                                                                            |
-| `AINIGMA_DEV_ADMIN_PASSWORD`                      | `postgres`                                           | Local `supabase_admin` password, used only by `register`                                                               |
-| `AINIGMA_DEV_PROJECT`                             | `ainigma-dev`                                        | Compose project, image and volume prefix (one per checkout)                                                            |
-
-The sandbox profile is fixed in `compose.yaml`: four sandboxes of 1 CPU, 512 MiB
-and 2 + 2 GiB.
-
-To serve the cyber range's database (`cyber-range/supabase/`, started with
-`vp run range:supabase:start`) instead, run a second Compose project with its own
-`.env`, beside or instead of Ainigma's:
+Use the main project's local Supabase and an existing offering route key or ID.
+The default ingress listens on loopback port 31337. Legacy instances use
+guest port 1337. New instances can set the [service and readiness check](../../crates/ainigma-artifact-builder/README.md#instance-services) in TOML.
 
 ```sh
-AINIGMA_DEV_PROJECT=ainigma-range-dev
-AINIGMA_DEV_SUPABASE_NETWORK=supabase_network_ainigma-range
-AINIGMA_DEV_DATABASE_HOST=supabase_db_ainigma-range
-AINIGMA_DEV_OFFERING=test-course-a-test-course-a-local
-AINIGMA_DEV_INGRESS_PORT=31338
+AINIGMA_DEV_OFFERING=test-course-a-test-course-a-local ainigma dev start teaching
 ```
 
-The range API and its workers use this range database for both core and evaluation
-records. The range API, operator web client and agent harness are planned as
-[separate workspace packages](../../cyber-range/docs/specs/README.md#where-the-pieces-live).
-Compose currently starts the sandbox and ingress workers. Its four-target host
-limit is the effective local capacity. The range's ten-target host default is
-the evaluation policy for a host with sufficient capacity. For a local image
-that listens on port 8080, set `AINIGMA_DEV_GUEST_PORT=8080` on its worker.
+## Range
 
-## How it works
+Start the range Supabase project. On a new database, create the development
+operator once in a private terminal and save the password and authenticator key.
+The account comes from [Supabase's personas](../../supabase/dev-personas.json).
+Set `RANGE_CATALOG_OWNER` to the local operator UUID before starting the range.
 
-- **Build** (`build.sh`, builder image `rust:<rust-toolchain.toml>` + mold): the
-  source is mounted read-only and built with `--locked`, so nothing is written to
-  the checkout. The cargo registry and build output live in volumes. The package
-  set is always the same, so dependencies are compiled once in one feature
-  combination; a no-op build takes under a second. Each binary that changed is
-  copied to the `bin` volume and renamed into place. Bump the image tag together
-  with `rust-toolchain.toml`: rustup refuses a mismatch rather than downloading.
-- **Reload** (`runtime.sh supervise`): each worker container runs its binary from
-  the read-only `bin` volume and restarts only the process when that file is
-  replaced or the process exits. The sandbox worker leaves its sandboxes running
-  on SIGTERM and adopts them on start. Recreating the container (after a
-  `compose.yaml` or Dockerfile change) stops them; the worker then cleans up.
-- **Credentials** (`register`, `register.sql`): one-shot as `supabase_admin`.
-  It generates each password once into its own volume (mode 0400, readable only
-  by that worker's user) and creates or updates the logins
-  `ainigma_instance_worker_dev` and `ainigma_ingress_dev`, each with only its
-  capability role. It registers the worker host, the ingress host, the socket
-  endpoint (peer UIDs 621 and 620) and their binding under fixed IDs. A run with
-  changed settings against existing rows fails; reset the database to change them.
-- **Podman** runs rootless as UID 621 inside a privileged container. The entry
-  point hands the container's cgroup tree to that user, as systemd's
-  `Delegate=yes` does, so each sandbox gets its CPU, memory and PID limits.
-  Sandboxes map to unprivileged sub-IDs from 1000000. The outer container adds no
-  seccomp or AppArmor layer: this is a development trade-off only.
-- **Ingress** runs unprivileged as UID 620, read-only, and reaches the worker
-  only through the shared socket volume.
+```sh
+bash infra/dev/podman.sh vp run range:supabase:start
+bash infra/dev/podman.sh vp run range:supabase:vault:local
+vp run range:supabase:operator
+ainigma dev start range
+```
 
-## Connecting a client application
+Open [the console](http://localhost:55410) and sign in with the operator's
+password and authenticator. Astro serves live edits and forwards `/v1/` to
+the Rust API on loopback port 55400. Use the exact `http://localhost:55410`
+origin for the browser session. The API also serves agents on port 55400.
 
-- **Database and API:** Ainigma's Supabase CLI ports (API `54321`, Postgres
-  `54322`) or its Docker network.
-- **Lab access:** a participant's ticket from `public.get_my_ingress_ticket()`;
-  connect to the advertised host and port, send `AINIGMA/1 <ticket>\r\n`, expect
-  `OK\n`, then the bytes are the lab's.
-- **Another Supabase project** needs its own `project_id` and port block.
+The builder reads
+`tracks/ainigma-challenges/*/challenge.toml` at startup. Each direct child
+directory can hold one track with its own unique `track_key`. Build paths
+are relative to the root and must stay inside that track's directory.
+Run `ainigma dev restart range artifact-builder` to pick up additions, removals or changed inputs.
+Directories without a contract are ignored. Invalid contracts and duplicate
+keys fail the whole registration. To use the public tracks in place of a
+private checkout, run `AINIGMA_CHALLENGE_ROOT="$PWD/cyber-range/tests/challenges" ainigma dev start range`.
 
-## Known limits
+The local operator, builder and sandbox share the database's `local-range`
+catalog scope. Reserve that key for the catalog. Each manifest and published
+release carries its actual track key. An existing single-track worker or
+operator keeps its original permissions. Provision a catalog identity explicitly
+before switching a previously scoped deployment.
 
-- **Ingress after a database reset:** ingress does not notice that its process
-  registration was removed. It answers `ERR unavailable` until restarted.
-- **Ubuntu 23.10 and later** restrict unprivileged user namespaces through
-  AppArmor. Nested rootless Podman may need
-  `kernel.apparmor_restrict_unprivileged_userns=0` on the host.
-- **SmolVM is not included:** it needs `/dev/kvm` and a matching engine binary.
+The HTTPS gateway accepts `*.targets.test` on
+loopback port 55401 and uses ingress on 31338. Pin the temporary public
+certificate printed at startup. Each target declares its guest port and
+readiness in TOML. Legacy range tasks use HTTP 200 on `/ready` at port 8080.
 
-## Extending
+## Startup and shutdown
 
-- **Another Rust worker of this workspace:** add its package to `packages` in
-  `build.sh`, and add a service from the `x-runtime` template with a
-  `runtime.sh` role. Shared dependencies recompile once if it enables new
-  features. Next planned: the external-access worker (GitHub), which needs no
-  Podman and only its own login, credential volume and registration.
-- **Projects outside this workspace** (another Cargo workspace, Go, a web app)
-  belong in their own Compose project with their own build cache. To share the
-  downloaded crates, give `cargo-registry` a fixed `name:` here and mount it as
-  `external` there.
+Compose compiles the service binaries and runs [Supabase's worker registration](../../supabase/scripts/register-dev-workers.sql)
+once before starting sandbox and ingress. Range also starts the API, gateway and
+artifact builder. The builder registers the TOML inventory. Only a leased job
+causes it to invoke a challenge entrypoint and register a private image and verifiers.
+
+For local range development, Compose also runs Astro and watches Rust sources,
+SQLx metadata and the shared chat guide. Changes trigger an incremental Cargo
+build. A failed compile leaves all services running. Save another edit to retry.
+Each successful build atomically replaces only changed binaries and the affected
+processes restart automatically. Restart the stack after changing the workspace
+manifest, lockfile, toolchain or installed frontend dependencies. Disposable
+range suites and teaching workers keep their one-shot build.
+
+The CLI starts a user systemd unit for this checkout. Closing the terminal
+keeps it running. Use `ainigma dev logs range` to see startup progress and
+`ainigma dev stop range` or `ainigma dev stop teaching` to stop that stack.
+Worker state, database volumes and compiler caches persist.
+Only the sandbox worker and range builder receive the Podman socket. Both can
+control the account's containers. Run only trusted build inputs.
+
+Stop the database separately when you finish with a project. Use
+`bash infra/dev/podman.sh supabase --workdir cyber-range stop` for range or
+`bash infra/dev/podman.sh supabase stop` for teaching. Both preserve local data.
+
+## Worker credentials
+
+Each project's Supabase Vault stores its worker database passwords. Range also
+stores its API password and builder salt there. The one-shot registrar receives
+the local administrator password on stdin and checks each service login. Each
+service gets a private read-only mount under a tmpfs-backed `XDG_RUNTIME_DIR`.
+The wrapper removes these files when it exits. No service needs Vault access.
+
+On the first upgrade, stop the old workers and keep the original database and
+credential volumes together. Normal startup imports the old passwords and
+builder salt. To run registration alone, use the command for your project
+with the same offering as before.
+
+```sh
+AINIGMA_DEV_OFFERING=test-course-a-test-course-a-local vp run dev:workers teaching register
+vp run dev:workers range register
+```
+
+Registration authenticates old passwords before import. It removes matching
+files only after the Vault transaction commits and the recovered logins work.
+Retry an interrupted upgrade with the same project. A disabled login, missing
+secret or conflicting file stops startup. Restore the original database and
+Vault data, or the original volumes for an unfinished import. Changing the
+builder salt changes the answers generated for replacement targets.
+
+The [local catalog](../../apps/range-web/README.md#local-catalog-and-api)
+uses the enabled operator identified by `RANGE_CATALOG_OWNER`. Use the same
+UUID for startup and provider provisioning.
+Selecting an owner never creates an account or grants access.
+The API serves subscription management and the catalog directly. It discovers
+the Codex harness from the invoking host's PATH when the stack starts.
+
+If upgrading from a file-based Ainigma installation, run
+`RANGE_CHATGPT_MIGRATE_OWNER="$RANGE_CATALOG_OWNER" vp run range:provider:migrate`
+after explicitly exporting the enabled owner's UUID as `RANGE_CATALOG_OWNER`
+and registering the workers. This one-time command handles only the old
+`~/.local/state/ainigma/chatgpt/connection.json`. It verifies ownership and
+permissions and removes the old file only after Vault confirms the same
+contents. A conflicting registration stops the migration. The running API
+does not mount or read the operator's home directory.
+
+For [approved provider profiles](../../crates/ainigma-range-api/compatible.md),
+set `RANGE_COMPATIBLE_FILE` to the absolute path of the profile metadata.
+Use a dedicated directory owned by your account with mode `0700` and a regular
+file with mode `0600`. Only the API mounts this directory. It writes the
+endpoint list there and uses private database functions for the owner's keys.
+`vp run range:provider:key` retrieves the restricted API login from the local
+range Vault. The API login cannot read Vault directly.
+
+## Tests
+
+`bash infra/dev/podman.sh bash infra/dev/test-registration.sh` tests both modes
+with disposable Supabase databases on port 59322. It checks encrypted storage,
+upgrade, restart, missing secrets and revoked access without building workers.
+
+`vp run range:test:vault` checks provider credential storage against a
+disposable range database without contacting an external provider.
+
+`ainigma dev test e2e` exercises the HTTP API and gateway with a disposable Supabase
+project and two public tracks. `vp run range:supabase:test:workers` also exercises
+database permissions, image layers, recovery and expiry. `vp run range:test:registration`
+is the separate catalog registration check. The range tests reserve the same
+ports as the development range workers. Run one range stack at a time.
+
+Tests remove their own project after targets stop. On a failed drain, the error
+identifies the retained Supabase directory. Set `AINIGMA_DEV_SUPABASE_DIR` to
+that directory when restarting range workers to recover their original state.

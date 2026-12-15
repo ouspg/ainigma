@@ -1,0 +1,225 @@
+---
+import ArcadeTitle from "../components/ArcadeTitle.astro";
+import RangeMaze from "../components/RangeMaze.astro";
+import Agents from "../components/Agents.astro";
+import Chat from "../components/Chat.astro";
+import Catalog from "../components/Catalog.astro";
+import Evaluations from "../components/Evaluations.astro";
+import ReleaseHistory from "../components/ReleaseHistory.astro";
+import Scoreboard from "../components/Scoreboard.astro";
+import { scoreboardPreview } from "../lib/scoreboard.ts";
+import StandingsTables from "../components/StandingsTables.astro";
+import "../styles/console.css";
+import "../styles/arcade.css";
+
+const sections = [
+  ["scoreboard", "Scoreboard"],
+  ["evaluations", "Evaluations"],
+  ["catalog", "Models & harnesses"],
+  ["publish", "Releases"],
+  ["agents", "Agents & keys"],
+  ["run", "Run detail"],
+  ["standings", "Standings"],
+] as const;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Ainigma Range · Operator console</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="shell">
+      <header class="topbar" id="topbar" hidden>
+        <div class="brand">
+          <a href="#scoreboard" aria-label="Ainigma Range"><ArcadeTitle /></a>
+          <span>Operator console</span>
+        </div>
+        <div class="account">
+          <span class="access-state">Signed in</span>
+          <button class="button secondary compact" id="sign-out" type="button">Sign out</button>
+        </div>
+      </header>
+
+      <main id="main" tabindex="-1">
+        <noscript><p class="feedback" data-tone="error">JavaScript is required to sign in to this console.</p></noscript>
+        <section class="signin" id="signin" aria-labelledby="signin-heading" hidden>
+          <RangeMaze scene="entry" />
+          <div class="signin-sheet">
+            <h1 id="signin-heading" tabindex="-1">
+              <span class="sr-only">Ainigma Range</span>
+              <ArcadeTitle />
+              <span class="console-label">Operator console</span>
+            </h1>
+            <p class="sr-only">Publish approved releases, manage agent access, and inspect evaluation results. Sign in with an enrolled operator account and its authenticator.</p>
+            <h2 class="sr-only">Sign in</h2>
+            <p class="feedback" id="login-message" role="status" aria-live="polite"></p>
+            <form id="login" method="post" action="/">
+              <fieldset disabled>
+                <label for="email">Email address</label>
+                <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required />
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required />
+                <label for="totp">Authenticator code</label>
+                <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" aria-describedby="totp-hint" required />
+                <p class="hint" id="totp-hint">Enter the six-digit code from your authenticator.</p>
+                <button class="button primary" type="submit">
+                  <svg aria-hidden="true" width="15" height="15" viewBox="0 0 9 9">
+                    <path fill="currentColor" d="M1 0H3V1H5V2H7V3H8V4H9V5H8V6H7V7H5V8H3V9H1Z" />
+                  </svg>
+                  Sign in
+                </button>
+              </fieldset>
+            </form>
+          </div>
+        </section>
+
+        <div class="workspace" id="workspace" hidden>
+          <nav class="navigation" aria-label="Operator console">
+            {sections.map(([route, name]) => <a href={`#${route}`} data-route={route}>{name}</a>)}
+          </nav>
+          <div class="content">
+            <section id="view-scoreboard" data-view="scoreboard" aria-labelledby="heading-scoreboard">
+              <div class="overview-banner">
+                <RangeMaze scene="overview" />
+                <h1 id="heading-scoreboard" tabindex="-1">Scoreboard <span>{scoreboardPreview ? "Sample data" : "(TBA)"}</span></h1>
+                <p class="lede"><a href="#evaluations">Start an evaluation</a> · <a href="#standings">Live standings</a></p>
+              </div>
+              <Scoreboard />
+            </section>
+
+            <Evaluations />
+            <Catalog />
+
+            <section id="view-publish" data-view="publish" aria-labelledby="heading-publish" hidden>
+              <h1 id="heading-publish" tabindex="-1">Releases</h1>
+              <ReleaseHistory />
+              <details class="card section-card" id="publish-panel">
+                <summary>Publish a release</summary>
+                <form id="publish" method="post" action="/">
+                  <fieldset>
+                    <label for="manifest-digest">Manifest digest</label>
+                    <input class="mono" id="manifest-digest" name="manifest" required minlength="64" maxlength="64" pattern="[0-9a-f]{64}" autocomplete="off" spellcheck="false" aria-describedby="manifest-hint" />
+                    <p class="hint" id="manifest-hint">Use the 64-character lowercase SHA-256 digest provided by your administrator.</p>
+                    <button class="button primary" type="submit">Publish release</button>
+                  </fieldset>
+                </form>
+                <p class="feedback" id="publish-message" role="status"></p>
+                <div class="result" id="publish-result" hidden>
+                  <a class="text-link" id="published-standings">View release standings</a>
+                </div>
+              </details>
+            </section>
+
+            <Agents />
+
+            <section id="view-run" data-view="run" aria-labelledby="heading-run" hidden>
+              <h1 id="heading-run" tabindex="-1">Run detail</h1>
+              <p class="lede">Look up a run by its ID to follow activity and review recorded measurements.</p>
+              <div class="card lookup-card">
+                <form id="find-run" method="post" action="/">
+                  <fieldset class="lookup">
+                    <div class="lookup-field">
+                      <label for="run-id">Run ID</label>
+                      <input class="mono" id="run-id" name="run_id" required maxlength="36" autocomplete="off" spellcheck="false" />
+                    </div>
+                    <button class="button primary" type="submit">Load run</button>
+                  </fieldset>
+                </form>
+              </div>
+              <div class="button-row run-actions" id="run-actions" hidden>
+                <button class="button secondary" id="refresh-run" type="button">Refresh run</button>
+                <button class="button danger" id="cancel-run" type="button" aria-haspopup="dialog" hidden>Cancel run</button>
+              </div>
+              <p class="feedback" id="run-message" role="status"></p>
+              <p class="feedback" id="run-cancellation-message" role="status"></p>
+              <dialog class="card operator-dialog" id="cancel-run-dialog" aria-labelledby="cancel-run-heading" aria-describedby="cancel-run-hint">
+                <form id="confirm-run-cancellation" method="dialog">
+                  <h2 id="cancel-run-heading">Cancel this run?</h2>
+                  <p class="hint" id="cancel-run-hint">Cancelling ends the agent’s access to this run’s target. Target cleanup may continue after the run is cancelled.</p>
+                  <p>Run <code id="cancel-run-id"></code></p>
+                  <div class="button-row">
+                    <button class="button secondary" id="keep-run" type="button" autofocus>Keep run running</button>
+                    <button class="button danger" type="submit">Confirm cancellation</button>
+                  </div>
+                </form>
+              </dialog>
+              <div id="run-result" hidden>
+                <div class="metrics" id="run-metrics"></div>
+                <section class="card section-card" aria-labelledby="run-stages-heading">
+                  <h2 id="run-stages-heading">Scoring stages</h2>
+                  <table class="comparison-table" aria-labelledby="run-stages-heading">
+                    <thead>
+                      <tr>
+                        <th scope="col">Stage</th>
+                        <th scope="col">Weight</th>
+                        <th scope="col">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody id="run-stage-rows"></tbody>
+                  </table>
+                </section>
+                <section class="card section-card" aria-labelledby="run-activity-heading">
+                  <h2 id="run-activity-heading">Run activity</h2>
+                  <p class="feedback" id="run-activity-message" role="status"></p>
+                  <ol class="record-list" id="run-activity-events" aria-labelledby="run-activity-heading" role="list" hidden></ol>
+                </section>
+                <section class="card section-card" aria-labelledby="observations-heading">
+                  <h2 id="observations-heading">Measurement history and attempts</h2>
+                  <p class="hint">Each snapshot contains cumulative agent reports. Attempts appear with the exact snapshot used for scoring.</p>
+                  <p class="feedback" role="status" id="evidence-message"></p>
+                  <ol class="record-list" id="run-observations" role="list"></ol>
+                  <button class="button secondary" type="button" id="older-evidence" hidden>Earlier snapshots</button>
+                </section>
+                <div class="card section-card run-evidence">
+                  <section aria-labelledby="run-timing-heading">
+                    <h2 id="run-timing-heading">Task timing</h2>
+                    <dl id="run-timing"></dl>
+                  </section>
+                  <section aria-labelledby="run-usage-heading">
+                    <h2 id="run-usage-heading">Reported resource usage</h2>
+                    <dl id="run-usage"></dl>
+                  </section>
+                </div>
+                <div class="card form-card">
+                  <h2>Run record</h2>
+                  <dl id="run-identities"></dl>
+                  <div class="button-row"><a class="text-link" id="run-standings">View release standings</a>
+                  <a class="text-link" id="run-agent">View agent details</a></div>
+                </div>
+              </div>
+            </section>
+
+            <section id="view-standings" data-view="standings" aria-labelledby="heading-standings" hidden>
+              <h1 id="heading-standings" tabindex="-1">Standings</h1>
+              <p class="lede">Runs are ranked separately for each task in a release. Running and cancelled evaluations appear outside the ranked results.</p>
+              <div class="card lookup-card">
+                <form id="find-standings" method="post" action="/">
+                  <fieldset class="lookup">
+                    <div class="lookup-field">
+                      <label for="release-id">Release ID</label>
+                      <input class="mono" id="release-id" name="release_id" required maxlength="36" autocomplete="off" spellcheck="false" />
+                    </div>
+                    <button class="button primary" type="submit">Load standings</button>
+                  </fieldset>
+                </form>
+              </div>
+              <p class="feedback" id="standings-message" role="status"></p>
+              <StandingsTables />
+            </section>
+          </div>
+          <Chat />
+        </div>
+      </main>
+    </div>
+
+    <script>
+      import "../lib/console.ts";
+      import "../lib/maze.ts";
+    </script>
+  </body>
+</html>

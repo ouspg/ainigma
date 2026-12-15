@@ -1,0 +1,98 @@
+begin;
+\ir ../../../supabase/tests/fixtures/toolkit.sql
+select extensions.no_plan();
+
+select t.executable_only_by('{ainigma_range_api}', 'only the range API has provider access',
+  'private.range_provider_read(uuid,text)', 'private.range_provider_write(uuid,text,text,text)');
+select t.executable_only_by('{}', 'the Vault ID resolver is internal',
+  'private.range_provider_id(uuid,text)');
+select t.tables_sealed('provider bindings are not a client interface',
+  'private.range_provider_owners', 'private.range_provider_secrets');
+
+select t.remember('read', $$select private.range_provider_read(t.user_id('staff'), 'chatgpt')$$);
+select t.remember('create', $$select private.range_provider_write(
+  t.user_id('staff'), 'chatgpt', '{"token":"fixture-one"}', null)$$);
+select t.denied('ainigma_range_api', t.ref('read'), '42501', 'range_provider_owner_required',
+  'a profile without an operator entitlement cannot read credentials');
+select t.denied('ainigma_range_api', t.ref('create'), '42501', 'range_provider_owner_required',
+  'a profile without an operator entitlement cannot store credentials');
+select t.act('ainigma_maintenance', $$select private.register_range_operator(t.user_id('staff'), 'local-range')$$);
+select t.act('ainigma_maintenance', $$select private.register_range_operator(t.user_id('owner'), 'local-range')$$);
+
+-- A different service login for the same operator already has this provider.
+select t.remember('other_login', 'api-' || gen_random_uuid());
+insert into private.range_provider_owners values (t.ref('other_login'), t.user_id('staff'));
+insert into private.range_provider_secrets values (t.ref('other_login'), 'chatgpt', vault.create_secret('other-fixture'));
+select t.is('ainigma_range_api', t.ref('read'), null::text, 'another login cannot see the stored token');
+select t.is('ainigma_range_api', $$select private.range_provider_write(
+  t.user_id('owner'), 'chatgpt', 'replacement', 'missing')$$,
+  false, 'a stale write cannot claim the login for an owner');
+select t.is('ainigma_range_api', t.ref('create'), true, 'the first write binds this login');
+select t.is('ainigma_range_api', t.ref('create'), false, 'a competing first write loses');
+select t.is('ainigma_range_api', t.ref('read'), '{"token":"fixture-one"}', 'the exact initial value is readable');
+grant usage on schema vault to service_role;
+select t.denied('ainigma_range_api', t.ref('read'), '42501', 'range_provider_vault_access_unsafe',
+  'a restored platform grant stops provider reads');
+revoke usage on schema vault from service_role;
+grant usage on schema vault to ainigma_range_api;
+select t.denied('ainigma_range_api', t.ref('create'), '42501', 'range_provider_vault_access_unsafe',
+  'a direct Vault grant to the API stops writes');
+revoke usage on schema vault from ainigma_range_api;
+select t.denied('ainigma_range_api',
+  $$select private.range_provider_read(t.user_id('owner'), 'chatgpt')$$,
+  '42501', 'range_provider_owner_required', 'another enabled operator cannot read through this login');
+select t.denied('ainigma_range_api',
+  $$select private.range_provider_write(t.user_id('owner'), 'compatible-test', 'fixture', null)$$,
+  '42501', 'range_provider_owner_required', 'the login cannot store another operator’s keys');
+
+select t.denied('ainigma_range_api', format(
+  'select private.range_provider_read(t.user_id(''staff''), %L)', provider),
+  '22023', 'invalid_range_provider', 'only supported provider names are accepted')
+from unnest(array[null, '', 'worker', gen_random_uuid()::text, 'compatible-', 'compatible-_invalid',
+  'compatible-a/b', 'compatible-Upper', 'compatible-' || repeat('x', 33)]) as provider;
+select t.denied('ainigma_range_api',
+  $$select private.range_provider_write(t.user_id('staff'), 'chatgpt', repeat('x', 262145), null)$$,
+  '22023', 'invalid_range_provider_value', 'provider content has a byte limit');
+select t.denied('ainigma_range_api',
+  $$select private.range_provider_write(t.user_id('staff'), 'chatgpt', null, null)$$,
+  '22023', 'invalid_range_provider_value', 'null is not a valid new credential');
+
+select t.is('ainigma_range_api', $$select private.range_provider_write(
+  t.user_id('staff'), 'compatible-test._-1', '{"api_key":"fixture-key"}', null)$$,
+  true, 'each compatible profile has an independent credential');
+select t.is('ainigma_range_api', $$select private.range_provider_read(
+  t.user_id('staff'), 'compatible-test')$$, null::text, 'a different profile cannot read that credential');
+select t.remember('vault_id', (select vault_secret_id::text from private.range_provider_secrets
+  where database_login_role = session_user and provider = 'chatgpt'));
+select t.is('ainigma_range_api', $$select private.range_provider_write(
+  t.user_id('staff'), 'chatgpt', '{"token":"fixture-two"}', '{"token":"fixture-one"}')$$,
+  true, 'a refresh uses the expected value');
+select t.is('ainigma_range_api', $$select private.range_provider_write(
+  t.user_id('staff'), 'chatgpt', 'stale', '{"token":"fixture-one"}')$$,
+  false, 'a stale refresh cannot overwrite the new token');
+select t.is('ainigma_range_api', t.ref('read'), '{"token":"fixture-two"}', 'refresh persists the latest token');
+select t.is('ainigma_range_api', $$select private.range_provider_read(
+  t.user_id('staff'), 'compatible-test._-1')$$, '{"api_key":"fixture-key"}', 'refresh leaves the key intact');
+select extensions.is((select count(*) from private.range_provider_secrets r
+  join vault.secrets s on s.id = r.vault_secret_id
+  join vault.decrypted_secrets d on d.id = s.id
+  where r.database_login_role = session_user and s.name is null and s.description = ''
+    and s.secret <> d.decrypted_secret), 2::bigint, 'Vault stores both encrypted values without plaintext metadata');
+select extensions.is((select decrypted_secret from vault.decrypted_secrets where id = t.id('vault_id')),
+  '{"token":"fixture-two"}', 'refresh preserves Vault identity');
+select extensions.is((select decrypted_secret from vault.decrypted_secrets
+  join private.range_provider_secrets on vault_secret_id = id where database_login_role = t.ref('other_login')),
+  'other-fixture', 'another login’s token remains unchanged');
+
+update private.range_operators set enabled = false where user_id = t.user_id('staff');
+select t.denied('ainigma_range_api', t.ref('read'), '42501', 'range_provider_owner_required',
+  'disabling the operator immediately blocks reads');
+select t.denied('ainigma_range_api', t.ref('create'), '42501', 'range_provider_owner_required',
+  'disabling the operator also blocks writes');
+update private.range_operators set enabled = true where user_id = t.user_id('staff');
+delete from vault.secrets where id = t.id('vault_id');
+select t.denied('ainigma_range_api', t.ref('read'), 'P0002', null, 'a lost Vault row is an error');
+select t.denied('ainigma_range_api', t.ref('create'), 'P0002', null, 'a lost Vault row is never silently replaced');
+
+select * from extensions.finish();
+rollback;

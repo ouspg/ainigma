@@ -10,6 +10,9 @@ pub enum SandboxState {
     Starting,
     /// Running, and ready when it was last started or checked.
     Running,
+    /// A reconnect failed. Keep its reservation but deny traffic until a
+    /// successful check, confirmed loss or cleanup.
+    Unready,
     /// Its process is gone but the sandbox is not removed yet. It stays
     /// reserved until a removal or a new start replaces it.
     Died,
@@ -22,7 +25,8 @@ pub enum SandboxState {
 pub enum SandboxEvent {
     /// The sandbox runs and its service accepted a connection.
     Started { instance_id: InstanceId },
-    /// A start failed or ran past its deadline. The sandbox is `Died`.
+    /// A start failed or ran past its deadline. An adopted sandbox stays
+    /// `Unready` because a failed check does not prove that it stopped.
     StartFailed {
         instance_id: InstanceId,
         error: String,

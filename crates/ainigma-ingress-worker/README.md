@@ -1,15 +1,27 @@
 # ainigma-ingress-worker
 
 Bounded plaintext ingress for Ainigma. PostgreSQL authorizes and
-reserves every connection; the ingress opens only the registered local Unix
+reserves every connection. Ingress opens only the registered local Unix
 socket and forwards bytes after the sandbox worker independently claims the session
 and replies `READY`.
 
 The public listener accepts either `AINIGMA/1 <ticket>` or authenticated HTTP
-CONNECT as specified in [PLAN.md](PLAN.md). Tickets, authentication headers,
+CONNECT as specified in the [handshake implementation](src/handshake.rs). Tickets, authentication headers,
 and workload payloads are never logged. Raw TCP remains plaintext in this
 iteration, so deployment must keep the existing Nginx and host controls in
 front of the listener.
+
+## Managed HTTP connections
+
+The local range keeps the listener private on `127.0.0.1:31338`. Its [HTTPS reverse proxy](../ainigma-range-api/README.md#target-access) sends `AINIGMA/1 MANAGED <instance-uuid> <ticket>\r\n`. Ingress submits the ticket digest and expected instance to PostgreSQL. Admission checks ownership, live authorization, instance generation and per-task budgets before selecting the registered worker. Only after the worker claims the session can ingress reply `OK <milliseconds>\n` and relay bytes.
+
+For local range database, builder and worker setup, see the [generic backend runner](../../infra/dev/README.md). Platform tests exercise the public four-task TOML fixture; they do not depend on private challenge samples or a model provider.
+
+A managed connection lasts at most five seconds and ends earlier when the ticket expires. The same ticket can authorize another connection within its configured lifetime. Teaching tickets and managed tickets use separate admission functions. The teaching protocol and session duration are unchanged.
+
+Ingress binds the TCP listener before registering its process generation. It
+reports availability to PostgreSQL immediately and every ten seconds through
+the control pool. A rejected generation or disabled host stops ingress.
 
 ## Configuration
 
@@ -40,9 +52,9 @@ compare the two relays with the Linux script under Checks.
 ## Checks
 
 ```sh
-env RUSTC_WRAPPER= cargo test -p ainigma-ingress-worker
-env RUSTC_WRAPPER= cargo clippy -p ainigma-ingress-worker --all-targets -- -D warnings
+nix develop .#range -c cargo test --locked -p ainigma-ingress-worker
+nix develop .#range -c cargo clippy --locked -p ainigma-ingress-worker --all-targets -- -D warnings
 
 # Linux only: conformance plus direct/buffered/splice benchmark JSON
-crates/ainigma-ingress-worker/scripts/compare-relays-linux.sh
+nix develop .#range -c bash crates/ainigma-ingress-worker/scripts/compare-relays-linux.sh
 ```

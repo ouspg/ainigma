@@ -1,9 +1,10 @@
-use std::{fmt, ops::Range, time::Duration};
+use std::{borrow::Cow, fmt, ops::Range, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt};
+use uuid::Uuid;
 
 pub const RAW_HANDSHAKE_LIMIT: usize = 128;
 pub const HTTP_HANDSHAKE_LIMIT: usize = 8 * 1024;
@@ -30,6 +31,15 @@ impl fmt::Debug for TicketDigest {
 pub enum ClientProtocol {
     Raw,
     HttpConnect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionTicket {
+    Teaching(TicketDigest),
+    Managed {
+        digest: TicketDigest,
+        expected_instance: Uuid,
+    },
 }
 
 impl ClientProtocol {
@@ -92,7 +102,7 @@ pub enum ErrorStatus {
 
 pub struct ParsedHandshake {
     protocol: ClientProtocol,
-    ticket_digest: TicketDigest,
+    ticket: AdmissionTicket,
     bytes: Box<[u8; HTTP_HANDSHAKE_LIMIT]>,
     payload: Range<usize>,
 }
@@ -102,7 +112,7 @@ impl fmt::Debug for ParsedHandshake {
         formatter
             .debug_struct("ParsedHandshake")
             .field("protocol", &self.protocol)
-            .field("ticket_digest", &self.ticket_digest)
+            .field("ticket", &self.ticket)
             .field("early_payload_bytes", &self.payload.len())
             .finish()
     }
@@ -113,8 +123,17 @@ impl ParsedHandshake {
         self.protocol
     }
 
-    pub fn ticket_digest(&self) -> TicketDigest {
-        self.ticket_digest
+    pub fn ticket(&self) -> AdmissionTicket {
+        self.ticket
+    }
+
+    pub fn success_response(&self, remaining: Duration) -> Cow<'static, [u8]> {
+        match self.ticket {
+            AdmissionTicket::Managed { .. } => {
+                Cow::Owned(format!("OK {}\n", remaining.as_millis()).into_bytes())
+            }
+            AdmissionTicket::Teaching(_) => Cow::Borrowed(self.protocol.success_response()),
+        }
     }
 
     pub fn early_payload(&self) -> &[u8] {
@@ -202,11 +221,11 @@ where
                     if end > RAW_HANDSHAKE_LIMIT {
                         return Err(HandshakeError::TooLarge(ClientProtocol::Raw));
                     }
-                    let digest = parse_raw_line(&input[..end])?;
+                    let ticket = parse_raw_line(&input[..end])?;
                     bytes[..end].fill(0);
                     return Ok(ParsedHandshake {
                         protocol: ClientProtocol::Raw,
-                        ticket_digest: digest,
+                        ticket,
                         bytes,
                         payload: end..used,
                     });
@@ -222,7 +241,7 @@ where
                     bytes[..payload_start].fill(0);
                     return Ok(ParsedHandshake {
                         protocol: ClientProtocol::HttpConnect,
-                        ticket_digest: digest,
+                        ticket: AdmissionTicket::Teaching(digest),
                         bytes,
                         payload: payload_start..used,
                     });
@@ -248,7 +267,7 @@ fn is_possible_prefix(input: &[u8]) -> bool {
     b"AINIGMA/1 ".starts_with(input) || b"CONNECT ".starts_with(input)
 }
 
-fn parse_raw_line(line: &[u8]) -> Result<TicketDigest, HandshakeError> {
+fn parse_raw_line(line: &[u8]) -> Result<AdmissionTicket, HandshakeError> {
     let line = line
         .strip_suffix(b"\n")
         .and_then(|line| line.strip_suffix(b"\r").or(Some(line)))
@@ -256,10 +275,29 @@ fn parse_raw_line(line: &[u8]) -> Result<TicketDigest, HandshakeError> {
     let ticket = line
         .strip_prefix(b"AINIGMA/1 ")
         .ok_or(HandshakeError::Malformed(Some(ClientProtocol::Raw)))?;
+    if let Some(managed) = ticket.strip_prefix(b"MANAGED ") {
+        // Never allow a malformed instance binding to fall back to teaching admission.
+        let error = HandshakeError::Malformed(Some(ClientProtocol::Raw));
+        let (name, value) = std::str::from_utf8(managed)
+            .map_err(|_| error)?
+            .split_once(' ')
+            .ok_or(error)?;
+        let expected_instance = name.parse::<Uuid>().map_err(|_| error)?;
+        if name != expected_instance.to_string() {
+            return Err(error);
+        }
+        let digest = digest_ticket(value.as_bytes()).map_err(|()| error)?;
+        return Ok(AdmissionTicket::Managed {
+            digest,
+            expected_instance,
+        });
+    }
     if ticket.contains(&b' ') || ticket.contains(&b'\t') {
         return Err(HandshakeError::Malformed(Some(ClientProtocol::Raw)));
     }
-    digest_ticket(ticket).map_err(|()| HandshakeError::Authentication)
+    digest_ticket(ticket)
+        .map(AdmissionTicket::Teaching)
+        .map_err(|()| HandshakeError::Authentication)
 }
 
 fn parse_connect(headers: &[u8], public_authority: &str) -> Result<TicketDigest, HandshakeError> {
@@ -388,8 +426,55 @@ mod tests {
             .unwrap();
         task.await.unwrap();
         assert_eq!(parsed.protocol(), ClientProtocol::Raw);
+        assert!(matches!(parsed.ticket(), AdmissionTicket::Teaching(_)));
+        assert_eq!(&*parsed.success_response(Duration::from_secs(5)), b"OK\n");
         assert_eq!(parsed.early_payload(), &[0, 255, 1, 2]);
         assert!(!format!("{parsed:?}").contains(&ticket()));
+    }
+
+    #[tokio::test]
+    async fn managed_raw_handshake_binds_the_canonical_instance_and_redacts_the_ticket() {
+        let expected_instance = Uuid::new_v4();
+        let request = format!("AINIGMA/1 MANAGED {expected_instance} {}\r\n", ticket());
+        assert!(request.len() <= RAW_HANDSHAKE_LIMIT);
+        let parsed = read_handshake(&mut request.as_bytes(), "tasks.example:31337")
+            .await
+            .unwrap();
+        assert_eq!(
+            parsed.ticket(),
+            AdmissionTicket::Managed {
+                digest: digest_ticket(ticket().as_bytes()).unwrap(),
+                expected_instance,
+            }
+        );
+        assert_eq!(
+            &*parsed.success_response(Duration::from_micros(123_999)),
+            b"OK 123\n"
+        );
+        assert!(parsed.early_payload().is_empty());
+        assert!(!format!("{parsed:?}").contains(&ticket()));
+    }
+
+    #[tokio::test]
+    async fn malformed_managed_bindings_do_not_fall_back_to_teaching() {
+        let id = Uuid::from_bytes([0xab; 16]);
+        for invalid in [
+            format!("MANAGED {}", ticket()),
+            format!("MANAGED {} {}", id.simple(), ticket()),
+            format!("MANAGED {} {}", id.to_string().to_uppercase(), ticket()),
+            format!("MANAGED {id}  {}", ticket()),
+            format!("MANAGED {id} {} extra", ticket()),
+            format!("MANAGED {id} ain1_invalid"),
+            format!("MANAGED {id}\t{}", ticket()),
+            format!("{id} {}", ticket()),
+        ] {
+            let request = format!("AINIGMA/1 {invalid}\r\n");
+            let error = read_handshake(&mut request.as_bytes(), "tasks.example:31337")
+                .await
+                .unwrap_err();
+            assert_eq!(error.protocol_hint(), Some(ClientProtocol::Raw));
+            assert!(!format!("{error:?}").contains(&ticket()));
+        }
     }
 
     #[tokio::test]
@@ -410,6 +495,11 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(parsed.protocol(), ClientProtocol::HttpConnect);
+            assert!(matches!(parsed.ticket(), AdmissionTicket::Teaching(_)));
+            assert_eq!(
+                &*parsed.success_response(Duration::from_secs(5)),
+                b"HTTP/1.1 200 Connection Established\r\n\r\n"
+            );
             assert_eq!(parsed.early_payload(), b"payload");
         }
     }

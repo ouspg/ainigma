@@ -1,0 +1,52 @@
+[package]
+name = "ainigma-range-api"
+version = "0.1.0"
+edition = "2024"
+description = "Local Ainigma range control API"
+default-run = "ainigma-range-api"
+
+[[bin]]
+name = "ainigma-range-gateway"
+path = "src/gateway.rs"
+
+[dependencies]
+async-openai = { version = "0.43.0", features = ["byot", "chat-completion", "middleware", "model"] }
+axum.workspace = true
+base16ct = { version = "1.0.0", features = ["alloc"] }
+base64.workspace = true
+getrandom.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+oauth2 = { version = "5.0.0", default-features = false }
+reqwest = { workspace = true, features = ["form", "json"] }
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+secrecy = "0.10.3"
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+sqlx = { workspace = true, features = ["json"] }
+subtle.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+aws-lc-rs = "1.20.0"
+tempfile.workspace = true

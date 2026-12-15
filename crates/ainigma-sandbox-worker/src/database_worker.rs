@@ -13,9 +13,12 @@ use crate::{
 };
 use ainigma_ingress_worker::relay::{RelayAuthorization, RelayMeter, RelayReport};
 use ainigma_ingress_worker::{
+    database::process_heartbeats,
     relay::{RelayCloseReason, relay_buffered_metered},
     worker_protocol::{read_session_prelude, write_worker_error, write_worker_ready},
 };
+use ainigma_task_service::TaskService;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::{
     PgPool, Row,
@@ -347,7 +350,7 @@ pub enum DatabaseWorkerError {
     LocalState(String),
     #[error("database worker supervisor error: {0}")]
     Supervisor(String),
-    #[error("database worker was fenced by a newer process")]
+    #[error("database worker lost its authorization or lease")]
     Fenced,
 }
 
@@ -473,11 +476,9 @@ pub async fn run_database_worker(
     );
 
     let mut active = HashMap::<InstanceId, ActiveWork>::new();
-    drain_work(&database, &config, &supervisor, &mut active).await?;
-
+    // The immediate first tick routes startup claims through the same retry
+    // and fence-loss cleanup as later claims.
     let mut fallback = tokio::time::interval(config.idle_poll_interval);
-    // The first tick is immediate; the explicit drain above makes this cheap.
-    fallback.tick().await;
     let mut renewal = tokio::time::interval(Duration::from_secs(
         (config.lease_seconds as u64 / 3).max(10),
     ));
@@ -560,7 +561,9 @@ pub async fn run_database_worker(
 
     if matches!(result, Err(DatabaseWorkerError::Fenced)) {
         tracing::error!("database fence lost; stopping local sandboxes before this process exits");
-        let _ = supervisor.stop_all().await;
+        if let Err(error) = supervisor.stop_all().await {
+            tracing::error!(%error, "supervisor could not confirm the fenced sandbox stop");
+        }
     }
     let _ = supervisor.shutdown().await;
     if let Some(task) = ingress_task {
@@ -698,8 +701,16 @@ async fn run_ingress_socket(
     let sessions = Arc::new(Semaphore::new(max_sessions));
     let mut shutdown_check = tokio::time::interval(Duration::from_secs(1));
     shutdown_check.tick().await;
+    // Managed work requires a serving challenge socket. Tie availability to
+    // this listener so a worker without one cannot advertise a usable route.
+    let heartbeats = database.heartbeats();
+    tokio::pin!(heartbeats);
     loop {
         tokio::select! {
+            error = &mut heartbeats => {
+                tracing::error!(%error, "database rejected sandbox process heartbeat");
+                return Err(DatabaseWorkerError::Fenced);
+            }
             accepted = listener.accept() => {
                 let (mut stream, _) = accepted.map_err(|error| {
                     DatabaseWorkerError::LocalState(format!("challenge socket accept failed: {error}"))
@@ -769,7 +780,7 @@ async fn handle_ingress_stream(
         ));
     }
     let mut pinned = match supervisor
-        .pin_ingress_backend(session.instance_id, session.instance_incarnation)
+        .pin_ingress_backend(session.lab, session.target)
         .await
     {
         Ok(pinned) => pinned,
@@ -1026,6 +1037,15 @@ impl Database {
             .collect())
     }
 
+    async fn heartbeats(&self) -> sqlx::Error {
+        process_heartbeats(INGRESS_DATABASE_TIMEOUT, || {
+            sqlx::query("select private.heartbeat_worker_process($1)")
+                .bind(self.process_generation)
+                .execute(&self.pool)
+        })
+        .await
+    }
+
     async fn claim_provision(&self) -> Result<Option<ProvisionClaim>, DatabaseWorkerError> {
         let row = sqlx::query(
             "select operation_id, claim from private.claim_next_task_work($1, 'provision_instance', $2)",
@@ -1057,17 +1077,20 @@ impl Database {
     }
 
     async fn work_input(&self, claim: &ProvisionClaim) -> Result<WorkInput, DatabaseWorkerError> {
-        let row =
-            sqlx::query("select image_ref, image_digest from private.get_task_work_input($1, $2)")
-                .bind(claim.operation_id)
-                .bind(claim.lease_token)
-                .fetch_optional(&self.pool)
-                .await?
-                .ok_or_else(|| {
-                    DatabaseWorkerError::LocalState(
-                        "claimed provision has no committed artifact input".to_string(),
-                    )
-                })?;
+        // Resolve the committed image and any managed deadline under one lease.
+        let row = sqlx::query(
+            "select image_ref, image_digest, deadline_epoch \
+             from private.get_task_instance_input($1, $2)",
+        )
+        .bind(claim.operation_id)
+        .bind(claim.lease_token)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| {
+            DatabaseWorkerError::LocalState(
+                "claimed provision has no committed artifact input".to_string(),
+            )
+        })?;
         let image_ref = row
             .try_get::<Option<String>, _>("image_ref")?
             .ok_or_else(|| {
@@ -1083,6 +1106,7 @@ impl Database {
         Ok(WorkInput {
             image_ref,
             image_digest,
+            deadline_epoch: row.try_get("deadline_epoch")?,
         })
     }
 
@@ -1109,10 +1133,13 @@ impl Database {
     async fn complete_provision(
         &self,
         claim: &ProvisionClaim,
-        ingress_host: &str,
-        ingress_port: u16,
+        config: &DatabaseWorkerConfig,
     ) -> Result<(), DatabaseWorkerError> {
-        let provider_ref = format!("smolvm:{}", claim.instance_id);
+        let provider_ref = match config.supervisor.runtime {
+            SandboxRuntime::Podman => format!("podman:{}", claim.name()),
+            #[cfg(feature = "smolvm")]
+            SandboxRuntime::SmolVm => format!("smolvm:{}", claim.instance_id),
+        };
         sqlx::query(
             "select 1 from private.complete_task_instance_provision($1, $2, $3, $4, $5, 'tcp', $6, $7)",
         )
@@ -1121,8 +1148,8 @@ impl Database {
         .bind(claim.instance_id)
         .bind(claim.instance_incarnation)
         .bind(provider_ref)
-        .bind(ingress_host)
-        .bind(i32::from(ingress_port))
+        .bind(&config.ingress_host)
+        .bind(i32::from(config.ingress_port))
         .fetch_optional(&self.pool)
         .await?;
         Ok(())
@@ -1187,7 +1214,7 @@ impl Database {
              greatest(0, floor(extract(epoch from (hard_deadline_at - clock_timestamp())) * 1000))::bigint as hard_ms, \
              idle_timeout_seconds, max_input_bytes, max_output_bytes, \
              greatest(0, floor(extract(epoch from (worker_lease_expires_at - clock_timestamp())) * 1000))::bigint as lease_ms, \
-             expected_ingress_peer_uid \
+             expected_ingress_peer_uid, managed_image_digest, managed_deadline_epoch \
              from private.claim_worker_ingress_session($1, $2)",
                 )
                 .bind(session_id)
@@ -1201,6 +1228,16 @@ impl Database {
                 row.try_get::<String, _>("result_code")?
             )));
         }
+        let target = match IngressTarget::from_claim(
+            row.try_get("managed_image_digest")?,
+            row.try_get("managed_deadline_epoch")?,
+        ) {
+            Ok(target) => target,
+            Err(error) => {
+                close_failed_worker_session(self, session_id, "invalid managed target").await;
+                return Err(error);
+            }
+        };
         let service_name: String = required_row(&row, "service_name")?;
         if service_name != "main" {
             return Err(DatabaseWorkerError::LocalState(
@@ -1217,8 +1254,11 @@ impl Database {
         let hard_deadline = request_started + hard_duration;
         Ok(WorkerIngressSession {
             session_id,
-            instance_id: required_row(&row, "instance_id")?,
-            instance_incarnation: required_row(&row, "instance_incarnation")?,
+            lab: LabId {
+                instance: required_row(&row, "instance_id")?,
+                incarnation: required_row(&row, "instance_incarnation")?,
+            },
+            target,
             expected_ingress_uid: u32::try_from(expected_uid).map_err(|_| {
                 DatabaseWorkerError::LocalState(
                     "challenge claim contained an invalid ingress peer UID".to_string(),
@@ -1377,10 +1417,68 @@ fn bounded_utf8(value: &str, maximum: usize) -> &str {
 #[derive(Debug)]
 struct WorkerIngressSession {
     session_id: Uuid,
-    instance_id: Uuid,
-    instance_incarnation: Uuid,
+    lab: LabId,
+    target: IngressTarget,
     expected_ingress_uid: u32,
     authorization: RelayAuthorization,
+}
+
+/// The database authorizes the target independently of the engine's labels.
+#[derive(Debug)]
+enum IngressTarget {
+    Teaching,
+    Managed {
+        image_id: String,
+        deadline_epoch: u64,
+    },
+}
+
+impl IngressTarget {
+    fn from_claim(
+        digest: Option<String>,
+        deadline: Option<i64>,
+    ) -> Result<Self, DatabaseWorkerError> {
+        let invalid = || {
+            DatabaseWorkerError::LocalState(
+                "challenge claim contained an invalid managed target".into(),
+            )
+        };
+        match (digest, deadline) {
+            (None, None) => Ok(Self::Teaching),
+            (Some(digest), Some(deadline)) => {
+                let image_id = format!("sha256:{digest}");
+                crate::image::validate_local_image_id(&image_id).map_err(|_| invalid())?;
+                let deadline_epoch = u64::try_from(deadline).map_err(|_| invalid())?;
+                IsolationProfile::RangeHttp { deadline_epoch }
+                    .remaining()
+                    .map_err(|_| invalid())?;
+                Ok(Self::Managed {
+                    image_id,
+                    deadline_epoch,
+                })
+            }
+            _ => Err(invalid()),
+        }
+    }
+
+    fn allows(&self, spec: &SandboxSpec) -> bool {
+        match (self, spec.isolation) {
+            (Self::Teaching, IsolationProfile::Standard | IsolationProfile::SetuidExercise) => true,
+            (
+                Self::Managed {
+                    image_id,
+                    deadline_epoch,
+                },
+                IsolationProfile::RangeHttp {
+                    deadline_epoch: actual,
+                },
+            ) => {
+                *deadline_epoch == actual
+                    && matches!(&spec.image, ImageRef::Local(id) if id == image_id)
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1389,17 +1487,42 @@ struct ProvisionClaim {
     instance_id: Uuid,
     instance_incarnation: Uuid,
     lease_token: Uuid,
+    service: Option<TaskService>,
 }
 
 impl ProvisionClaim {
     fn from_row(row: sqlx::postgres::PgRow) -> Result<Self, DatabaseWorkerError> {
-        let operation_id = row.try_get("operation_id")?;
-        let claim: serde_json::Value = row.try_get("claim")?;
+        Self::from_json(row.try_get("operation_id")?, row.try_get("claim")?)
+    }
+
+    fn from_json(
+        operation_id: Uuid,
+        claim: serde_json::Value,
+    ) -> Result<Self, DatabaseWorkerError> {
         Ok(Self {
             operation_id,
             instance_id: json_uuid(&claim, "instance_id")?,
             instance_incarnation: json_uuid(&claim, "instance_incarnation")?,
             lease_token: json_uuid(&claim, "provision_lease_token")?,
+            // Only an absent field denotes a legacy release. A malformed
+            // declaration must never silently select a weaker probe.
+            service: claim
+                .get("service")
+                .map(|value| {
+                    // The publisher has already resolved defaults. Never accept
+                    // a positional array or a missing probe as implicit TCP.
+                    let invalid = || {
+                        DatabaseWorkerError::LocalState("claim contained invalid service".into())
+                    };
+                    let probe = value.get("readiness").ok_or_else(invalid)?;
+                    if probe.get("type").and_then(|kind| kind.as_str()) == Some("http")
+                        && probe.get("status").is_none()
+                    {
+                        return Err(invalid());
+                    }
+                    TaskService::deserialize(value).map_err(|_| invalid())
+                })
+                .transpose()?,
         })
     }
 
@@ -1433,10 +1556,10 @@ impl CleanupClaim {
     }
 }
 
-#[derive(Debug)]
 struct WorkInput {
     image_ref: String,
     image_digest: String,
+    deadline_epoch: Option<i64>,
 }
 
 fn json_string(value: &serde_json::Value, key: &str) -> Result<String, DatabaseWorkerError> {
@@ -1463,6 +1586,10 @@ fn artifact_image(input: &WorkInput, artifact_root: Option<&Path>) -> Result<Ima
             return Err("local image ID does not match its committed SHA-256 digest".to_string());
         }
         return Ok(ImageRef::Local(input.image_ref.clone()));
+    }
+    // Reject managed archives before resolving or hashing a local file.
+    if input.deadline_epoch.is_some() {
+        return Err("managed instances require a local generation image ID".into());
     }
     let Some(path) = input.image_ref.strip_prefix("file://") else {
         return crate::image::committed_oci_reference(&input.image_ref, &input.image_digest)
@@ -1527,23 +1654,37 @@ fn spec_from_claim(
     config: &DatabaseWorkerConfig,
 ) -> Result<SandboxSpec, String> {
     let image = artifact_image(input, config.artifact_root.as_deref())?;
-    Ok(SandboxSpec {
+    let isolation = match input.deadline_epoch {
+        None => config.isolation,
+        Some(deadline) if config.isolation == IsolationProfile::Standard => {
+            IsolationProfile::RangeHttp {
+                deadline_epoch: u64::try_from(deadline).map_err(|_| "invalid range deadline")?,
+            }
+        }
+        Some(_) => return Err("unsupported range isolation profile".into()),
+    };
+    let spec = SandboxSpec {
         lab: LabId {
             instance: claim.instance_id,
             incarnation: claim.instance_incarnation,
         },
         runtime: config.supervisor.runtime,
-        isolation: config.isolation,
+        isolation,
         image,
-        // `ctf-tcp-v1` is intentionally a single fixed workload profile for
-        // this bridge.  The committed artifact contract will replace this with
-        // artifact-declared resources and named services before general use.
+        // Worker configuration owns resources. Range deliveries additionally
+        // require an exact match to the approved isolation profile.
         resources: config.resources,
-        service: Some(ServiceSpec {
-            guest_port: config.guest_port,
-            host_port: None,
+        service: Some(match &claim.service {
+            Some(service) => ServiceSpec {
+                guest_port: service.port.get(),
+                host_port: None,
+                readiness: service.readiness.clone(),
+            },
+            None => ServiceSpec::legacy(isolation, config.guest_port),
         }),
-    })
+    };
+    spec.validate().map_err(|error| error.to_string())?;
+    Ok(spec)
 }
 
 async fn drain_work(
@@ -1595,6 +1736,11 @@ async fn start_provision(
     let input = match database.work_input(&claim).await {
         Ok(input) => input,
         Err(error) if is_fence_loss(&error) => return Err(error),
+        Err(error) if database_message(&error) == Some("invalid_managed_image") => {
+            return database
+                .fail_provision(&claim, "invalid_managed_image")
+                .await;
+        }
         Err(error) => {
             tracing::warn!(%error, operation_id = %claim.operation_id, "could not load claimed sandbox artifact; leaving delivery for retry");
             return Ok(());
@@ -1767,10 +1913,7 @@ async fn commit_provision(
         }) => claim.clone(),
         _ => return Ok(()),
     };
-    if let Err(error) = database
-        .complete_provision(&claim, &config.ingress_host, config.ingress_port)
-        .await
-    {
+    if let Err(error) = database.complete_provision(&claim, config).await {
         if is_provision_superseded(&error) {
             drop_superseded_provision(active, name);
             return Ok(());
@@ -1961,15 +2104,11 @@ impl SupervisorThread {
 
     async fn pin_ingress_backend(
         &self,
-        instance_id: Uuid,
-        instance_incarnation: Uuid,
+        lab: LabId,
+        target: IngressTarget,
     ) -> Result<PinnedBackend, DatabaseWorkerError> {
         let reply = self
-            .request(|reply| SupervisorCommand::PinIngressBackend {
-                instance_id,
-                instance_incarnation,
-                reply,
-            })
+            .request(|reply| SupervisorCommand::PinIngressBackend { lab, target, reply })
             .await?;
         match reply {
             SupervisorReply::Pinned {
@@ -2030,8 +2169,8 @@ enum SupervisorCommand {
         lab: LabId,
     },
     PinIngressBackend {
-        instance_id: Uuid,
-        instance_incarnation: Uuid,
+        lab: LabId,
+        target: IngressTarget,
         reply: oneshot::Sender<SupervisorReply>,
     },
     UnpinIngressBackend {
@@ -2144,9 +2283,6 @@ fn supervisor_thread_loop(
         if Instant::now() >= observe_at {
             observe_at = Instant::now() + LIVENESS_INTERVAL;
             supervisor.observe();
-            for lab in supervisor.dead_labs() {
-                let _ = events.send(SupervisorSignal::Lost(lab));
-            }
         }
     }
 }
@@ -2168,7 +2304,10 @@ fn pump_supervisor_thread(
         Err(std_mpsc::RecvTimeoutError::Disconnected) => return false,
     }
     remove_closed(supervisor, pins);
-    for event in supervisor.poll() {
+    let completed = supervisor.poll_with_loss_reports(|lab| {
+        let _ = events.send(SupervisorSignal::Lost(lab));
+    });
+    for event in completed {
         if let SandboxEvent::Removed { instance_id }
         | SandboxEvent::StopFailed { instance_id, .. } = &event
         {
@@ -2189,7 +2328,7 @@ fn remove_closed(supervisor: &mut SandboxSupervisor, pins: &IngressPins) {
         if !pins.pinned(name)
             && matches!(
                 supervisor.state(name),
-                None | Some(SandboxState::Running | SandboxState::Died)
+                None | Some(SandboxState::Running | SandboxState::Unready | SandboxState::Died)
             )
             && let Err(error) = supervisor.remove(name)
         {
@@ -2216,19 +2355,8 @@ fn handle_supervisor_command(
                 pins.close(&name);
             }
         }
-        SupervisorCommand::PinIngressBackend {
-            instance_id,
-            instance_incarnation,
-            reply,
-        } => {
-            let _ = reply.send(pin_on_supervisor(
-                supervisor,
-                pins,
-                LabId {
-                    instance: instance_id,
-                    incarnation: instance_incarnation,
-                },
-            ));
+        SupervisorCommand::PinIngressBackend { lab, target, reply } => {
+            let _ = reply.send(pin_on_supervisor(supervisor, pins, lab, target));
         }
         SupervisorCommand::UnpinIngressBackend { pin_id } => {
             pins.pins.remove(&pin_id);
@@ -2256,9 +2384,22 @@ fn provision_on_supervisor(
     supervisor: &mut SandboxSupervisor,
     spec: SandboxSpec,
 ) -> SupervisorReply {
-    match supervisor.state(&spec.instance_id()) {
-        // The start in flight reports `Started` or `StartFailed`.
-        Some(SandboxState::Starting) => SupervisorReply::Pending,
+    let name = spec.instance_id();
+    match supervisor.state(&name) {
+        // A redelivery can share an in-flight start only for this exact image,
+        // incarnation and policy. The supervisor has already allocated its port.
+        Some(SandboxState::Starting) => {
+            if supervisor
+                .spec(&name)
+                .is_some_and(|existing| crate::supervisor::same_immutable_spec(existing, &spec))
+            {
+                SupervisorReply::Pending
+            } else {
+                SupervisorReply::Terminal(
+                    "the starting sandbox has a different immutable specification".into(),
+                )
+            }
+        }
         Some(SandboxState::Stopping) => {
             SupervisorReply::Transient("a local sandbox stop is in flight".to_string())
         }
@@ -2276,16 +2417,23 @@ fn pin_on_supervisor(
     supervisor: &SandboxSupervisor,
     pins: &mut IngressPins,
     lab: LabId,
+    target: IngressTarget,
 ) -> SupervisorReply {
     let name = InstanceId::for_lab(lab.instance);
     if pins.closing.contains(&name) {
         return SupervisorReply::Transient("local sandbox is draining".to_string());
     }
-    let ready = supervisor.state(&name) == Some(SandboxState::Running)
-        && supervisor.spec(&name).is_some_and(|spec| spec.lab == lab);
-    let Some(local_host_port) = ready
-        .then(|| supervisor.spec(&name).and_then(SandboxSpec::host_port))
-        .flatten()
+    // On restart the supervisor tracks older containers for cleanup. Only
+    // specifications that still pass the launch policy can receive traffic.
+    let Some(local_host_port) = supervisor
+        .spec(&name)
+        .filter(|spec| {
+            supervisor.state(&name) == Some(SandboxState::Running)
+                && spec.lab == lab
+                && target.allows(spec)
+                && spec.validate().is_ok()
+        })
+        .and_then(SandboxSpec::host_port)
     else {
         return SupervisorReply::Transient(
             "authorized sandbox incarnation is not locally ready".to_string(),
@@ -2389,6 +2537,7 @@ mod tests {
         let input = WorkInput {
             image_ref: "registry.example:5000/course/task:latest".into(),
             image_digest: "a".repeat(64),
+            deadline_epoch: None,
         };
         assert_eq!(
             artifact_image(&input, None).unwrap(),
@@ -2405,6 +2554,7 @@ mod tests {
         let input = WorkInput {
             image_ref: format!("sha256:{digest}"),
             image_digest: digest,
+            deadline_epoch: None,
         };
         assert_eq!(
             artifact_image(&input, None).unwrap(),
@@ -2417,6 +2567,7 @@ mod tests {
         let input = WorkInput {
             image_ref: format!("sha256:{}", "a".repeat(64)),
             image_digest: "b".repeat(64),
+            deadline_epoch: None,
         };
         assert!(artifact_image(&input, None).is_err());
     }
@@ -2426,22 +2577,173 @@ mod tests {
         let root = fs::canonicalize(temporary_dir("artifact")).expect("canonical artifact root");
         let artifact = root.join("echo.tar");
         fs::write(&artifact, b"test artifact").expect("artifact");
-        let input = WorkInput {
+        let mut input = WorkInput {
             image_ref: format!("file://{}", artifact.display()),
             image_digest: sha256_file(&artifact).expect("digest"),
+            deadline_epoch: None,
         };
         assert!(matches!(
             artifact_image(&input, Some(&root)),
             Ok(ImageRef::Tar(path)) if path == artifact
         ));
 
-        let wrong_digest = WorkInput {
-            image_digest: "0".repeat(64),
-            ..input
-        };
-        assert!(artifact_image(&wrong_digest, Some(&root)).is_err());
-        assert!(artifact_image(&wrong_digest, None).is_err());
+        // A managed lease must reject even a correctly pinned teaching archive.
+        input.deadline_epoch = Some(4_000_000_000);
+        assert!(artifact_image(&input, Some(&root)).is_err());
+
+        input.deadline_epoch = None;
+        input.image_digest = "0".repeat(64);
+        assert!(artifact_image(&input, Some(&root)).is_err());
+        assert!(artifact_image(&input, None).is_err());
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn explicit_claim_services_override_both_profiles_without_changing_isolation() {
+        use ainigma_task_service::Readiness;
+        use serde_json::json;
+
+        let mut row = json!({
+            "instance_id": lab(1).instance,
+            "instance_incarnation": lab(1).incarnation,
+            "provision_lease_token": Uuid::new_v4(),
+        });
+        let parse = |row| ProvisionClaim::from_json(Uuid::new_v4(), row);
+        assert!(parse(row.clone()).unwrap().service.is_none());
+        for invalid in [
+            json!(null),
+            json!([22]),
+            json!({"port":22}),
+            json!({"port":22,"readiness":{"type":"http","path":"/"}}),
+            json!({"port":0}),
+            json!({"port":22,"host_port":40000}),
+            json!({"port":22,"readiness":{"type":"ssh","user":"root"}}),
+        ] {
+            row["service"] = invalid;
+            assert!(parse(row.clone()).is_err());
+        }
+        let config = DatabaseWorkerConfig::for_test(PathBuf::new());
+        let deadline_epoch = 4_000_000_000;
+        for (deadline, profile) in [
+            (None, IsolationProfile::Standard),
+            (
+                Some(deadline_epoch as i64),
+                IsolationProfile::RangeHttp { deadline_epoch },
+            ),
+        ] {
+            let input = WorkInput {
+                image_ref: format!("sha256:{}", "a".repeat(64)),
+                image_digest: "a".repeat(64),
+                deadline_epoch: deadline,
+            };
+            for (declaration, readiness) in [
+                (
+                    json!({"port":22,"readiness":{"type":"tcp"}}),
+                    Readiness::Tcp {},
+                ),
+                (
+                    json!({"port":22,"readiness":{"type":"ssh"}}),
+                    Readiness::Ssh {},
+                ),
+                (
+                    json!({"port":22,"readiness":{"type":"http","path":"/ready","status":200}}),
+                    Readiness::legacy_http(),
+                ),
+            ] {
+                row["service"] = declaration;
+                let claim = parse(row.clone()).unwrap();
+                let spec = spec_from_claim(&claim, &input, &config).unwrap();
+                assert_eq!(spec.isolation, profile);
+                assert_eq!(
+                    spec.service,
+                    Some(ServiceSpec {
+                        guest_port: 22,
+                        host_port: None,
+                        readiness,
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn generation_image_needs_a_matching_local_digest_and_live_range_policy() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let claim = ProvisionClaim {
+            operation_id: Uuid::new_v4(),
+            instance_id: lab(1).instance,
+            instance_incarnation: lab(1).incarnation,
+            lease_token: Uuid::new_v4(),
+            service: None,
+        };
+        let deadline = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 60;
+        let image = format!("sha256:{}", "a".repeat(64));
+        let input = || WorkInput {
+            image_ref: image.clone(),
+            image_digest: "a".repeat(64),
+            deadline_epoch: Some(deadline as i64),
+        };
+        let mut config = DatabaseWorkerConfig::for_test(PathBuf::new());
+        config.artifact_root = None;
+        let spec = spec_from_claim(&claim, &input(), &config).unwrap();
+        let service = spec.service.unwrap();
+        assert_eq!(service.guest_port, 8080);
+        assert_eq!(
+            service.readiness,
+            ainigma_task_service::Readiness::legacy_http()
+        );
+        assert_eq!(spec.image, ImageRef::Local(image.clone()));
+        assert_eq!(
+            spec.isolation,
+            IsolationProfile::RangeHttp {
+                deadline_epoch: deadline
+            }
+        );
+
+        for invalid in [
+            WorkInput {
+                image_digest: "b".repeat(64),
+                ..input()
+            },
+            WorkInput {
+                image_ref: "registry.example/course/task:latest".into(),
+                ..input()
+            },
+            WorkInput {
+                image_ref: format!("sha256:{}", "A".repeat(64)),
+                image_digest: "A".repeat(64),
+                ..input()
+            },
+            WorkInput {
+                deadline_epoch: Some(0),
+                ..input()
+            },
+            WorkInput {
+                deadline_epoch: Some(-1),
+                ..input()
+            },
+        ] {
+            assert!(spec_from_claim(&claim, &invalid, &config).is_err());
+        }
+        config.resources.cpus = 2;
+        assert!(spec_from_claim(&claim, &input(), &config).is_err());
+        config.resources = ResourceSpec::default();
+        config.isolation = IsolationProfile::SetuidExercise;
+        assert!(spec_from_claim(&claim, &input(), &config).is_err());
+        let teaching = WorkInput {
+            deadline_epoch: None,
+            ..input()
+        };
+        let spec = spec_from_claim(&claim, &teaching, &config).unwrap();
+        assert_eq!(spec.isolation, IsolationProfile::SetuidExercise);
+        let service = spec.service.unwrap();
+        assert_eq!(service.guest_port, config.guest_port);
+        assert_eq!(service.readiness, ainigma_task_service::Readiness::Tcp {});
     }
 
     #[test]
@@ -2498,6 +2800,7 @@ mod tests {
             instance_id: lab(1).instance,
             instance_incarnation: lab(1).incarnation,
             lease_token: Uuid::new_v4(),
+            service: None,
         };
         let cleanup = cleanup_claim(lab(2));
         let mut active = HashMap::new();
@@ -2580,11 +2883,11 @@ mod tests {
         }
 
         fn pin(&mut self, lab: LabId) -> SupervisorReply {
-            self.request(|reply| SupervisorCommand::PinIngressBackend {
-                instance_id: lab.instance,
-                instance_incarnation: lab.incarnation,
-                reply,
-            })
+            self.pin_target(lab, IngressTarget::Teaching)
+        }
+
+        fn pin_target(&mut self, lab: LabId, target: IngressTarget) -> SupervisorReply {
+            self.request(|reply| SupervisorCommand::PinIngressBackend { lab, target, reply })
         }
 
         fn pump(&mut self) -> bool {
@@ -2625,8 +2928,32 @@ mod tests {
         spec.service = Some(ServiceSpec {
             guest_port: DEFAULT_GUEST_PORT,
             host_port: Some(host_port),
+            readiness: Default::default(),
         });
         spec
+    }
+
+    #[test]
+    fn a_completed_liveness_check_reports_loss_without_waiting_for_the_next_check() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        engine.kill(&spec.instance_id());
+
+        // An unacknowledged loss must also be reported again on the next pass.
+        for _ in 0..2 {
+            thread.supervisor.observe();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                assert!(thread.pump());
+                if let Ok(SupervisorSignal::Lost(lost)) = thread.published.try_recv() {
+                    assert_eq!(lost, spec.lab);
+                    break;
+                }
+                assert!(Instant::now() < deadline, "missing loss report");
+            }
+        }
     }
 
     #[test]
@@ -2755,6 +3082,123 @@ mod tests {
     }
 
     #[test]
+    fn ingress_claims_require_both_managed_fields_or_neither() {
+        let digest = "a".repeat(64);
+        let future = 4_000_000_000;
+        assert!(matches!(
+            IngressTarget::from_claim(None, None),
+            Ok(IngressTarget::Teaching)
+        ));
+        for (image, deadline) in [
+            (None, Some(future)),
+            (Some(digest.clone()), None),
+            (Some(digest.clone()), Some(-1)),
+            (Some(digest.clone()), Some(0)),
+            (Some("A".repeat(64)), Some(future)),
+            (Some("a".repeat(63)), Some(future)),
+            (Some(format!("sha256:{digest}")), Some(future)),
+        ] {
+            assert!(IngressTarget::from_claim(image, deadline).is_err());
+        }
+    }
+
+    #[test]
+    fn a_recovered_instance_requires_the_claimed_profile_image_and_deadline() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let future = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 60;
+        let managed = |id, port, deadline_epoch| {
+            let mut spec = spec_for(lab(id));
+            spec.isolation = IsolationProfile::RangeHttp { deadline_epoch };
+            spec.image = ImageRef::Local(format!("sha256:{}", "a".repeat(64)));
+            spec.service = Some(ServiceSpec {
+                guest_port: 8080,
+                host_port: Some(port),
+                readiness: ainigma_task_service::Readiness::legacy_http(),
+            });
+            spec
+        };
+        let mut archive = managed(1, 40091, future);
+        archive.image = ImageRef::Tar("/artifacts/task.tar".into());
+        let expired = managed(2, 40092, 0);
+        let valid = managed(3, 40093, future);
+        let mut teaching = managed(4, 40094, future);
+        teaching.isolation = IsolationProfile::Standard;
+        let target = |digest: &str, deadline: u64| {
+            IngressTarget::from_claim(Some(digest.repeat(64)), Some(deadline as i64)).unwrap()
+        };
+        let engine = FakeEngine::default();
+        for spec in [&archive, &expired, &valid, &teaching] {
+            engine.insert(spec, true);
+        }
+        let mut thread = Thread::new(&engine);
+        for spec in [archive, expired] {
+            assert!(matches!(
+                thread.pin_target(spec.lab, target("a", future)),
+                SupervisorReply::Transient(_)
+            ));
+            thread.cleanup(spec.instance_id());
+            assert_eq!(
+                thread.next_event(),
+                Some(SandboxEvent::Removed {
+                    instance_id: spec.instance_id()
+                })
+            );
+            assert!(!engine.exists(&spec.instance_id()));
+        }
+        for (lab, denied) in [
+            (teaching.lab, target("a", future)),
+            (valid.lab, IngressTarget::Teaching),
+            (valid.lab, target("b", future)),
+            (valid.lab, target("a", future - 1)),
+            (valid.lab, target("a", future + 1)),
+        ] {
+            assert!(matches!(
+                thread.pin_target(lab, denied),
+                SupervisorReply::Transient(_)
+            ));
+        }
+        assert!(thread.pins.pins.is_empty());
+        assert!(matches!(
+            thread.pin(teaching.lab),
+            SupervisorReply::Pinned { .. }
+        ));
+        assert!(matches!(
+            thread.pin_target(valid.lab, target("a", future)),
+            SupervisorReply::Pinned { .. }
+        ));
+    }
+
+    #[test]
+    fn an_inflight_start_cannot_satisfy_another_image() {
+        let engine = FakeEngine::default();
+        let mut thread = Thread::new(&engine);
+        let mut spec = spec_for(lab(1));
+        spec.image = ImageRef::Local(format!("sha256:{}", "a".repeat(64)));
+        assert!(matches!(
+            thread.provision(spec.clone()),
+            SupervisorReply::Pending
+        ));
+        assert!(matches!(
+            thread.provision(spec.clone()),
+            SupervisorReply::Pending
+        ));
+        spec.image = ImageRef::Local(format!("sha256:{}", "b".repeat(64)));
+        assert!(matches!(
+            thread.provision(spec),
+            SupervisorReply::Terminal(_)
+        ));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Started { .. })
+        ));
+    }
+
+    #[test]
     fn a_provision_of_an_adopted_running_sandbox_checks_it_without_restarting() {
         let engine = FakeEngine::default();
         let spec = spec_for(lab(1));
@@ -2771,6 +3215,88 @@ mod tests {
         let name = spec.instance_id();
         assert!(engine.calls().contains(&format!("reconnect:{name}")));
         assert!(!engine.calls().contains(&format!("provision:{name}")));
+    }
+
+    #[test]
+    fn a_failed_reconnect_denies_ingress_and_reserves_its_port_for_a_retry() {
+        let engine = FakeEngine::default();
+        let adopted = with_service(spec_for(lab(1)), 40067);
+        engine.insert(&adopted, true);
+        let mut thread = Thread::new(&engine);
+        let mut retry = adopted.clone();
+        retry.service.as_mut().unwrap().host_port = None;
+        engine.fail_reconnects(true);
+        assert!(matches!(
+            thread.provision(retry.clone()),
+            SupervisorReply::Pending
+        ));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::StartFailed { .. })
+        ));
+        assert!(engine.running(&adopted.instance_id()));
+        assert!(thread.supervisor.dead_labs().is_empty());
+        assert!(matches!(
+            thread.pin(adopted.lab),
+            SupervisorReply::Transient(_)
+        ));
+        assert!(matches!(
+            thread.provision(with_service(spec_for(lab(2)), 40067)),
+            SupervisorReply::Transient(_)
+        ));
+
+        engine.fail_reconnects(false);
+        assert!(matches!(thread.provision(retry), SupervisorReply::Pending));
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Started { .. })
+        ));
+        assert!(matches!(
+            thread.pin(adopted.lab),
+            SupervisorReply::Pinned {
+                local_host_port: 40067,
+                ..
+            }
+        ));
+        assert_eq!(engine.count("reconnect", &adopted.instance_id()), 2);
+        assert_eq!(engine.count("provision", &adopted.instance_id()), 0);
+    }
+
+    #[test]
+    fn cleanup_of_an_unready_sandbox_releases_its_port_only_after_confirmation() {
+        let engine = FakeEngine::default();
+        let adopted = with_service(spec_for(lab(1)), 40068);
+        engine.insert(&adopted, true);
+        engine.fail_reconnects(true);
+        let mut thread = Thread::new(&engine);
+        thread.provision(adopted.clone());
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::StartFailed { .. })
+        ));
+        engine.fail_stops(true);
+        thread.cleanup(adopted.instance_id());
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::StopFailed { .. })
+        ));
+        assert!(matches!(
+            thread.pin(adopted.lab),
+            SupervisorReply::Transient(_)
+        ));
+        let next = with_service(spec_for(lab(2)), 40068);
+        assert!(matches!(
+            thread.provision(next.clone()),
+            SupervisorReply::Transient(_)
+        ));
+
+        engine.fail_stops(false);
+        thread.cleanup(adopted.instance_id());
+        assert!(matches!(
+            thread.next_event(),
+            Some(SandboxEvent::Removed { .. })
+        ));
+        assert!(matches!(thread.provision(next), SupervisorReply::Pending));
     }
 
     #[test]

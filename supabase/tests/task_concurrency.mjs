@@ -5,7 +5,14 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cloneDatabase, committedPrefix, psql, psqlCommand, sqlWithIncludes } from "./harness.mjs";
+import {
+  cloneDatabase,
+  committedPrefix,
+  engine,
+  psql,
+  psqlCommand,
+  sqlWithIncludes,
+} from "./harness.mjs";
 
 const database = `ainigma_task_concurrency_${process.pid}`;
 const ownerLogin = `task_owner_test_${process.pid}`;
@@ -16,10 +23,7 @@ const logins = new Set([ownerLogin, otherLogin, ingressLogin]);
 const sql = (query, db = database, user = "postgres") =>
   psql(query, db, user, logins.has(user) ? password : undefined);
 function connection(query, user = "postgres") {
-  const child = spawn(
-    "docker",
-    psqlCommand(database, user, logins.has(user) ? password : undefined),
-  );
+  const child = spawn(engine, psqlCommand(database, user, logins.has(user) ? password : undefined));
   let stdout = "",
     stderr = "";
   const listeners = [];
@@ -557,6 +561,59 @@ try {
   console.log(
     "PASS: deadlines bound admission and labs live, and extensions reach running sessions",
   );
+
+  // Replace the ingress process while its renewal is waiting for the participant.
+  const fencedSession = randomUUID();
+  setRemaining("4 minutes");
+  before = expiry();
+  assert(admit(fencedSession).admitted);
+  const fencedClaim = claimSession(fencedSession);
+  assert(fencedClaim.claimed);
+  const heldParticipant = connection(`begin;
+    select private.lock_participant('${instance.offering_id}', '${instance.profile_id}');
+    \\echo relay-participant-held
+  `);
+  sessions.push(heldParticipant);
+  await heldParticipant.marker("relay-participant-held");
+  const fencedRenewal = connection(
+    `set application_name='task_ingress_relay_fencing';
+    select * from private.renew_ingress_sessions('${ingressProcess}', '[${report(fencedSession, 0)}]');`,
+    ingressLogin,
+  );
+  sessions.push(fencedRenewal);
+  fencedRenewal.child.stdin.end();
+  await waitForLock("task_ingress_relay_fencing");
+  const replacementIngress = randomUUID();
+  sql(
+    `set lock_timeout='2s'; select private.start_ingress_process('${replacementIngress}');`,
+    database,
+    ingressLogin,
+  );
+  heldParticipant.child.stdin.end("commit;\n");
+  await heldParticipant.done;
+  await assert.rejects(fencedRenewal.done, /relay_process_fenced/);
+  assert.equal(
+    sessionState(fencedSession),
+    "active",
+    "the stale caller cannot change session state",
+  );
+
+  const rejectedRenewal = renewSession(fencedSession, processGeneration, ownerLogin);
+  assert.equal(rejectedRenewal.renewed, false);
+  assert.equal(rejectedRenewal.result_code, "authorization_expired");
+  assert.equal(rejectedRenewal.lease_expires_at, null);
+  assert.equal(sessionState(fencedSession), "closing");
+  assert.equal(
+    sql(`select worker_lease_expires_at = '${fencedClaim.worker_lease_expires_at}'::timestamptz
+      from private.ingress_sessions where session_id='${fencedSession}'`).trim(),
+    "t",
+    "the worker lease cannot advance after its ingress process is replaced",
+  );
+  assert.equal(expiry(), before, "a fenced session cannot extend the lab");
+  sql(`delete from private.ingress_sessions where session_id='${fencedSession}';
+    update private.task_instances set expires_at='${instance.expires_at}' where instance_id='${instance.instance_id}';`);
+  refillAdmissions();
+  console.log("PASS: a replaced ingress process fences in-flight renewal and its worker peer");
 
   // Hold the participant and participant-state locks at the precise ordering boundary.
   // Without the participant lock first, restart can take generation then wait on

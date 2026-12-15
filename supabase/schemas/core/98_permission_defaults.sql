@@ -8,6 +8,8 @@
 -- Row-level security on every table, with the one policy the function owner uses.
 alter table public.profiles enable row level security, force row level security;
 create policy profiles_function_access on public.profiles for all to ainigma_function_owner using (true) with check (true);
+alter table private.managed_participants enable row level security, force row level security;
+create policy managed_participants_function_access on private.managed_participants for all to ainigma_function_owner using (true) with check (true);
 alter table private.auth_user_links enable row level security, force row level security;
 create policy auth_user_links_function_access on private.auth_user_links for all to ainigma_function_owner using (true) with check (true);
 alter table private.profile_identifiers enable row level security, force row level security;
@@ -26,10 +28,18 @@ alter table private.track_release_tasks enable row level security, force row lev
 create policy track_release_tasks_function_access on private.track_release_tasks for all to ainigma_function_owner using (true) with check (true);
 alter table private.worker_hosts enable row level security, force row level security;
 create policy worker_hosts_function_access on private.worker_hosts for all to ainigma_function_owner using (true) with check (true);
+alter table private.managed_worker_hosts enable row level security, force row level security;
+create policy managed_worker_hosts_function_access on private.managed_worker_hosts for all to ainigma_function_owner using (true) with check (true);
+alter table private.managed_track_members enable row level security, force row level security;
+create policy managed_track_members_function_access on private.managed_track_members for all to ainigma_function_owner using (true) with check (true);
+alter table private.worker_release_registrations enable row level security, force row level security;
+create policy worker_release_registrations_function_access on private.worker_release_registrations for all to ainigma_function_owner using (true) with check (true);
 alter table private.worker_task_support enable row level security, force row level security;
 create policy worker_task_support_function_access on private.worker_task_support for all to ainigma_function_owner using (true) with check (true);
 alter table public.offerings enable row level security, force row level security;
 create policy offerings_function_access on public.offerings for all to ainigma_function_owner using (true) with check (true);
+alter table private.managed_offerings enable row level security, force row level security;
+create policy managed_offerings_function_access on private.managed_offerings for all to ainigma_function_owner using (true) with check (true);
 alter table private.categories enable row level security, force row level security;
 create policy categories_function_access on private.categories for all to ainigma_function_owner using (true) with check (true);
 alter table private.category_participant_extensions enable row level security, force row level security;
@@ -54,6 +64,10 @@ alter table private.task_generation_artifacts enable row level security, force r
 create policy task_generation_artifacts_function_access on private.task_generation_artifacts for all to ainigma_function_owner using (true) with check (true);
 alter table private.task_request_limits enable row level security, force row level security;
 create policy task_request_limits_function_access on private.task_request_limits for all to ainigma_function_owner using (true) with check (true);
+alter table private.task_flag_keys enable row level security, force row level security;
+create policy task_flag_keys_function_access on private.task_flag_keys for all to ainigma_function_owner using (true) with check (true);
+alter table private.prebuilt_task_images enable row level security, force row level security;
+create policy prebuilt_task_images_function_access on private.prebuilt_task_images for all to ainigma_function_owner using (true) with check (true);
 alter table private.task_verifier_peppers enable row level security, force row level security;
 create policy task_verifier_peppers_function_access on private.task_verifier_peppers for all to ainigma_function_owner using (true) with check (true);
 alter table private.task_verifiers enable row level security, force row level security;
@@ -74,6 +88,8 @@ alter table private.task_instance_control_operations enable row level security, 
 create policy task_instance_control_operations_function_access on private.task_instance_control_operations for all to ainigma_function_owner using (true) with check (true);
 alter table private.ingress_tickets enable row level security, force row level security;
 create policy ingress_tickets_function_access on private.ingress_tickets for all to ainigma_function_owner using (true) with check (true);
+alter table private.managed_ingress_grants enable row level security, force row level security;
+create policy managed_ingress_grants_function_access on private.managed_ingress_grants for all to ainigma_function_owner using (true) with check (true);
 alter table private.task_ingress_policies enable row level security, force row level security;
 create policy task_ingress_policies_function_access on private.task_ingress_policies for all to ainigma_function_owner using (true) with check (true);
 alter table private.task_ingress_accounting enable row level security, force row level security;
@@ -91,6 +107,7 @@ create policy task_generation_outputs_function_access on private.task_generation
 
 revoke all on
   public.profiles,
+  private.managed_participants,
   private.auth_user_links,
   private.profile_identifiers,
   private.tracks,
@@ -100,8 +117,12 @@ revoke all on
   private.task_version_stages,
   private.track_release_tasks,
   private.worker_hosts,
+  private.managed_worker_hosts,
+  private.managed_track_members,
+  private.worker_release_registrations,
   private.worker_task_support,
   public.offerings,
+  private.managed_offerings,
   private.categories,
   private.category_participant_extensions,
   private.category_deadline_events,
@@ -114,6 +135,8 @@ revoke all on
   private.task_generation_operations,
   private.task_generation_artifacts,
   private.task_request_limits,
+  private.task_flag_keys,
+  private.prebuilt_task_images,
   private.task_verifier_peppers,
   private.task_verifiers,
   private.task_submissions,
@@ -124,6 +147,7 @@ revoke all on
   private.task_instances,
   private.task_instance_control_operations,
   private.ingress_tickets,
+  private.managed_ingress_grants,
   private.task_ingress_policies,
   private.task_ingress_accounting,
   private.ingress_hosts,
@@ -134,7 +158,8 @@ revoke all on
   private.auth_users,
   private.auth_identities,
   private.active_participants,
-  private.task_submission_details
+  private.task_submission_details,
+  private.task_instance_images
 from public, anon, authenticated, service_role;
 
 -- Function ownership. The installer keeps only the functions marked `@owner postgres`.
@@ -177,12 +202,21 @@ alter function private.register_task_version_stage(uuid, text, private.task_stag
 alter function private.publish_track_release_tasks(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.validate_task_stage_publication() owner to ainigma_function_owner;
 alter function private.validate_task_release_publication() owner to ainigma_function_owner;
+alter function private.managed_track_allowed(text, text) owner to ainigma_function_owner;
+alter function private.register_scoped_worker_host(uuid, name, private.worker_kind, text, uuid, text) owner to ainigma_function_owner;
 alter function private.register_worker_host(uuid, name, private.worker_kind, text, uuid) owner to ainigma_function_owner;
+alter function private.register_managed_worker_host(uuid, name, text, text) owner to ainigma_function_owner;
 alter function private.bind_instance_worker_offering(uuid, uuid) owner to ainigma_function_owner;
 alter function private.register_worker_task_support(uuid, private.task_backend, private.task_capability[], jsonb) owner to ainigma_function_owner;
 alter function private.current_worker_host_id() owner to ainigma_function_owner;
 alter function private.require_worker_host(private.worker_kind, uuid) owner to ainigma_function_owner;
+alter function private.lock_worker_host(private.worker_kind, uuid) owner to ainigma_function_owner;
 alter function private.start_worker_process(uuid) owner to ainigma_function_owner;
+alter function private.worker_recent(timestamptz) owner to ainigma_function_owner;
+alter function private.heartbeat_worker_process(uuid) owner to ainigma_function_owner;
+alter function private.builder_supports_track(jsonb, text) owner to ainigma_function_owner;
+alter function private.worker_builds_release(uuid, uuid) owner to ainigma_function_owner;
+alter function private.pin_managed_offering(uuid) owner to ainigma_function_owner;
 alter function private.effective_category_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.effective_task_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.publish_offering_tasks(text, jsonb) owner to ainigma_function_owner;
@@ -214,9 +248,11 @@ alter function public.extend_category_deadline(text, text, timestamptz, text, te
 alter function public.request_task_generation(uuid, text, text) owner to ainigma_function_owner;
 alter function public.get_my_task_generation(uuid) owner to ainigma_function_owner;
 alter function public.set_my_task_bookmark(text, text, text, text, boolean) owner to ainigma_function_owner;
+alter function private.active_task_verifier_pepper() owner to ainigma_function_owner;
 alter function private.register_task_verifier_pepper(uuid) owner to ainigma_function_owner;
 alter function private.normalize_task_answer(private.task_normalizer, text) owner to ainigma_function_owner;
 alter function private.task_hmac_digest(uuid, text) owner to ainigma_function_owner;
+alter function private.task_digest_matches(private.sha256_digest, private.sha256_digest) owner to ainigma_function_owner;
 alter function private.task_submission_fingerprint(uuid, text, text) owner to ainigma_function_owner;
 alter function private.register_shared_task_verifier(uuid, text, text, uuid) owner to ainigma_function_owner;
 alter function private.validate_task_submission_scoring_mode() owner to ainigma_function_owner;
@@ -224,7 +260,12 @@ alter function private.validate_task_score_event() owner to ainigma_function_own
 alter function private.task_version_stage_points(uuid, uuid, numeric, numeric) owner to ainigma_function_owner;
 alter function private.task_stage_scores(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.task_required_answers_complete(uuid, uuid) owner to ainigma_function_owner;
+alter function private.enroll_managed_participant(uuid, timestamptz) owner to ainigma_function_owner;
+alter function private.close_managed_participant(uuid, uuid) owner to ainigma_function_owner;
+alter function private.score_task_answer(uuid, uuid, text, text, text) owner to ainigma_function_owner;
 alter function public.submit_task_answer(uuid, text, text, text) owner to ainigma_function_owner;
+alter function private.submit_managed_task_answer(uuid, uuid, text, text, text) owner to ainigma_function_owner;
+alter function private.submit_managed_task_answer(uuid, uuid, text, text) owner to ainigma_function_owner;
 alter function public.get_my_task_progress(text, text) owner to ainigma_function_owner;
 alter function public.get_my_offering_progress(text) owner to ainigma_function_owner;
 alter function public.list_my_task_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
@@ -235,6 +276,8 @@ alter function public.list_offering_task_scores(text, text, bigint, integer) own
 alter function public.list_offering_task_submissions(text, text, timestamptz, uuid, integer) owner to ainigma_function_owner;
 alter function public.get_offering_task_submission(text, uuid) owner to ainigma_function_owner;
 alter function private.purge_task_submission_answers(integer) owner to ainigma_function_owner;
+alter function private.request_managed_task_generation(uuid, uuid, uuid, text) owner to ainigma_function_owner;
+alter function private.require_artifact_build_scope(uuid, uuid) owner to ainigma_function_owner;
 alter function private.claim_task_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.renew_task_artifact_build(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.register_generated_task_verifier(uuid, uuid, text, text, uuid) owner to ainigma_function_owner;
@@ -242,6 +285,7 @@ alter function private.complete_task_artifact_build(uuid, uuid, text, text) owne
 alter function private.fail_task_artifact_build(uuid, uuid, text) owner to ainigma_function_owner;
 alter function private.configure_task_instance_capacity(integer, integer, integer, integer, integer) owner to ainigma_function_owner;
 alter function private.task_generation_instance_prerequisites_complete(uuid) owner to ainigma_function_owner;
+alter function private.instance_worker_serves_generation(uuid, uuid) owner to ainigma_function_owner;
 alter function private.renew_task_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.claim_task_instance_provision(uuid, uuid, integer) owner to ainigma_function_owner;
 alter function private.complete_task_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer) owner to ainigma_function_owner;
@@ -262,6 +306,7 @@ alter function private.complete_task_instance_cleanup(uuid, uuid, uuid, uuid) ow
 alter function private.list_ready_task_instances(uuid) owner to ainigma_function_owner;
 alter function private.report_task_instance_lost(uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.revoke_task_execution() owner to ainigma_function_owner;
+alter function private.worker_route_ready(uuid) owner to ainigma_function_owner;
 alter function private.new_ingress_ticket() owner to ainigma_function_owner;
 alter function private.ensure_ingress_ticket(uuid) owner to ainigma_function_owner;
 alter function private.ensure_membership_ingress_ticket() owner to ainigma_function_owner;
@@ -274,10 +319,13 @@ alter function private.backfill_task_ingress_policies(uuid, integer) owner to ai
 alter function private.register_ingress_host(uuid, name, text, bigint) owner to ainigma_function_owner;
 alter function private.current_ingress_host_id() owner to ainigma_function_owner;
 alter function private.start_ingress_process(uuid) owner to ainigma_function_owner;
+alter function private.heartbeat_ingress_process(uuid) owner to ainigma_function_owner;
 alter function private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean) owner to ainigma_function_owner;
 alter function private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean) owner to ainigma_function_owner;
 alter function private.bind_ingress_worker_endpoint(uuid, uuid) owner to ainigma_function_owner;
 alter function private.task_execution_eligible(uuid, uuid, uuid, timestamptz) owner to ainigma_function_owner;
+alter function private.issue_managed_ingress_ticket(uuid, uuid, uuid, timestamptz) owner to ainigma_function_owner;
+alter function private.ingress_credential_valid(uuid) owner to ainigma_function_owner;
 alter function private.reap_ingress_sessions(uuid, uuid, timestamptz) owner to ainigma_function_owner;
 alter function public.get_my_ingress_connection_status() owner to ainigma_function_owner;
 alter function private.end_task_execution(uuid, uuid, text) owner to ainigma_function_owner;
@@ -286,9 +334,13 @@ alter function private.close_completed_task_execution() owner to ainigma_functio
 alter function private.close_archived_offering_execution() owner to ainigma_function_owner;
 alter function private.current_ingress_relay_side() owner to ainigma_function_owner;
 alter function private.valid_ingress_relay_reports(jsonb, jsonb) owner to ainigma_function_owner;
+alter function private.lock_ingress_route(uuid, uuid) owner to ainigma_function_owner;
+alter function private.lock_ingress_participants(jsonb) owner to ainigma_function_owner;
 alter function private.renew_ingress_sessions(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.close_ingress_sessions(uuid, jsonb) owner to ainigma_function_owner;
+alter function private.reserve_ingress_connection(bytea, uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.admit_ingress_connection(bytea, uuid, uuid) owner to ainigma_function_owner;
+alter function private.admit_managed_ingress_connection(bytea, uuid, uuid, uuid) owner to ainigma_function_owner;
 alter function private.claim_worker_ingress_session(uuid, uuid) owner to ainigma_function_owner;
 alter function private.sync_task_queue_delivery() owner to ainigma_function_owner;
 alter function private.worker_supports_task_version(uuid, uuid) owner to ainigma_function_owner;
@@ -296,6 +348,7 @@ alter function private.valid_task_buildable(jsonb) owner to ainigma_function_own
 alter function private.task_version_buildable(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.claim_next_task_work(uuid, text, integer, jsonb) owner to ainigma_function_owner;
 alter function private.get_task_work_input(uuid, uuid) owner to ainigma_function_owner;
+alter function private.get_task_instance_input(uuid, uuid) owner to ainigma_function_owner;
 alter function private.task_download_object_name(uuid, text, text) owner to ainigma_function_owner;
 alter function private.register_task_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb) owner to ainigma_function_owner;
 alter function public.get_my_task_outputs(uuid) owner to ainigma_function_owner;
@@ -350,12 +403,21 @@ revoke all on function
   private.publish_track_release_tasks(uuid, jsonb),
   private.validate_task_stage_publication(),
   private.validate_task_release_publication(),
+  private.managed_track_allowed(text, text),
+  private.register_scoped_worker_host(uuid, name, private.worker_kind, text, uuid, text),
   private.register_worker_host(uuid, name, private.worker_kind, text, uuid),
+  private.register_managed_worker_host(uuid, name, text, text),
   private.bind_instance_worker_offering(uuid, uuid),
   private.register_worker_task_support(uuid, private.task_backend, private.task_capability[], jsonb),
   private.current_worker_host_id(),
   private.require_worker_host(private.worker_kind, uuid),
+  private.lock_worker_host(private.worker_kind, uuid),
   private.start_worker_process(uuid),
+  private.worker_recent(timestamptz),
+  private.heartbeat_worker_process(uuid),
+  private.builder_supports_track(jsonb, text),
+  private.worker_builds_release(uuid, uuid),
+  private.pin_managed_offering(uuid),
   private.effective_category_deadline(uuid, uuid, uuid),
   private.effective_task_deadline(uuid, uuid, uuid),
   private.publish_offering_tasks(text, jsonb),
@@ -387,9 +449,11 @@ revoke all on function
   public.request_task_generation(uuid, text, text),
   public.get_my_task_generation(uuid),
   public.set_my_task_bookmark(text, text, text, text, boolean),
+  private.active_task_verifier_pepper(),
   private.register_task_verifier_pepper(uuid),
   private.normalize_task_answer(private.task_normalizer, text),
   private.task_hmac_digest(uuid, text),
+  private.task_digest_matches(private.sha256_digest, private.sha256_digest),
   private.task_submission_fingerprint(uuid, text, text),
   private.register_shared_task_verifier(uuid, text, text, uuid),
   private.validate_task_submission_scoring_mode(),
@@ -397,7 +461,12 @@ revoke all on function
   private.task_version_stage_points(uuid, uuid, numeric, numeric),
   private.task_stage_scores(uuid, uuid, uuid),
   private.task_required_answers_complete(uuid, uuid),
+  private.enroll_managed_participant(uuid, timestamptz),
+  private.close_managed_participant(uuid, uuid),
+  private.score_task_answer(uuid, uuid, text, text, text),
   public.submit_task_answer(uuid, text, text, text),
+  private.submit_managed_task_answer(uuid, uuid, text, text, text),
+  private.submit_managed_task_answer(uuid, uuid, text, text),
   public.get_my_task_progress(text, text),
   public.get_my_offering_progress(text),
   public.list_my_task_submissions(text, text, timestamptz, uuid, integer),
@@ -408,6 +477,8 @@ revoke all on function
   public.list_offering_task_submissions(text, text, timestamptz, uuid, integer),
   public.get_offering_task_submission(text, uuid),
   private.purge_task_submission_answers(integer),
+  private.request_managed_task_generation(uuid, uuid, uuid, text),
+  private.require_artifact_build_scope(uuid, uuid),
   private.claim_task_artifact_build(uuid, uuid, integer),
   private.renew_task_artifact_build(uuid, uuid, integer),
   private.register_generated_task_verifier(uuid, uuid, text, text, uuid),
@@ -415,6 +486,7 @@ revoke all on function
   private.fail_task_artifact_build(uuid, uuid, text),
   private.configure_task_instance_capacity(integer, integer, integer, integer, integer),
   private.task_generation_instance_prerequisites_complete(uuid),
+  private.instance_worker_serves_generation(uuid, uuid),
   private.renew_task_instance_provision(uuid, uuid, integer),
   private.claim_task_instance_provision(uuid, uuid, integer),
   private.complete_task_instance_provision(uuid, uuid, uuid, uuid, text, text, text, integer),
@@ -435,6 +507,7 @@ revoke all on function
   private.list_ready_task_instances(uuid),
   private.report_task_instance_lost(uuid, uuid, uuid),
   private.revoke_task_execution(),
+  private.worker_route_ready(uuid),
   private.new_ingress_ticket(),
   private.ensure_ingress_ticket(uuid),
   private.ensure_membership_ingress_ticket(),
@@ -447,10 +520,13 @@ revoke all on function
   private.register_ingress_host(uuid, name, text, bigint),
   private.current_ingress_host_id(),
   private.start_ingress_process(uuid),
+  private.heartbeat_ingress_process(uuid),
   private.register_worker_ingress_endpoint(uuid, uuid, uuid, private.ingress_transport_kind, text, bigint, text, integer, text, boolean),
   private.set_worker_ingress_endpoint_enabled(uuid, uuid, boolean),
   private.bind_ingress_worker_endpoint(uuid, uuid),
   private.task_execution_eligible(uuid, uuid, uuid, timestamptz),
+  private.issue_managed_ingress_ticket(uuid, uuid, uuid, timestamptz),
+  private.ingress_credential_valid(uuid),
   private.reap_ingress_sessions(uuid, uuid, timestamptz),
   public.get_my_ingress_connection_status(),
   private.end_task_execution(uuid, uuid, text),
@@ -459,9 +535,13 @@ revoke all on function
   private.close_archived_offering_execution(),
   private.current_ingress_relay_side(),
   private.valid_ingress_relay_reports(jsonb, jsonb),
+  private.lock_ingress_route(uuid, uuid),
+  private.lock_ingress_participants(jsonb),
   private.renew_ingress_sessions(uuid, jsonb),
   private.close_ingress_sessions(uuid, jsonb),
+  private.reserve_ingress_connection(bytea, uuid, uuid, uuid),
   private.admit_ingress_connection(bytea, uuid, uuid),
+  private.admit_managed_ingress_connection(bytea, uuid, uuid, uuid),
   private.claim_worker_ingress_session(uuid, uuid),
   private.sync_task_queue_delivery(),
   private.worker_supports_task_version(uuid, uuid),
@@ -469,6 +549,7 @@ revoke all on function
   private.task_version_buildable(uuid, jsonb),
   private.claim_next_task_work(uuid, text, integer, jsonb),
   private.get_task_work_input(uuid, uuid),
+  private.get_task_instance_input(uuid, uuid),
   private.task_download_object_name(uuid, text, text),
   private.register_task_generation_output(uuid, uuid, text, text, text, text, text, text, bigint, jsonb),
   public.get_my_task_outputs(uuid),

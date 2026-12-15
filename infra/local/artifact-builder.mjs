@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,7 +57,6 @@ function bootstrapSql() {
   const names = ["login-password", "flag-salt", "verifier-pepper"].map(
     (part) => `${secretPrefix}-${part}-v1`,
   );
-  const values = names.map(() => randomBytes(32).toString("hex"));
   return `
 begin;
 set local lock_timeout = '5s';
@@ -69,7 +67,7 @@ select pg_advisory_xact_lock(74000000, 4);
 do $bootstrap$
 declare
   v_names text[] := array[${names.map(sqlLiteral).join(", ")}];
-  v_values text[] := array[${values.map(sqlLiteral).join(", ")}];
+  v_secret_id uuid;
   v_count integer;
   v_password text;
   v_role pg_roles%rowtype;
@@ -79,7 +77,12 @@ begin
     if v_count > 1 then
       raise exception 'duplicate local artifact-builder Vault secret: %', v_names[i];
     elsif v_count = 0 then
-      perform vault.create_secret(v_values[i], v_names[i], 'Local artifact-builder only', null);
+      if to_regrole(${sqlLiteral(login)}) is not null then
+        raise exception 'missing local artifact-builder Vault secret: %', v_names[i];
+      end if;
+      -- Only the placeholder may reach create_secret's initial heap insert.
+      v_secret_id := vault.create_secret('pending', v_names[i], 'Local artifact-builder only', null);
+      perform vault.update_secret(v_secret_id, encode(extensions.gen_random_bytes(32), 'hex'));
     end if;
   end loop;
 
@@ -108,9 +111,12 @@ begin
     then
       raise exception 'existing local artifact-builder login has unexpected privileges';
     end if;
-    execute format('alter role %I password %L', ${sqlLiteral(login)}, v_password);
   else
-    execute format('create role %I login password %L', ${sqlLiteral(login)}, v_password);
+    begin
+      execute format('create role %I login password %L', ${sqlLiteral(login)}, v_password);
+    exception when others then
+      raise exception 'could not create the local artifact-builder login';
+    end;
   end if;
 end
 $bootstrap$;
@@ -222,6 +228,14 @@ function registerWorker(db) {
   ) {
     throw new Error("Local artifact-builder registration returned invalid credentials");
   }
+  // Verify a restored password without silently changing a live login.
+  run(
+    "psql",
+    ["-XqwAt", "-h", db.hostname, "-p", db.port, "-U", login, "-d", "postgres", "-c", ""],
+    {
+      env: { PATH: process.env.PATH, PGCONNECT_TIMEOUT: "5", PGPASSWORD: credentials.password },
+    },
+  );
   return credentials;
 }
 

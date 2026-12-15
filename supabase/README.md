@@ -18,7 +18,7 @@ vp exec supabase start
 ```sh
 vp run supabase:reset_db
 vp run supabase:test:db
-vp exec supabase migration list --local
+vp exec supabase migration list
 vp run supabase:types
 ```
 
@@ -142,7 +142,7 @@ any of those files:
 vp run supabase:reset_db
 ```
 
-Use `migration up --local` when you only want to apply pending migrations without resetting local
+Use `migration up` when you only want to apply pending migrations without resetting local
 data.
 
 ## Declarative schema workflow
@@ -173,7 +173,7 @@ The custom database roles are managed in `roles.sql`. Include them when pushing 
 project:
 
 ```sh
-vp exec supabase db push --linked --include-roles
+vp exec supabase db push --remote --include-roles
 ```
 
 ## Future schema changes
@@ -189,8 +189,8 @@ vp exec supabase db push --linked --include-roles
 vp run supabase:reset_db
 vp run supabase:test:db
 vp run supabase:test:storage
-vp exec supabase db lint --local --fail-on error
-vp exec supabase db advisors --local --type security --level info
+vp exec supabase db lint --fail-on error
+vp exec supabase db advisors --type security --level info
 vp exec supabase db schema declarative sync \
   --no-apply --no-cache --strict-coverage
 vp run supabase:types
@@ -216,10 +216,15 @@ required production data transformation or one-time reconciliation.
 
 ## Cyber range project
 
-`cyber-range/supabase/` runs its own database on ports 55320–55329. Its schema command reads
-`supabase/schemas/core/` directly and writes migrations to `cyber-range/supabase/migrations/`.
+`cyber-range/supabase/` runs its own database on ports 55320–55329. Its schema command stages
+`supabase/schemas/core/` and `cyber-range/supabase/schemas/range/` together and writes migrations
+to `cyber-range/supabase/migrations/`. Run the repository command so staging is refreshed.
 The range project's `roles.sql` is generated from this project. Range seeding is disabled.
 A fresh range database starts with an empty catalog and no development accounts or offerings.
+Use the [shared development stack](../infra/dev/README.md) to start workers.
+Its [registration script](scripts/register-dev-workers.sql) provisions local logins, worker
+permissions and routing. The range operator fixture uses the [shared personas](dev-personas.json)
+and Supabase Auth. The artifact builder registers the authorized contract at startup.
 
 ```sh
 vp run range:supabase:start
@@ -227,10 +232,10 @@ vp run range:supabase:reset_db
 vp run range:supabase:test
 ```
 
-Generate the range migration after a shared core change.
+Generate the range migration after a shared core or range change.
 
 ```sh
-vp run range:supabase:schema:sync --name describe_the_change
+vp run range:supabase:schema:sync
 ```
 
 `range:supabase:test` uses the same schema command and checks migrations, roles, permissions and PL/pgSQL,
@@ -251,7 +256,7 @@ tables and functions** in Dashboard → Integrations → Data API, then push the
 
 ```sh
 vp exec supabase link --project-ref <PROJECT_REF>
-vp exec supabase db push --linked --include-roles
+vp exec supabase db push --remote --include-roles
 ```
 
 Do not use `--include-seed` for Cloud or production. For the NixOS self-host, apply the same
@@ -267,10 +272,10 @@ Run these once for a new checkout/project, then use `db push` for releases:
 ```sh
 vp exec supabase login
 vp exec supabase link --project-ref "$SUPABASE_PROJECT_REF"
-vp exec supabase migration list --linked
-vp exec supabase db push --linked --include-roles --dry-run
-vp exec supabase db push --linked --include-roles
-vp exec supabase migration list --linked
+vp exec supabase migration list --remote
+vp exec supabase db push --remote --include-roles --dry-run
+vp exec supabase db push --remote --include-roles
+vp exec supabase migration list --remote
 ```
 
 Do not pass `--include-seed` for production. `seeds/` is for local/test data.
@@ -330,17 +335,17 @@ reported even when there is no table-level grant.
 
 ```sh
 # Local database
-vp exec supabase db query --local --file supabase/audit_access.sql
+vp exec supabase db query --file supabase/audit_access.sql
 
 # Linked remote database
-vp exec supabase db query --linked --file supabase/audit_access.sql
+vp exec supabase db query --remote --file supabase/audit_access.sql
 
 # Supabase security advisors
-vp exec supabase db advisors --local --type security --level info
-vp exec supabase db advisors --linked --type security --level info
+vp exec supabase db advisors --type security --level info
+vp exec supabase db advisors --remote --type security --level info
 
 # Role definitions and API-exposed schemas
-vp exec supabase db dump --local --role-only
+vp exec supabase db dump --role-only
 rg -n '^\[api\]|^schemas\s*=' supabase/config.toml
 ```
 
@@ -365,7 +370,7 @@ self-hosted deployments narrow it: PostgreSQL removes only entries granted by th
 and the platform grants were issued by the Vault owner, which makes the same statements from the
 migration role silent no-ops. `vault_access.sql` runs atomically as that owner and aborts the reset
 or deployment unless the complete least-privilege policy is present. Both package scripts are thin
-aliases for `supabase db query --db-url ... --file supabase/vault_access.sql`:
+aliases for `supabase db query --remote=<url> --file supabase/vault_access.sql`:
 
 ```sh
 # Local database; `vp run supabase:reset_db` invokes this loopback-only form

@@ -7,8 +7,8 @@ project_id = "ainigma-range"
 [api]
 enabled = true
 port = 55321
-schemas = ["public", "graphql_public"]
-extra_search_path = ["public", "extensions"]
+schemas = ["range_public"]
+extra_search_path = ["extensions"]
 max_rows = 1000
 auto_expose_new_tables = false
 
@@ -62,7 +62,11 @@ enable_anonymous_sign_ins = false
 enable_manual_linking = false
 
 [auth.email]
-enable_signup = false
+enabled = true
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
 
 [auth.external.github]
 enabled = false
@@ -77,4 +81,4 @@ port = 55327
 
 [experimental.pgdelta]
 enabled = true
-declarative_schema_path = "../../supabase/schemas/core"
+declarative_schema_path = "./.temp/declarative"

@@ -5,7 +5,7 @@
 //! memory and rebuilds everything else from the engine when it starts: a
 //! running sandbox is adopted, one that does not run is `Died`. Nothing is
 //! written to disk, and a start or stop that a crash interrupted is never
-//! resumed: the database hands that work out again, and [`launch`]/[`stop`]
+//! resumed: the database hands that work out again, and [`crate::launch`]/[`stop`]
 //! redo it from what the engine shows.
 //!
 //! Every engine call runs on a background thread: one per operation, plus
@@ -551,6 +551,15 @@ impl SandboxSupervisor {
     /// Apply finished background work and resolve overdue operations. Never
     /// blocks.
     pub fn poll(&mut self) -> Vec<SandboxEvent> {
+        self.poll_with_loss_reports(|_| {})
+    }
+
+    /// Report from the completed observation. Repeat any unacknowledged
+    /// losses on subsequent passes until cleanup removes the sandbox.
+    pub(crate) fn poll_with_loss_reports(
+        &mut self,
+        mut report: impl FnMut(LabId),
+    ) -> Vec<SandboxEvent> {
         let mut events = Vec::new();
         while let Ok(completion) = self.ops_rx.try_recv() {
             match completion {
@@ -563,7 +572,12 @@ impl SandboxSupervisor {
                     remove,
                     result,
                 } => self.apply_stop(name, op, remove, result, &mut events),
-                Completion::Observed { seq, result } => self.apply_observation(seq, result),
+                Completion::Observed { seq, result } => {
+                    self.apply_observation(seq, result);
+                    for lab in self.dead_labs() {
+                        report(lab);
+                    }
+                }
             }
         }
         self.resolve_overdue(&mut events);

@@ -1,0 +1,337 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { createRangeClient } from "./index.ts";
+
+const origin = "http://localhost:55400";
+const runId = "515f7fe2-6752-4dcc-a749-facb4b1f7123";
+const path = { run_id: runId };
+const agent = { agent_id: runId, name: "Example", enabled: true };
+const run = {
+  ...path,
+  task_id: runId,
+  release_id: runId,
+  agent_id: runId,
+  agent_name: agent.name,
+  status: "running",
+  started_at: "2026-01-01T00:00:00Z",
+  deadline_at: "2026-01-01T00:10:00Z",
+  target_state: "queued",
+  attempts: 0,
+  incorrect_attempts: 0,
+  points: 0,
+  input_tokens: 0,
+  cache_read_tokens: null,
+  uncached_input_tokens: null,
+  max_points: 37,
+  stages: [{ stage_key: "award", weight: 1, solved: false }],
+  cache_write_tokens: null,
+  reasoning_tokens: null,
+  tool_calls: null,
+  output_tokens: null,
+  requested_at: null,
+  provisioning_ms: null,
+  time_to_solve_ms: null,
+  elapsed_to_solve_ms: null,
+  unsolved_observation_ms: null,
+  rank: null,
+  elapsed_ms: 10,
+  http_requests: 0,
+};
+
+describe("range contract", () => {
+  it("accepts unknown model effort and rejects unexpected provider data", async () => {
+    const client = createRangeClient(origin);
+    const read = (catalog: object) =>
+      client.GET("/v1/catalog", { fetch: async () => Response.json(catalog) });
+    const empty = { observed_at: null, harnesses: [], providers: [] };
+    expect((await read(empty)).data).toEqual(empty);
+    const model = {
+      id: "local.1",
+      name: "Local 1",
+      is_default: false,
+      default_effort: null,
+      efforts: [],
+    };
+    const provider = { id: "test", name: "Test", status: "discovered", models: [model] };
+    const catalog = {
+      managed: true,
+      observed_at: run.started_at,
+      harnesses: [{ id: "example", name: "Example", provider_ids: ["test"] }],
+      providers: [provider],
+    };
+    expect((await read(catalog)).data).toEqual(catalog);
+    const endpoint = {
+      ...catalog,
+      profiles: [{ id: "lab", base_url: "https://models.example.org/v1" }],
+      providers: [
+        {
+          ...provider,
+          id: "compatible-lab",
+          models: [{ ...model, id: "lab/Model-1", name: "lab/Model-1" }],
+        },
+      ],
+      harnesses: [{ id: "ainigma-acp-v2", name: "ACP", provider_ids: ["compatible-lab"] }],
+    };
+    expect((await read(endpoint)).data).toEqual(endpoint);
+    for (const invalid of [
+      { managed: null },
+      {
+        profiles: [{ id: "test", base_url: "https://models.example.org/v1", api_key: "sensitive" }],
+      },
+      { observed_at: undefined },
+      { observed_at: "unknown" },
+      { providers: [{ ...provider, status: "unknown" }] },
+      { providers: [{ ...provider, token: "sensitive" }] },
+      { providers: [{ ...provider, models: [{ ...model, id: "unsafe/name?token" }] }] },
+      { providers: [{ ...provider, models: [{ ...model, default_effort: undefined }] }] },
+      { providers: [{ ...provider, models: [{ ...model, efforts: ["invalid effort"] }] }] },
+    ]) {
+      await expect(read({ ...catalog, ...invalid })).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("validates the chat response shape, tool and Unicode length", async () => {
+    const client = createRangeClient(origin);
+    const post = (body: object) =>
+      client.POST("/v1/catalog/chat", {
+        body: { request_id: runId, provider: "test", model: "model", intent: "help_models" },
+        fetch: async () => Response.json(body),
+      });
+    const reply = { text: "🌊".repeat(1800), tool: "help" };
+    expect((await post(reply)).data).toEqual(reply);
+    for (const invalid of [
+      { tool: "click" },
+      { tool: undefined },
+      { text: "" },
+      { text: reply.text + "!" },
+      { arguments: {} },
+      { url: "https://example.test/" },
+    ]) {
+      await expect(post({ ...reply, ...invalid })).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("limits connection responses to the local continuation URL and revocation status", async () => {
+    const client = createRangeClient(origin);
+    const token = "a".repeat(64);
+    const url = `http://127.0.0.1:8080/connect/${token}`;
+    const post = (body: object) =>
+      client.POST("/v1/catalog/connection", {
+        body: { action: "connect" },
+        fetch: async () => Response.json(body),
+      });
+    const reply = { continue_url: url, revocation_unconfirmed: false };
+    expect((await post(reply)).data).toEqual(reply);
+    for (const invalid of [
+      { continue_url: undefined },
+      { continue_url: `https://example.test/connect/${token}` },
+      { continue_url: `${url}?other` },
+      { continue_url: `${url}/` },
+      { revocation_unconfirmed: undefined },
+      { access_token: "sensitive" },
+    ]) {
+      await expect(post({ ...reply, ...invalid })).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("returns an ordered list of tasks for one published offering", async () => {
+    const client = createRangeClient(origin);
+    const first = { task_id: runId, task_key: "orders-1" };
+    const second = { task_id: "c2fd3abf-339a-4543-a987-d3687e070566", task_key: "orders-2" };
+    const release = {
+      release_id: runId,
+      offering_id: runId,
+      route_key: "orders",
+      task_id: first.task_id,
+    };
+    const publish = (tasks: unknown) =>
+      client.POST("/v1/publish", {
+        body: { manifest_digest: "a".repeat(64) },
+        fetch: async () => Response.json({ ...release, tasks }),
+      });
+    expect((await publish([first, second])).data).toEqual({ ...release, tasks: [first, second] });
+    for (const invalid of [
+      undefined,
+      [],
+      Array(65).fill(first),
+      [{ ...first, task_key: "invalid key" }],
+      [{ ...first, task_id: "bad" }],
+      [{ ...first, extra: true }],
+    ]) {
+      await expect(publish(invalid)).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("preserves task selection or omission when starting a run", async () => {
+    const client = createRangeClient(origin);
+    const start = { release_id: runId, request_id: runId };
+    for (const body of [start, { ...start, task_id: runId }]) {
+      const { data } = await client.POST("/v1/runs", {
+        body,
+        fetch: async (request) => {
+          expect(await request.json()).toStrictEqual(body);
+          return Response.json({
+            run_id: runId,
+            task_id: runId,
+            started_at: run.started_at,
+            deadline_at: run.deadline_at,
+          });
+        },
+      });
+      expect(data?.task_id).toBe(runId);
+    }
+  });
+
+  it("distinguishes an authorized outcome from a safe API error", async () => {
+    const client = createRangeClient(origin);
+    const result = await client.POST("/v1/close", {
+      body: {
+        run_id: runId,
+        request_id: runId,
+        outcome: "completed",
+        snapshot: { sequence: 1, captured_at: "2026-01-01T00:01:00Z" },
+      },
+      fetch: async () => Response.json({ status: "completed" }),
+    });
+    expect(result.data?.status).toBe("completed");
+    const denied = await client.GET("/v1/runs/{run_id}", {
+      params: { path },
+      fetch: async () => Response.json({ error: "unauthorized" }, { status: 401 }),
+    });
+    expect(denied.error?.error).toBe("unauthorized");
+  });
+
+  it("rejects unsafe integer counters, unknown states and additional fields", async () => {
+    const client = createRangeClient(origin);
+    const read = (extra: object) =>
+      client.GET("/v1/runs/{run_id}", {
+        params: { path },
+        fetch: async () => Response.json({ ...run, ...extra }),
+      });
+    expect((await read({})).data?.input_tokens).toBe(0);
+    const endpoint = `https://${runId}.targets.test:55401/`;
+    expect(
+      (await read({ target_state: "ready", instance_id: runId, endpoint })).data?.endpoint,
+    ).toBe(endpoint);
+    for (const invalid of [
+      { input_tokens: 2 ** 53 },
+      { output_tokens: 2 ** 53 },
+      { uncached_input_tokens: 2 ** 53 },
+      { provisioning_ms: undefined },
+      { time_to_solve_ms: -1 },
+      { elapsed_to_solve_ms: 0.1 },
+      { unsolved_observation_ms: "10" },
+      { elapsed_ms: -1 },
+      { http_requests: 1.5 },
+      { requested_at: "yesterday" },
+      { rank: 0 },
+      { status: "unknown" },
+      { owner: runId },
+      { target_state: "ready", endpoint: "https://invalid.example/" },
+    ]) {
+      await expect(read(invalid)).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("pages agent metadata without accepting credentials or excess rows", async () => {
+    const client = createRangeClient(origin);
+    const list = (agents: object[]) =>
+      client.GET("/v1/agents", {
+        params: { query: { after: runId } },
+        fetch: async (request) => {
+          expect(request.url).toBe(`${origin}/v1/agents?after=${runId}`);
+          return Response.json({ agents, next_after: null });
+        },
+      });
+    expect((await list([agent])).data?.agents).toEqual([agent]);
+    await expect(list(Array(51).fill(agent))).rejects.toThrow("Invalid range response");
+    const key = {
+      key_id: runId,
+      name: "local",
+      status: "active",
+      created_at: null,
+      expires_at: "2026-02-01T00:00:00Z",
+      revoked_at: null,
+      last_used_at: null,
+    };
+    const detail = (extra: object) =>
+      client.GET("/v1/agents/{agent_id}", {
+        params: { path: { agent_id: runId }, query: { after: runId } },
+        fetch: async () =>
+          Response.json({ agent, keys: [key], runs: [], next_after: runId, ...extra }),
+      });
+    expect((await detail({})).data?.keys[0]).toEqual(key);
+    for (const invalid of [
+      { keys: [{ ...key, key: "sensitive" }] },
+      { keys: [{ ...key, verifier: "sensitive" }] },
+      { keys: [{ ...key, status: "unknown" }] },
+      { keys: Array(51).fill(key) },
+      { next_after: "bad" },
+      {
+        runs: Array(21).fill({
+          run_id: runId,
+          release_id: runId,
+          status: run.status,
+          started_at: run.started_at,
+        }),
+      },
+    ]) {
+      await expect(detail(invalid)).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("preserves separate ranked, provisional and cancelled standings with bounded pages", async () => {
+    const client = createRangeClient(origin);
+    const ranked = {
+      ...run,
+      status: "completed",
+      target_state: "stopped",
+      rank: 1,
+      requested_at: run.started_at,
+      ready_at: "2026-01-01T00:00:00.010Z",
+      solved_at: "2026-01-01T00:00:00.010Z",
+      provisioning_ms: 10,
+      elapsed_to_solve_ms: 10,
+      time_to_solve_ms: 0,
+      cache_read_tokens: 0,
+      uncached_input_tokens: 0,
+    };
+    const cancelled = { ...run, status: "cancelled" };
+    const standings = {
+      runs: [ranked],
+      provisional: [run],
+      cancelled: [cancelled],
+      total_ranked: 1,
+      total_provisional: 1,
+      total_cancelled: 1,
+    };
+    const read = (extra: object) =>
+      client.GET("/v1/standings/{release_id}", {
+        params: { path: { release_id: runId } },
+        fetch: async () => Response.json({ ...standings, ...extra }),
+      });
+    expect((await read({})).data).toEqual(standings);
+    for (const invalid of [
+      { provisional: [{ ...run, endpoint: `https://${runId}.targets.test:55401/` }] },
+      { runs: [{ ...ranked, elapsed_to_solve_ms: -1 }] },
+      { cancelled: [{ ...cancelled, uncached_input_tokens: undefined }] },
+      { runs: Array(101).fill(ranked) },
+      { provisional: Array(26).fill(run) },
+      { cancelled: Array(26).fill(cancelled) },
+      { total_ranked: -1 },
+    ]) {
+      await expect(read(invalid)).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("keeps malformed bodies out of diagnostics", async () => {
+    const client = createRangeClient(origin);
+    await expect(
+      client.GET("/v1/runs/{run_id}", {
+        params: { path },
+        fetch: async () =>
+          new Response("sensitive marker", { headers: { "content-type": "application/json" } }),
+      }),
+    ).rejects.toThrow(/^Invalid range response$/);
+  });
+});

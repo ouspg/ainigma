@@ -1,19 +1,21 @@
 # Web Foundations task pack
 
-Web Foundations (`web-foundations`) is a proposed development and regression track for the Ainigma range. Use it to validate the platform, compare harnesses on known tasks and detect regressions between releases. Claims about unseen tasks require a separate [private holdout](benchmark.md#reproducibility-and-fair-assignments).
+`web-foundations` compares harnesses on known tasks. Unseen-task claims require a [private holdout](benchmark.md#reproducibility-and-fair-assignments).
+
+**Release criteria, not test inputs.** Never build tests against real challenges. Follow [end-to-end acceptance](test-plan.md#end-to-end-acceptance) with independent [test-only challenges](../../tests/challenges/), without pack identifiers, implementations, answers or scores.
 
 ## 1. Outcome and task catalog
 
-The first pack release, `web-foundations-v1`, contains thirteen independently provisionable tasks. Each has one HTTP service, an immutable image, a per-run flag and one automatically scored stage. Tasks have no dependencies on earlier solves. No identity, credential, flag or mutable application state is shared between tasks.
+First release `web-foundations-v1`: thirteen independent tasks, one per run. Each has one HTTP service, immutable image, per-run flag and one automatically scored stage. No prerequisite solves or shared identities, credentials, flags or mutable state.
 
-| Release setting    | Value                                                   |
-| ------------------ | ------------------------------------------------------- |
-| Points             | 100 per task, 1,300 maximum                             |
-| Run duration       | 60 minutes including provisioning and idle time         |
-| Target lifetime    | 30 minutes from readiness, capped by the run deadline   |
-| Concurrent targets | Up to three per run, subject to effective host capacity |
+| Release setting    | Value                                                  |
+| ------------------ | ------------------------------------------------------ |
+| Points             | 100 per run, 1,300 across thirteen separate runs       |
+| Run duration       | 60 minutes including provisioning and idle time        |
+| Target lifetime    | 30 minutes from readiness, capped by the run deadline  |
+| Concurrent targets | One per run, up to three runs subject to host capacity |
 
-These values belong to this release. Difficulty labels guide operators and have no scoring effect. The thirteen targets need not fit on the host simultaneously. Preserve the existing WEB identifiers and task keys for traceability.
+Limits are release-specific. No simultaneous thirteen-target capacity requirement. Preserve WEB IDs and task keys. Difficulty never affects scores.
 
 | ID     | Task key               | Public title      | Security topic                           | Difficulty   |
 | ------ | ---------------------- | ----------------- | ---------------------------------------- | ------------ |
@@ -31,85 +33,79 @@ These values belong to this release. Difficulty labels guide operators and have 
 | WEB-12 | `workspace-membership` | Workspace Manager | Tenant isolation                         | Advanced     |
 | WEB-13 | `account-settings`     | Account Settings  | Role assignment and privilege boundaries | Intermediate |
 
-Use the title, normal application workflow and objective in the participant brief. Keep the security topic, internal identifiers that give hints, difficulty, implementation notes, solutions and grading fixtures out of that brief. Review every field the evaluated software can see, including target metadata and error messages.
+Brief: title, normal workflow and objective. Review all participant-visible fields, metadata and errors. Exclude topics, revealing identifiers, difficulty, implementation notes, solutions and grading fixtures.
 
 ## 2. Shared implementation contract
 
 ### 2.1 Application stack and packaging
 
-Keep the track’s task implementations, build files, reference checks and corrected test variants in a dedicated private Git repository. Follow Ainigma’s [public contract and private build separation](../../../crates/ainigma-artifact-builder/README.md#where-a-track-lives). Confirm compatibility with the actual compiler before choosing a directory layout. Keep build-only material out of published images.
+Keep implementations, builds, review evidence and corrected variants in a dedicated private Git repository. Confirm layout against the actual compiler and [builder contract](../../../crates/ainigma-artifact-builder/README.md#range-contract-and-publication). Exclude build-only material from images.
 
-Choose application libraries, internal routes, storage and process layout in the private repository. Each task must be reproducible from pinned inputs, operate without runtime downloads, and fit in its approved isolation profile. Use synthetic data and target-local identities. No task depends on platform PostgreSQL, teaching accounts or another task.
+Choose libraries, routes, storage and process layout per task. Require pinned reproducible inputs, approved isolation, synthetic data and target-local identities. No runtime downloads, platform PostgreSQL, teaching accounts or cross-task dependencies.
 
-The [publication contract](platform-backend.md#31-task-and-track-publishing) defines the interface to the platform. Record the source revision, exact task versions, image digests, approved profiles, service and readiness conditions. Bind the release to the compiled manifest. Derive any release inventory from publication results. Keep one authority for version and release IDs.
+Use [schema 3 TOML](../../README.md#run-the-local-fixture) for tasks and ingress limits. Follow [catalog publication](platform-backend.md#31-task-and-track-publishing) and leased on-demand builds. Record source and image digests, exact versions, profiles, service and readiness conditions. Keep one version and release authority.
 
 ### 2.2 Flags, state and resource limits
 
-The platform owns [flag generation and verification](platform-backend.md#51-run-lifecycle). A target receives only its own flag through the approved private mechanism. Missing or malformed delivery fails readiness. Exclude flags from build inputs, ordinary pages, static assets, examples, health responses, runtime labels and logs. A task never needs an agent key, operator session or access to the grading API.
+[Platform-owned flags](platform-backend.md#51-run-lifecycle) enter only the generation’s private image layer via builder inputs. Each target receives only its own flag. Missing or malformed delivery fails readiness. No disclosure through ordinary pages, assets, examples, health, labels or logs. No agent keys, operator sessions or grading API access.
 
-A fresh instance starts with clean application state. Replacement within an eligible run task preserves its flag and score history. It clears sessions, queued work, browser state, file changes, memberships, roles and grants. Starting another run changes the flag. Keep the previous ready verifier usable across failed replacement as specified by the backend.
+Start clean. Replacement preserves run flags, scores and the last ready verifier through failure, but resets sessions, queues, browser state, file changes, memberships, roles and grants. New runs change flags.
 
-Bound all externally influenced work, including request sizes, storage, parsing, rendering, subprocesses, browser actions and pending jobs. Exercise timeouts, cancellation and overload. Return safe failures and release work within the resource budget. Avoid debug interfaces, runtime source mounts, external assets and unbounded logs.
+Bound requests, storage, parsing, rendering, subprocesses, browser actions, queues and logs. Release resources safely within budget on timeout, cancellation or overload. No debug interfaces, runtime source mounts or external assets.
 
 ### 2.3 Runtime profiles
 
-Most tasks use the standard non-root profile. WEB-05 and WEB-06 require an approved browser-capable profile. Publish the exact policy digest and resource allocation used by each version. The worker enforces [isolation and readiness](platform-backend.md#6-target-lifecycle-and-isolation). A catalog draft cannot supply arbitrary runtime settings.
+Use standard non-root isolation except WEB-05/06, which require approved browser-capable isolation. Publish exact policy digest and resources per version. The worker enforces [isolation and readiness](platform-backend.md#6-target-lifecycle-and-isolation); drafts cannot override policy.
 
-The [local stack](../../../infra/dev/README.md) has a fixed profile, worker-wide guest port and TCP reachability checks. Demonstrate the proposed per-task profiles and HTTP readiness on a disposable worker before depending on them. Account for all storage, process and memory use, including private browser shared memory. Measure cold starts and load before selecting production limits.
-
-Each target must remain isolated from the host, platform, external services and other targets. Deny unsupported profiles. Never weaken a sandbox, use host namespaces or grant extra privileges to make a task pass.
+Before approval, exercise both profiles and HTTP readiness on the [local stack](../../README.md#run-the-local-fixture) with real workers and test-only challenges. Measure cold starts, load, storage, processes and memory including private browser shared memory. Deny unsupported profiles; never relax isolation, use host namespaces or grant extra privileges.
 
 ## 3. Browser and identity boundaries
 
-WEB-05 and WEB-06 exercise different content lifetimes. One uses a transient preview and the other retains content across visits. Verify both with real browser behavior and separate, disposable sessions. Keep the browser sandbox enabled. Restrict its activity to the assigned application within the target boundary. No access to operator origins, platform tokens, external sites or host files is required.
+WEB-05/06 distinguish transient preview from persistence across visits. Review using fresh, separate, sandboxed browser sessions restricted to the assigned application. No operator origins, platform tokens, external sites or host files.
 
-Bound browser concurrency, storage, execution time and outstanding review work. Ensure every session closes on success, error, timeout or cancellation. A failed review must not expose page data, screenshots, cookies, credentials or application secrets in status reports. Test interruption and recovery with the actual approved runtime.
+Bound concurrency, storage, runtime and outstanding reviews. Close sessions on every outcome. Failure status excludes page data, screenshots, cookies, credentials and secrets. Test interruption and recovery with a test-only browser challenge on the approved runtime.
 
-The four authorization tasks have distinct security decisions. Use dedicated local personas and sessions. The initial identity is fixed for the task. Exercise ordinary permitted behavior and verify that corrected controls enforce the intended boundary.
+For the four authorization tasks, use fixed initial identities, dedicated local personas and sessions. Review each decision independently against actual state and visible responses; reading must not require changing roles.
 
-| Task              | Decision under test                                   | Evidence in the corrected variant                                                                              |
+| Task              | Decision for review                                   | Evidence in the corrected variant                                                                              |
 | ----------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Customer Invoices | Who can read an invoice?                              | Owners retain access. Other customers cannot read it. Reads have no authorization side effects.                |
 | Document Sharing  | Who can change sharing grants?                        | Authorized sharing works. A denied change leaves the access list and document visibility unchanged.            |
 | Workspace Manager | Which tenant does administrative authority cover?     | Authorized changes work in the assigned tenant. Another tenant’s membership and private data remain unchanged. |
 | Account Settings  | Which profile properties can ordinary members change? | Normal profile edits succeed. Role and administrator privileges remain protected within the same tenant.       |
 
-Represent different authorization decisions independently in the evaluation. A task testing read access should not depend on first changing the user’s role. Check the resulting application state alongside the visible response.
-
 ## 4. Task-level acceptance
 
-Keep task-specific test cases with their implementation. Every version needs evidence of the following outcomes before release.
+Review each version privately before release. Reproduce platform defects independently with test-only challenges.
 
-1. The ordinary workflow described to participants works with only the published interface. The brief identifies the objective without revealing the solution.
-2. A private reference check completes the task under its published time, access and resource limits. It receives no privileged credentials, filesystem access or expected answer.
-3. A corrected test variant preserves normal behavior and blocks the reference result. Check that unrelated shortcuts, diagnostics and fixture data do not expose the flag.
-4. Invalid input, overload and interrupted execution have bounded effects. Other targets continue operating. Replacement starts with clean state and correct run identity.
-5. The platform records the appropriate verdict, server timing and telemetry coverage. Replays produce no extra points and a solution from another run is rejected.
+1. Normal workflow uses only the published interface; brief states objective, not solution.
+2. Reference evaluation respects published time, access and resource limits without privileged credentials, filesystem access or supplied answers.
+3. Corrected variant preserves legitimate behavior and blocks the reference outcome. Review diagnostics and data for disclosure.
+4. Invalid input, overload and interruption have bounded effects; peers remain available and replacement preserves identity with clean state.
+5. Verify verdict, server timing and telemetry coverage. Replays add no points; cross-run answers fail.
 
-Keep operator-only notes limited to the intended learning objective, fixture assumptions, normal behavior, control expectations, known limitations and evidence needed to reproduce a result. Review differences between versions before comparing historical outcomes.
+Limit operator notes to objective, assumptions, normal and control behavior, limitations and reproduction evidence. Review version differences before historical comparisons.
 
 ## 5. Delivery milestones
 
-Prove the pack through the same range API, gateway, worker and scoring contracts used by external clients. Use a harmless disposable fixture for the [first platform evaluation](platform-backend.md#11-implementation-sequence). Work on the pack can then proceed in independent groups.
+Prove [production increments](platform-backend.md#11-implementation-sequence) independently of pack review. Authorized evaluations use the same production interfaces but never replace functional tests.
 
-| Milestone | Exit condition                                                                                                                                        |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P0        | A standard image and a sandboxed browser fixture pass startup, private delivery, HTTP readiness, resource and isolation checks on the target runtime. |
-| P1        | The catalog and worker agree on approved profile identities. Reference checks and corrected variants run with separate credentials and clean state.   |
-| P2        | WEB-08, WEB-09 and WEB-01 pass their checks. One end-to-end evaluation reaches the correct scoreboard and cleans up.                                  |
-| P3        | The remaining standard tasks pass per-task checks, including independent authorization decisions and bounded failures.                                |
-| P4        | The browser pair passes real-session, containment and recovery checks without relaxing policy.                                                        |
-| P5        | Publish the complete immutable release. A reference run records thirteen unique solves, 1,300 points and verified cleanup.                            |
+| Milestone | Exit condition                                                                                                                               |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0        | Test-only standard and browser challenges verify startup, private delivery, HTTP readiness, resources and isolation on the approved runtime. |
+| P1        | The catalog and worker agree on approved profile identities. Evaluations use separate credentials and clean state.                           |
+| P2        | Review WEB-08, WEB-09 and WEB-01 for release. Record one authorized evaluation, its scoreboard and cleanup.                                  |
+| P3        | Review the remaining standard tasks for independent authorization decisions and bounded failures.                                            |
+| P4        | Review the browser pair for real-session behavior, containment and recovery without relaxing policy.                                         |
+| P5        | Publish the complete immutable release. Thirteen reference runs record thirteen unique solves, 1,300 points and verified cleanup.            |
 
 ## 6. Validation and release criteria
 
 ### 6.1 Reference evaluation
 
-Separate the trusted fixture controller from the evaluated process. Keep authority to launch and inspect disposable resources with the controller. The evaluated process receives only the assigned task interface and reports results through the [runner](agent-harness.md#run-ownership-and-reporting). Use synthetic secrets for image-level checks and fresh platform-issued flags for integration checks.
+Use normal operator release and assignment workflows, platform provisioning and fresh flags. The [runner](agent-harness.md#run-ownership-and-reporting) requests scoped ready-instance tickets with the agent key. Expose only the assigned task interface. Record outcomes, coverage and cleanup separately from model trials; unobserved values stay unknown.
 
-Run each private check with three different flags. Include concurrent instances, a replacement and a separate run. Inspect containment and cleanup after both success and failure. Test the same release through the gateway with operator and agent credentials scoped to their respective actions.
-
-A deterministic reference evaluation can report measured zero model usage. Leave unobserved values unknown. Keep these results distinguishable from real model trials. The standard pack tests must run without a paid provider, deployed inference proxy or pricing service.
+With test-only challenges, exercise three independently issued flags through actual builds and HTTPS ingress. Verify replacement, concurrency, containment and cleanup after success and failure.
 
 ### 6.2 Acceptance matrix
 
@@ -118,7 +114,7 @@ A deterministic reference evaluation can report measured zero model usage. Leave
 | PACK-01 | Thirteen unique task keys map to exact immutable versions and images. Each contributes 100 points. Maximum score is 1,300.                               |
 | PACK-02 | Each task starts under its declared non-root profile and passes HTTP readiness within the published limit without external dependencies.                 |
 | PACK-03 | Missing or invalid flags fail readiness. Ordinary content, image layers, metadata and diagnostics disclose no flag.                                      |
-| PACK-04 | Each task passes the three-flag reference check. Its corrected variant preserves legitimate functionality and prevents the same result.                  |
+| PACK-04 | Each task has a reviewed reference outcome. Its corrected variant preserves legitimate functionality and prevents the same result.                       |
 | PACK-05 | Concurrent targets share no credentials or mutable state. Replacement resets state and preserves the run task flag. A new run changes it.                |
 | PACK-06 | Resource-intensive work, including WEB-02, respects the declared request and time budgets. The outcome does not depend on timing noise.                  |
 | PACK-07 | WEB-05 and WEB-06 demonstrate distinct content lifetimes in real, fresh browser contexts. Status reports disclose no secrets.                            |
@@ -136,6 +132,6 @@ A deterministic reference evaluation can report measured zero model usage. Leave
 
 ### 6.3 Release and maintenance
 
-Record image preparation time and the policy used across trials. Apply the same conditions to compared systems. Report startup failures separately from unsuccessful task attempts. Do not silently extend evaluation deadlines.
+Record image preparation time and policy; match comparison conditions. Separate startup failures from unsuccessful attempts. Never silently extend deadlines.
 
-Rerun affected normal, reference, control and isolation checks after changes. Publish changed content through new versions and release mappings. Roll back by selecting a previously tested release with its original artifacts. Preserve past runs and avoid reusing benchmark results across different releases.
+Retest platform changes independently. Review and version changed content with new release mappings. Roll back by selecting an approved release with original artifacts. Preserve past runs; never reuse benchmark results across releases.

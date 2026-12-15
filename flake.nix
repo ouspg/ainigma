@@ -65,7 +65,7 @@
           # The fetcher version must match `npmDepsFetcherVersion` in
           # infra/nix/packages/web.nix, and one hash serves every system because
           # the v2 cache holds the dependencies of all platforms.
-          npmDepsHash = "sha256-Zdec9KcFWUyrguGTY2kN4J4vdVc7Exh2G59rAi1w8hI=";
+          npmDepsHash = "sha256-n3wehwiGVCZ3N17sOSPWWbVYRXa69wvSRnRGUiinKG4=";
         };
       };
       stablePackages = nixpkgs.lib.genAttrs developmentSystems (
@@ -84,13 +84,36 @@
         else
           unstablePackages.${targetSystem}.podman-compose
       );
+      # The Node distribution still bundles npm 11. Share npm 12 with the dev shell.
+      npmFor = pkgs:
+        let
+          npmVersion = (builtins.fromJSON (builtins.readFile ./package.json)).devEngines.packageManager.version;
+        in
+        pkgs.stdenv.mkDerivation {
+          pname = "npm";
+          version = npmVersion;
+          src = pkgs.fetchurl {
+            url = "https://registry.npmjs.org/npm/-/npm-${npmVersion}.tgz";
+            hash = pins.web.npmHash;
+          };
+          nativeBuildInputs = [ pkgs.${pins.web.nodejs} ];
+          dontBuild = true;
+          installPhase = ''
+            mkdir -p "$out/lib/node_modules/npm" "$out/bin"
+            cp -R . "$out/lib/node_modules/npm/"
+            ln -s "$out/lib/node_modules/npm/bin/npm-cli.js" "$out/bin/npm"
+            ln -s "$out/lib/node_modules/npm/bin/npx-cli.js" "$out/bin/npx"
+            patchShebangs "$out/lib/node_modules/npm/bin"
+          '';
+        };
       mkWebPackage =
         webSystem: settings:
         import ./infra/nix/packages/web.nix (
           {
             pkgs = stablePackages.${webSystem};
             src = ./.;
-            inherit (pins.web) nodejs npmHash npmDepsHash;
+            npm = npmFor stablePackages.${webSystem};
+            inherit (pins.web) nodejs npmDepsHash;
           }
           // settings
         );
@@ -183,6 +206,11 @@
         external-access-worker = externalAccessWorkerPackageSets.${workerSystem}.package;
         external-access-worker-image = externalAccessWorkerPackageSets.${workerSystem}.image;
         ingress-worker = rustWorkspaces.${workerSystem}.mkWorker "ainigma-ingress-worker" { };
+        range-api = rustWorkspaces.${workerSystem}.mkWorker "ainigma-range-api" {
+          preCheck = ''
+            export SSL_CERT_FILE="${stablePackages.${workerSystem}.cacert}/etc/ssl/certs/ca-bundle.crt"
+          '';
+        };
         sandbox-worker = sandboxWorkerPackages.${workerSystem};
       });
       rustChecks = nixpkgs.lib.genAttrs linuxSystems (
@@ -192,41 +220,131 @@
           inherit (crateWorkerOutputs.${workerSystem})
             artifact-builder
             ingress-worker
+            range-api
             sandbox-worker
             external-access-worker
             ;
         }
       );
-      rustDevShells = nixpkgs.lib.genAttrs developmentSystems (workerSystem: {
-        default = rustWorkspaces.${workerSystem}.devShell.overrideAttrs (old: {
-          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
-            unstablePackages.${workerSystem}.fish
-            stablePackages.${workerSystem}.python3
-          ];
-          shellHook = (old.shellHook or "") + ''
-            if [[ -z "$DATABASE_URL" ]]; then
-              export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
-            fi
-            if [[ -z "$SUPABASE_URL" ]]; then
-              export SUPABASE_URL=http://127.0.0.1:54321
-            fi
-            if [[ -z "$SUPABASE_PUBLISHABLE_KEY" ]]; then
-              SUPABASE_STATUS_JSON="$(./node_modules/.bin/supabase status -o json)" || {
-                echo "Unable to read local Supabase status; is Supabase running?" >&2
-                exit 1
-              }
-              SUPABASE_PUBLISHABLE_KEY="$(printf '%s\n' "$SUPABASE_STATUS_JSON" | jq -er '.PUBLISHABLE_KEY')" || {
-                echo "Local Supabase status did not contain PUBLISHABLE_KEY." >&2
-                exit 1
-              }
-              export SUPABASE_PUBLISHABLE_KEY
-            fi
-            if [[ $- == *i* ]]; then
-              exec fish
-            fi
+      # Use the exact native packages selected by npm and fix their Linux
+      # interpreter in the Nix store. A frozen install can replace node_modules.
+      npmTool = pkgs: pname: packageName: installPhase:
+        let
+          platform = pkgs.stdenv.hostPlatform;
+          lock = builtins.fromJSON (builtins.readFile ./package-lock.json);
+          package = lock.packages."node_modules/${packageName}";
+        in
+        pkgs.stdenvNoCC.mkDerivation {
+          inherit pname installPhase;
+          inherit (package) version;
+          src = pkgs.fetchurl {
+            url = package.resolved;
+            hash = package.integrity;
+          };
+          nativeBuildInputs = pkgs.lib.optional platform.isLinux pkgs.autoPatchelfHook;
+          buildInputs = pkgs.lib.optional platform.isLinux pkgs.stdenv.cc.cc.lib;
+          dontStrip = true;
+        };
+      rustDevShells = nixpkgs.lib.genAttrs developmentSystems (workerSystem:
+        let
+          pkgs = stablePackages.${workerSystem};
+          node = pkgs.stdenv.hostPlatform.node;
+          cli = npmTool pkgs "supabase-cli" "@supabase/cli-${node.platform}-${node.arch}"
+            "install -Dm755 bin/supabase $out/bin/supabase";
+          # tsrs resolves its standard library relative to its own executable.
+          tsrs = npmTool pkgs "tsrs" "@tsrs/linux-${node.arch}-gnu" ''
+            install -Dm755 tsrs $out/bin/tsrs
+            install -m644 *.d.ts $out/bin/
           '';
+          nodeMajor = pkgs.lib.versions.major pkgs.${pins.web.nodejs}.version;
+          participantNode = pkgs."nodejs-slim_${nodeMajor}";
+          # A standalone Nix shell can have Podman without a host image policy.
+          # Scope the fallback to this CLI and the local stack's image sources.
+          podmanConfig = pkgs.writeTextDir "containers/policy.json" (builtins.toJSON {
+            default = [ { type = "reject"; } ];
+            transports =
+              let local = [ { type = "insecureAcceptAnything"; } ];
+              in {
+                containers-storage."" = local;
+                docker-archive."" = local;
+                docker = pkgs.lib.genAttrs [
+                  "docker.io/library/python"
+                  "docker.io/library/rust"
+                  "docker.io/library/node"
+                  "quay.io/podman/stable"
+                  "public.ecr.aws/supabase"
+                ] (_: local);
+              };
+          });
+          devPodman = pkgs.writeShellScriptBin "podman" ''
+            if [[ ! -e "''${XDG_CONFIG_HOME:-$HOME/.config}/containers/policy.json" &&
+                  ! -e /etc/containers/policy.json && ! -e /usr/share/containers/policy.json ]]; then
+              export XDG_CONFIG_HOME=${podmanConfig}
+            fi
+            exec ${pkgs.podman}/bin/podman "$@"
+          '';
+          # Mount only the selected runtime's dependencies in the isolated test process.
+          closure = rootPaths: "${pkgs.closureInfo { inherit rootPaths; }}/store-paths";
+          participant = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            RANGE_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
+            RANGE_PARTICIPANT_NODE = "${participantNode}/bin/node";
+          };
+          mkDevShell = { teaching }: rustWorkspaces.${workerSystem}.devShell.overrideAttrs (old: participant // {
+            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+              unstablePackages.${workerSystem}.fish
+              pkgs.python3
+              pkgs.openssl.bin
+              pkgs.curl
+              pkgs.postgresql_17.out
+              pkgs.jq
+              cli
+            ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              devPodman
+              podmanComposePackages.${workerSystem}
+              pkgs.inotify-tools
+              pkgs.util-linux
+              pkgs.acl
+            ];
+            shellHook = (old.shellHook or "") + ''
+              if [[ -z "$DATABASE_URL" ]]; then
+                export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
+              fi
+              if [[ -z "$SUPABASE_URL" ]]; then
+                export SUPABASE_URL=http://127.0.0.1:54321
+              fi
+              export PATH="${npmFor pkgs}/bin:$PATH"
+              export SUPABASE_CLI_BINARY_OVERRIDE=${cli}/bin/supabase
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export TSRS_BINARY=${tsrs}/bin/tsrs"}
+            '' + pkgs.lib.optionalString teaching ''
+              if [[ -z "$SUPABASE_PUBLISHABLE_KEY" && "$SUPABASE_URL" == http://127.0.0.1:54321 ]]; then
+                if SUPABASE_PUBLISHABLE_KEY="$(${pkgs.coreutils}/bin/timeout 10 "$SUPABASE_CLI_BINARY_OVERRIDE" status -o json 2>/dev/null | jq -er '.PUBLISHABLE_KEY | strings | select(length > 0)')"; then
+                  export SUPABASE_PUBLISHABLE_KEY
+                else
+                  unset SUPABASE_PUBLISHABLE_KEY
+                  echo "Teaching Supabase on port 54321 unavailable. Re-enter after startup to load its publishable key." >&2
+                fi
+              fi
+            '' + ''
+              if [[ $- == *i* ]]; then
+                exec fish
+              fi
+            '';
+          });
+        in
+        { default = mkDevShell { teaching = true; }; }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # Each range project reads its own credentials at startup.
+          range = (mkDevShell { teaching = false; }).overrideAttrs (_:
+            let
+              fonts = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+            in
+            {
+              RANGE_BROWSER_CLOSURE = closure [ participantNode pkgs.chromium pkgs.playwright-driver fonts ];
+              RANGE_BROWSER_FONTS = fonts;
+              RANGE_CHROMIUM = "${pkgs.chromium}/bin/chromium";
+              RANGE_PLAYWRIGHT = "${pkgs.playwright-driver}/index.mjs";
+            });
         });
-      });
       cscPoutaModules = [
         ({ modulesPath, ... }: {
           imports = [ "${modulesPath}/../maintainers/scripts/openstack/openstack-image.nix" ];

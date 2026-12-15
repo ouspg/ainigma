@@ -42,8 +42,8 @@ toolchain; update `rust-toolchain.toml` in the same change so the check keeps pa
 
 The sandbox worker is built without its `smolvm` feature, so the deployed worker runs
 the `podman` runtime. Re-enabling the VM backend requires a separately named package
-that enables `--features smolvm`, and a `smolvm` engine binary of the same minor
-version as the crate's `smolmachines` SDK, given as `ainigma.challengeWorkers.smolvmEngine`.
+that enables `--features smolvm`, and a `smolvm` engine binary with the same major and minor
+version and at least the patch level of the crate's `smolmachines` SDK, given as `ainigma.challengeWorkers.smolvmEngine`.
 The module sets `SMOLMACHINES_NO_DOWNLOAD=1`, so the worker never fetches an engine.
 
 [crane]: https://crane.dev

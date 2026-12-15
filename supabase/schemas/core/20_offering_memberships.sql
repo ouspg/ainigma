@@ -29,6 +29,13 @@ create table public.offering_memberships (
 create index offering_memberships_profile_status_role_idx
   on public.offering_memberships (profile_id, status, role, offering_id);
 
+-- The managed identity must exist before enrollment so that the membership
+-- trigger cannot mint a human relay ticket for it.
+alter table private.managed_participants
+  add constraint managed_participants_membership_fkey foreign key (offering_id, profile_id)
+  references public.offering_memberships (offering_id, profile_id) on delete restrict
+  deferrable initially deferred;
+
 create index offering_memberships_offering_role_status_idx
   on public.offering_memberships (offering_id, role, status);
 

@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Only dev belongs here. Preserve the publisher's arguments and working directory.
+set -euo pipefail
+root=$(realpath "$(dirname "$0")/../../..")
+if [[ ${1:-} != dev ]]; then exec "$root/node_modules/.bin/ainigma" "$@"; fi
+cd "$root"
+if [[ ${AINIGMA_CARGO_POLICY:-} != "$root/infra/dev/cargo-cache.py" ]]; then
+  exec nix develop .#range --no-write-lock-file -c "$root/infra/dev/bin/ainigma" "$@"
+fi
+
+usage() {
+  cat <<'HELP'
+ainigma dev start|stop|restart|status|logs|watch [teaching|range|docs|all]
+ainigma dev restart|logs [teaching|range] SERVICE
+ainigma dev build|check|test [rust|web|teaching|range|docs|all]
+ainigma dev test e2e
+ainigma dev doctor|gc
+HELP
+  exit "${1:-2}"
+}
+
+action=${2:-help}
+target=${3:-all}
+(( $# <= 4 )) || usage
+if [[ $# == 4 && $action != logs && $action != restart ]]; then usage; fi
+key=$(printf %s "$root" | sha256sum | cut -c1-16)
+cache="$HOME/.cache/ainigma"
+web="$cache/web"
+case "$action" in
+  help|-h|--help) usage 0 ;;
+  gc|doctor)
+    (( $# == 2 )) || usage
+    if [[ $action == gc ]]; then
+      cargo ainigma-cache
+      # Only expire inactive, CLI-managed Astro builds. Never prune Podman or Nix.
+      if [[ -d $web && $(realpath "$web") == "$web" ]]; then
+        flock -w 30 "$web" find "$web" -regextype posix-extended -mindepth 2 -maxdepth 2 \
+          -type d -regex '.*/[0-9a-f]{16}/(teaching|range|docs)' -mmin +10080 -exec rm -rf -- {} +
+      fi
+    else
+      cargo --version
+      vp --version
+      supabase --version
+      podman info --format 'Rootless Podman: {{.Host.Security.Rootless}}'
+      systemctl --user show -p Version
+    fi
+    echo "Cargo target $CARGO_TARGET_DIR"
+    echo "Astro output $web/$key"
+    for dir in "$cache"/{rust,web,cargo-target}; do
+      if [[ -d $dir ]]; then du -sh "$dir"; fi
+    done
+    df -h "$HOME"
+    exit ;;
+  test) if [[ $target == e2e ]]; then exec vp run range:e2e; fi ;;
+esac
+
+artifacts() {
+  local args=()
+  case $1 in
+    all) artifacts rust; artifacts web; return ;;
+    rust) cargo "$action" --workspace --locked --features ainigma-sandbox-worker/dev-podman; return ;;
+    web) artifacts teaching; artifacts range; artifacts docs; return ;;
+    teaching|range|docs) ;;
+    *) usage ;;
+  esac
+  if [[ $action == build ]]; then
+    export AINIGMA_DEV_DIST="$web/$key/$1"
+    [[ $(realpath -m "$AINIGMA_DEV_DIST") == "$AINIGMA_DEV_DIST" ]] || exit 1
+    mkdir -p "$web/$key"
+    exec 7<"$web"
+    flock -w 600 7
+    # Astro resolves external modules from the generated server during prerender.
+    ln -sfnT "$root/node_modules" "$web/$key/node_modules"
+    args=(--outDir "$AINIGMA_DEV_DIST")
+  fi
+  case $1 in
+    teaching) vp run "$action:web" -- "${args[@]}" ;;
+    range) vp -C apps/range-web run "$action" "${args[@]}" ;;
+    docs) vp run "$action:docs" -- "${args[@]}" ;;
+  esac
+}
+
+case $action in
+  build|check|test) artifacts "$target"; exit ;;
+  start|stop|restart|logs|status|watch) ;;
+  *) usage ;;
+esac
+
+# Address only this checkout's units and containers, including across git worktrees.
+if [[ $# == 4 || ! $target =~ ^(teaching|range|docs|all)$ ]]; then
+  [[ $action == restart || $action == logs ]] || usage
+  service=${4:-$target}
+  [[ $service =~ ^(ingress|sandbox-worker|artifact-builder|range-api|range-gateway)$ ]] || usage
+  filters=(--filter "label=com.docker.compose.project.working_dir=$root/infra/dev"
+           --filter "label=com.docker.compose.service=$service")
+  if [[ $# == 4 ]]; then
+    case $target in
+      teaching) filters+=(--filter label=com.docker.compose.project=ainigma-dev) ;;
+      range) filters+=(--filter label=com.docker.compose.project=ainigma-range-dev) ;;
+      *) usage ;;
+    esac
+  fi
+  container=$(podman ps "${filters[@]}" --format '{{.ID}} {{.Label "com.docker.compose.project"}}' |
+    awk '$2 == "ainigma-dev" || $2 == "ainigma-range-dev" {print $1}')
+  [[ -n $container && $container != *$'\n'* ]] || { echo "Expected one running $service in this checkout" >&2; exit 1; }
+  if [[ $action == logs ]]; then exec podman logs --tail 100 "$container"; fi
+  exec podman restart "$container"
+fi
+
+stacks=("$target")
+if [[ $target == all ]]; then stacks=(range teaching docs); fi
+for stack in "${stacks[@]}"; do
+  unit="ainigma-$key-$stack.service"
+  case $action in
+    status) printf '%s ' "$stack"; systemctl --user is-active "$unit" || : ;;
+    logs) journalctl --user -u "$unit" -n 100 --no-pager ;;
+    stop) if systemctl --user show -p LoadState --value "$unit" | grep -qx loaded; then systemctl --user stop "$unit"; fi ;;
+    restart)
+      if [[ $target == all ]] && ! systemctl --user is-active -q "$unit"; then continue; fi
+      systemctl --user restart "$unit" ;;
+    start|watch)
+      if systemctl --user is-active -q "$unit"; then continue; fi
+      command=(bash infra/dev/podman.sh --supervise bash infra/dev/workers.sh "$stack" serve)
+      ready=(--service-type=notify -p NotifyAccess=all -p KillMode=mixed -p TimeoutStartSec=2400)
+      if [[ $stack == docs ]]; then command=(vp run dev:docs); ready=(--service-type=exec); fi
+      if [[ $stack == range ]]; then : "${RANGE_CATALOG_OWNER:?set the local operator UUID}"; fi
+      systemd-run --user --collect --unit="$unit" --working-directory="$root" "${ready[@]}" \
+        -p TimeoutStopSec=100 --setenv=PATH --setenv="RANGE_CATALOG_OWNER=${RANGE_CATALOG_OWNER:-}" \
+        --setenv="AINIGMA_DEV_OFFERING=${AINIGMA_DEV_OFFERING:-test-course-a-test-course-a-local}" \
+        --setenv="AINIGMA_CHALLENGE_ROOT=${AINIGMA_CHALLENGE_ROOT:-$root/tracks/ainigma-challenges}" \
+        "$(command -v nix)" develop .#range --no-write-lock-file -c "${command[@]}" ;;
+  esac
+done
+if [[ $action == watch ]]; then exec journalctl --user -f -u "ainigma-$key-${target/all/*}.service"; fi

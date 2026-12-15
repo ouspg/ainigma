@@ -75,12 +75,14 @@ stable
 security definer
 set search_path = ''
 begin atomic
-  select private.effective_category_deadline(
-    task.category_id,
-    task.offering_id,
-    p_profile_id
-  )
+  select case when managed.offering_id is null
+    then private.effective_category_deadline(task.category_id, task.offering_id, p_profile_id)
+    else participant.deadline
+  end
   from private.tasks as task
+  left join private.managed_offerings as managed on managed.offering_id = task.offering_id
+  left join private.managed_participants as participant
+    on participant.offering_id = task.offering_id and participant.profile_id = p_profile_id
   where task.id = p_task_id
     and task.offering_id = p_offering_id;
 end;
@@ -277,6 +279,9 @@ begin
       on version.id = task.task_version_id
     where group_row.id = v_group_id
       and group_row.submission_deadline is null
+      and not exists (
+        select 1 from private.managed_offerings where offering_id = task.offering_id
+      )
       and version.backend = 'instance'
   ) then
     raise sqlstate 'PT400' using message = 'instance_task_deadline_required';
@@ -301,6 +306,11 @@ security definer
 set search_path = ''
 as $function$
 begin
+  if old.track_release_id is not null and old.track_release_id is distinct from new.track_release_id
+    and exists (select 1 from private.managed_offerings where offering_id = new.id)
+  then
+    raise sqlstate 'PT409' using message = 'offering_release_pinned';
+  end if;
   update private.tasks as task
   set track_release_id = mapping.track_release_id,
       task_version_id = mapping.task_version_id

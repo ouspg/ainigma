@@ -148,12 +148,25 @@ begin
       and generation.slot = 'pending' and generation.status = 'pending'
       and (
         p_operation_kind <> 'provision_instance'
-        or generation.offering_id = v_host.offering_id
+        or (private.instance_worker_serves_generation(v_host.worker_host_id, generation.generation_id)
+          and (operation.status = 'claimed' or not exists (select from private.managed_participants m
+            where m.profile_id = generation.profile_id)
+            or private.worker_route_ready(v_host.worker_host_id)))
       )
       and private.worker_supports_task_version(v_host.worker_host_id, generation.task_version_id)
       and (
         p_operation_kind <> 'build_task_artifact'
-        or private.task_version_buildable(generation.task_version_id, p_buildable)
+        or (private.worker_builds_release(v_host.worker_host_id, generation.track_release_id)
+          and not exists (select 1 from private.managed_participants m
+            where m.profile_id = generation.profile_id and m.deadline <= statement_timestamp())
+          and case when not exists (select 1 from private.worker_release_registrations b
+            where b.worker_host_id = v_host.worker_host_id and b.process_generation = p_process_generation) then
+            private.task_version_buildable(generation.task_version_id, p_buildable)
+          else exists (
+            select 1 from private.task_versions v
+            where v.id = generation.task_version_id and p_buildable @> jsonb_build_array(
+              jsonb_build_object('track_key', v.track_key, 'task_key', v.task_key, 'version', v.task_version))
+          ) end)
       )
     union all
     select control.control_operation_id, control.offering_id, control.profile_id,
@@ -163,6 +176,7 @@ begin
       on instance.instance_id = control.instance_id
      and instance.instance_incarnation = control.instance_incarnation
     where p_operation_kind = 'cleanup_instance' and instance.worker_host_id = v_host.worker_host_id
+      and private.instance_worker_serves_generation(v_host.worker_host_id, instance.generation_id)
       and (control.status = 'queued' or
         (control.status = 'claimed' and (
           control.lease_expires_at <= clock_timestamp()
@@ -211,6 +225,13 @@ begin
       if p_operation_kind = 'build_task_artifact' then
         select to_jsonb(result) into v_claim
         from private.claim_task_artifact_build(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+        -- One managed profile per run. Replacement builds need the same flag
+        -- scope while normal teaching generations retain generation scope.
+        if exists (select 1 from private.managed_participants as participant
+                   where participant.profile_id = v_candidate.profile_id
+                     and participant.offering_id = v_candidate.offering_id) then
+          v_claim := v_claim || jsonb_build_object('managed_profile_id', v_candidate.profile_id);
+        end if;
       elsif p_operation_kind = 'provision_instance' then
         select to_jsonb(result) into v_claim
         from private.claim_task_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
@@ -262,21 +283,52 @@ begin
     version.task_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
     case when v_host.worker_kind = 'artifact_builder' then release.track_release_digest end,
-    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_ref end,
-    case when v_host.worker_kind = 'instance_worker' then artifact.artifact_digest end,
+    case when v_host.worker_kind = 'instance_worker' then image.image_ref end,
+    case when v_host.worker_kind = 'instance_worker' then image.image_digest end,
     task.track_key::text
   from private.task_generations as generation
   join private.tasks as task on task.id = generation.task_id
   join private.task_versions as version on version.id = generation.task_version_id
   join private.track_releases as release on release.id = generation.track_release_id
-  left join private.task_generation_artifacts as artifact on artifact.generation_id = generation.generation_id
+  left join private.task_instance_images as image on image.generation_id = generation.generation_id
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
+    and (v_host.worker_kind <> 'artifact_builder'
+      or (private.worker_builds_release(v_host.worker_host_id, generation.track_release_id)
+        and not exists (select 1 from private.managed_participants m
+          where m.profile_id = generation.profile_id and m.deadline <= clock_timestamp())))
     and (
       v_host.worker_kind <> 'instance_worker'
-      or generation.offering_id = v_host.offering_id
+      or (image.generation_id is not null
+        and private.instance_worker_serves_generation(v_host.worker_host_id, generation.generation_id))
     )
     and private.worker_supports_task_version(v_host.worker_host_id, version.id);
   if not found then raise sqlstate 'PT404' using message = 'task_work_not_found'; end if;
+end
+$function$;
+
+-- The private layer is already in the committed image. Only the admission
+-- deadline accompanies it across the provision lease boundary.
+create function private.get_task_instance_input(p_operation_id uuid, p_lease_token uuid)
+returns table (image_ref text, image_digest text, deadline_epoch bigint)
+language plpgsql security definer set search_path = ''
+as $function$
+begin
+  select work.image_ref, work.image_digest,
+    case when participant.profile_id is not null then floor(extract(epoch from instance.expires_at))::bigint end
+  into image_ref, image_digest, deadline_epoch
+  from private.get_task_work_input(p_operation_id, p_lease_token) as work
+  join private.task_instances as instance on instance.generation_id = work.generation_id
+  left join private.managed_participants as participant using (profile_id, offering_id)
+  where work.image_ref is not null and instance.state = 'provisioning'
+    and instance.operation_id = p_operation_id and instance.provision_lease_token = p_lease_token
+    and instance.provisioning_deadline_at > clock_timestamp() and instance.expires_at > clock_timestamp();
+  if not found then
+    raise sqlstate 'PT404' using message = 'task_work_not_found';
+  end if;
+  if deadline_epoch is not null and image_ref is distinct from 'sha256:' || image_digest then
+    raise sqlstate 'PT409' using message = 'invalid_managed_image';
+  end if;
+  return next;
 end
 $function$;

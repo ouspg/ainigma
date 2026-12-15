@@ -1,0 +1,28 @@
+<section class="card section-card" id="benchmark" aria-labelledby="benchmark-heading" hidden>
+  <div class="section-header">
+    <h2 id="benchmark-heading">Benchmark selected runs</h2>
+    <div class="button-row">
+      <button class="button secondary" id="benchmark-clear" type="button" disabled>Clear selection</button>
+      <button class="button primary" id="benchmark-submit" type="button" disabled>Score selection</button>
+    </div>
+  </div>
+  <p class="hint">Select runs for one agent in this release. Include unsuccessful runs to account for their resource use.</p>
+  <p class="feedback" id="benchmark-status" role="status"></p>
+  <div id="benchmark-result" hidden>
+    <dl id="benchmark-summary"></dl>
+    <p class="hint">Per-solve values require a solve and complete measurements for the selected runs.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Benchmark resource usage">
+      <table class="comparison-table" aria-label="Resource usage across selected runs">
+        <thead>
+          <tr>
+            <th scope="col">Resource</th>
+            <th scope="col">Measured subtotal</th>
+            <th scope="col">Runs measured</th>
+            <th scope="col">Per solve</th>
+          </tr>
+        </thead>
+        <tbody id="benchmark-rows"></tbody>
+      </table>
+    </div>
+  </div>
+</section>

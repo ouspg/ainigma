@@ -13,7 +13,8 @@ mod podman_cli;
 #[cfg(feature = "smolvm")]
 pub mod smolvm;
 
-use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec, WorkerError};
+use crate::{InstanceId, IsolationProfile, Result, SandboxRuntime, SandboxSpec, WorkerError};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,8 +24,15 @@ pub use podman::PodmanBackend;
 #[cfg(feature = "smolvm")]
 pub use smolvm::SmolVmBackend;
 
-/// The label every sandbox of this worker carries; nothing else is touched.
-pub(crate) const MANAGED_LABEL: (&str, &str) = ("io.ainigma.sandbox.managed", "v1");
+// Only the Podman-only infra/dev build can use the development socket.
+// Builds that include SmolVM (including --all-features) stay local.
+const DEV_PODMAN: bool = cfg!(all(feature = "dev-podman", not(feature = "smolvm")));
+
+/// Keep development inventory separate even when the host runs both workers.
+pub(crate) const MANAGED_LABEL: (&str, &str) = (
+    "io.ainigma.sandbox.managed",
+    if DEV_PODMAN { "dev-v1" } else { "v1" },
+);
 /// The label that records a sandbox's [`SandboxSpec`] as JSON.
 pub(crate) const SPEC_LABEL: &str = "io.ainigma.sandbox.spec";
 
@@ -120,7 +128,7 @@ pub(crate) fn state_dir() -> PathBuf {
 
 /// Verify the declared service through the exact loopback route handed to
 /// ingress. This runs on a bounded provisioning thread, never the async
-/// coordinator. A TCP accept is the runtime-neutral readiness contract.
+/// coordinator. Only the range profile requires HTTP above TCP.
 pub(crate) fn wait_for_loopback_service(spec: &SandboxSpec, runtime: &'static str) -> Result<()> {
     const READY_TIMEOUT: Duration = Duration::from_secs(30);
     wait_for_loopback_service_with_timeout(spec, runtime, READY_TIMEOUT)
@@ -134,19 +142,36 @@ fn wait_for_loopback_service_with_timeout(
     const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
     const RETRY_DELAY: Duration = Duration::from_millis(50);
 
-    let Some(host_port) = spec.service.as_ref().and_then(|service| service.host_port) else {
-        return Ok(());
+    let http = matches!(spec.isolation, IsolationProfile::RangeHttp { .. });
+    let Some(host_port) = spec.host_port() else {
+        return if http {
+            Err(WorkerError::InvalidSpec(
+                "range service port missing".into(),
+            ))
+        } else {
+            Ok(())
+        };
     };
+    let ready_timeout = spec
+        .isolation
+        .remaining()?
+        .unwrap_or(ready_timeout)
+        .min(ready_timeout);
     let address = SocketAddr::from(([127, 0, 0, 1], host_port));
     let deadline = Instant::now() + ready_timeout;
     let mut last_error = None;
     while Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match TcpStream::connect_timeout(&address, remaining.min(PROBE_TIMEOUT)) {
-            Ok(stream) => {
-                drop(stream);
-                return Ok(());
+        let probe_deadline = deadline.min(Instant::now() + PROBE_TIMEOUT);
+        let remaining = probe_deadline.saturating_duration_since(Instant::now());
+        match TcpStream::connect_timeout(&address, remaining).and_then(|stream| {
+            if http {
+                probe_http(stream, probe_deadline)
+            } else {
+                Ok(())
             }
+        }) {
+            Ok(()) if Instant::now() < deadline => return Ok(()),
+            Ok(()) => break,
             Err(error) => last_error = Some(error),
         }
         std::thread::sleep(RETRY_DELAY.min(deadline.saturating_duration_since(Instant::now())));
@@ -154,13 +179,49 @@ fn wait_for_loopback_service_with_timeout(
     Err(crate::WorkerError::SandboxRuntime {
         runtime,
         detail: format!(
-            "service on {address} did not accept a connection within {}s: {}",
+            "service on {address} did not accept {} within {}s: {}",
+            if http {
+                "the HTTP readiness probe"
+            } else {
+                "a connection"
+            },
             ready_timeout.as_secs_f64(),
             last_error
                 .map(|error| error.to_string())
                 .unwrap_or_else(|| "no probe completed".into())
         ),
     })
+}
+
+/// One fixed request to the owned loopback service. There is no redirect,
+/// proxy, DNS resolution, body collection, or target-controlled diagnostic.
+fn probe_http(mut stream: TcpStream, deadline: Instant) -> io::Result<()> {
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
+    };
+    stream.set_write_timeout(Some(remaining()?))?;
+    stream.write_all(b"GET /ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut buffer = [0; 8192];
+    let mut used = 0;
+    while used < buffer.len() {
+        stream.set_read_timeout(Some(remaining()?))?;
+        let n = stream.read(&mut buffer[used..])?;
+        if n == 0 {
+            break;
+        }
+        used += n;
+        let mut headers = [httparse::EMPTY_HEADER; 32];
+        let mut response = httparse::Response::new(&mut headers);
+        match response.parse(&buffer[..used]) {
+            Ok(httparse::Status::Partial) => continue,
+            Ok(httparse::Status::Complete(_)) if response.code == Some(200) => return Ok(()),
+            _ => break,
+        }
+    }
+    Err(io::Error::other("expected HTTP 200 on /ready"))
 }
 
 #[cfg(test)]
@@ -236,11 +297,81 @@ mod tests {
         .unwrap();
     }
 
+    fn range_spec(listener: &std::net::TcpListener) -> SandboxSpec {
+        let mut spec = service_spec(Some(listener.local_addr().unwrap().port()));
+        spec.isolation = IsolationProfile::RangeHttp {
+            deadline_epoch: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 60,
+        };
+        spec
+    }
+
+    // BE-EXT-04. A TCP accept is insufficient for the HTTP fixture.
+    #[test]
+    fn range_readiness_requires_a_complete_http_200_and_never_redirects() {
+        let other = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        other.set_nonblocking(true).unwrap();
+        let redirect = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{}/ready\r\n\r\n",
+            other.local_addr().unwrap()
+        );
+        for (response, ready) in [
+            ("HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n", true),
+            ("HTTP/1.1 503 marker\r\n\r\n", false),
+            ("HTTP/1.1 200 OK\r\n", false),
+            (&redirect, false),
+        ] {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let spec = range_spec(&listener);
+            let result = std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(1)))
+                        .unwrap();
+                    use std::io::BufRead;
+                    let mut request = io::BufReader::new(&stream).lines();
+                    assert_eq!(request.next().unwrap().unwrap(), "GET /ready HTTP/1.1");
+                    assert!(request.any(|line| line.unwrap().is_empty()));
+                    stream.write_all(response.as_bytes()).unwrap();
+                });
+                wait_for_loopback_service_with_timeout(&spec, "test", Duration::from_millis(150))
+            });
+            assert_eq!(result.is_ok(), ready);
+            if let Err(error) = result {
+                assert!(!error.to_string().contains("marker"));
+            }
+        }
+        assert_eq!(
+            other.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn a_silent_http_service_cannot_hold_up_the_worker() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let start = Instant::now();
+        assert!(
+            wait_for_loopback_service_with_timeout(
+                &range_spec(&listener),
+                "test",
+                Duration::from_millis(50)
+            )
+            .is_err()
+        );
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
     #[test]
     fn readiness_fails_closed_when_the_service_is_absent() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        // Reserve the port without listening so a concurrent test cannot claim it.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let port = socket.local_addr().unwrap().port();
         let error = wait_for_loopback_service_with_timeout(
             &service_spec(Some(port)),
             "test",

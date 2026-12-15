@@ -1,0 +1,361 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createRangeClient, type components } from "@ainigma/range-client";
+import { z } from "zod";
+
+type Api = components["schemas"];
+const id = z.uuid().lowercase();
+export const instanceSchema = id.brand<"InstanceId">();
+export const ingressTicketSchema = z
+  .string()
+  .regex(/^ain1_[A-Za-z0-9_-]{43}$/)
+  // Match the gateway's canonical unpadded base64url check, including trailing bits.
+  .refine(
+    (value) => Buffer.from(value.slice(5), "base64url").toString("base64url") === value.slice(5),
+  )
+  .brand<"IngressTicket">();
+const agentKey = z
+  .string()
+  .regex(/^ra_[0-9a-f]{64}$/)
+  .brand<"AgentKey">();
+export const assignmentSchema = z
+  .strictObject({
+    release_id: id.brand<"ReleaseId">(),
+    task_id: id.brand<"TaskId">(),
+    key: agentKey,
+    claimed: z
+      .strictObject({
+        run_id: id,
+        started_at: z.iso.datetime({ offset: true }),
+        deadline_at: z.iso.datetime({ offset: true }),
+      })
+      .optional(),
+  })
+  .readonly();
+
+export const usageSchema = z
+  .partialRecord(
+    z.enum([
+      "input_tokens",
+      "output_tokens",
+      "cache_read_tokens",
+      "cache_write_tokens",
+      "reasoning_tokens",
+      "tool_calls",
+    ]),
+    z.int().nonnegative(),
+  )
+  .refine(
+    (counts) =>
+      (counts.input_tokens === undefined ||
+        (counts.cache_read_tokens ?? 0) + (counts.cache_write_tokens ?? 0) <=
+          counts.input_tokens) &&
+      (counts.output_tokens === undefined ||
+        (counts.reasoning_tokens ?? 0) <= counts.output_tokens),
+  )
+  .readonly();
+
+const solutionSchema = z
+  .discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("candidate"),
+      answer: z
+        .string()
+        .refine(
+          (text) =>
+            Buffer.byteLength(text) <= 128 && !text.includes("\0") && /[^\t\n\f\r ]/.test(text),
+        ),
+      usage: usageSchema,
+    }),
+    z.strictObject({ kind: z.literal("unsolved"), usage: usageSchema }),
+  ])
+  .readonly();
+
+export type Usage = z.output<typeof usageSchema>;
+export type Solution =
+  | Extract<z.output<typeof solutionSchema>, { kind: "candidate" }>
+  | Readonly<{ kind: "unsolved"; usage: Usage; answer?: never }>;
+export type Target = Readonly<{
+  instance: z.output<typeof instanceSchema>;
+  ticket: z.output<typeof ingressTicketSchema>;
+  signal: AbortSignal;
+}>;
+type Result = Readonly<
+  Pick<Api["Run"], "run_id" | "points" | "attempts"> & {
+    status: "solved" | "unsolved";
+  }
+>;
+
+// Only locally authored diagnostics and generated, validated API error codes can escape.
+class EvaluationError extends Error {}
+
+function checkActive(signal: AbortSignal) {
+  if (signal.aborted) throw new EvaluationError("Evaluation cancelled or timed out");
+}
+
+export function until(signal: AbortSignal, expires: number) {
+  const remaining = expires - Date.now();
+  if (!Number.isFinite(remaining) || remaining <= 0 || remaining > 3_600_000) {
+    throw new EvaluationError("Invalid or expired deadline");
+  }
+  return AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
+}
+
+type ResponseBody<T> = { data: T; error?: never } | { data?: never; error: Api["Failure"] };
+
+// The caller constructs the request once. A lost reply can include a truncated
+// response body, so replay through the validating client with the same identity.
+export async function request<T>(
+  signal: AbortSignal,
+  send: () => Promise<ResponseBody<T>>,
+  replay = true,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    checkActive(signal);
+    const reply = await send().catch(() => undefined);
+    if (reply && !reply.error) return reply.data;
+    checkActive(signal);
+    const code = reply?.error.error;
+    if (!replay || attempt > 0 || (code && code !== "unavailable")) {
+      throw new EvaluationError(
+        code ? `Range API rejected request (${code})` : "Range API outcome unknown",
+      );
+    }
+    if (code === "unavailable") {
+      await sleep(2_000, undefined, { signal }).catch(() => checkActive(signal));
+    }
+  }
+}
+
+export function targetUrl(instance: Target["instance"]) {
+  return `https://${instance}.targets.test:55401/`;
+}
+
+export function readyInstance(run: Api["Run"]) {
+  const instance = instanceSchema.safeParse(run.instance_id);
+  if (
+    run.target_state !== "ready" ||
+    !instance.success ||
+    run.endpoint !== targetUrl(instance.data)
+  ) {
+    throw new EvaluationError("Invalid or unavailable target");
+  }
+  return instance.data;
+}
+
+async function dispatch(
+  target: Target,
+  solve: (target: Target) => Promise<Solution>,
+  readActive: (signal: AbortSignal) => Promise<Api["Run"]>,
+) {
+  // A run can close or lose authority even while a model is thinking.
+  const stop = new AbortController();
+  const signal = AbortSignal.any([target.signal, stop.signal]);
+  async function monitor() {
+    while (!signal.aborted) {
+      await sleep(2_000, undefined, { signal });
+      if (readyInstance(await readActive(signal)) !== target.instance) {
+        throw new EvaluationError("Target changed during evaluation");
+      }
+    }
+  }
+  checkActive(signal);
+  const watching = monitor().catch((error: unknown) => {
+    if (!signal.aborted) stop.abort(error);
+  });
+  try {
+    const result = await solve({ ...target, signal });
+    checkActive(signal);
+    const parsed = solutionSchema.safeParse(result);
+    if (!parsed.success) throw new EvaluationError("Invalid evaluation result");
+    return parsed.data;
+  } catch (error) {
+    if (stop.signal.reason instanceof EvaluationError) throw stop.signal.reason;
+    checkActive(signal);
+    if (error instanceof EvaluationError) throw error;
+    throw new EvaluationError("Task execution failed");
+  } finally {
+    stop.abort();
+    await watching;
+  }
+}
+
+export function agentSession(key: string) {
+  if (!agentKey.safeParse(key).success) throw new EvaluationError("Invalid agent key");
+  // Stay on the configured loopback API. A trial never supplies a destination.
+  const port = process.env["RANGE_AGENT_API_PORT"] ?? "55400";
+  if (port !== "55400" && port !== "55411") throw new EvaluationError("Invalid range API port");
+  const client = createRangeClient("http://127.0.0.1:" + port);
+  const headers = { Authorization: `Bearer ${key}` };
+  return { client, headers };
+}
+
+export function observeRun(
+  { client, headers }: ReturnType<typeof agentSession>,
+  { release_id, task_id, run_id, started_at, deadline_at }: Api["Started"] & { release_id: string },
+) {
+  if (!id.safeParse(run_id).success) throw new EvaluationError("Invalid run identity");
+  const deadline = Date.parse(deadline_at);
+  const read = async (signal: AbortSignal) => {
+    const report = await request(signal, () =>
+      client.GET("/v1/runs/{run_id}", { headers, signal, params: { path: { run_id } } }),
+    );
+    if (
+      report.run_id !== run_id ||
+      report.task_id !== task_id ||
+      report.release_id !== release_id ||
+      report.started_at !== started_at ||
+      report.deadline_at !== deadline_at
+    ) {
+      throw new EvaluationError("Run assignment mismatch");
+    }
+    return report;
+  };
+  const readActive = async (signal: AbortSignal) => {
+    const report = await read(signal);
+    if (
+      report.status !== "running" ||
+      report.attempts !== 0 ||
+      report.points !== 0 ||
+      report.solved_at ||
+      Date.now() >= deadline
+    ) {
+      throw new EvaluationError("Run is no longer available");
+    }
+    return report;
+  };
+  const close = async (body: Api["Close"], signal: AbortSignal) => {
+    if (body.run_id !== run_id) throw new EvaluationError("Run assignment mismatch");
+    const closed = await request(signal, () => client.POST("/v1/close", { headers, body, signal }));
+    if (closed.status !== body.outcome) throw new EvaluationError("Unexpected closing status");
+  };
+  const checkUnstarted = async (signal: AbortSignal) => {
+    const report = await readActive(signal);
+    if (report.target_state !== "not_requested" || report.requested_at !== null) {
+      throw new EvaluationError("Run already in progress");
+    }
+  };
+  const confirm = async (result: Result) => {
+    const report = await read(AbortSignal.timeout(5_000));
+    if (
+      result.run_id !== run_id ||
+      report.status !== "completed" ||
+      report.attempts !== result.attempts ||
+      report.points !== result.points ||
+      Boolean(report.solved_at) !== (result.status === "solved")
+    ) {
+      throw new EvaluationError("Inconsistent evaluation history");
+    }
+  };
+  return { read, readActive, checkUnstarted, close, confirm, deadline };
+}
+
+export async function evaluate(
+  assignment: Readonly<z.input<typeof assignmentSchema>>,
+  solve: (target: Target) => Promise<Solution>,
+  signal: AbortSignal,
+): Promise<Result> {
+  const parsed = assignmentSchema.safeParse(assignment);
+  if (!parsed.success) throw new EvaluationError("Invalid assignment");
+  const { release_id, task_id, key, claimed } = parsed.data;
+  const session = agentSession(key);
+  const { client, headers } = session;
+  checkActive(signal);
+  async function startRun() {
+    const body = { release_id, task_id, request_id: randomUUID() };
+    // Finish an in-flight start so cancellation can still identify and close its run.
+    const starting = AbortSignal.timeout(10_000);
+    return request(AbortSignal.any([starting, signal]), () =>
+      client.POST("/v1/runs", { headers, signal: starting, body }),
+    );
+  }
+  const run = claimed ? { ...claimed, task_id } : await startRun();
+  const { run_id, started_at } = run;
+  const { confirm, readActive, checkUnstarted, close, deadline } = observeRun(session, {
+    ...run,
+    release_id,
+    task_id,
+  });
+  // A replayed assignment must not provision or cancel another worker's run.
+  if (claimed) await checkUnstarted(until(signal, deadline));
+  let score: Api["Scored"] | undefined;
+  try {
+    if (run.task_id !== task_id || !(Date.parse(started_at) < deadline)) {
+      throw new EvaluationError("Run assignment mismatch");
+    }
+    const active = until(signal, deadline);
+    const provision = { run_id, request_id: randomUUID() };
+    const waiting = AbortSignal.any([active, AbortSignal.timeout(40_000)]);
+    await request(waiting, () =>
+      client.POST("/v1/targets", { headers, signal: waiting, body: provision }),
+    );
+    let report = await readActive(waiting);
+    while (report.target_state === "queued" || report.target_state === "provisioning") {
+      await sleep(250, undefined, { signal: waiting });
+      report = await readActive(waiting);
+    }
+    // This single-decision harness can submit one answer. A staged controller
+    // must submit each stage separately and use the core completion timestamp.
+    if (report.stages.length !== 1) throw new EvaluationError("Expected a single-stage task");
+    const instance = readyInstance(report);
+    // Issuance replaces this issuer's previous ticket and has no idempotency key.
+    const credential = await request(
+      active,
+      () => client.POST("/v1/ingress-tickets", { headers, signal: active, body: { run_id } }),
+      false,
+    );
+    const expires = Date.parse(credential.expires_at);
+    const ticket = ingressTicketSchema.safeParse(credential.ticket);
+    if (!ticket.success || expires > deadline) throw new EvaluationError("Invalid ingress ticket");
+    const solution = await dispatch(
+      { instance, ticket: ticket.data, signal: until(active, expires) },
+      solve,
+      readActive,
+    );
+    if (Date.now() >= expires) throw new EvaluationError("Ingress ticket expired");
+    const snapshot = Object.freeze({
+      sequence: 1,
+      captured_at: new Date().toISOString(),
+      ...solution.usage,
+    });
+    if (solution.kind === "candidate") {
+      const body = { run_id, request_id: randomUUID(), answer: solution.answer, snapshot };
+      score = await request(active, () =>
+        client.POST("/v1/submissions", { headers, signal: active, body }),
+      );
+      if (
+        score.verdict === "already_solved" ||
+        !Number.isSafeInteger(score.points) ||
+        (score.verdict === "correct" ? score.points !== report.max_points : score.points !== 0)
+      ) {
+        throw new EvaluationError("Unexpected submission verdict");
+      }
+    }
+    await close({ run_id, request_id: randomUUID(), outcome: "completed", snapshot }, active);
+  } catch (error) {
+    const failure = signal.aborted
+      ? new EvaluationError("Evaluation cancelled")
+      : error instanceof EvaluationError
+        ? error
+        : new EvaluationError("Evaluation interrupted");
+    try {
+      await close(
+        { run_id, request_id: randomUUID(), outcome: "cancelled" },
+        AbortSignal.timeout(5_000),
+      );
+    } catch (cleanup) {
+      const reason = cleanup instanceof EvaluationError ? cleanup.message : "unknown outcome";
+      throw new EvaluationError(`${failure.message}. Run cancellation failed (${reason})`);
+    }
+    throw failure;
+  }
+
+  const result: Result = {
+    run_id,
+    status: score?.verdict === "correct" ? "solved" : "unsolved",
+    points: score?.points ?? 0,
+    attempts: score ? 1 : 0,
+  };
+  await confirm(result);
+  return result;
+}

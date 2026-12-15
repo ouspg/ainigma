@@ -1,9 +1,75 @@
 # Ainigma cyber range
 
-The range will compare external agents on the same versioned tasks. Operators will see what each agent solved, how long it took, how many tokens and tool calls it used and how much input came from cache. The [custom harness](docs/specs/agent-harness.md#tool-and-http-activity) records individual tool calls and HTTP attempts so operators can [rebuild reports offline](docs/specs/benchmark.md#reproducing-a-result).
+The operator console signs in through the [Rust API](../crates/ainigma-range-api/README.md) with a password and enrolled TOTP factor. Operators can publish registered catalogs, manage agents and credentials, review activity and standings, and cancel runs. The API serves the built console and enforces authorization. [OpenAPI](openapi.json) and the [TypeScript client](client/) are generated from the Rust routes.
 
-**Start with [one complete evaluation](docs/specs/platform-backend.md#11-implementation-sequence).** The [range Supabase project](supabase/) already loads Ainigma core in its own database. The API, operator app, evaluation runner and range-specific worker capabilities are planned. Use a disposable task and the [local workers](../infra/dev/README.md) to prove the path from publication to scoring and cleanup.
+## Run the local fixture
 
-The [benchmark plan](docs/specs/benchmark.md) covers products, harnesses and models. The first MVP uses direct inference and lightweight [runner telemetry adapters](docs/specs/agent-harness.md). The [inference proxy](docs/specs/benchmark.md#3-inference-proxy) is optional and deferred until after the MVP. [Token price estimates](docs/specs/platform-backend.md#85-token-pricing) work independently of the proxy.
+Use the Linux range development shell. It provides rootless Podman, podman-compose, Bubblewrap, Chromium and Playwright. See the [shared development stack](../infra/dev/README.md) for the range API and workers.
 
-See the [plan and decision boundaries](docs/specs/README.md), [current core constraints](docs/specs/README.md#what-the-range-adds-to-ainigma) and [test plan](docs/specs/test-plan.md).
+```sh
+nix develop .#range -c vp install --frozen-lockfile
+nix develop .#range -c vp run range:e2e
+nix develop .#range -c vp run range:supabase:test:workers
+nix develop .#range -c vp run range:test:registration # opt-in registration suite
+```
+
+The [test catalog](tests/challenges/) uses no challenge repository, solution or LLM. [Preparation](tests/challenges/prepare.sh) packages two TOML tracks with the same static HTTP image recipe. A shared task key and different receipt formats test release routing; single and weighted stages test scoring; variant markers test build parameters through browser ingress. Only the builder supplies answers. The target ignores deadlines so expiry must come from the runtime. The suites publish these packages and request targets through the real API and workers in a disposable project.
+
+The end-to-end test needs free ports 58320–58329 for Supabase, 55400 for the API, 55401 for the HTTPS gateway and 31338 for ingress. Keep the test's worker and database available until cleanup completes. It runs one fixture at a time and retains shared compiler caches.
+
+Run the database suites separately on freshly migrated local projects before registering development workers. Each command uses a temporary rootless Podman socket for the Supabase CLI.
+
+```sh
+nix develop .#range -c bash infra/dev/podman.sh vp run range:supabase:test
+nix develop .#range -c bash infra/dev/podman.sh vp run supabase:test
+```
+
+## Registration and execution
+
+The range Supabase project loads [shared core](../supabase/schemas/core/) and [range schemas](supabase/schemas/range/). The [artifact builder](../crates/ainigma-artifact-builder/README.md) discovers schema 3 contracts in `<root>/*/challenge.toml`, snapshots their declared inputs and registers all manifests in one transaction. Maintenance grants the host a `source_catalog` for a collection or a `source_track` for one authorized track.
+
+Operators inspect `GET /v1/challenges` and publish a registered `manifest_digest` through `POST /v1/publish`. Catalog entries and release history include `track_key`. Follow `next_after` with `?after=<digest>` for additional catalog pages. Publication creates the release and offering. Image building begins only after a target request. New runs require a live builder and a route from authorized ingress to a live, compatible sandbox worker. Workers send heartbeats every 10 seconds. A report more than 35 seconds old is stale.
+
+PostgreSQL leases the build to a matching artifact builder. The builder gives the entrypoint private, per-run flag files. The entrypoint can use a Containerfile, a Nix flake or both. It keeps reusable layers free of flags and puts each generation’s private data in a final image layer. The builder checks the local image ID and generation label, registers stage verifiers and commits the image. The sandbox starts the committed image and checks its identity before reuse. Both workers need the same private Podman image store. Keep the builder salt stable across restarts. `PEPPER_KEY_ID` is the registration ID returned by `register_task_verifier_pepper`, distinct from the secret UUID in Vault.
+
+The agent requests a ticket for its ready target through the API. Ingress checks the issuing key, participant and instance for each HTTPS exchange. The reverse proxy has no database credentials. See the [local deployment guide](../infra/dev/README.md) for running the stack with an authorized contract.
+
+## Use operator chat
+
+Follow the [shared development stack instructions](../infra/dev/README.md#range) to provision the local operator and start the API. In the operator console, sign in and select **Chat** in the bottom right. The gear opens **Chat settings**. Choose a connected model to use your subscription or credits, or stay on **Local guide** for free. To connect a subscription, follow **Manage models & subscriptions**. Changing the chat model clears the conversation.
+
+Try “Go to Releases”, then “What can I do here?”. Chat stays open as you browse. Minimize preserves your conversation and model. Close clears the conversation. To change evaluation settings, try “List models” or “Use Codex”. Review or undo the change in **Evaluations**. These settings are independent of the chat model and never start a run.
+
+The browser recognizes [a fixed set of setup requests](docs/specs/platform-ui.md#21-restricted-chat-controls). Unrecognized requests stay local. The model receives only an allowlisted section enum, its static guidance and one approved intent. URLs, record identifiers or presence, dynamic page contents, raw questions, earlier replies and evaluation data stay out of the prompt. Navigation aborts pending replies. Sign-out and session expiry reset chat. Only the operator can manage credentials or start work.
+
+## Managing agents and reading results
+
+Use **Models & harnesses** to connect a subscription or an [approved compatible endpoint](../crates/ainigma-range-api/compatible.md) and review the catalog. The [credential storage policy](docs/specs/platform-backend.md#45-external-credential-storage) covers subscription tokens, provider keys and service passwords in Supabase Vault. **Releases** shows the pinned challenge versions and changes for each publication.
+
+In **Evaluations**, choose a release, agent and challenges. Set a model, compatible harness, thinking level, repetition count and timeout. To compare several configurations, add each to the plan before selecting **Start evaluation**. This queues trials; it does not launch a runner. Each timer starts when an agent claims its trial. The [standalone, challenge-independent runner](../packages/range-evaluation-runner/TODO.md) is TODO. If a launch response is lost, retry the same request. Open a saved evaluation for per-challenge averages and links to each run. Older releases require their retained artifacts and an available worker assigned to that offering.
+
+In **Run detail**, expand a snapshot under **Measurement history and attempts** to inspect counters, receipt time and linked submission outcomes. The view omits submitted answers. Earlier pages use the last observed sequence as the cursor.
+
+Open **Agents & keys** to register an agent or find one on your track. The directory and key history load in pages of 50. Agent details also show the latest 20 runs you can view. Older credentials may have an unknown creation date. Last use records successful authenticated agent API requests.
+
+Only give operator access to people trusted to act for all agents on that track. A new key can continue the agent's ordinary runs. Each evaluation trial is bound to the key that claimed it. Viewing results as an operator also requires staff access to the offering. Changing an operator's track or disabling the account invalidates existing console sessions.
+
+Give each key a recognizable name. Keys expire after 30 days by default, with a choice of 1–365 days. Save the secret when it appears. If the response is lost, refresh the key history and revoke any unclaimed key before issuing another. Rotation retires the old key and its ingress tickets in the same transaction that issues the replacement. Disabling an agent permanently revokes all its keys. Running evaluations keep their deadlines and expire automatically.
+
+Standings rank completed and expired runs by points within each task in the release. Ties share a rank. The console displays the top 100 and lists the latest 25 running and 25 cancelled runs separately, with totals for all three groups. Run details show elapsed time, the first target request, readiness and solve times, ingress admissions and the latest reported token usage. The request count includes each authorized ingress admission even if delivery later fails.
+
+Open a run to view its 50 most recent lifecycle events, with timestamps and actor roles. The history omits model text, answers and credentials. **Cancel run** asks for confirmation, ends access and requests target cleanup. Refresh to confirm the target has stopped. Cancelled runs do not receive a rank.
+
+Select two ranked runs of the same task and release to compare them side by side. Provisioning includes the wait from the first accepted request until the target became ready. Time to solve starts at first readiness. Elapsed time to solve starts when the run begins. An unsolved run shows how long its target was observed after readiness, capped at run end. Uncached input includes cache writes and excludes cache reads. Missing measurements stay unknown.
+
+Select runs by one agent in a release and use **Score selection** to inspect resource use. The Rust API divides each resource total across all selected runs, including unsuccessful work, by the number of solves. The cache hit rate is total cache reads divided by total input tokens. A measured zero counts toward coverage. Incomplete measurements, unfinished selections and zero solves leave the corresponding per-solve costs unavailable. These measurements do not affect task points or rank. This is a descriptive view of the selection. It cannot establish that all planned trials were included.
+
+## Development scope
+
+See the [implementation review](docs/implementation-status.md) for what the tests establish and the remaining acceptance checks.
+
+The [range database](supabase/schemas/range/) loads core and the range module. See the [schema workflow](../supabase/README.md#cyber-range-project) for development outside the disposable evaluation. For local API, builder and worker setup, use the [shared development stack](../infra/dev/README.md).
+
+Each release supports up to 64 approved tasks. A run is bound to one task for its lifetime. Authenticated console interactions require JavaScript. Only the live evaluation requires an inference provider. The local stack runs without VMs, publisher automation or Pulumi.
+
+The [specifications](docs/specs/README.md) describe further work including operator assistance, holdouts, coordinated trials, inference provenance and [benchmark reporting](docs/specs/benchmark.md). The fixture's synthetic measurements do not support model comparisons.

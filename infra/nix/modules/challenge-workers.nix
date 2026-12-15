@@ -91,8 +91,8 @@ in
       type = lib.types.nullOr lib.types.path;
       default = null;
       description = ''
-        The `smolvm` engine binary the SmolVM runtime drives, of the same minor
-        version as the worker's `smolmachines` SDK. Required by that runtime:
+        The `smolvm` engine binary the SmolVM runtime drives, with the same major and minor
+        version and at least the patch level of the worker's `smolmachines` SDK. Required by that runtime:
         the worker never downloads an engine at runtime.
       '';
     };
@@ -529,7 +529,9 @@ in
             exit 0
             ;;
         esac
-        ${pkgs.podman}/bin/podman --remote=false image prune --force --filter dangling=true
+        # A committed image may have no container yet while provisioning is
+        # still queued. Only the owner of the generation may retire it.
+        ${pkgs.podman}/bin/podman --remote=false image prune --force --filter dangling=true --filter 'label!=io.ainigma.generation'
         # Keep the label in sync with MANAGED_LABEL/MANAGED_VALUE in
         # crates/ainigma-sandbox-worker/src/sandbox/podman.rs.
         ${pkgs.podman}/bin/podman --remote=false network prune --force --filter label=io.ainigma.sandbox.managed=v1

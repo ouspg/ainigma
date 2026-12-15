@@ -5,8 +5,9 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
-const clientDirectory = join(webRoot, "dist/client/_astro");
-const serverDirectory = join(webRoot, "dist/server");
+const dist = process.env.AINIGMA_DEV_DIST ?? join(webRoot, "dist");
+const clientDirectory = join(dist, "client/_astro");
+const serverDirectory = join(dist, "server");
 const budgetFile = join(webRoot, "baselines/client-bundles.json");
 
 const componentEntries = {
@@ -88,12 +89,17 @@ function readBuildManifest() {
     if (start < 0) return [];
     const end = source.indexOf(");\nvar manifestRoutes", start);
     if (end < 0) fail(`Found an unrecognized serialized build manifest in ${file}.`);
-    return [source.slice(start + prefix.length, end)];
+    const args = source.slice(start + prefix.length, end);
+    return [args.replace(/, void 0, import\.meta\.url$/, "")];
   });
   if (manifests.length !== 1) {
     fail(`Expected one serialized Astro build manifest, found ${manifests.length}.`);
   }
-  return JSON.parse(manifests[0]);
+  try {
+    return JSON.parse(manifests[0]);
+  } catch {
+    fail("Could not parse the serialized Astro build manifest.");
+  }
 }
 
 function findEntry(entryModules, suffix) {
@@ -105,7 +111,7 @@ function findEntry(entryModules, suffix) {
 }
 
 function toClientFile(assetPath) {
-  const file = join(webRoot, "dist/client", assetPath);
+  const file = join(dist, "client", assetPath);
   if (!existsSync(file)) fail(`Build manifest references missing client asset ${assetPath}.`);
   return file;
 }
@@ -218,7 +224,7 @@ function assertInlineScriptsAreAllowed(relativePath, html) {
 
 function assertStaticPages() {
   for (const relativePath of staticPagesWithoutIslands) {
-    const file = join(webRoot, "dist/client", relativePath);
+    const file = join(dist, "client", relativePath);
     if (!existsSync(file)) fail(`Missing prerendered page ${file}.`);
     const html = readFileSync(file, "utf8");
     if (html.includes("<astro-island")) {

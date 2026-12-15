@@ -1,4 +1,4 @@
-//! Bounded local Podman command execution shared by both runtime backends.
+//! Bounded Podman command execution shared by both runtime backends.
 
 use crate::{Result, WorkerError};
 use std::io::Read;
@@ -32,12 +32,24 @@ impl CommandOutput {
     }
 }
 
-pub(crate) fn run_podman(args: &[&str], timeout: Duration) -> Result<CommandOutput> {
+fn podman_command(args: &[&str]) -> Command {
     let mut command = Command::new("podman");
-    // Never allow CONTAINER_HOST to redirect worker-owned lifecycle state to
-    // another machine.
-    command.arg("--remote=false").args(args);
-    run_command(command, timeout, &args.join(" "))
+    // The build selects the endpoint. Environment variables must never
+    // redirect worker-owned lifecycle state to another Podman store.
+    command
+        .env_remove("CONTAINER_HOST")
+        .env_remove("CONTAINER_CONNECTION");
+    if super::DEV_PODMAN {
+        command.args(["--remote", "--url", "unix:///run/ainigma-dev/podman.sock"]);
+    } else {
+        command.arg("--remote=false");
+    }
+    command.args(args);
+    command
+}
+
+pub(crate) fn run_podman(args: &[&str], timeout: Duration) -> Result<CommandOutput> {
+    run_command(podman_command(args), timeout, &args.join(" "))
 }
 
 fn run_command(mut command: Command, timeout: Duration, operation: &str) -> Result<CommandOutput> {
@@ -154,11 +166,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn podman_endpoint_is_fixed_at_build_time() {
+        let command = podman_command(&["container", "ls"]);
+        let args = command.get_args().collect::<Vec<_>>();
+        if cfg!(all(feature = "dev-podman", not(feature = "smolvm"))) {
+            assert_eq!(
+                args,
+                [
+                    "--remote",
+                    "--url",
+                    "unix:///run/ainigma-dev/podman.sock",
+                    "container",
+                    "ls"
+                ]
+            );
+        } else {
+            assert_eq!(args, ["--remote=false", "container", "ls"]);
+        }
+        for key in ["CONTAINER_HOST", "CONTAINER_CONNECTION"] {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(name, value)| name == key && value.is_none())
+            );
+        }
+    }
+
+    #[test]
     fn command_timeout_kills_and_reaps_the_process_group() {
-        let mut command = Command::new("/bin/sleep");
+        let mut command = Command::new("sleep");
         command.arg("10");
         let start = Instant::now();
-        assert!(run_command(command, Duration::from_millis(50), "sleep 10").is_err());
+        let error = run_command(command, Duration::from_millis(50), "sleep 10")
+            .expect_err("child should time out");
+        assert!(error.to_string().contains("exceeded"));
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 

@@ -1,9 +1,9 @@
 //! SmolVM sandbox backend, driven through the `smolmachines` SDK.
 //!
-//! The SDK runs the `smolvm` engine as a separate program of its own minor
-//! version: `SMOLVM` names it explicitly; otherwise the SDK uses an installed
-//! engine of that version, or fetches the matching release and checks it
-//! against the release's checksums. A deployment sets `SMOLVM` and
+//! The SDK runs the `smolvm` engine as a separate program. `SMOLVM` names an
+//! explicit engine. Otherwise the SDK finds a compatible installation or
+//! fetches the matching release and checks it against the release's
+//! checksums. A deployment sets `SMOLVM` and
 //! `SMOLMACHINES_NO_DOWNLOAD=1`, so a worker never downloads code at runtime.
 //!
 //! Machines outlive this process. The engine's own machine record, filtered by
@@ -45,8 +45,8 @@ pub(crate) struct PreparedImage {
     pub launch: Option<ImageLaunch>,
 }
 
-/// The engine this worker drives. Resolving it at startup makes a missing or
-/// incompatible engine stop the worker before it claims any work.
+/// Resolve the engine before claiming work. Deployments that set `SMOLVM`
+/// are responsible for providing a compatible binary.
 pub fn engine() -> Result<PathBuf> {
     Ok(smolmachines::engine_cli()?)
 }
@@ -91,12 +91,8 @@ fn ports(spec: &SandboxSpec) -> Vec<Port> {
         .collect()
 }
 
-/// Everything a machine is created from that must not differ when a running
-/// machine is reused, as one digest.
-/// The engine arguments that create this sandbox's machine. The SDK's
-/// builder drops the overlay size for local machines (smolmachines 1.36.1),
-/// which would leave the engine's larger default overlay in place of the
-/// worker's storage accounting, so creation names every flag itself.
+/// The SDK's local builder omits the overlay size. Pass it explicitly so
+/// the engine's larger default cannot exceed the worker's storage accounting.
 fn create_args(spec: &SandboxSpec, image: &PreparedImage) -> Result<Vec<String>> {
     let source = image.source.to_str().ok_or_else(|| {
         WorkerError::InvalidSpec(format!(

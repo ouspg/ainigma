@@ -78,6 +78,7 @@ begin
   from public.offerings as offering
   where offering.track_key = v_track_key
     and offering.status <> 'archived'
+    and not exists (select 1 from private.managed_offerings where offering_id = offering.id)
     and offering.track_release_id is distinct from p_track_release_id
   order by offering.id
   for no key update;
@@ -86,6 +87,7 @@ begin
   set track_release_id = p_track_release_id
   where offering.track_key = v_track_key
     and offering.status <> 'archived'
+    and not exists (select 1 from private.managed_offerings where offering_id = offering.id)
     and offering.track_release_id is distinct from p_track_release_id;
 
   get diagnostics v_updated_count = row_count;

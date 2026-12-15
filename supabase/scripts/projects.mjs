@@ -13,7 +13,7 @@ export const modules = {
 /** Each project's working directory (the folder holding `supabase/`) and its modules. */
 export const projects = {
   ainigma: { workdir: ".", modules: ["core", "teaching"] },
-  range: { workdir: "cyber-range", modules: ["core"] },
+  range: { workdir: "cyber-range", modules: ["core", "range"] },
 };
 
 /** The project named by `--project <name>`, defaulting to Ainigma. */

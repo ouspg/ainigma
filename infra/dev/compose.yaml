@@ -2,63 +2,129 @@
 name: ${AINIGMA_DEV_PROJECT:-ainigma-dev}
 
 x-runtime: &runtime
-  image: ${AINIGMA_DEV_PROJECT:-ainigma-dev}-runtime
+  image: localhost/ainigma-dev-runtime
+  pull_policy: never
   build:
     context: .
     target: runtime
   init: true
-  networks: [supabase]
+  network_mode: host
+  security_opt: ["no-new-privileges:true", "label=disable"]
   environment: &runtime-environment
-    AINIGMA_DEV_DATABASE_HOST: ${AINIGMA_DEV_DATABASE_HOST:-supabase_db_supabase}
-    AINIGMA_SANDBOX_CHALLENGE_SOCKET: /run/ainigma-challenge/worker.sock
+    AINIGMA_DEV_DATABASE_HOST: "127.0.0.1"
+    AINIGMA_DEV_DATABASE_PORT: ${AINIGMA_DEV_DATABASE_PORT:-54322}
+    AINIGMA_SANDBOX_CHALLENGE_SOCKET: ${AINIGMA_DEV_CHALLENGE_SOCKET:-/run/ainigma-challenge/worker.sock}
     RUST_LOG: ${RUST_LOG:-info}
 
+x-engine-socket: &podman
+  type: bind
+  source: ${AINIGMA_DEV_PODMAN_SOCKET:?use infra/dev/podman.sh}
+  target: /run/ainigma-dev/podman.sock
+  read_only: true
+  bind: { create_host_path: false }
+
 services:
+  # Optional live operator console. The API and test stack use separate ports.
+  range-web:
+    profiles: [console]
+    image: docker.io/library/node:24.22.3-bookworm-slim@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1
+    network_mode: host
+    working_dir: /workspace/apps/range-web
+    command: ["/workspace/node_modules/.bin/vp", "run", "dev"]
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true", "label=disable"]
+    environment:
+      HOME: /tmp
+      PATH: /workspace/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+      ASTRO_TELEMETRY_DISABLED: "1"
+    volumes:
+      - ../../node_modules:/workspace/node_modules:ro
+      - ../../apps/range-web/package.json:/workspace/apps/range-web/package.json:ro
+      - ../../apps/range-web/tsconfig.json:/workspace/apps/range-web/tsconfig.json:ro
+      - ../../apps/range-web/astro.config.mjs:/workspace/apps/range-web/astro.config.mjs:ro
+      - ../../apps/range-web/src:/workspace/apps/range-web/src:ro
+      - ../../cyber-range/client:/workspace/cyber-range/client:ro
+    tmpfs:
+      - /tmp:size=64m
+      - /workspace/apps/range-web:mode=1777,size=128m
+
   # One-shot incremental build; `run --rm build` again after a source change.
   build:
-    image: ${AINIGMA_DEV_PROJECT:-ainigma-dev}-builder
-    build:
-      context: .
-      target: builder
-    security_opt: ["label=disable"] # read the bind-mounted source on SELinux hosts
+    profiles: [setup]
+    image: localhost/ainigma-dev-runtime
+    pull_policy: never
+    entrypoint: ["/bin/sh", "/build.sh"]
+    working_dir: ${AINIGMA_DEV_WORKDIR:-/src}
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true", "label=disable"]
+    tmpfs:
+      - /tmp:mode=1777,size=512m
+      - ${AINIGMA_RUST_CACHE:?use nix develop}/cargo:mode=0700,size=16m
     environment:
-      AINIGMA_DEV_TARGET_LIMIT_GIB: ${AINIGMA_DEV_TARGET_LIMIT_GIB:-10}
+      AINIGMA_DEV_MODE: ${AINIGMA_DEV_MODE:-teaching}
+      AINIGMA_DEV_WORKSPACE:
+      AINIGMA_RUST_CACHE:
+      CARGO_HOME: ${AINIGMA_RUST_CACHE}/cargo
+      CARGO_TARGET_DIR: ${AINIGMA_RUST_CACHE}/target
+      CARGO_PROFILE_DEV_DEBUG:
+      CARGO_BUILD_JOBS:
+      # Native dependency build scripts fingerprint these toolchain settings.
+      CC:
+      CXX:
+      AR:
+      RANLIB:
+      SOURCE_DATE_EPOCH:
+      HOME: /tmp
+      SQLX_OFFLINE: "true"
     volumes:
-      - ../..:/src:ro
-      - cargo-registry:/usr/local/cargo/registry
-      - cargo-target:/cargo/target
+      - ./build.sh:/build.sh:ro
+      - ../../Cargo.toml:${AINIGMA_DEV_WORKDIR:-/src}/Cargo.toml:ro
+      - ../../Cargo.lock:${AINIGMA_DEV_WORKDIR:-/src}/Cargo.lock:ro
+      - ../../rust-toolchain.toml:${AINIGMA_DEV_WORKDIR:-/src}/rust-toolchain.toml:ro
+      - ../../.sqlx:${AINIGMA_DEV_WORKDIR:-/src}/.sqlx:ro
+      - ../../crates:${AINIGMA_DEV_WORKDIR:-/src}/crates:ro
+      - ../../cyber-range/client/src/chat-guide.json:${AINIGMA_DEV_WORKDIR:-/src}/cyber-range/client/src/chat-guide.json:ro
+      - ${AINIGMA_RUST_CACHE}/cargo/registry:${AINIGMA_RUST_CACHE}/cargo/registry:ro
+      - ${AINIGMA_RUST_CACHE}/cargo/wrappers:${AINIGMA_RUST_CACHE}/cargo/wrappers:ro
+      - ${AINIGMA_RUST_CACHE}/target:${AINIGMA_RUST_CACHE}/target
+      - ${AINIGMA_RUST_CACHE}/locks/usage:/cargo-usage:ro
       - bin:/opt/ainigma/bin
 
   # One-shot login and routing registration; again after `supabase db reset`.
   register:
+    profiles: [setup]
     <<: *runtime
     command: register
     environment:
       <<: *runtime-environment
-      AINIGMA_DEV_ADMIN_PASSWORD: ${AINIGMA_DEV_ADMIN_PASSWORD:-postgres}
       AINIGMA_DEV_OFFERING: ${AINIGMA_DEV_OFFERING:-}
+      AINIGMA_DEV_MODE: ${AINIGMA_DEV_MODE:-teaching}
     volumes:
-      - sandbox-worker-credential:/credentials/sandbox-worker
-      - ingress-credential:/credentials/ingress
+      - ../../supabase/scripts/register-dev-workers.sql:/register-dev-workers.sql:ro
+      - ${AINIGMA_DEV_CREDENTIALS_DIR:?use infra/dev/podman.sh}:/credentials
+      # Only the registrar may import files from older installations.
+      - api-credential:/legacy/api
+      - builder-credential:/legacy/builder
+      - sandbox-worker-credential:/legacy/sandbox-worker
+      - ingress-credential:/legacy/ingress
 
-  # Rootless Podman nested in a privileged container; development only. The
-  # worker drops to its own user, so an escaped sandbox lands unprivileged.
+  # Use the user's rootless Podman socket. Drop to the registered Unix peer.
   sandbox-worker:
     <<: *runtime
     command: sandbox-worker
-    privileged: true
-    cgroup: private
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
     cpus: ${AINIGMA_DEV_WORKER_CPUS:-4}
     mem_limit: ${AINIGMA_DEV_WORKER_MEMORY:-4g}
     pids_limit: 4096
     stop_grace_period: 45s
-    depends_on:
-      build:
-        condition: service_completed_successfully
-      register:
-        condition: service_completed_successfully
     environment:
       <<: *runtime-environment
+      AINIGMA_SANDBOX_DEV_PROJECT: ${COMPOSE_PROJECT_NAME:-ainigma-dev}
       HOME: /var/lib/ainigma-sandbox-worker
       XDG_RUNTIME_DIR: /run/ainigma-sandbox-worker
       CONTAINERS_CONF: /etc/ainigma/containers.conf
@@ -84,7 +150,11 @@ services:
       - /run/ainigma-sandbox-worker
     volumes:
       - bin:/opt/ainigma/bin:ro
-      - sandbox-worker-credential:/run/ainigma-dev/credential:ro
+      - &libc ${AINIGMA_RUST_LIBC:?use nix develop}:${AINIGMA_RUST_LIBC}:ro
+      - &cc-lib ${AINIGMA_RUST_CC_LIB:?use nix develop}:${AINIGMA_RUST_CC_LIB}:ro
+      - &libgcc ${AINIGMA_RUST_LIBGCC:?use nix develop}:${AINIGMA_RUST_LIBGCC}:ro
+      - *podman
+      - ${AINIGMA_DEV_CREDENTIALS_DIR}/sandbox-worker:/run/ainigma-dev/credential:ro
       - challenge-socket:/run/ainigma-challenge
       - sandbox-worker-state:/var/lib/ainigma-sandbox-worker
       - ${AINIGMA_DEV_ARTIFACTS:-artifacts}:/var/lib/ainigma-artifacts:ro
@@ -101,23 +171,80 @@ services:
         condition: service_started
     environment:
       <<: *runtime-environment
-      AINIGMA_INGRESS_LISTEN: 0.0.0.0:31337
+      AINIGMA_INGRESS_LISTEN: 127.0.0.1:${AINIGMA_DEV_INGRESS_PORT:-31337}
       AINIGMA_INGRESS_PUBLIC_AUTHORITY: ${AINIGMA_DEV_PUBLIC_HOST:-challenge.local.test}:${AINIGMA_DEV_INGRESS_PORT:-31337}
-    ports:
-      - ${AINIGMA_DEV_INGRESS_BIND:-127.0.0.1}:${AINIGMA_DEV_INGRESS_PORT:-31337}:31337
     volumes:
       - bin:/opt/ainigma/bin:ro
-      - ingress-credential:/run/ainigma-dev/credential:ro
+      - *libc
+      - *cc-lib
+      - *libgcc
+      - ${AINIGMA_DEV_CREDENTIALS_DIR}/ingress:/run/ainigma-dev/credential:ro
       - challenge-socket:/run/ainigma-challenge
 
-networks:
-  supabase:
-    name: ${AINIGMA_DEV_SUPABASE_NETWORK:-supabase_network_supabase}
-    external: true
+  artifact-builder:
+    <<: *runtime
+    profiles: [range]
+    command: artifact-builder
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      <<: *runtime-environment
+      AINIGMA_CHALLENGE_ROOT: /sources
+      AINIGMA_ARTIFACT_IDLE_MS: "250"
+      CONTAINERS_CONF: /etc/ainigma/containers.conf
+      NIX_CONFIG: "experimental-features = nix-command flakes\nstore = daemon"
+      PATH: ${AINIGMA_DEV_BUILD_PATH:-/usr/local/bin}:/usr/bin:/bin
+      HOME: /tmp
+      WORKDIR: /tmp/builds
+    tmpfs:
+      - /tmp:mode=0700,size=512m
+    volumes:
+      - bin:/opt/ainigma/bin:ro
+      - ${AINIGMA_DEV_CREDENTIALS_DIR}/builder:/run/ainigma-dev/credential:ro
+      - *podman
+      - ${AINIGMA_CHALLENGE_ROOT:-../../tracks/ainigma-challenges}:/sources:ro
+      - /nix/store:/nix/store:ro
+      - /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket:ro
+
+  range-api:
+    <<: *runtime
+    profiles: [range]
+    command: range-api
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      <<: *runtime-environment
+      RANGE_PUBLISHABLE_KEY: ${RANGE_PUBLISHABLE_KEY:-}
+      RANGE_SUPABASE_URL: ${RANGE_SUPABASE_URL:-http://127.0.0.1:55321}
+      RANGE_LISTEN: ${RANGE_LISTEN:-127.0.0.1:55400}
+      RANGE_ORIGIN: ${RANGE_ORIGIN:-http://localhost:55400}
+    volumes:
+      - bin:/opt/ainigma/bin:ro
+      - *libc
+      - *cc-lib
+      - *libgcc
+      - ${AINIGMA_DEV_CREDENTIALS_DIR}/api:/run/ainigma-dev/credential:ro
+
+  range-gateway:
+    <<: *runtime
+    profiles: [range]
+    command: range-gateway
+    read_only: true
+    cap_drop: [ALL]
+    depends_on: [ingress]
+    environment:
+      RANGE_GATEWAY_CERT: /tls/gateway.pem
+      RANGE_GATEWAY_KEY: /tls/gateway-key.pem
+    volumes:
+      - bin:/opt/ainigma/bin:ro
+      - *libc
+      - *cc-lib
+      - *libgcc
+      - ${AINIGMA_DEV_TLS_DIR:-.}:/tls:ro
 
 volumes:
-  cargo-registry:
-  cargo-target:
+  api-credential:
+  builder-credential:
   bin:
   sandbox-worker-credential:
   ingress-credential:

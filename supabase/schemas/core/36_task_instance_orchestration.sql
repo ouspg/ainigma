@@ -163,6 +163,17 @@ create trigger task_instances_set_updated_at
 before update on private.task_instances
 for each row execute function private.set_updated_at();
 
+-- Both provisioning and worker input require a completed builder operation
+-- and the artifact committed for this exact generation.
+create view private.task_instance_images
+with (security_invoker = true)
+as
+select artifact.generation_id, artifact.artifact_ref as image_ref, artifact.artifact_digest as image_digest
+from private.task_generation_artifacts as artifact
+join private.task_generation_operations as builder
+  on builder.operation_id = artifact.operation_id and builder.generation_id = artifact.generation_id
+ and builder.operation_kind = 'build_task_artifact' and builder.status = 'completed';
+
 create function private.task_generation_instance_prerequisites_complete(
   p_generation_id uuid
 )
@@ -170,15 +181,7 @@ returns boolean language sql stable security definer set search_path = '' begin 
   select exists (
     select 1
     from private.task_generations as generation
-    join private.task_generation_artifacts as artifact
-      on artifact.generation_id = generation.generation_id
-     and artifact.profile_id = generation.profile_id
-     and artifact.task_id = generation.task_id
-     and artifact.offering_id = generation.offering_id
-    join private.task_generation_operations as builder_operation
-      on builder_operation.operation_id = artifact.operation_id
-     and builder_operation.operation_kind = 'build_task_artifact'
-     and builder_operation.status = 'completed'
+    join private.task_instance_images as image using (generation_id)
     where generation.generation_id = p_generation_id
       and generation.backend = 'instance'
       and generation.slot = 'pending'
@@ -206,6 +209,36 @@ returns boolean language sql stable security definer set search_path = '' begin 
   );
 end;
 
+-- The scope survives membership closure so the owner can still remove the
+-- sandbox. Admission and leases enforce their own lifecycle and process fences.
+-- managed_participants has a foreign key to managed_offerings. A human with
+-- a membership on the same track does not qualify.
+create function private.instance_worker_serves_generation(p_worker_host_id uuid, p_generation_id uuid)
+returns boolean language sql stable set search_path = ''
+begin atomic
+  select exists (
+    select 1
+    from private.worker_hosts as host
+    join private.task_generations as generation on generation.generation_id = p_generation_id
+    left join private.managed_worker_hosts as scope using (worker_host_id)
+    where host.worker_host_id = p_worker_host_id and host.worker_kind = 'instance_worker'
+      and generation.backend = 'instance'
+      and (
+        (scope.worker_host_id is null and host.offering_id = generation.offering_id)
+        or (host.offering_id is null and exists (
+          select 1 from private.managed_participants as participant
+          join public.offerings as offering on offering.id = participant.offering_id
+          join private.track_releases as release on release.id = offering.track_release_id
+          where participant.offering_id = generation.offering_id
+            and participant.profile_id = generation.profile_id
+            and private.managed_track_allowed(scope.track_key, offering.track_key)
+            and offering.track_release_id = generation.track_release_id
+            and release.artifact_ref ~ '^source://sha256/[0-9a-f]{64}$'
+        ))
+      )
+  );
+end;
+
 create function private.renew_task_instance_provision(
   p_operation_id uuid,
   p_provision_lease_token uuid,
@@ -223,10 +256,10 @@ begin
   if p_operation_id is null or p_provision_lease_token is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_provision_renewal'; end if;
-  v_host := private.require_worker_host('instance_worker');
+  v_host := private.lock_worker_host('instance_worker');
   select operation.* into v_operation from private.task_generation_operations as operation
   where operation.operation_id = p_operation_id for update;
-  if v_host.offering_id is distinct from v_operation.offering_id then
+  if not private.instance_worker_serves_generation(v_host.worker_host_id, v_operation.generation_id) then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   -- Its lab ended (schedule_task_instance_cleanup): not a lost lease.
@@ -277,13 +310,13 @@ begin
   if p_operation_id is null or p_process_generation is null
     or not private.valid_worker_lease_seconds(p_lease_seconds)
   then raise sqlstate 'PT400' using message = 'invalid_instance_provision_claim'; end if;
-  v_host := private.require_worker_host('instance_worker', p_process_generation);
+  v_host := private.lock_worker_host('instance_worker', p_process_generation);
   v_worker_host_id := v_host.worker_host_id;
   v_operation := private.lock_task_operation(p_operation_id);
   if v_operation.operation_kind <> 'provision_instance' then
     raise sqlstate 'PT403' using message = 'instance_provision_operation_required';
   end if;
-  if v_host.offering_id is distinct from v_operation.offering_id then
+  if not private.instance_worker_serves_generation(v_host.worker_host_id, v_operation.generation_id) then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   select instance.* into v_instance from private.task_instances as instance
@@ -374,6 +407,9 @@ begin
   if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
     raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
   end if;
+  if exists (select from private.managed_participants m where m.profile_id = v_generation.profile_id)
+    and not private.worker_route_ready(v_worker_host_id)
+  then raise sqlstate 'PT409' using message = 'worker_route_unavailable'; end if;
   if exists (select 1 from private.task_instances as instance
     where instance.profile_id = v_generation.profile_id
       and instance.state in ('provisioning', 'ready', 'cleanup_pending')) then
@@ -409,8 +445,10 @@ begin
         terminal_reason = v_terminal_reason
     where generation.generation_id = v_operation.generation_id
       and generation.status = 'pending';
+    -- A queued operation has never held a worker lease. Cancel its delivery
+    -- instead of recording a failure attributed to a nonexistent claimant.
     update private.task_generation_operations as operation
-    set status = 'failed', failed_at = clock_timestamp(),
+    set status = 'cancelled', cancelled_at = clock_timestamp(),
         terminal_reason = v_terminal_reason
     where operation.operation_id = v_operation.operation_id
       and operation.status in ('queued', 'claimed');
@@ -491,9 +529,9 @@ begin
       or p_connection_port not between 1 and 65535
     ))
   then raise sqlstate 'PT400' using message = 'invalid_instance_connection_descriptor'; end if;
-  v_host := private.require_worker_host('instance_worker');
+  v_host := private.lock_worker_host('instance_worker');
   v_operation := private.lock_task_operation(p_operation_id);
-  if v_host.offering_id is distinct from v_operation.offering_id then
+  if not private.instance_worker_serves_generation(v_host.worker_host_id, v_operation.generation_id) then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   if v_operation.operation_kind <> 'provision_instance'
@@ -595,9 +633,9 @@ begin
   if char_length(v_reason) not between 1 and 2000 then
     raise sqlstate 'PT400' using message = 'invalid_instance_failure_reason';
   end if;
-  v_host := private.require_worker_host('instance_worker');
+  v_host := private.lock_worker_host('instance_worker');
   v_operation := private.lock_task_operation(p_operation_id);
-  if v_host.offering_id is distinct from v_operation.offering_id then
+  if not private.instance_worker_serves_generation(v_host.worker_host_id, v_operation.generation_id) then
     raise sqlstate 'PT403' using message = 'worker_offering_mismatch';
   end if;
   if v_operation.operation_kind <> 'provision_instance'

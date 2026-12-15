@@ -1,0 +1,82 @@
+---
+import "../styles/catalog.css";
+---
+
+<section id="view-catalog" data-view="catalog" aria-labelledby="heading-catalog" hidden>
+  <div class="catalog-header">
+    <h1 id="heading-catalog" tabindex="-1">Models &amp; harnesses</h1>
+    <button class="button secondary" id="refresh-catalog" type="button">Refresh catalog</button>
+  </div>
+  <p class="lede">Connect a provider and review the models, thinking levels and harnesses it offers. Choose settings for a run in <a href="#evaluations">Evaluations</a>.</p>
+  <p class="feedback" id="catalog-connection-message" role="status"></p>
+  <p class="feedback" id="catalog-message" role="status"></p>
+  <div id="catalog-content" class="catalog-content" hidden>
+    <p class="hint catalog-snapshot">Last checked <time id="catalog-observed-at"></time></p>
+    <section class="catalog-section" aria-labelledby="catalog-providers-heading">
+      <h2 id="catalog-providers-heading">Model providers</h2>
+      <p class="hint" id="catalog-providers-empty" hidden>No providers are configured.</p>
+      <div class="catalog-providers" id="catalog-providers"></div>
+      <div class="catalog-connection" id="catalog-chatgpt" hidden>
+        <p class="hint" id="catalog-consent">ChatGPT uses your plan or credits. Operator chat sends only approved setup topics to OpenAI. Evaluations send the assigned URL and public task. Disconnect to remove saved tokens from Supabase Vault.</p>
+        <div class="button-row">
+          <button class="button primary" id="catalog-connect" type="button" aria-describedby="catalog-consent" data-oai-siwc-button hidden>Continue with ChatGPT</button>
+          <button class="button secondary" id="catalog-import" type="button" aria-haspopup="dialog" hidden>Import Codex auth.json</button>
+          <button class="button secondary" id="catalog-disconnect" type="button" aria-haspopup="dialog" hidden>Disconnect</button>
+          <div class="catalog-plan">
+            <strong id="catalog-plan-active" hidden>Using ChatGPT plan</strong>
+            <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="catalog-section" aria-labelledby="compatible-heading">
+      <h2 id="compatible-heading">OpenAI-compatible endpoints</h2>
+      <p class="hint" id="compatible-info"></p>
+      <form id="compatible-form" method="post" action="/" hidden>
+        <fieldset id="compatible-fields">
+          <div class="catalog-fields">
+            <label>API base URL
+              <select id="compatible-profile" required></select>
+            </label>
+            <label>Display name
+              <input id="compatible-name" maxlength="128" required autocomplete="off" />
+            </label>
+          </div>
+          <div class="button-row">
+            <button id="compatible-save" type="submit" class="button primary compact">Connect and discover models</button>
+          </div>
+        </fieldset>
+      </form>
+      <p class="feedback" role="status" id="compatible-message"></p>
+    </section>
+    <section class="catalog-section" aria-labelledby="catalog-harnesses-heading">
+      <h2 id="catalog-harnesses-heading">Harnesses</h2>
+      <p class="hint">Refresh the catalog after changing the harnesses installed on the runner host.</p>
+      <p class="hint" id="catalog-harnesses-empty" hidden>No harnesses are configured.</p>
+      <ul class="catalog-harnesses" id="catalog-harnesses" role="list"></ul>
+    </section>
+  </div>
+  <dialog class="card operator-dialog" id="catalog-disconnect-dialog" aria-labelledby="catalog-disconnect-heading" aria-describedby="catalog-disconnect-hint">
+    <form id="catalog-confirm-disconnect" method="dialog">
+      <h2 id="catalog-disconnect-heading">Disconnect ChatGPT?</h2>
+      <p class="hint" id="catalog-disconnect-hint">This removes the saved subscription tokens from Supabase Vault.</p>
+      <div class="button-row">
+        <button class="button secondary" id="catalog-keep-connection" type="button" autofocus>Keep connection</button>
+        <button class="button danger" id="catalog-disconnect-submit" type="submit">Disconnect</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="card operator-dialog" id="catalog-import-dialog" aria-labelledby="catalog-import-heading" aria-describedby="catalog-import-hint">
+    <form id="catalog-import-form" method="dialog">
+      <h2 id="catalog-import-heading">Import Codex login</h2>
+      <p class="hint" id="catalog-import-hint">Paste the contents of your Codex auth.json. The login is validated and replaces the saved ChatGPT connection. The file contains credentials; do not share it.</p>
+      <label for="catalog-import-json">Codex auth.json</label>
+      <textarea class="mono catalog-import-json" id="catalog-import-json" name="auth" rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea>
+      <p class="feedback" id="catalog-import-message" role="status"></p>
+      <div class="button-row">
+        <button class="button secondary" id="catalog-import-cancel" type="button" autofocus>Cancel</button>
+        <button class="button primary" id="catalog-import-submit" type="submit">Import and connect</button>
+      </div>
+    </form>
+  </dialog>
+</section>

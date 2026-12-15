@@ -19,7 +19,8 @@ create type private.offering_membership_status as enum (
 -- A revocation with other recovery rules needs its own value.
 create type private.offering_membership_revocation_source as enum (
   'staff',
-  'eligibility_check'
+  'eligibility_check',
+  'managed_closure'
 );
 
 create type private.offering_membership_role as enum (

@@ -20,3 +20,6 @@ notes
 backups
 # Private course build repositories, one clone per course.
 /track-builds/
+
+# Separate private challenge repository.
+/tracks/ainigma-challenges/

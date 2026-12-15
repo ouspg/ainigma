@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 import {
   cloneDatabase,
   container,
+  engine,
   committedPrefix,
   committedScript,
   psql as psqlIn,
@@ -43,7 +44,7 @@ let uploaderRoleExisted = false;
 let e2eLoginCreated = false;
 let storageProxy;
 
-const docker = (args, input = "") => run("docker", args, input);
+const runContainer = (args, input = "") => run(engine, args, input);
 const psql = (query, target = database, user = "postgres") => psqlIn(query, target, user);
 
 function sqlFile(path) {
@@ -215,7 +216,7 @@ try {
   ];
   const week4Boundary = offeringSeed.indexOf("-- Publish only Week 4");
   assert(week4Boundary > 0, "offering seed must separate bootstrap and Week 4 publication");
-  docker(
+  runContainer(
     seedArgs,
     `${offeringSeed.slice(0, week4Boundary)}\nrevoke ainigma_maintenance from postgres;\ncommit;`,
   );
@@ -225,9 +226,9 @@ try {
     seedVariables.week3.length,
     "bootstrap must create every Week 3 task",
   );
-  docker(seedArgs, offeringSeed);
+  runContainer(seedArgs, offeringSeed);
   assert.equal(week3Snapshot(), week3Before, "Week 4 publication changed existing Week 3 state");
-  docker(seedArgs, offeringSeed);
+  runContainer(seedArgs, offeringSeed);
   assert.equal(week3Snapshot(), week3Before, "idempotent seed retry changed Week 3 state");
   assert.equal(
     psql(`select count(*) from private.tasks as task
@@ -308,7 +309,7 @@ try {
   `).trim();
   assert(otherAuthId, "another Auth identity is required");
 
-  const sourceStorage = JSON.parse(docker(["inspect", sourceStorageContainer]))[0];
+  const sourceStorage = JSON.parse(runContainer(["inspect", sourceStorageContainer]))[0];
   const environment = new Map(
     sourceStorage.Config.Env.map((entry) => {
       const split = entry.indexOf("=");
@@ -324,7 +325,7 @@ try {
   environment.set("DATABASE_URL", disposableDatabaseUrl.toString());
   environment.set("FILE_STORAGE_BACKEND_PATH", "/mnt");
 
-  docker(["volume", "create", storageVolume]);
+  runContainer(["volume", "create", storageVolume]);
   volumeCreated = true;
   const network = Object.keys(sourceStorage.NetworkSettings.Networks)[0];
   const runArgs = [
@@ -341,16 +342,16 @@ try {
   ];
   for (const [name, value] of environment) runArgs.push("-e", `${name}=${value}`);
   runArgs.push(sourceStorage.Config.Image);
-  docker(runArgs);
+  runContainer(runArgs);
   containerCreated = true;
-  const published = docker(["port", storageContainer, "5000/tcp"]).trim();
+  const published = runContainer(["port", storageContainer, "5000/tcp"]).trim();
   const port = published.slice(published.lastIndexOf(":") + 1);
   assert.match(port, /^\d+$/);
   const origin = `http://127.0.0.1:${port}`;
   await waitForStorage(origin);
   storageProxy = await proxyStorageApi(origin);
 
-  const sourceRest = JSON.parse(docker(["inspect", sourceRestContainer]))[0];
+  const sourceRest = JSON.parse(runContainer(["inspect", sourceRestContainer]))[0];
   const restEnvironment = new Map(
     sourceRest.Config.Env.map((entry) => {
       const split = entry.indexOf("=");
@@ -380,9 +381,9 @@ try {
   ];
   for (const [name, value] of restEnvironment) restRunArgs.push("-e", `${name}=${value}`);
   restRunArgs.push(sourceRest.Config.Image);
-  docker(restRunArgs);
+  runContainer(restRunArgs);
   restContainerCreated = true;
-  const restPortMapping = docker(["port", restContainer, "3000/tcp"]).trim();
+  const restPortMapping = runContainer(["port", restContainer, "3000/tcp"]).trim();
   const restPort = restPortMapping.match(/:(\d+)$/)?.[1];
   assert(restPort, `cannot determine disposable PostgREST port: ${restPortMapping}`);
   const restOrigin = `http://127.0.0.1:${restPort}`;
@@ -703,7 +704,7 @@ try {
   );
   console.log("PASS: participant requested the Week 4 artifact generation");
 
-  const databasePortMapping = docker(["port", container, "5432/tcp"]).trim();
+  const databasePortMapping = runContainer(["port", container, "5432/tcp"]).trim();
   const databasePort = databasePortMapping.match(/:(\d+)$/)?.[1];
   assert(databasePort, `cannot determine host database port: ${databasePortMapping}`);
   const workerDatabaseUrl = new URL(sourceDatabaseUrl);
@@ -841,19 +842,19 @@ try {
     await new Promise((resolve) => storageProxy.server.close(resolve));
   }
   if (restContainerCreated) {
-    spawnSync("docker", ["rm", "-f", restContainer], { stdio: "ignore" });
+    spawnSync(engine, ["rm", "-f", restContainer], { stdio: "ignore" });
   }
   if (containerCreated) {
-    spawnSync("docker", ["rm", "-f", storageContainer], { stdio: "ignore" });
+    spawnSync(engine, ["rm", "-f", storageContainer], { stdio: "ignore" });
   }
   if (volumeCreated) {
-    spawnSync("docker", ["volume", "rm", storageVolume], { stdio: "ignore" });
+    spawnSync(engine, ["volume", "rm", storageVolume], { stdio: "ignore" });
   }
   try {
     clone?.drop();
   } catch {
     // Preserve the original failure; the unique disposable DB is safe to
-    // remove manually if Docker/Postgres itself became unavailable.
+    // remove manually if the container engine or PostgreSQL became unavailable.
   }
   if (e2eLoginCreated) {
     try {

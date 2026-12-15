@@ -3,9 +3,9 @@
 -- discovered automatically so adding either cannot silently escape the audit.
 --
 -- Run with:
---   vp exec supabase db query --local --file supabase/audit_access.sql
+--   vp exec supabase db query --file supabase/audit_access.sql
 -- or:
---   vp exec supabase db query --linked --file supabase/audit_access.sql
+--   vp exec supabase db query --remote --file supabase/audit_access.sql
 --
 -- Every object section reports a privilege when the role holds USAGE on the
 -- containing schema or when the object's ACL names that role directly. The second

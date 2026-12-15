@@ -2,8 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 use ainigma_ingress_worker::{
     config::IngressConfig,
-    database::{Admission, IngressDatabase},
-    handshake::{ClientProtocol, ErrorStatus, read_handshake},
+    database::{Admission, IngressDatabase, Renewal},
+    handshake::{AdmissionTicket, ClientProtocol, ErrorStatus, read_handshake},
     relay::{
         RelayAuthorization, RelayCloseReason, RelayMeter, RelayReport, relay_buffered_metered,
     },
@@ -14,6 +14,7 @@ use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream, UnixStream},
     sync::{Semaphore, watch},
+    time::{Instant, timeout_at},
 };
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
@@ -56,8 +57,8 @@ async fn main() -> Result<(), IngressError> {
         config.control_database_connections,
         config.database_timeout,
     )?;
-    database.start_process().await?;
     let listener = TcpListener::bind(config.listen).await?;
+    database.start_process().await?;
     let runtime = Arc::new(Runtime {
         limits: Limits {
             handshakes: Arc::new(Semaphore::new(config.max_handshakes)),
@@ -74,8 +75,11 @@ async fn main() -> Result<(), IngressError> {
         "ingress ready"
     );
 
+    let heartbeats = runtime.database.heartbeats();
+    tokio::pin!(heartbeats);
     loop {
         tokio::select! {
+            error = &mut heartbeats => return Err(error.into()),
             accepted = listener.accept() => {
                 let (mut stream, peer) = accepted?;
                 let Ok(handshake_permit) = Arc::clone(&runtime.limits.handshakes).try_acquire_owned() else {
@@ -129,6 +133,7 @@ async fn handle_connection(
     };
     drop(handshake_permit);
     let protocol = handshake.protocol();
+    let managed = matches!(handshake.ticket(), AdmissionTicket::Managed { .. });
     let session_permit = match limits.sessions.try_acquire() {
         Ok(permit) => permit,
         Err(_) => {
@@ -144,7 +149,7 @@ async fn handle_connection(
         }
     };
     let session_id = Uuid::new_v4();
-    let admission = match database.admit(handshake.ticket_digest(), session_id).await {
+    let admission = match database.admit(handshake.ticket(), session_id).await {
         Ok(admission) => admission,
         Err(error) => {
             tracing::debug!(%error, "challenge admission query failed");
@@ -158,6 +163,7 @@ async fn handle_connection(
         Admission::Denied(denied) => {
             let status = match denied.result_code.as_str() {
                 "invalid_ticket" => ErrorStatus::Unauthorized,
+                "access_closed" if managed => ErrorStatus::Unauthorized,
                 "admission_restricted" => ErrorStatus::Restricted,
                 "session_limit" => ErrorStatus::Busy,
                 _ => ErrorStatus::Unavailable,
@@ -231,28 +237,48 @@ async fn handle_connection(
     drop(backend_permit);
     // Admission reserved the route; the worker has now claimed it. Fetch the
     // actual lease, capped by the lab expiry, before forwarding early payloads.
-    admitted.authorization = match database
-        .renew(admitted.session_id, 0, 0)
-        .await
-        .map(|renewal| renewal.authorization)
-    {
-        Ok(Some(authorization)) if authorization.authorized => authorization,
+    admitted.authorization = match database.renew(admitted.session_id, 0, 0).await {
+        Ok(Renewal {
+            authorization: Some(authorization),
+            ..
+        }) if authorization.authorized => authorization,
         result => {
             tracing::debug!(?result, "initial ingress relay authorization unavailable");
+            let status = match result {
+                Ok(renewal) if managed && renewal.result_code == "authorization_expired" => {
+                    ErrorStatus::Unauthorized
+                }
+                _ => ErrorStatus::Unavailable,
+            };
             close_failed_open(
                 database,
                 admitted.session_id,
                 "backend authorization unavailable",
             )
             .await;
-            write_error(stream, protocol, ErrorStatus::Unavailable).await;
+            write_error(stream, protocol, status).await;
             return Ok(());
         }
     };
-    stream
-        .write_all(protocol.success_response())
-        .await
-        .map_err(|error| error.to_string())?;
+    // Managed gateways must also stop writing buffered HTTP responses at expiry.
+    let deadline = admitted
+        .authorization
+        .hard_deadline
+        .min(admitted.authorization.lease_deadline);
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero()
+        || !matches!(
+            timeout_at(
+                deadline,
+                stream.write_all(&handshake.success_response(remaining))
+            )
+            .await,
+            Ok(Ok(()))
+        )
+    {
+        close_failed_open(database, admitted.session_id, "admission reply failed").await;
+        return Ok(());
+    }
 
     let (authorization_tx, authorization_rx) = watch::channel(admitted.authorization);
     let meter = RelayMeter::default();

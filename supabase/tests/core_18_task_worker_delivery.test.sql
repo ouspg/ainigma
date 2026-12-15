@@ -468,6 +468,11 @@ select t.is('ainigma_instance_worker',
   $$select image_ref from private.get_task_work_input(
   t.id('instance_op'), t.id('instance_token'))$$,
   'private-image://vm-image', 'instance worker consumes the committed builder image');
+select t.is_json('ainigma_instance_worker',
+  $$select to_jsonb(input)
+    from private.get_task_instance_input(t.id('instance_op'), t.id('instance_token')) input$$,
+  jsonb_build_object('image_ref', 'private-image://vm-image', 'image_digest', repeat('b', 64), 'deadline_epoch', null),
+  'teaching instance input contains the builder image and a null managed deadline');
 select t.denied('ainigma_instance_worker',
   $$select private.get_task_work_input(
   t.id('build_op'), t.id('build_token'))$$,

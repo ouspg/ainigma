@@ -12,11 +12,5 @@
     "paths": {
       "@course-components/*": ["./src/components/content/*"]
     }
-  },
-  "contentMappers": [
-    {
-      "package": "@astrojs/ts-content-mapper",
-      "extensions": [".astro"]
-    }
-  ]
+  }
 }

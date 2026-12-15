@@ -2,11 +2,8 @@
 -- All answer verification, attempt numbering, awards, and generation locking
 -- happen in one transaction while the participant-task state row is locked.
 
-create function public.submit_task_answer(
-  p_task_id uuid,
-  p_answer text,
-  p_idempotency_key text,
-  p_stage_key text default null
+create function private.score_task_answer(
+  p_profile_id uuid, p_task_id uuid, p_answer text, p_idempotency_key text, p_stage_key text
 )
 returns table (
   submission_id uuid,
@@ -20,11 +17,10 @@ returns table (
   submitted_at timestamptz
 )
 language plpgsql
-security definer
 set search_path = ''
 as $function$
 declare
-  v_actor_profile_id uuid;
+  v_managed boolean;
   v_requested_stage_key private.task_stage_key;
   v_idempotency_key private.task_idempotency_key;
   v_task private.tasks%rowtype;
@@ -51,8 +47,7 @@ declare
   v_retention_until timestamptz;
   v_submission private.task_submissions%rowtype;
 begin
-  v_actor_profile_id := private.current_profile_id();
-  perform private.lock_participant(task.offering_id, v_actor_profile_id)
+  perform private.lock_participant(task.offering_id, p_profile_id)
   from private.tasks as task where task.id = p_task_id;
 
   -- Task and active participant membership are resolved before validating
@@ -62,7 +57,7 @@ begin
   from private.tasks as task
   join private.active_participants as membership
     on membership.offering_id = task.offering_id
-   and membership.profile_id = v_actor_profile_id
+   and membership.profile_id = p_profile_id
   where task.id = p_task_id;
 
   if not found then
@@ -73,6 +68,19 @@ begin
     raise sqlstate 'PT400' using message = 'submission_required';
   end if;
 
+  select exists (
+    select 1 from private.managed_participants as managed
+    where managed.profile_id = p_profile_id and managed.offering_id = v_task.offering_id
+  ) into v_managed;
+  if v_managed then
+    if octet_length(p_answer) > 65536 then
+      raise sqlstate 'PT400' using message = 'answer_too_large';
+    end if;
+    p_answer := btrim(p_answer, E' \t\n\r\f\013');
+    if p_answer = '' then
+      raise sqlstate 'PT400' using message = 'submission_required';
+    end if;
+  end if;
   v_idempotency_key := p_idempotency_key::private.task_idempotency_key;
   if p_stage_key is not null then
     v_requested_stage_key := p_stage_key::private.task_stage_key;
@@ -82,7 +90,7 @@ begin
   -- the participant has not requested a generation, so no answer can be graded.
   perform 1
   from private.task_participant_states as state
-  where state.profile_id = v_actor_profile_id
+  where state.profile_id = p_profile_id
     and state.task_id = v_task.id
     and state.offering_id = v_task.offering_id
   for update;
@@ -97,7 +105,7 @@ begin
   select submission.*
   into v_existing_submission
   from private.task_submissions as submission
-  where submission.profile_id = v_actor_profile_id
+  where submission.profile_id = p_profile_id
     and submission.task_id = v_task.id
     and submission.idempotency_key = v_idempotency_key;
 
@@ -117,11 +125,11 @@ begin
       if v_existing_answer.submitted_answer is distinct from p_answer then
         raise sqlstate 'PT409' using message = 'submission_idempotency_conflict';
       end if;
-    elsif private.task_submission_fingerprint(
+    elsif private.task_digest_matches(private.task_submission_fingerprint(
       v_existing_submission.fingerprint_pepper_key_id,
       v_existing_submission.task_id::text || ':' || v_existing_submission.stage_id::text,
       p_answer
-    ) is distinct from v_existing_submission.submission_fingerprint then
+    ), v_existing_submission.submission_fingerprint) is not true then
       raise sqlstate 'PT409' using message = 'submission_idempotency_conflict';
     end if;
 
@@ -141,7 +149,7 @@ begin
   select generation.*
   into v_generation
   from private.task_generations as generation
-  where generation.profile_id = v_actor_profile_id
+  where generation.profile_id = p_profile_id
     and generation.task_id = v_task.id
     and generation.offering_id = v_task.offering_id
     and generation.slot = 'current'
@@ -187,7 +195,7 @@ begin
   v_deadline := private.effective_task_deadline(
     v_task.id,
     v_task.offering_id,
-    v_actor_profile_id
+    p_profile_id
   );
 
   if v_deadline is not null and clock_timestamp() >= v_deadline then
@@ -198,24 +206,21 @@ begin
   -- Otherwise correct-vs-429 responses would allow unlimited guesses at the
   -- verifier even after the failed-attempt budget is exhausted.
   perform private.consume_task_request_limit(
-    v_actor_profile_id, v_task.id, p_consume => false
+    p_profile_id, v_task.id, p_consume => false
   );
 
   if octet_length(p_answer) > 65536 then
     raise sqlstate 'PT400' using message = 'answer_too_large';
   end if;
 
-  select pepper.pepper_key_id
-  into v_fingerprint_pepper_key_id
-  from private.task_verifier_peppers as pepper
-  where pepper.status = 'active'
-  order by pepper.created_at desc, pepper.pepper_key_id desc
-  limit 1;
-
-  if not found then
+  v_fingerprint_pepper_key_id := private.active_task_verifier_pepper();
+  if v_fingerprint_pepper_key_id is null then
     raise sqlstate 'PT503' using message = 'submission_fingerprint_unavailable';
   end if;
 
+  if v_managed and octet_length(p_answer) > v_stage.max_answer_bytes then
+    raise sqlstate 'PT400' using message = 'answer_too_large';
+  end if;
   if octet_length(p_answer) > v_stage.max_answer_bytes then
     v_submission_verdict := 'invalid_format';
   elsif v_stage.scoring_mode = 'manual' then
@@ -246,7 +251,7 @@ begin
         and verifier.stage_id = v_stage.id
         and verifier.stage_key = v_stage.stage_key
         and verifier.generation_id = v_generation.generation_id
-        and verifier.profile_id = v_actor_profile_id
+        and verifier.profile_id = p_profile_id
         and verifier.task_id = v_task.id
         and verifier.offering_id = v_task.offering_id;
     end if;
@@ -263,7 +268,7 @@ begin
 
       if v_computed_digest is null then
         v_submission_verdict := 'verifier_error';
-      elsif v_computed_digest = v_verifier.expected_digest then
+      elsif private.task_digest_matches(v_computed_digest, v_verifier.expected_digest) then
         v_submission_verdict := 'correct';
         v_submitted_verifier_id := v_verifier.verifier_id;
       else
@@ -273,11 +278,15 @@ begin
     end if;
   end if;
 
+  if v_managed and v_submission_verdict not in ('correct', 'incorrect') then
+    raise sqlstate 'PT503' using message = 'task_verifier_unavailable';
+  end if;
+
   -- Correct answers remain durable attempts but do not consume rate-limit
   -- budget. The participant-state and limiter row locks cover both admission and
   -- accounting, so concurrent submissions cannot overspend the window.
   if v_submission_verdict is distinct from 'correct' then
-    perform private.consume_task_request_limit(v_actor_profile_id, v_task.id);
+    perform private.consume_task_request_limit(p_profile_id, v_task.id);
   end if;
 
   /*
@@ -289,7 +298,7 @@ begin
     select 1
     from private.task_score_events as event_row
     where event_row.event_kind = 'review'
-      and event_row.profile_id = v_actor_profile_id
+      and event_row.profile_id = p_profile_id
       and event_row.task_id = v_task.id
       and event_row.stage_key = v_stage.stage_key
   )
@@ -308,14 +317,14 @@ begin
   select coalesce(max(submission.attempt_number), 0) + 1
   into v_attempt_number
   from private.task_submissions as submission
-  where submission.profile_id = v_actor_profile_id
+  where submission.profile_id = p_profile_id
     and submission.task_id = v_task.id
     and submission.stage_key = v_stage.stage_key;
 
   select exists (
     select 1
     from private.task_stage_progress as progress
-    where progress.profile_id = v_actor_profile_id
+    where progress.profile_id = p_profile_id
       and progress.task_id = v_task.id
       and progress.stage_key = v_stage.stage_key
   )
@@ -335,7 +344,11 @@ begin
     v_credit_awarded_denominator
   );
 
-  v_retention_until := coalesce(v_deadline, clock_timestamp()) + interval '90 days';
+  v_retention_until := case when v_managed then clock_timestamp()
+    else coalesce(v_deadline, clock_timestamp()) + interval '90 days' end;
+  if v_managed and (v_deadline is null or clock_timestamp() >= v_deadline) then
+    raise sqlstate 'PT409' using message = 'task_deadline_closed';
+  end if;
 
   insert into private.task_submissions (
     profile_id,
@@ -358,7 +371,7 @@ begin
     answer_retention_until
   )
   values (
-    v_actor_profile_id,
+    p_profile_id,
     v_task.id,
     v_task.offering_id,
     v_generation.task_version_id,
@@ -382,22 +395,24 @@ begin
   )
   returning * into v_submission;
 
-  insert into private.task_submission_answers (
-    submission_id,
-    profile_id,
-    task_id,
-    offering_id,
-    submitted_answer,
-    normalized_answer
-  )
-  values (
-    v_submission.submission_id,
-    v_actor_profile_id,
-    v_task.id,
-    v_task.offering_id,
-    p_answer,
-    v_normalized_answer
-  );
+  if not v_managed then
+    insert into private.task_submission_answers (
+      submission_id,
+      profile_id,
+      task_id,
+      offering_id,
+      submitted_answer,
+      normalized_answer
+    )
+    values (
+      v_submission.submission_id,
+      p_profile_id,
+      v_task.id,
+      v_task.offering_id,
+      p_answer,
+      v_normalized_answer
+    );
+  end if;
 
   if v_submission_verdict = 'correct'
     and not v_already_completed
@@ -423,7 +438,7 @@ begin
     )
     values (
       'solve',
-      v_actor_profile_id,
+      p_profile_id,
       v_task.id,
       v_task.offering_id,
       v_generation.task_version_id,
@@ -445,7 +460,7 @@ begin
       into strict v_score_event_id
       from private.task_score_events as event_row
       where event_row.event_kind = 'solve'
-        and event_row.profile_id = v_actor_profile_id
+        and event_row.profile_id = p_profile_id
         and event_row.task_id = v_task.id
         and event_row.stage_key = v_stage.stage_key;
     end if;
@@ -463,7 +478,7 @@ begin
       credit_denominator
     )
     values (
-      v_actor_profile_id,
+      p_profile_id,
       v_task.id,
       v_task.offering_id,
       v_generation.task_version_id,
@@ -476,21 +491,28 @@ begin
     )
     on conflict on constraint task_stage_progress_pkey do nothing;
 
-    if private.task_required_answers_complete(v_task.id, v_actor_profile_id) then
+    if private.task_required_answers_complete(v_task.id, p_profile_id) then
       update private.task_participant_states as state
       set generation_locked_at = coalesce(state.generation_locked_at, clock_timestamp())
-      where state.profile_id = v_actor_profile_id
+      where state.profile_id = p_profile_id
         and state.task_id = v_task.id
         and state.offering_id = v_task.offering_id;
 
-      update private.task_generations as generation
-      set slot = null,
-          status = 'cancelled',
-          cancelled_at = clock_timestamp(),
-          terminal_reason = 'required_stages_verified'
-      where generation.profile_id = v_actor_profile_id
-        and generation.task_id = v_task.id
-        and generation.slot = 'pending';
+      with cancelled as (
+        update private.task_generations as generation
+        set slot = null,
+            status = 'cancelled',
+            cancelled_at = clock_timestamp(),
+            terminal_reason = 'required_stages_verified'
+        where generation.profile_id = p_profile_id
+          and generation.task_id = v_task.id
+          and generation.slot = 'pending'
+        returning generation.generation_id
+      )
+      update private.task_generation_operations as operation
+      set status = 'cancelled', cancelled_at = clock_timestamp(), terminal_reason = 'required_stages_verified'
+      where operation.generation_id in (select cancelled.generation_id from cancelled)
+        and operation.status in ('queued', 'claimed');
     end if;
   end if;
 
@@ -506,6 +528,85 @@ begin
          v_submission.submitted_at;
 end
 $function$;
+
+create function public.submit_task_answer(
+  p_task_id uuid,
+  p_answer text,
+  p_idempotency_key text,
+  p_stage_key text default null
+)
+returns table (
+  submission_id uuid,
+  task_id uuid,
+  stage_key text,
+  verdict private.task_submission_verdict,
+  points_awarded_numerator text,
+  points_awarded_denominator text,
+  attempt_number integer,
+  generation_id uuid,
+  submitted_at timestamptz
+)
+language plpgsql security definer set search_path = ''
+as $function$
+begin
+  return query select * from private.score_task_answer(
+    private.current_profile_id(), p_task_id, p_answer, p_idempotency_key, p_stage_key
+  );
+end
+$function$;
+
+-- No Auth impersonation. The caller must own the managed identity and
+-- provide its own authorization and replay checks before entering scoring.
+create function private.submit_managed_task_answer(
+  p_profile_id uuid, p_task_id uuid, p_answer text, p_idempotency_key text, p_stage_key text
+)
+returns table (
+  submission_id uuid,
+  task_id uuid,
+  stage_key text,
+  verdict private.task_submission_verdict,
+  points_awarded_numerator text,
+  points_awarded_denominator text,
+  attempt_number integer,
+  generation_id uuid,
+  submitted_at timestamptz
+)
+language plpgsql set search_path = ''
+as $function$
+begin
+  if not exists (
+    select 1 from private.managed_participants as managed
+    join private.tasks as task on task.offering_id = managed.offering_id
+    where managed.profile_id = p_profile_id and task.id = p_task_id
+  ) then
+    raise sqlstate 'PT404' using message = 'task_not_found';
+  end if;
+  return query select * from private.score_task_answer(
+    p_profile_id, p_task_id, p_answer, p_idempotency_key, p_stage_key
+  );
+end
+$function$;
+
+create function private.submit_managed_task_answer(
+  p_profile_id uuid, p_task_id uuid, p_answer text, p_idempotency_key text
+)
+returns table (
+  submission_id uuid,
+  task_id uuid,
+  stage_key text,
+  verdict private.task_submission_verdict,
+  points_awarded_numerator text,
+  points_awarded_denominator text,
+  attempt_number integer,
+  generation_id uuid,
+  submitted_at timestamptz
+)
+language sql set search_path = ''
+begin atomic
+  select * from private.submit_managed_task_answer(
+    p_profile_id, p_task_id, p_answer, p_idempotency_key, null
+  );
+end;
 
 create function public.get_my_task_progress(
   p_offering_route_key text,

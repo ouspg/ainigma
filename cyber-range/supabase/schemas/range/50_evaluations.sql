@@ -1,0 +1,313 @@
+-- Operators and their agents share a maintenance-assigned scope. It can name
+-- an individual track or a catalog. Manifest keys always name actual tracks.
+create table private.range_operators (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  track_key private.track_key not null,
+  enabled boolean not null default true,
+  entitlement_version bigint not null default 1
+);
+
+-- A cookie must never regain access after an entitlement changes, even if
+-- a concurrent login finishes after the change or the change is reversed.
+create function private.range_change_entitlement()
+returns trigger language plpgsql set search_path = ''
+as $function$
+begin
+  new.entitlement_version := old.entitlement_version + 1;
+  return new;
+end
+$function$;
+
+create trigger range_change_entitlement
+before update of enabled, track_key on private.range_operators
+for each row when (old.enabled is distinct from new.enabled or old.track_key is distinct from new.track_key)
+execute function private.range_change_entitlement();
+
+-- No password or refresh token is exposed to the capability roles.
+create view private.range_verified_sessions as
+select s.id as session_id, s.user_id, f.id as factor_id,
+  sha256(convert_to(u.encrypted_password, 'UTF8')) as password_version
+from auth.sessions s
+join auth.users u on u.id = s.user_id
+join auth.mfa_factors f on f.user_id = s.user_id and f.id = s.factor_id
+where s.aal = 'aal2' and f.factor_type = 'totp' and f.status = 'verified'
+  and (s.not_after is null or s.not_after > clock_timestamp())
+  and u.deleted_at is null and u.email_confirmed_at is not null
+  and (u.banned_until is null or u.banned_until <= clock_timestamp());
+
+create table private.range_sessions (
+  verifier bytea primary key,
+  user_id uuid not null references private.range_operators (user_id) on delete cascade,
+  entitlement_version bigint not null default 1,
+  session_id uuid not null unique,
+  factor_id uuid not null,
+  password_version bytea not null,
+  created_at timestamptz not null default clock_timestamp(),
+  last_seen timestamptz not null default clock_timestamp()
+);
+
+-- A new supported runtime profile needs a new, explicit contract. Keep the
+-- exact supported policy in the immutable release as well as in its digest.
+create function private.range_runtime_policy(p_ticket_ttl_seconds integer)
+returns jsonb language sql immutable strict set search_path = ''
+begin atomic
+  select '{
+    "port":8080,"readiness":"GET /ready","cpus":1,"memory_mib":512,"storage_gib":2,
+    "overlay_gib":2,"flag_delivery":"stdin-v1","runtime":"dev-podman-v1"
+  }'::jsonb || jsonb_build_object('ticket_ttl_seconds', p_ticket_ttl_seconds);
+end;
+
+create function private.range_layer_policy(p_ticket_ttl_seconds integer)
+returns jsonb language sql immutable strict set search_path = ''
+begin atomic
+  select private.range_runtime_policy(p_ticket_ttl_seconds)
+    || '{"flag_delivery":"generation-layer-v1"}'::jsonb;
+end;
+
+-- The supported flag kind maps to exactly one core verifier contract.
+create function private.range_http_stage(p_key text, p_weight jsonb)
+returns jsonb language sql immutable set search_path = ''
+begin atomic
+  select jsonb_build_object('stage_key', p_key, 'weight', p_weight,
+    'stage_type', 'generated_answer', 'is_required', true, 'allow_generated_answer_reuse', true,
+    'normalizer', 'exact-v1', 'verifier_kind', 'generated', 'max_answer_bytes', 128);
+end;
+
+-- Validate the stored form independently of the installer. Existing immutable
+-- approvals can omit the ingress policy and already carry an explicit stage.
+create function private.range_valid_http_task(p_task jsonb)
+returns boolean language sql immutable strict set search_path = ''
+begin atomic
+  select case when private.jsonb_matches_object_shape(p_task,
+    '{"task_key":"string","task_version":"string","backend":"string","category_key":"string","points":"object","stages":"array"}',
+    '{"ingress_policy":"object"}') then
+    p_task->>'backend' = 'instance' and p_task->>'category_key' = 'http'
+    and private.jsonb_is_nonnegative_integer(p_task#>'{points,numerator}')
+    and p_task#>'{points,numerator}' between '1'::jsonb and '1000000'::jsonb
+    and (p_task->'points') - 'numerator' = '{"denominator":1}'::jsonb
+    and private.jsonb_is_nonnegative_integer(p_task#>'{points,denominator}')
+    and (not p_task ? 'ingress_policy' or (
+      private.jsonb_matches_object_shape(p_task->'ingress_policy',
+        '{"max_concurrent_sessions":"number","bucket_capacity":"number"}')
+      and private.jsonb_is_nonnegative_integer(p_task#>'{ingress_policy,max_concurrent_sessions}')
+      and private.jsonb_is_nonnegative_integer(p_task#>'{ingress_policy,bucket_capacity}')
+      and p_task#>'{ingress_policy,max_concurrent_sessions}' between '1'::jsonb and '16'::jsonb
+      and p_task#>'{ingress_policy,bucket_capacity}' between '1'::jsonb and '60'::jsonb
+    ))
+    and case when jsonb_array_length(p_task->'stages') between 1 and 64 then (
+      select count(*) = count(distinct value->>'stage_key')
+        and bool_and(value->>'stage_key' ~ '^[a-z][a-z0-9_-]{0,63}$'
+          and private.jsonb_is_nonnegative_integer(value->'weight')
+          and private.jsonb_is_nonnegative_integer(value->'max_answer_bytes')
+          and value->'weight' between '1'::jsonb and '1000000'::jsonb
+          and value = private.range_http_stage(value->>'stage_key', value->'weight'))
+      from jsonb_array_elements(p_task->'stages')
+    ) else false end
+  else false end;
+end;
+
+-- Compile the declared release task in source order. Reject unknown flag
+-- parameters and optional stages before translating to the core grammar.
+create function private.range_http_task(p_task jsonb, p_version text, p_ingress jsonb)
+returns jsonb language plpgsql stable set search_path = ''
+as $function$
+declare
+  v_contract jsonb;
+begin
+  if not private.jsonb_matches_object_shape(p_task,
+    '{"key":"string","digest":"string","points":"number","stages":"array"}') then
+    raise sqlstate 'PT400' using message = 'invalid_http_task';
+  end if;
+  if jsonb_array_length(p_task->'stages') not between 1 and 64 or exists (
+    select 1 from jsonb_array_elements(p_task->'stages')
+    where value is distinct from jsonb_build_object('id', value->>'id', 'weight', value->'weight',
+      'required', true, 'flag', '{"kind":"pure_random"}'::jsonb)
+  ) then raise sqlstate 'PT400' using message = 'invalid_http_stages'; end if;
+
+  select jsonb_build_object('task_key', p_task->>'key', 'task_version', p_version,
+    'backend', 'instance', 'category_key', 'http', 'ingress_policy', p_ingress,
+    'points', jsonb_build_object('numerator', p_task->'points', 'denominator', 1),
+    'stages', jsonb_agg(private.range_http_stage(value->>'id', value->'weight') order by ordinality))
+  into v_contract from jsonb_array_elements(p_task->'stages') with ordinality;
+  if private.range_valid_http_task(v_contract) is not true then
+    raise sqlstate 'PT400' using message = 'invalid_http_task';
+  end if;
+  return v_contract;
+end
+$function$;
+
+-- Legacy approvals contain one contract and an image digest. A release
+-- contains an ordered array of the same contracts, each with its own image.
+-- Older arrays use their first image as the release artifact. Prepared builds
+-- bind every selected task through an order-independent content digest.
+create function private.range_manifest_items(p_task jsonb, p_image_digest text)
+returns table (item_no bigint, contract jsonb, image_digest text)
+language sql immutable strict set search_path = ''
+begin atomic
+  select item.ordinality, item.value - 'image_digest' - 'alias', item.value->>'image_digest'
+  from jsonb_array_elements(case when jsonb_typeof(p_task) = 'array' then p_task
+    else jsonb_build_array(p_task || jsonb_build_object('image_digest', p_image_digest)) end)
+    with ordinality as item;
+end;
+
+create function private.range_source_digest(p_task jsonb)
+returns text language sql immutable strict set search_path = ''
+begin atomic
+  select encode(sha256(convert_to(string_agg(
+    (value->>'task_key') || ':' || (value->>'image_digest') || E'\n', ''
+    order by (value->>'task_key') collate "C"), 'UTF8')), 'hex')
+  from jsonb_array_elements(p_task);
+end;
+
+create function private.range_valid_manifest(p_task jsonb, p_image_digest text)
+returns boolean language sql immutable strict set search_path = ''
+begin atomic
+  select case jsonb_typeof(p_task)
+    when 'object' then private.range_valid_http_task(p_task)
+    when 'array' then case when jsonb_array_length(p_task) between 1 and 64 then (
+      select count(*) = count(distinct contract->>'task_key')
+        and bool_and(coalesce(
+          private.range_valid_http_task(contract)
+          and jsonb_typeof(p_task->(item_no::integer - 1)->'image_digest') = 'string'
+          and image_digest ~ '^[0-9a-f]{64}$',
+          false))
+        and (p_image_digest = p_task#>>'{0,image_digest}'
+          or p_image_digest = private.range_source_digest(p_task))
+      from private.range_manifest_items(p_task, p_image_digest)
+    ) else false end
+    else false end;
+end;
+
+create table private.range_manifests (
+  digest private.sha256_hex primary key,
+  track_key private.track_key not null,
+  source_revision text not null check (source_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  image_digest private.sha256_hex not null,
+  image_ref text not null check (image_ref = 'file:///var/lib/ainigma-artifacts/' || image_digest || '.tar'
+    or image_ref = 'source://sha256/' || image_digest),
+  duration_seconds integer not null check (duration_seconds between 10 and 3600),
+  task jsonb not null,
+  constraint range_manifests_contract_check check (private.range_valid_manifest(task, image_digest) is true),
+  policy jsonb not null check (case
+    when policy->>'ticket_ttl_seconds' ~ '^[0-9]{1,4}$' then
+      (policy->>'ticket_ttl_seconds')::integer between 1 and 3600
+      and policy in (private.range_runtime_policy((policy->>'ticket_ttl_seconds')::integer),
+                      private.range_layer_policy((policy->>'ticket_ttl_seconds')::integer))
+    -- Older immutable approvals carry two display fields instead of a TTL.
+    when jsonb_typeof(policy->'description') = 'string' and jsonb_typeof(policy->'difficulty') = 'string' then
+      policy - 'description' - 'difficulty' = private.range_runtime_policy(300) - 'ticket_ttl_seconds'
+    else false end),
+  check (digest = encode(sha256(convert_to(jsonb_build_array(track_key, source_revision, image_digest,
+    image_ref, duration_seconds, task, policy)::text, 'UTF8')), 'hex'))
+);
+create trigger range_manifests_immutable before update or delete on private.range_manifests
+for each row execute function private.reject_mutation();
+
+-- A source commit attests to the build. Only the task inventory identifies a
+-- release within its track. Object keys also make selection order irrelevant.
+create function private.range_versions(p_task jsonb, p_image_digest text)
+returns jsonb language sql immutable strict set search_path = ''
+begin atomic
+  select jsonb_object_agg(contract->>'task_key', contract->>'task_version')
+  from private.range_manifest_items(p_task, p_image_digest);
+end;
+
+create table private.range_releases (
+  release_id uuid primary key references private.track_releases (id),
+  digest private.sha256_hex not null unique references private.range_manifests (digest),
+  offering_id uuid not null unique references private.managed_offerings (offering_id),
+  task_id uuid not null unique references private.tasks (id)
+);
+create trigger range_releases_immutable before update or delete on private.range_releases
+for each row execute function private.reject_mutation();
+
+create table private.range_agents (
+  agent_id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(name) between 1 and 64 and name = btrim(name)),
+  track_key private.track_key not null,
+  enabled boolean not null default true,
+  unique (track_key, name)
+);
+
+create table private.range_keys (
+  key_id uuid primary key default gen_random_uuid(),
+  agent_id uuid not null references private.range_agents (agent_id),
+  verifier bytea not null unique,
+  name text not null default 'Agent key' check (char_length(name) between 1 and 64
+    and name = btrim(name) and name !~ '[[:cntrl:]]'),
+  -- Existing keys have no authoritative creation or usage timestamps.
+  created_at timestamptz,
+  last_used_at timestamptz,
+  expires_at timestamptz not null default clock_timestamp() + interval '30 days',
+  revoked_at timestamptz
+);
+create index range_keys_agent_idx on private.range_keys (agent_id, created_at desc nulls last, key_id desc);
+
+create table private.range_runs (
+  run_id uuid primary key default gen_random_uuid(),
+  release_id uuid not null references private.range_releases (release_id),
+  -- Runs predating multi-task releases retain their sole release task.
+  task_id uuid references private.tasks (id),
+  agent_id uuid not null references private.range_agents (agent_id),
+  profile_id uuid not null unique,
+  started_at timestamptz not null,
+  deadline_at timestamptz not null check (deadline_at > started_at),
+  foreign key (profile_id, deadline_at) references private.managed_participants (profile_id, deadline),
+  status text not null default 'running' check (status in ('running','completed','cancelled','expired')),
+  closed_at timestamptz,
+  check ((closed_at is null) = (status = 'running'))
+);
+create index range_runs_expiry_idx on private.range_runs (deadline_at) where status = 'running';
+create index range_runs_release_idx on private.range_runs (release_id);
+create index range_runs_task_idx on private.range_runs (task_id);
+create index range_runs_agent_idx on private.range_runs (agent_id, started_at desc, run_id desc);
+
+-- An operator initiation assigns work to an agent without minting or using a key.
+create table private.range_operator_starts (
+  user_id uuid not null,
+  request_id uuid not null,
+  run_id uuid not null unique references private.range_runs (run_id),
+  primary key (user_id, request_id)
+);
+
+create table private.range_snapshots (
+  run_id uuid not null references private.range_runs (run_id),
+  sequence bigint not null check (sequence between 1 and 9007199254740991),
+  schema_version integer not null default 1,
+  captured_at timestamptz not null check (isfinite(captured_at)),
+  received_at timestamptz not null default clock_timestamp(),
+  counters jsonb not null,
+  primary key (run_id, sequence)
+);
+
+-- Store the response, never the request. Fingerprints use the original
+-- versioned scoring key even after rotation.
+create table private.range_requests (
+  agent_id uuid not null references private.range_agents (agent_id),
+  operation text not null check (operation in ('start','target','submit','close')),
+  request_id uuid not null,
+  pepper_id uuid not null,
+  fingerprint bytea not null,
+  result jsonb not null,
+  key_id uuid not null references private.range_keys (key_id),
+  run_id uuid not null references private.range_runs (run_id),
+  submission_id uuid unique references private.task_submissions (submission_id),
+  sequence bigint,
+  foreign key (run_id, sequence) references private.range_snapshots (run_id, sequence),
+  check ((operation = 'submit') = (submission_id is not null)),
+  check (submission_id is null or sequence is not null),
+  primary key (agent_id, operation, request_id)
+);
+create index range_requests_evidence_idx on private.range_requests (run_id, sequence)
+  where operation = 'submit';
+
+create table private.range_audit (
+  event_id uuid primary key default gen_random_uuid(),
+  occurred_at timestamptz not null default clock_timestamp(),
+  action text not null,
+  actor_id uuid,
+  resource_id uuid not null
+);
+create index range_audit_actor_time_idx on private.range_audit (actor_id, occurred_at);
+create index range_audit_activity_idx on private.range_audit (resource_id, occurred_at desc, event_id desc)
+  where action <> 'admit';

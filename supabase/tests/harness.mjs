@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const here = dirname(fileURLToPath(import.meta.url));
+export const engine = process.env.SUPABASE_CONTAINER_ENGINE ?? "podman";
 export const container = process.env.SUPABASE_DB_CONTAINER || "supabase_db_supabase";
 const maxBuffer = 128 * 1024 * 1024;
 
@@ -19,7 +20,7 @@ export function run(command, args, input = "", options = {}) {
 }
 
 /**
- * `docker` arguments for psql in the database container. A password means a
+ * Container engine arguments for psql in the database container. A password means a
  * LOGIN role, which must connect over TCP; other roles use the local socket.
  */
 export function psqlCommand(database = "postgres", user = "postgres", password) {
@@ -44,11 +45,11 @@ export function psqlCommand(database = "postgres", user = "postgres", password) 
 }
 
 export const psql = (sql, database, user, password) =>
-  run("docker", psqlCommand(database, user, password), sql);
+  run(engine, psqlCommand(database, user, password), sql);
 
 /** As psql, without blocking, so several sessions can run at once. */
 export async function psqlAsync(sql, database, user, password) {
-  const child = promisify(execFile)("docker", psqlCommand(database, user, password), { maxBuffer });
+  const child = promisify(execFile)(engine, psqlCommand(database, user, password), { maxBuffer });
   child.child.stdin.end(sql);
   return (await child).stdout;
 }
@@ -64,7 +65,7 @@ export function cloneDatabase(name) {
   try {
     // The test toolkit creates its schema as postgres, as it does locally.
     admin(`grant create on database ${name} to postgres;`);
-    const dump = run("docker", [
+    const dump = run(engine, [
       "exec",
       "-i",
       container,

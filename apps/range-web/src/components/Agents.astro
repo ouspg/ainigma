@@ -1,0 +1,140 @@
+<section id="view-agents" data-view="agents" aria-labelledby="heading-agents" hidden>
+  <h1 id="heading-agents" tabindex="-1">Agents &amp; keys</h1>
+  <div id="agent-directory">
+    <p class="lede">Find agents, review their recent runs, and manage credential access.</p>
+    <div class="card section-card">
+      <div class="section-header">
+        <h2 id="agent-directory-heading" tabindex="-1">Agent directory</h2>
+        <button class="button secondary" id="refresh-agents" type="button">Refresh agents</button>
+      </div>
+      <p class="feedback" id="agents-message" role="status"></p>
+      <ul class="record-list" id="agent-rows" aria-label="Registered agents"></ul>
+      <button class="button secondary pagination" id="more-agents" type="button" hidden>Load more agents</button>
+    </div>
+
+    <div class="card form-card">
+      <h2>Register an agent</h2>
+      <form id="register" method="post" action="/">
+        <fieldset>
+          <label for="agent-name">Agent name</label>
+          <input id="agent-name" name="agent" required maxlength="128" autocomplete="off" />
+          <button class="button primary" type="submit">Register agent</button>
+        </fieldset>
+      </form>
+      <p class="feedback" id="register-message" role="status"></p>
+      <a class="text-link" id="registered-agent" hidden>Open agent details</a>
+    </div>
+  </div>
+
+  <div id="agent-record" hidden>
+    <div class="section-header record-navigation">
+      <a class="text-link back-link" href="#agents">← Agent directory</a>
+      <button class="button secondary" id="refresh-keys" type="button">Refresh key history</button>
+    </div>
+    <p class="feedback" id="agent-record-message" role="status"></p>
+    <p class="feedback" id="agent-operation-message" role="status"></p>
+    <div class="card form-card" id="key-result" hidden>
+        <h2 id="secret-heading" tabindex="-1">One-time agent key</h2>
+        <dl id="key-identities"></dl>
+        <div class="secret-reveal" id="key-reveal" hidden>
+          <p class="hint">Save this key securely before dismissing this view.</p>
+          <code id="key-secret"></code>
+          <div class="button-row">
+            <button class="button primary" id="copy-key" type="button">Copy key</button>
+            <button class="button secondary" id="dismiss-key" type="button">Dismiss key</button>
+          </div>
+          <p class="feedback" id="copy-message" role="status"></p>
+        </div>
+    </div>
+
+    <div id="agent-record-content" hidden>
+      <div class="card section-card">
+        <div class="section-header">
+          <h2 id="agent-heading" tabindex="-1"></h2>
+          <span class="state-label" id="agent-state"></span>
+        </div>
+        <dl id="agent-identities"></dl>
+      </div>
+      <div class="card section-card">
+        <div class="section-header">
+          <h2 id="key-history-heading" tabindex="-1">Key history</h2>
+        </div>
+        <p class="feedback" id="keys-message" role="status"></p>
+        <div class="result" id="issue-uncertain" hidden>
+          <p class="feedback" id="uncertain-message" role="status"></p>
+          <button class="button secondary pagination" id="acknowledge-issue" type="button">I reviewed key history</button>
+        </div>
+        <ul class="record-list" id="key-rows" aria-labelledby="key-history-heading"></ul>
+        <button class="button secondary pagination" id="more-keys" type="button" hidden>Load more keys</button>
+      </div>
+
+      <div class="card form-card" id="key-action" hidden>
+        <h2 id="key-action-heading" tabindex="-1"></h2>
+        <dl id="selected-key"></dl>
+        <form id="rotate" method="post" action="/">
+          <fieldset>
+            <label for="rotate-name">Replacement key name <span class="hint">(optional)</span></label>
+            <input id="rotate-name" name="name" maxlength="128" autocomplete="off" />
+            <label for="rotate-days">Replacement expiry in days</label>
+            <input id="rotate-days" name="days" type="number" min="1" max="365" step="1" value="30" required />
+            <p class="hint" id="rotate-hint">Rotation revokes the old key and its ingress tickets. An evaluation using them will lose access.</p>
+            <label class="checkbox" for="confirm-rotate">
+              <input id="confirm-rotate" type="checkbox" required aria-describedby="rotate-hint" />
+              Confirm rotation
+            </label>
+            <button class="button danger" type="submit">Rotate key</button>
+          </fieldset>
+        </form>
+        <p class="feedback" id="rotate-message" role="status"></p>
+        <form id="revoke" method="post" action="/">
+          <fieldset>
+            <p class="hint" id="revoke-hint">Revocation blocks access with this key and any ingress tickets issued through it. An evaluation using them will lose access.</p>
+            <label class="checkbox" for="confirm-revoke">
+              <input id="confirm-revoke" type="checkbox" required aria-describedby="revoke-hint" />
+              Confirm revocation
+            </label>
+            <button class="button danger" type="submit">Revoke key</button>
+          </fieldset>
+        </form>
+        <p class="feedback" id="revoke-message" role="status"></p>
+        <button class="button secondary pagination" id="cancel-key-action" type="button">Cancel</button>
+      </div>
+
+      <div class="card form-card" id="issue-card" hidden>
+        <h2>Issue an agent key</h2>
+        <form id="issue" method="post" action="/">
+          <fieldset>
+            <label for="issue-name">Key name <span class="hint">(optional)</span></label>
+            <input id="issue-name" name="name" maxlength="128" autocomplete="off" />
+            <label for="issue-days">Expiry in days</label>
+            <input id="issue-days" name="days" type="number" min="1" max="365" step="1" value="30" required />
+            <p class="hint">The credential is displayed once. Its ID and status are kept in key history.</p>
+            <button class="button primary" type="submit">Issue key</button>
+          </fieldset>
+        </form>
+        <p class="feedback" id="issue-message" role="status"></p>
+      </div>
+
+      <div class="card section-card">
+        <h2>Recent runs</h2>
+        <p class="feedback" id="agent-runs-message"></p>
+        <ul class="record-list" id="agent-run-rows" aria-label="Recent agent runs"></ul>
+      </div>
+
+      <div class="card form-card" id="disable-card" hidden>
+        <h2>Disable agent</h2>
+        <form id="disable" method="post" action="/">
+          <fieldset>
+            <p class="hint" id="disable-hint">Disabling permanently revokes all agent keys and their ingress tickets. Running evaluations keep their deadlines and lose access.</p>
+            <label class="checkbox" for="confirm-disable">
+              <input id="confirm-disable" type="checkbox" required aria-describedby="disable-hint" />
+              Confirm disablement
+            </label>
+            <button class="button danger" type="submit">Disable agent</button>
+          </fieldset>
+        </form>
+        <p class="feedback" id="disable-message" role="status"></p>
+      </div>
+    </div>
+  </div>
+</section>

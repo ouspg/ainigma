@@ -7,15 +7,17 @@
 
 use std::{
     io,
-    net::Shutdown,
-    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
-use rustix::pipe::{PipeFlags, SpliceFlags, pipe_with, splice};
+use rustix::{
+    net::{Shutdown, shutdown},
+    pipe::{PipeFlags, SpliceFlags, pipe_with, splice},
+};
 use tokio::{
-    io::{AsyncWriteExt, Interest, unix::AsyncFd},
+    io::{AsyncWriteExt, Interest},
     net::{TcpStream, UnixStream},
     sync::watch,
     time::Instant,
@@ -28,24 +30,19 @@ use crate::relay::{
 const SPLICE_FLAGS: SpliceFlags = SpliceFlags::NONBLOCK.union(SpliceFlags::MOVE);
 
 enum Socket {
-    Tcp(std::net::TcpStream),
-    Unix(std::os::unix::net::UnixStream),
+    Tcp(TcpStream),
+    Unix(UnixStream),
 }
 
 impl Socket {
-    fn shutdown_write(&self) -> io::Result<()> {
+    async fn async_io(
+        &self,
+        interest: Interest,
+        operation: impl FnMut() -> io::Result<usize>,
+    ) -> io::Result<usize> {
         match self {
-            Self::Tcp(stream) => stream.shutdown(Shutdown::Write),
-            Self::Unix(stream) => stream.shutdown(Shutdown::Write),
-        }
-    }
-}
-
-impl AsRawFd for Socket {
-    fn as_raw_fd(&self) -> RawFd {
-        match self {
-            Self::Tcp(stream) => stream.as_raw_fd(),
-            Self::Unix(stream) => stream.as_raw_fd(),
+            Self::Tcp(stream) => stream.async_io(interest, operation).await,
+            Self::Unix(stream) => stream.async_io(interest, operation).await,
         }
     }
 }
@@ -60,8 +57,8 @@ impl AsFd for Socket {
 }
 
 struct Direction {
-    pipe_read: AsyncFd<OwnedFd>,
-    pipe_write: AsyncFd<OwnedFd>,
+    pipe_read: OwnedFd,
+    pipe_write: OwnedFd,
     pending: usize,
     source_eof: bool,
 }
@@ -71,8 +68,8 @@ impl Direction {
         let (pipe_read, pipe_write) =
             pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).map_err(io::Error::from)?;
         Ok(Self {
-            pipe_read: AsyncFd::new(pipe_read)?,
-            pipe_write: AsyncFd::new(pipe_write)?,
+            pipe_read,
+            pipe_write,
             pending: 0,
             source_eof: false,
         })
@@ -80,8 +77,8 @@ impl Direction {
 
     async fn advance(
         &mut self,
-        source: &AsyncFd<Socket>,
-        destination: &AsyncFd<Socket>,
+        source: &Socket,
+        destination: &Socket,
         limit: &AtomicU64,
         count: &AtomicU64,
         last_activity_ms: &AtomicU64,
@@ -89,9 +86,9 @@ impl Direction {
     ) -> io::Result<DirectionProgress> {
         if self.pending != 0 {
             let transferred = destination
-                .async_io(Interest::WRITABLE, |destination| {
+                .async_io(Interest::WRITABLE, || {
                     splice_retrying_interrupts(
-                        self.pipe_read.get_ref(),
+                        &self.pipe_read,
                         destination,
                         self.pending.min(TRANSFER_BUFFER_SIZE),
                     )
@@ -107,7 +104,7 @@ impl Direction {
         }
 
         if self.source_eof {
-            destination.get_ref().shutdown_write()?;
+            shutdown(destination, Shutdown::Write)?;
             return Ok(DirectionProgress::Eof);
         }
 
@@ -115,15 +112,15 @@ impl Direction {
             .load(Ordering::Relaxed)
             .saturating_sub(count.load(Ordering::Relaxed));
         if remaining == 0 {
-            destination.get_ref().shutdown_write()?;
+            shutdown(destination, Shutdown::Write)?;
             return Ok(DirectionProgress::Limit);
         }
         let transfer_limit = usize::try_from(remaining)
             .unwrap_or(usize::MAX)
             .min(TRANSFER_BUFFER_SIZE);
         let transferred = source
-            .async_io(Interest::READABLE, |source| {
-                splice_retrying_interrupts(source, self.pipe_write.get_ref(), transfer_limit)
+            .async_io(Interest::READABLE, || {
+                splice_retrying_interrupts(source, &self.pipe_write, transfer_limit)
             })
             .await?;
         if transferred == 0 {
@@ -144,9 +141,9 @@ enum DirectionProgress {
 
 /// Forward an eligible plaintext TCP-to-Unix pair through two kernel pipes.
 ///
-/// The streams are consumed so their registrations can move from Tokio's
-/// socket types into `AsyncFd` exactly once. Callers must select this path
-/// before any payload forwarding; errors never fall back or replay data.
+/// Each direction drains its pipe before reading more, so only the sockets
+/// need readiness notifications. Callers must select this path before any
+/// payload forwarding; errors never fall back or replay data.
 pub async fn relay_splice_tcp_unix(
     client: TcpStream,
     mut backend: UnixStream,
@@ -178,8 +175,8 @@ pub async fn relay_splice_tcp_unix(
         });
     }
 
-    let client = AsyncFd::new(Socket::Tcp(client.into_std()?))?;
-    let backend = AsyncFd::new(Socket::Unix(backend.into_std()?))?;
+    let client = Socket::Tcp(client);
+    let backend = Socket::Unix(backend);
     let mut input = Direction::new()?;
     let mut output = Direction::new()?;
     let mut input_done = false;

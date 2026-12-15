@@ -4,34 +4,33 @@
 use crate::contract::{
     AnswerSource, Builder, OutputContract, TaskBackend, TaskBuildContract, TaskContract,
 };
+use crate::source::RangeSource;
 use crate::{
-    BuildOutput, BuildableVersion, DownloadOutput, InstructionOutput, Job, MAX_DOWNLOAD_SIZE_BYTES,
-    MAX_TOTAL_DOWNLOAD_SIZE_BYTES, TaskBuild, Verifier, WorkerConfig,
+    BuildOutput, BuildableVersion, DownloadOutput, InstructionOutput, Job, LeasedTask,
+    MAX_DOWNLOAD_SIZE_BYTES, MAX_TOTAL_DOWNLOAD_SIZE_BYTES, TaskBuild, Verifier, WorkerConfig,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
-use sqlx::{Row, postgres::PgPool};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::MAX_INSTRUCTION_OUTPUT_BYTES;
 
-/// Task entrypoints are trusted track files, but a failed build is only
-/// diagnosable through what the task printed. Standard error is therefore
-/// captured, bounded, and cleared of every derived flag before it can reach the
-/// worker journal or the recorded terminal reason. Successful builds log
-/// nothing.
+/// Teaching diagnostics have a fixed size. Managed builds suppress private
+/// output entirely, since an excerpt can contain part of a seed or flag.
 const ENTRYPOINT_OUTPUT_LIMIT: usize = 8 * 1024;
 const ENTRYPOINT_JOURNAL_LINES: usize = 8;
 const ENTRYPOINT_REASON_LINES: usize = 3;
@@ -41,7 +40,7 @@ const MAX_GENERATED_ANSWER_BYTES: usize = 128;
 
 enum StderrPolicy<'a> {
     RedactFlags(&'a [String]),
-    SuppressUnknownAnswers,
+    Suppress { builder_answers: bool },
     Inherit { builder_answers: bool },
 }
 
@@ -49,8 +48,9 @@ impl StderrPolicy<'_> {
     fn builder_answers(&self) -> bool {
         match self {
             Self::RedactFlags(_) => false,
-            Self::SuppressUnknownAnswers => true,
-            Self::Inherit { builder_answers } => *builder_answers,
+            Self::Suppress { builder_answers } | Self::Inherit { builder_answers } => {
+                *builder_answers
+            }
         }
     }
 }
@@ -58,8 +58,8 @@ impl StderrPolicy<'_> {
 /// Who may see what an entrypoint prints to standard error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntrypointStderr {
-    /// A participant's build: captured and cleared of derived flags, or discarded
-    /// when the entrypoint itself produces the answers.
+    /// Discard diagnostics for managed jobs and generated answer keys.
+    /// Other teaching builds redact their known flags.
     Private,
     /// A local generation from a throwaway secret: passed through unchanged.
     Inherit,
@@ -94,61 +94,84 @@ impl<'de> Deserialize<'de> for GeneratedAnswers {
     }
 }
 
+enum Sources {
+    Teaching(PathBuf),
+    Range(RangeSource),
+}
+
 pub struct ConfiguredTaskBuild {
     contract: TaskBuildContract,
-    secret: Vec<u8>,
-    project_root: PathBuf,
+    secret: Arc<[u8]>,
+    sources: Sources,
 }
 
 impl ConfiguredTaskBuild {
+    /// Validate the complete catalog and snapshot its declared inputs before
+    /// the worker can fence the current process or publish any inventory.
+    pub fn discover(root: &Path, secret: Vec<u8>) -> Result<BTreeMap<String, Self>, String> {
+        let secret = Self::secret(secret)?;
+        Ok(RangeSource::discover(root)?
+            .into_iter()
+            .map(|(key, (contract, source))| {
+                let build = Self {
+                    contract,
+                    secret: Arc::clone(&secret),
+                    sources: Sources::Range(source),
+                };
+                (key, build)
+            })
+            .collect())
+    }
+
+    pub fn for_worker(
+        contract: TaskBuildContract,
+        secret: Vec<u8>,
+        project_root: PathBuf,
+        contract_path: &Path,
+    ) -> Result<Self, String> {
+        if !contract.is_range() {
+            return Self::new(contract, secret, project_root);
+        }
+        let source = RangeSource::load(&contract, contract_path, &project_root)?;
+        Ok(Self {
+            contract,
+            secret: Self::secret(secret)?,
+            sources: Sources::Range(source),
+        })
+    }
+
     pub fn new(
         contract: TaskBuildContract,
         secret: Vec<u8>,
         project_root: PathBuf,
     ) -> Result<Self, String> {
-        if secret.len() < 32 {
-            return Err("FLAG_SALT must contain at least 32 bytes".to_owned());
+        if contract.is_range() {
+            return Err("range tasks require a registered source snapshot".to_owned());
         }
-        let project_root = project_root
+        let root = project_root
             .canonicalize()
             .map_err(|error| format!("cannot resolve project root: {error}"))?;
-        if !project_root.is_dir() {
+        if !root.is_dir() {
             return Err("project root is not a directory".to_owned());
         }
         Ok(Self {
             contract,
-            secret,
-            project_root,
+            secret: Self::secret(secret)?,
+            sources: Sources::Teaching(root),
         })
+    }
+
+    fn secret(secret: Vec<u8>) -> Result<Arc<[u8]>, String> {
+        if secret.len() < 32 {
+            return Err("FLAG_SALT must contain at least 32 bytes".to_owned());
+        }
+        Ok(secret.into())
     }
 
     fn task(&self, job: &Job) -> Result<&TaskContract, String> {
         self.contract
             .task(&job.task_key)
             .ok_or_else(|| format!("task '{}' is not in the worker contract", job.task_key))
-    }
-
-    fn validate_work_input(
-        &self,
-        job: &Job,
-        track_key: &str,
-        key: &str,
-        backend: &str,
-    ) -> Result<(), String> {
-        if track_key != self.contract.track_key() {
-            return Err("claimed track differs from worker contract".to_owned());
-        }
-        if key != job.task_key {
-            return Err("claimed task differs from work input".to_owned());
-        }
-        let task = self.task(job)?;
-        if task.backend() == TaskBackend::Static || backend != task.backend().as_str() {
-            return Err(format!(
-                "task '{}' does not match the published backend",
-                key
-            ));
-        }
-        Ok(())
     }
 
     fn scratch(&self, workdir: &Path, job: &Job) -> PathBuf {
@@ -213,29 +236,37 @@ impl ConfiguredTaskBuild {
         let mut redactions = Vec::with_capacity(task.stages().len());
         for stage in task.stages() {
             if stage.source() == AnswerSource::PureRandom {
-                let flag = format!(
-                    "flag{{{}}}",
-                    &hex(&derive_bytes(
-                        &self.secret,
-                        b"task-flag-v1",
-                        &[
-                            job.generation_id.as_bytes(),
-                            task.key().as_bytes(),
-                            stage.key().as_bytes(),
-                        ]
-                    ))[..32]
+                let (scope, domain, length) = match job.managed_profile_id {
+                    Some(profile) => (profile, b"range-flag-v1".as_slice(), 64),
+                    None => (job.generation_id, b"task-flag-v1".as_slice(), 32),
+                };
+                let bytes = derive_bytes(
+                    &self.secret,
+                    domain,
+                    &[
+                        scope.as_bytes(),
+                        task.key().as_bytes(),
+                        stage.key().as_bytes(),
+                    ],
                 );
+                let flag = format!("flag{{{}}}", &hex(&bytes)[..length]);
                 write_private_file(&flags_dir.join(stage.key()), flag.as_bytes())?;
                 redactions.push(flag.clone());
                 derived_flags.insert(stage.key(), flag);
             }
         }
 
-        let directory = self
-            .project_root
-            .join(build.directory())
-            .canonicalize()
-            .map_err(|error| format!("cannot resolve task build directory: {error}"))?;
+        let directory = match &self.sources {
+            Sources::Teaching(root) => root
+                .join(build.directory())
+                .canonicalize()
+                .map_err(|error| format!("cannot resolve task build directory: {error}"))?,
+            Sources::Range(source) => {
+                let directory = scratch.join("source");
+                source.materialize(task.key(), &directory)?;
+                directory
+            }
+        };
         if !directory.is_dir() {
             return Err("task build directory is not a directory".to_owned());
         }
@@ -254,12 +285,15 @@ impl ConfiguredTaskBuild {
             job,
             build.parameters(),
             match stderr {
+                _ if job.managed_profile_id.is_some() => StderrPolicy::Suppress {
+                    builder_answers: has_builder_answers,
+                },
                 EntrypointStderr::Inherit => StderrPolicy::Inherit {
                     builder_answers: has_builder_answers,
                 },
-                EntrypointStderr::Private if has_builder_answers => {
-                    StderrPolicy::SuppressUnknownAnswers
-                }
+                EntrypointStderr::Private if has_builder_answers => StderrPolicy::Suppress {
+                    builder_answers: true,
+                },
                 EntrypointStderr::Private => StderrPolicy::RedactFlags(&redactions),
             },
             abort,
@@ -356,6 +390,9 @@ impl ConfiguredTaskBuild {
                     {
                         return Err("instance output has an invalid Podman image ID".to_owned());
                     }
+                    if matches!(self.sources, Sources::Range(_)) {
+                        verify_generation_image(digest, job, abort)?;
+                    }
                     image = Some((reference.to_owned(), digest.to_owned()));
                 }
                 OutputContract::Readme { key, .. } => {
@@ -397,8 +434,17 @@ impl ConfiguredTaskBuild {
 }
 
 impl TaskBuild for ConfiguredTaskBuild {
-    /// The database matches published versions to this list when it hands out
-    /// a job, so the gate below never compares versions itself.
+    fn track_key(&self) -> &str {
+        self.contract.track_key()
+    }
+
+    fn range_inventory(&self) -> Option<&serde_json::Value> {
+        match &self.sources {
+            Sources::Teaching(_) => None,
+            Sources::Range(source) => Some(source.inventory()),
+        }
+    }
+
     fn buildable(&self) -> Vec<BuildableVersion> {
         self.contract
             .tasks()
@@ -412,21 +458,28 @@ impl TaskBuild for ConfiguredTaskBuild {
             .collect()
     }
 
-    async fn gate(&self, pool: &PgPool, job: &Job) -> Result<(), String> {
-        let row = sqlx::query(
-            "select track_key, task_key, backend from private.get_task_work_input($1, $2)",
-        )
-        .bind(job.operation_id)
-        .bind(job.lease_token)
-        .fetch_one(pool)
-        .await
-        .map_err(|error| error.to_string())?;
-        let track_key: String = row
-            .try_get("track_key")
-            .map_err(|error| error.to_string())?;
-        let key: String = row.try_get("task_key").map_err(|error| error.to_string())?;
-        let backend: String = row.try_get("backend").map_err(|error| error.to_string())?;
-        self.validate_work_input(job, &track_key, &key, &backend)
+    fn gate(&self, job: &Job, input: &LeasedTask, registered: Option<&str>) -> Result<(), String> {
+        if input.track_key != self.contract.track_key() {
+            return Err("claimed track differs from worker contract".into());
+        }
+        let task = self.task(job)?;
+        if task.backend() == TaskBackend::Static || input.backend != task.backend().as_str() {
+            return Err(format!(
+                "task '{}' does not match the published backend",
+                task.key()
+            ));
+        }
+        if job.managed_profile_id.is_some() != self.contract.is_range()
+            || self.contract.is_range() != registered.is_some()
+        {
+            return Err("claimed job has the wrong delivery scope".into());
+        }
+        if let Some(expected) = registered
+            && (task.version() != input.version || expected != input.source_digest)
+        {
+            return Err("managed task differs from the registered source contract".into());
+        }
+        Ok(())
     }
 
     fn build(
@@ -464,7 +517,7 @@ fn run_entrypoint(
 ) -> Result<(), String> {
     let redactions = match stderr_policy {
         StderrPolicy::RedactFlags(flags) => flags,
-        StderrPolicy::SuppressUnknownAnswers | StderrPolicy::Inherit { .. } => &[],
+        StderrPolicy::Suppress { .. } | StderrPolicy::Inherit { .. } => &[],
     };
     let mut command = Command::new("/bin/sh");
     command
@@ -482,12 +535,75 @@ fn run_entrypoint(
         // so its stderr cannot safely be logged or used as a terminal reason.
         .stderr(match stderr_policy {
             StderrPolicy::RedactFlags(_) => Stdio::piped(),
-            StderrPolicy::SuppressUnknownAnswers => Stdio::null(),
+            StderrPolicy::Suppress { .. } => Stdio::null(),
             StderrPolicy::Inherit { .. } => Stdio::inherit(),
         });
     if stderr_policy.builder_answers() {
         command.env("AINIGMA_ANSWERS_FILE", scratch.join("answers.json"));
     }
+    for (key, value) in parameters {
+        command.env(format!("AINIGMA_PARAM_{key}"), value);
+    }
+    let (status, captured) = run_build_command(command, abort, crate::JOB_TIMEOUT)?;
+    if status.success() {
+        return Ok(());
+    }
+    let tail = captured_output(&captured, redactions);
+    if !tail.is_empty() {
+        tracing::error!(
+            %status,
+            output = %output_excerpt(&tail, ENTRYPOINT_JOURNAL_LINES, false),
+            "task entrypoint failed"
+        );
+    }
+    Err(entrypoint_failure_message(status, &tail))
+}
+
+// Inspect the exact local image before registering a verifier. A shared base,
+// another generation's output, and a made-up ID must all fail here.
+fn verify_generation_image(digest: &str, job: &Job, abort: &AtomicBool) -> Result<(), String> {
+    let mut command = Command::new("podman");
+    command
+        .env_clear()
+        .args([
+            "image",
+            "inspect",
+            "--format",
+            r#"{{.Id}} {{index .Labels "io.ainigma.generation"}} {{len .RootFS.Layers}}"#,
+            &format!("sha256:{digest}"),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let (status, captured) = run_build_command(command, abort, Duration::from_secs(15))?;
+    if !status.success() || !generation_image_matches(&captured, digest, job) {
+        return Err("instance image does not match the leased generation".into());
+    }
+    Ok(())
+}
+
+fn generation_image_matches(output: &[u8], digest: &str, job: &Job) -> bool {
+    let Ok(value) = std::str::from_utf8(output) else {
+        return false;
+    };
+    let mut fields = value.split_ascii_whitespace();
+    let (Some(id), Some(generation), Some(layers)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    fields.next().is_none()
+        && id.strip_prefix("sha256:").unwrap_or(id) == digest
+        && generation == job.generation_id.to_string()
+        && layers.parse::<u32>().is_ok_and(|count| count > 0)
+}
+
+/// Run one child with at most one captured stream. Read a bounded tail in
+/// nonblocking mode so even an inherited pipe cannot keep a lease alive.
+fn run_build_command(
+    mut command: Command,
+    abort: &AtomicBool,
+    timeout: Duration,
+) -> Result<(ExitStatus, Vec<u8>), String> {
     // Pass only the host settings needed by Podman, Nix and the compiler. The
     // database URL, Storage token and flag salt never enter task processes.
     // CONTAINERS_CONF carries the deployment's container engine settings;
@@ -511,71 +627,82 @@ fn run_entrypoint(
             command.env(key, value);
         }
     }
-    for (key, value) in parameters {
-        command.env(format!("AINIGMA_PARAM_{key}"), value);
-    }
     command.process_group(0);
+    // Materializing sources or reading outputs may have consumed the lease.
+    if abort.load(Ordering::Relaxed) {
+        return Err("build lease was lost".to_owned());
+    }
     let mut child = command
         .spawn()
-        .map_err(|error| format!("cannot start task entrypoint: {error}"))?;
-    let output = child.stderr.take().map(|mut pipe| {
-        thread::spawn(move || {
-            let mut captured = Vec::new();
-            let mut buffer = [0_u8; 4096];
-            while let Ok(read) = pipe.read(&mut buffer) {
-                if read == 0 {
-                    break;
-                }
+        .map_err(|error| format!("cannot start build command: {error}"))?;
+    let result = supervise_command(&mut child, abort, timeout);
+    if result.is_err() {
+        stop_process_group(&mut child)?;
+    }
+    result
+}
+
+fn supervise_command(
+    child: &mut std::process::Child,
+    abort: &AtomicBool,
+    timeout: Duration,
+) -> Result<(ExitStatus, Vec<u8>), String> {
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    let mut output = child
+        .stderr
+        .take()
+        .map(OwnedFd::from)
+        .or_else(|| child.stdout.take().map(OwnedFd::from))
+        .map(File::from);
+    if let Some(pipe) = &output {
+        fcntl_getfl(pipe)
+            .and_then(|flags| fcntl_setfl(pipe, flags | OFlags::NONBLOCK))
+            .map_err(|error| format!("cannot configure build output: {error}"))?;
+    }
+    let mut captured = Vec::new();
+    let started = Instant::now();
+    loop {
+        if abort.load(Ordering::Relaxed) || started.elapsed() >= timeout {
+            return Err("build aborted after lease loss or timeout".to_owned());
+        }
+        let status = child
+            .try_wait()
+            .map_err(|error| format!("cannot inspect build process: {error}"))?;
+        if status.is_some() {
+            // A successful shell exit cannot leave writers in the scratch tree.
+            kill_process_group(child.id())?;
+        }
+        let mut busy = false;
+        if let Some(pipe) = &mut output {
+            let mut buffer = [0_u8; ENTRYPOINT_OUTPUT_LIMIT];
+            // Check cancellation even if a subprocess writes continuously.
+            for _ in 0..16 {
+                let read = match pipe.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => read,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(format!("cannot read build output: {error}")),
+                };
+                busy = true;
                 captured.extend_from_slice(&buffer[..read]);
                 if captured.len() > ENTRYPOINT_OUTPUT_LIMIT {
                     captured.drain(..captured.len() - ENTRYPOINT_OUTPUT_LIMIT);
                 }
             }
-            captured
-        })
-    });
-    loop {
-        if abort.load(Ordering::Relaxed) {
-            stop_process_group(&mut child)?;
-            return Err("build aborted after lease loss or timeout".to_owned());
         }
-        match child
-            .try_wait()
-            .map_err(|error| format!("cannot inspect task entrypoint: {error}"))?
-        {
-            Some(status) if status.success() => {
-                let _ = captured_output(output, redactions);
-                return Ok(());
-            }
-            Some(status) => {
-                let tail = captured_output(output, redactions);
-                if !tail.is_empty() {
-                    tracing::error!(
-                        %status,
-                        output = %output_excerpt(&tail, ENTRYPOINT_JOURNAL_LINES, false),
-                        "task entrypoint failed"
-                    );
-                }
-                return Err(entrypoint_failure_message(status, &tail));
-            }
-            None => thread::sleep(Duration::from_millis(100)),
+        if let Some(status) = status {
+            return Ok((status, captured));
+        }
+        if !busy {
+            thread::sleep(Duration::from_millis(25));
         }
     }
 }
 
-/// Reads the captured tail and replaces every derived flag before the output can
-/// reach the journal or the database.
-fn captured_output(reader: Option<thread::JoinHandle<Vec<u8>>>, redactions: &[String]) -> String {
-    let Some(handle) = reader else {
-        return String::new();
-    };
-    let Ok(captured) = handle.join() else {
-        return String::new();
-    };
-    if captured.is_empty() {
-        return String::new();
-    }
-    let mut text = String::from_utf8_lossy(&captured).into_owned();
+/// Redact every derived flag before output reaches the journal or database.
+fn captured_output(captured: &[u8], redactions: &[String]) -> String {
+    let mut text = String::from_utf8_lossy(captured).into_owned();
     for flag in redactions {
         if !flag.is_empty() {
             text = text.replace(flag.as_str(), "flag{redacted}");
@@ -759,12 +886,12 @@ fn manifest_digest(
     Ok(hex(&hasher.finalize()))
 }
 
-fn hash_field(hasher: &mut Sha256, value: &[u8]) {
+pub(crate) fn hash_field(hasher: &mut Sha256, value: &[u8]) {
     hasher.update((value.len() as u64).to_be_bytes());
     hasher.update(value);
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -796,6 +923,7 @@ mod tests {
             root.path().join("scratch"),
         );
         let job = Job {
+            managed_profile_id: None,
             operation_id: Uuid::new_v4(),
             lease_token: Uuid::new_v4(),
             generation_id: Uuid::new_v4(),
@@ -862,17 +990,69 @@ kind = { resource = "starter.txt" }
     #[test]
     fn published_work_must_belong_to_the_configured_track() {
         let (_root, builder, _cfg, job) = fixture(ARTIFACT, "exit 0\n");
-        assert!(
-            builder
-                .validate_work_input(&job, "test-course", "new-task", "artifact")
-                .is_ok()
-        );
+        let mut input = LeasedTask {
+            track_key: "test-course".into(),
+            version: "1.0.0".into(),
+            backend: "artifact".into(),
+            source_digest: "a".repeat(64),
+        };
+        assert!(builder.gate(&job, &input, None).is_ok());
+        input.track_key = "other-course".into();
         assert_eq!(
-            builder
-                .validate_work_input(&job, "other-course", "new-task", "artifact")
-                .unwrap_err(),
+            builder.gate(&job, &input, None).unwrap_err(),
             "claimed track differs from worker contract"
         );
+    }
+
+    #[test]
+    fn overlapping_range_tasks_require_the_exact_registered_release() {
+        use crate::contract::tests::{INSTANCE, RANGE};
+
+        let project = tempfile::tempdir().unwrap();
+        for track in ["range-one", "range-two"] {
+            let directory = project.path().join(track);
+            fs::create_dir(&directory).unwrap();
+            fs::write(directory.join("entrypoint.sh"), "exit 1").unwrap();
+            fs::write(
+                directory.join("challenge.toml"),
+                format!("{RANGE}{INSTANCE}")
+                    .replace("test-range", track)
+                    .replace("private/tasks", track),
+            )
+            .unwrap();
+        }
+        let builds = ConfiguredTaskBuild::discover(project.path(), vec![1; 32]).unwrap();
+        let builder = &builds["range-one"];
+        let mut job = Job {
+            managed_profile_id: Some(Uuid::new_v4()),
+            operation_id: Uuid::new_v4(),
+            lease_token: Uuid::new_v4(),
+            generation_id: Uuid::new_v4(),
+            task_key: "task-one".into(),
+        };
+        let digest = "a".repeat(64);
+        let mut input = LeasedTask {
+            track_key: "range-one".into(),
+            version: "1.2.3".into(),
+            backend: "instance".into(),
+            source_digest: digest.clone(),
+        };
+        let registered = Some(digest.as_str());
+        assert!(builder.gate(&job, &input, registered).is_ok());
+        assert!(builds["range-two"].gate(&job, &input, registered).is_err());
+        assert!(builder.gate(&job, &input, None).is_err());
+        assert!(builder.gate(&job, &input, Some(&"b".repeat(64))).is_err());
+        input.version = "1.2.2".into();
+        assert!(builder.gate(&job, &input, registered).is_err());
+        input.version = "1.2.3".into();
+        input.backend = "artifact".into();
+        assert!(builder.gate(&job, &input, registered).is_err());
+        input.backend = "instance".into();
+        job.managed_profile_id = None;
+        assert!(builder.gate(&job, &input, registered).is_err());
+        job.managed_profile_id = Some(Uuid::new_v4());
+        job.task_key = "first".into();
+        assert!(builder.gate(&job, &input, registered).is_err());
     }
 
     #[test]
@@ -925,17 +1105,39 @@ kind = { resource = "starter.txt" }
         );
     }
 
-    #[test]
-    fn new_shell_task_receives_flags_and_publishes_declared_outputs() {
-        let (_root, builder, cfg, job) = fixture(
-            ARTIFACT,
-            r#"
+    const ARTIFACT_SCRIPT: &str = r#"
 set -eu
 cp "$AINIGMA_FLAGS_DIR/first" "$AINIGMA_OUTPUT_DIR/first.txt"
 printf 'Read this first' > "$AINIGMA_OUTPUT_DIR/readme.txt"
 printf '{"port":1337}' > "$AINIGMA_OUTPUT_DIR/meta.json"
-"#,
-        );
+"#;
+
+    #[test]
+    fn managed_flags_survive_replacement_but_change_between_runs() {
+        let (_root, builder, cfg, mut job) = fixture(ARTIFACT, ARTIFACT_SCRIPT);
+        let answers = |job: &Job| {
+            builder
+                .build(&cfg, job, &AtomicBool::new(false))
+                .unwrap()
+                .verifiers
+                .into_iter()
+                .map(|v| v.expected_answer)
+                .collect::<Vec<_>>()
+        };
+        job.managed_profile_id = Some(Uuid::new_v4());
+        let first = answers(&job);
+        assert_eq!(first[0].len(), 70);
+        assert_ne!(first[0], first[1]);
+        job.generation_id = Uuid::new_v4();
+        assert_eq!(first, answers(&job));
+        job.generation_id = Uuid::new_v4();
+        job.managed_profile_id = Some(Uuid::new_v4());
+        assert!(first.iter().zip(answers(&job)).all(|(a, b)| a != &b));
+    }
+
+    #[test]
+    fn new_shell_task_receives_flags_and_publishes_declared_outputs() {
+        let (_root, builder, cfg, job) = fixture(ARTIFACT, ARTIFACT_SCRIPT);
         assert!(
             !builder
                 .scratch(&cfg.workdir, &job)
@@ -1149,6 +1351,35 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
     }
 
     #[test]
+    fn managed_image_must_belong_to_the_leased_generation() {
+        let (_root, _builder, _cfg, job) = fixture(ARTIFACT, "exit 1");
+        let digest = "a".repeat(64);
+        let matches = |id: &str, generation: Uuid, layers: u32| {
+            let output = format!("{id} {generation} {layers}\n");
+            generation_image_matches(output.as_bytes(), &digest, &job)
+        };
+        assert!(matches(&digest, job.generation_id, 2));
+        assert!(matches(&format!("sha256:{digest}"), job.generation_id, 1));
+        assert!(!matches(&digest, Uuid::new_v4(), 2));
+        assert!(!matches(&"b".repeat(64), job.generation_id, 2));
+        assert!(!matches(&digest, job.generation_id, 0));
+        assert!(!generation_image_matches(b"not an image", &digest, &job));
+    }
+
+    #[test]
+    fn a_descendant_inheriting_stderr_cannot_stall_the_worker() {
+        let (_root, builder, cfg, job) =
+            fixture(ARTIFACT, "sleep 15 &\necho stopped >&2\nexit 3\n");
+        let started = Instant::now();
+        let error = builder
+            .build(&cfg, &job, &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        assert!(error.contains("stopped"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
     fn lease_loss_stops_entrypoint_and_its_children() {
         let (_root, builder, cfg, job) = fixture(ARTIFACT, "sleep 30\n");
         let abort = Arc::new(AtomicBool::new(false));
@@ -1162,6 +1393,44 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
         handle.join().unwrap();
         assert!(result.err().unwrap().contains("aborted"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn cancelled_worker_skips_startup_and_claims() {
+        let (_root, builder, cfg, _) = fixture(ARTIFACT, "exit 1\n");
+        cfg.shutdown_token().cancel();
+        assert!(
+            !crate::run_worker_once(cfg, Arc::new(builder))
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_interruption_reaps_the_entrypoint_before_returning() {
+        let (root, builder, cfg, job) = fixture(ARTIFACT, "echo $$ > pid\nexec sleep 30\n");
+        let pid = root.path().join("task/pid");
+        let interrupted = async {
+            while !fs::read_to_string(&pid).is_ok_and(|value| !value.is_empty()) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            "worker shutdown".to_owned()
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::run_build(&cfg, &Arc::new(builder), &job, interrupted),
+        )
+        .await
+        .expect("worker did not stop the entrypoint");
+        assert!(outcome.is_none(), "interrupted jobs must be recoverable");
+        let child = fs::read_to_string(pid)
+            .unwrap()
+            .trim()
+            .parse::<i32>()
+            .unwrap();
+        // A zombie would still answer signal zero.
+        assert_eq!(unsafe { libc::kill(child, 0) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
     }
 
     #[test]

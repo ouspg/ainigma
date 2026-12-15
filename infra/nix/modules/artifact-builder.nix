@@ -26,6 +26,8 @@ let
     pkgs.findutils
     pkgs.gnugrep
     pkgs.gnused
+    pkgs.gnutar
+    pkgs.jq
     pkgs.nix
     pkgs.systemd
   ];
@@ -33,6 +35,11 @@ in
 {
   options.ainigma.artifactBuilder = {
     enable = lib.mkEnableOption "the colocated Ainigma task artifact builder";
+    enableStorage = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Give the builder a private Storage upload token for download outputs. Disable for instance-only tracks.";
+    };
     package = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
       default = artifactBuilderPackage;
@@ -41,12 +48,12 @@ in
     contract = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = artifactBuilderContract;
-      description = "Track contract TOML that declares every task the builder accepts.";
+      description = "Path to a single track TOML. Set null to discover range tracks under source.";
     };
     source = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = artifactBuilderSource;
-      description = "Immutable track build files: the root that the contract's task directories are relative to.";
+      description = "Immutable source root for build directories. Directory discovery loads */challenge.toml here.";
     };
     sopsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -65,9 +72,8 @@ in
         message = "ainigma.artifactBuilder requires the colocated Podman sandbox worker";
       }
       {
-        assertion =
-          cfg.package != null && cfg.contract != null && cfg.source != null && cfg.sopsFile != null;
-        message = "ainigma.artifactBuilder requires a package, track contract, immutable track build source, and SOPS file";
+        assertion = cfg.package != null && cfg.source != null && cfg.sopsFile != null;
+        message = "ainigma.artifactBuilder requires a package, immutable build source, and SOPS file";
       }
     ];
 
@@ -87,14 +93,15 @@ in
             mode = "0400";
           }
         )
-        {
+        ({
           database-url = "DATABASE_URL";
+          flag-salt = "FLAG_SALT";
+          pepper-key-id = "PEPPER_KEY_ID";
+        } // lib.optionalAttrs cfg.enableStorage {
           supabase-url = "SUPABASE_URL";
           publishable-key = "SUPABASE_PUBLISHABLE_KEY";
           storage-token = "AINIGMA_ARTIFACT_STORAGE_TOKEN";
-          flag-salt = "FLAG_SALT";
-          pepper-key-id = "PEPPER_KEY_ID";
-        };
+        });
 
     sops.templates."ainigma-artifact-builder.env" = {
       owner = "ainigma-sandbox-worker";
@@ -102,11 +109,12 @@ in
       mode = "0400";
       content = ''
         DATABASE_URL=${config.sops.placeholder.ainigma-artifact-builder-database-url}
+        FLAG_SALT=${config.sops.placeholder.ainigma-artifact-builder-flag-salt}
+        PEPPER_KEY_ID=${config.sops.placeholder.ainigma-artifact-builder-pepper-key-id}
+      '' + lib.optionalString cfg.enableStorage ''
         SUPABASE_URL=${config.sops.placeholder.ainigma-artifact-builder-supabase-url}
         SUPABASE_PUBLISHABLE_KEY=${config.sops.placeholder.ainigma-artifact-builder-publishable-key}
         AINIGMA_ARTIFACT_STORAGE_TOKEN=${config.sops.placeholder.ainigma-artifact-builder-storage-token}
-        FLAG_SALT=${config.sops.placeholder.ainigma-artifact-builder-flag-salt}
-        PEPPER_KEY_ID=${config.sops.placeholder.ainigma-artifact-builder-pepper-key-id}
       '';
       restartUnits = [ "ainigma-artifact-builder.service" ];
     };
@@ -128,8 +136,9 @@ in
         # The immutable build files stay where Nix put them: podman can
         # read that store path, while a bind mount under /var/lib would exist
         # only in this unit's namespace and look like an empty directory to it.
-        AINIGMA_PROJECT_ROOT = "${cfg.source}";
-        AINIGMA_TRACK_CONTRACT = "${cfg.contract}";
+        AINIGMA_CHALLENGE_ROOT = lib.mkIf (cfg.contract == null) "${cfg.source}";
+        AINIGMA_PROJECT_ROOT = lib.mkIf (cfg.contract != null) "${cfg.source}";
+        AINIGMA_TRACK_CONTRACT = lib.mkIf (cfg.contract != null) "${cfg.contract}";
         # Podman's own temporary area. Its default /var/tmp is this unit's
         # private tmpfs, which podman cannot see.
         TMPDIR = podmanTmpDirectory;

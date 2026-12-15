@@ -1,19 +1,19 @@
 //! Task artifact builder.
 //!
-//! The track contract TOML named by `AINIGMA_TRACK_CONTRACT` declares every
-//! task, and each task's shell entrypoint owns its build. No track
-//! is compiled into this executable.
+//! Load one explicit contract or discover range tracks under
+//! `AINIGMA_CHALLENGE_ROOT`. No track is compiled into this executable.
 //!
 //! Without arguments it runs the durable worker. `generate` builds one
-//! task locally from a throwaway secret, without a database or Storage.
+//! teaching task locally from a throwaway secret, without a database or Storage.
 
 use ainigma_artifact_builder::configured::{ConfiguredTaskBuild, EntrypointStderr};
 use ainigma_artifact_builder::contract::TaskBuildContract;
-use ainigma_artifact_builder::{Job, WorkerConfig, run_worker, run_worker_once};
+use ainigma_artifact_builder::{Job, WorkerCatalog, WorkerConfig, run_worker, run_worker_once};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use tokio::signal::unix::{SignalKind, signal};
 use uuid::Uuid;
 
 const USAGE: &str = "usage: ainigma-artifact-builder [generate <task-id> <output-directory>]";
@@ -63,46 +63,70 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = Command::parse(std::env::args().skip(1))?;
-    let contract_path = std::env::var_os("AINIGMA_TRACK_CONTRACT")
-        .map(PathBuf::from)
-        .ok_or("AINIGMA_TRACK_CONTRACT is required")?;
-    let contract_source = std::fs::read_to_string(&contract_path).map_err(|error| {
-        format!(
-            "cannot read track contract '{}': {error}",
-            contract_path.display()
-        )
-    })?;
-    let contract = TaskBuildContract::parse(&contract_source)?;
-    let project_root = match std::env::var_os("AINIGMA_PROJECT_ROOT") {
-        Some(root) => PathBuf::from(root),
-        None => std::env::current_dir()?,
+    let contract_path = std::env::var_os("AINIGMA_TRACK_CONTRACT").map(PathBuf::from);
+    let project_root = std::env::var_os("AINIGMA_PROJECT_ROOT").map(PathBuf::from);
+    let secret = || {
+        std::env::var("FLAG_SALT")
+            .map(String::into_bytes)
+            .map_err(|_| "FLAG_SALT is required")
     };
-    match command {
-        Command::Worker => {
-            tracing::info!(
-                contract = %contract_path.display(),
-                track = contract.track_key(),
-                tasks = contract.tasks().len(),
-                "track contract loaded"
-            );
-            let secret = std::env::var("FLAG_SALT")
-                .map_err(|_| "FLAG_SALT is required")?
-                .into_bytes();
-            let build = Arc::new(ConfiguredTaskBuild::new(contract, secret, project_root)?);
-            let cfg = WorkerConfig::from_env()?;
-            tokio::runtime::Runtime::new()?.block_on(async {
-                if std::env::var_os("AINIGMA_ARTIFACT_BUILDER_ONCE").is_some() {
-                    run_worker_once(cfg, build).await.map(|_| ())
-                } else {
-                    run_worker(cfg, build).await
-                }
-            })
+    let builds: WorkerCatalog<ConfiguredTaskBuild> = if let Some(root) =
+        std::env::var_os("AINIGMA_CHALLENGE_ROOT")
+    {
+        if contract_path.is_some() || project_root.is_some() {
+            return Err("AINIGMA_CHALLENGE_ROOT cannot be combined with AINIGMA_TRACK_CONTRACT or AINIGMA_PROJECT_ROOT".into());
         }
-        Command::Generate {
+        if root.is_empty() {
+            return Err("AINIGMA_CHALLENGE_ROOT must not be empty".into());
+        }
+        if matches!(command, Command::Generate { .. }) {
+            return Err("range images require a leased artifact-builder job".into());
+        }
+        ConfiguredTaskBuild::discover(Path::new(&root), secret()?)?.into()
+    } else {
+        let path =
+            contract_path.ok_or("AINIGMA_TRACK_CONTRACT or AINIGMA_CHALLENGE_ROOT is required")?;
+        let contract = TaskBuildContract::read(&path)?;
+        let root = match project_root {
+            Some(root) => root,
+            None => std::env::current_dir()?,
+        };
+        if let Command::Generate {
             task_key,
             output_directory,
-        } => generate(contract, project_root, task_key, &output_directory),
-    }
+        } = command
+        {
+            return generate(contract, root, task_key, &output_directory);
+        }
+        Arc::new(ConfiguredTaskBuild::for_worker(
+            contract,
+            secret()?,
+            root,
+            &path,
+        )?)
+        .into()
+    };
+    let cfg = WorkerConfig::from_env()?;
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let shutdown = cfg.shutdown_token();
+        let worker = async {
+            if std::env::var_os("AINIGMA_ARTIFACT_BUILDER_ONCE").is_some() {
+                run_worker_once(cfg, builds).await.map(|_| ())
+            } else {
+                run_worker(cfg, builds).await
+            }
+        };
+        tokio::pin!(worker);
+        tokio::select! {
+            result = &mut worker => return result,
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        shutdown.cancel();
+        worker.await
+    })
 }
 
 /// Builds one task exactly as the worker would, but from a secret that
@@ -114,6 +138,9 @@ fn generate(
     task_key: String,
     output_directory: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if contract.is_range() {
+        return Err("range images require a leased artifact-builder job".into());
+    }
     if contract.task(&task_key).is_none() {
         let known = contract
             .tasks()
@@ -134,6 +161,7 @@ fn generate(
     let throwaway_secret = [Uuid::new_v4().into_bytes(), Uuid::new_v4().into_bytes()].concat();
     let build = ConfiguredTaskBuild::new(contract, throwaway_secret, project_root)?;
     let job = Job {
+        managed_profile_id: None,
         operation_id: Uuid::nil(),
         lease_token: Uuid::new_v4(),
         generation_id: Uuid::new_v4(),

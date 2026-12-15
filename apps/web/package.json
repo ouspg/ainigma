@@ -13,7 +13,7 @@
     "course:check": "node scripts/build-course-manifest.ts --check",
     "bundle:baseline": "node scripts/client-bundle-baseline.mjs --check",
     "bundle:baseline:update": "node scripts/client-bundle-baseline.mjs --write",
-    "check": "vp check && node scripts/build-course-manifest.ts --check && astro sync && tsc --noEmit --runExternalCode",
+    "check": "vp check && node scripts/build-course-manifest.ts --check && astro sync && tsc --project tsconfig.content.json --noEmit --runExternalCode",
     "test": "vp test",
     "test:auth": "AINIGMA_AUTH_INTEGRATION=1 vp test src/lib/supabase/session.integration.test.ts && node scripts/auth-request-integration.mjs",
     "bench:auth": "node scripts/auth-request-integration.mjs --benchmark",

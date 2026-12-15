@@ -1,0 +1,12 @@
+# TODO: one runner for all challenges
+
+**Status:** The package exports a single-decision participant (`src/runner.ts`), not the standalone runner in the [spec](../../cyber-range/docs/specs/agent-harness.md). Its `TargetAdapter.read/complete` and the host's task-specific prompt and decision policy require trusted application code to understand a target. Do not extend this contract or move it into plugins or TOML callbacks.
+
+**Boundary:** A new challenge changes only its package (TOML and declared build inputs). The same runner executable and harness configuration must work unchanged. The runner may use public assignment and stage identifiers as data, never to select code. It passes the authorized brief and scoped access to the selected harness and reports its explicit result. Neither side gets a private implementation, solution, verifier or challenge-specific decision policy. Only the server determines the verdict and points. Harness/provider protocol adapters are independent of challenge identity.
+
+- [ ] **Deliver the first complete slice.** Use one standalone entrypoint and the public range client. Exercise it with a benign [test-only challenge](../../cyber-range/tests/challenges/), normal deployment configuration, real authentication, PostgreSQL, artifact builder, sandbox and ingress. From a fresh authorized session verify the recorded outcome and target cleanup. Direct test submissions do not establish runner acceptance.
+- [ ] **Prove portability.** Publish a second independent test-only package with a different public workflow and stage layout. Run the same built artifact with the same harness; change only the assignment. No runner rebuild, task registry, prompt override, custom adapter or privileged test input. Unsupported capabilities must fail explicitly, not trigger a task-specific fallback.
+- [ ] **Prove ownership and recovery.** Exercise duplicate claims, interruption, cancellation and expiry through public interfaces. Verify no duplicate execution or award, no access after closure, and confirmed cleanup. Missing measurements stay unknown.
+- [ ] **Retire the prototype.** Check package consumers, then remove the per-task runner export, entrypoint recipe and fixtures that exist only for that contract. Preserve independently used catalog, credential and reporting paths. Keep the functional acceptance tests across the replacement.
+
+Apply the [end-to-end acceptance gate](../../cyber-range/docs/specs/test-plan.md#end-to-end-acceptance) to each increment. Never use a real challenge as a platform test.

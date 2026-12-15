@@ -9,7 +9,8 @@ into schema modules, one directory each:
   provisioning, announcements, webhooks, participant activity and the learning workspace.
 
 Ainigma's Supabase project loads `core` and `teaching`. The cyber range's separate project
-(`cyber-range/supabase/`) points its `declarative_schema_path` directly at `supabase/schemas/core/`.
+loads `core` and [range](../../cyber-range/supabase/schemas/range/). Its sync command stages the
+two modules under `cyber-range/supabase/.temp/declarative` for the CLI.
 Edit shared SQL here and generate a migration for each project. Teaching and range may depend on core.
 Core stays independent of both. The range suite exercises it in a database without teaching.
 pg-delta orders statements itself; the numeric prefixes only group related files.
@@ -38,6 +39,9 @@ Core (`core/`):
 - `33_task_staff_api.sql` — offering-scoped staff scoring, feedback, and submission review RPCs.
 - `34_task_retention.sql` — bounded raw-answer retention purge with durable evidence preservation.
 - `35_task_artifact_builder.sql` — session-bound artifact-builder leases, generated verifiers, provenance completion, and failure fencing.
+- `31_managed_history.sql` — managed participant lifecycle history.
+- `31_timed_participants.sql` — managed enrollment and closure.
+- `35_managed_generation.sql` — managed task generation and instance inputs.
 - `36_task_instance_orchestration.sql` — instance capacity reservations, instance incarnations, and fenced one-time readiness RPCs.
 - `37_task_instance_lifecycle.sql` — participant stop/restart intent, delayed expiry cleanup events, and fenced cleanup confirmation.
 - `38_ingress.sql` — durable ingress authorization, policy, routing, and session state.
@@ -98,7 +102,8 @@ Offering identity has four deliberately separate forms:
 
 Multiple offerings may share one `track_key`; their memberships and operational state
 remain separate. The Ainigma compiler registers immutable definition releases and advances every
-non-archived offering, including the first transition from `NULL`. Archived offerings retain their
+non-archived rolling offering, including the first transition from `NULL`. Managed offerings stay
+pinned to their first release. Archived offerings retain their
 final release. Edit these schema files first, then follow the declarative migration workflow in the
 parent `README.md`.
 
@@ -212,7 +217,12 @@ Load trusted compiler source or the builder's committed image with
 `private.get_task_work_input(operation_id, lease_token)`; queue JSON is not
 an execution plan. Workers must verify artifact digests before consuming them.
 
-Only builders register generated flags. They may register zero or more immutable
+Managed tasks derive a stable flag using the participant's pinned Vault key and task identity.
+The instance worker obtains its private input under a provision lease through
+`private.get_task_instance_input(operation_id, lease_token)`. The worker passes the flag through
+stdin. This path does not create a builder job.
+
+On the build path, builders register generated flags. They may register zero or more immutable
 download outputs or participant-visible instruction JSON records with
 `private.register_task_generation_output`, then complete the build. The
 legacy `artifact` backend is download-only and requires at least one download;

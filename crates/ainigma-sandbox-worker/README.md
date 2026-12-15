@@ -29,13 +29,15 @@ ingress destination of a lab.
 ## Lifecycle guarantees
 
 - **The engine is the only local record.** Every sandbox carries the
-  `io.ainigma.sandbox.managed=v1` label and its full specification, lab and
+  `io.ainigma.sandbox.managed=v1` label (project-specific for the sibling
+  containers in `infra/dev`) and its full specification, lab and
   incarnation included, as JSON under `io.ainigma.sandbox.spec`. The worker
   writes no state file of its own. On restart it compares the engine list with
   the ready labs PostgreSQL assigns to this host.
 - **Ready means reachable:** a start reports success only after the selected
   runtime is running and a declared service accepts a connection through the
-  exact worker-owned loopback forward used by ingress.
+  exact worker-owned loopback forward used by ingress. Managed HTTP instances
+  also require HTTP 200 from `GET /ready`.
 - **Idempotent start:** a start for a sandbox that already runs from the same
   specification checks and adopts it, never a second sandbox; one that runs
   from another specification is refused. A sandbox that exists but does not
@@ -94,6 +96,11 @@ startup and at a bounded interval it also calls the durable
 `claim_next_task_work` RPC, so lost/coalesced notifications are safe.
 PGMQ visibility, fenced operation leases, and terminal database transactions
 remain authoritative.
+
+After engine recovery, only a worker with a bound challenge socket reports
+availability for managed runs. Its listener sends an authenticated heartbeat
+immediately and every ten seconds. A rejected generation or disabled host
+triggers the same shutdown as a lost process fence.
 
 The synchronous `SandboxSupervisor` stays on one dedicated thread and communicates
 with the async coordinator through channels; that thread never calls the engine
@@ -172,8 +179,8 @@ from resources left after host headroom. An intentionally overcommitted
 deployment is best effort and can throttle or OOM under simultaneous peak load;
 the built-in library defaults are not a claim about any particular host.
 
-`AINIGMA_SANDBOX_ARTIFACT_ROOT` is optional: setting it enables the legacy,
-digest-checked `file:///absolute/path.tar` channel below that directory.
+`AINIGMA_SANDBOX_ARTIFACT_ROOT` optionally enables digest-checked
+`file:///absolute/path.tar` inputs below that directory for teaching tasks.
 OCI and local Podman image-ID inputs do not need it. Local image IDs require
 the builder and sandbox to use the same Podman store.
 
@@ -208,13 +215,13 @@ engine's record.
 
 ### Podman backend
 
-The Podman backend validates a digest-pinned registry reference or imports one
-digest-checked OCI archive and starts the immutable local image identity. Every
+The Podman backend accepts a local image ID, a digest-pinned registry reference
+or a digest-checked OCI archive. Every
 container has worker-ownership, instance, isolation-profile, and recorded
 specification labels. Reconnect and cleanup inspect those labels and refuse a
 foreign or differently configured same-name container.
 
-A participant container runs rootless with a unique automatic subordinate-ID range,
+A participant container runs rootless with a private user namespace,
 all capabilities dropped, a read-only root, bounded tmpfs and logs, private
 namespaces, cgroup/ulimit bounds, an internal DNS-disabled per-instance network,
 and a loopback-only published service. The standard profile enables
@@ -223,21 +230,62 @@ keeps the remaining containment. A stopped container is replaced, never
 restarted; removal deletes only the verified container and its verified
 per-instance network. Shared images are never pruned by the worker.
 
-This backend requires native Linux, rootless Podman, cgroup v2, and enough
-subordinate UID/GID ranges for 65,536 IDs per simultaneous container. It does
-not work as a direct macOS worker through a remote Podman machine because the
-worker-owned Unix socket and loopback publications belong to the Linux host.
+This backend requires native Linux, rootless Podman and cgroup v2. Production
+uses local Podman and maps container UIDs and GIDs to intermediate IDs
+200000–265535. The `infra/dev` sibling setup builds with `dev-podman` alone
+and uses the host's rootless service at `unix:///run/ainigma-dev/podman.sock`.
+It maps IDs to 1–65536, excluding the host user. The worker shares the host
+network for loopback readiness probes. Only the worker gets the Podman socket.
+Enabling `smolvm`, including via `--all-features`, keeps Podman local.
+
+The sibling worker receives the Compose project as
+`AINIGMA_SANDBOX_DEV_PROJECT`. The default `ainigma-dev` stack retains
+the original `dev-v1` label and names. Other projects have distinct container
+and network names and a `dev-v1.<project>` ownership label. Use up to 63
+lowercase ASCII letters, digits, hyphens or underscores, starting with a
+letter or digit. Drain existing custom stacks before switching from the
+shared label. Give concurrent workers disjoint loopback port ranges.
+
+### Managed HTTP instances
+
+The builder places each run's private inputs in the final image layer.
+Under the provision lease, `private.get_task_instance_input` returns only
+`image_ref`, `image_digest` and `deadline_epoch`. For managed work, the deadline
+must be live and the reference must equal `sha256:<image_digest>` in the
+shared Podman store. The sandbox worker never receives a separate private
+input. Teaching tasks have a null deadline and retain TCP readiness.
+
+Use the standard Podman isolation setting, default resource profile and
+`AINIGMA_SANDBOX_GUEST_PORT=8080`. Keep the host and loopback network private
+to trusted services. The worker starts the image as UID and GID 65532 with a
+read-only root and logging disabled. It sets an engine timeout and passes the
+absolute expiry as `AINIGMA_DEADLINE_EPOCH`. Both a fresh launch and a
+redelivered provision require a bounded, non-redirecting `GET /ready` probe.
+After a restart the worker refuses traffic to expired or incompatible
+containers while retaining them for cleanup. It checks Podman's actual
+`ImageID` against the recorded local image before adoption. For every relay,
+`private.claim_worker_ingress_session` binds the authorized lab and incarnation
+to `managed_image_digest` and `managed_deadline_epoch`. Both values must match
+the managed HTTP instance exactly. Only teaching sessions omit both values.
+
+Run `nix develop .#range -c vp run range:supabase:test:workers` for the
+managed lifecycle. The test requests a target from the API, waits for the
+artifact builder and sandbox worker, checks isolation and image reuse,
+then exercises reconnect, loss, replacement and expiry on rootless Podman.
 
 ### SmolVM backend
 
-The backend drives machines through the `smolmachines` SDK, which runs the
-`smolvm` engine as a separate program: `SMOLVM` names it, or the SDK uses an
-installed engine of its own minor version, or it fetches that release and
-checks it against the release's checksum list. `SMOLMACHINES_NO_DOWNLOAD=1`
-forbids the fetch; deployments set it with `SMOLVM`. The worker resolves the
-engine at startup and prints it as `SmolVM engine: <path>`, so a missing or
-incompatible engine stops it before it claims work. Machines run detached from
-the worker, which keeps no VM process or PID file of its own.
+The `smolmachines` SDK runs the `smolvm` engine as a separate program.
+Deployments set `SMOLMACHINES_NO_DOWNLOAD=1` and point `SMOLVM` at a compatible
+binary. Match the SDK version in `Cargo.lock` or use a newer patch of the
+same minor release. The SDK checks that an explicit path exists and leaves
+version selection to the deployment.
+
+Without `SMOLVM`, the SDK looks for a compatible engine in the `smol` CLI
+or a standalone `smolvm` installation. If downloads are enabled, it can fetch
+the matching release and verify its checksum. The worker resolves the engine
+before claiming work and prints `SmolVM engine: <path>`. Machines run detached
+from the worker, which keeps no VM process or PID file of its own.
 
 The worker owns only machines labelled `io.ainigma.sandbox.managed=v1`; it
 never adopts, stops or deletes any other. Each machine also records the
@@ -269,12 +317,16 @@ expiry, worker crashes before, during and after provisions and cleanups, and a
 VM dying underneath the worker. After every step the engine must run exactly
 the labs the database calls ready, and at the end nothing may remain. A
 contract the system does not keep yet is reported as a `GAP` and fails the run.
-Run it inside `nix develop` with Supabase running:
+Range development and worker registration instructions are in the [generic
+local backend runner](../../infra/dev/README.md). Platform tests use the
+public four-task fixture and do not depend on private challenge samples or a
+model provider. Run the VM harness inside `nix develop .#range -c` with
+Supabase running:
 
-    cargo build -p ainigma-sandbox-worker --features smolvm
-    cargo build -p ainigma-ingress-worker
-    (cd crates/ainigma-sandbox-worker && demo/build.sh)
-    vp exec node crates/ainigma-sandbox-worker/scripts/e2e_database_worker.mjs
+    nix develop .#range -c cargo build -p ainigma-sandbox-worker --features smolvm
+    nix develop .#range -c cargo build -p ainigma-ingress-worker
+    nix develop .#range -c bash -c 'cd crates/ainigma-sandbox-worker && demo/build.sh'
+    nix develop .#range -c vp exec node crates/ainigma-sandbox-worker/scripts/e2e_database_worker.mjs
 
 For a database-free local VM check, build the raw-TCP echo image and run the
 example rather than the production worker binary:

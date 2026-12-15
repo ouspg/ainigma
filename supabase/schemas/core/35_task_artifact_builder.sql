@@ -3,6 +3,31 @@
 -- the participant-task generation lock. A queue message alone is never
 -- sufficient authority.
 
+-- Check authorization again after locking the operation. For a managed run
+-- the deadline is immutable and bounds the build, even if cleanup is delayed.
+-- Ordinary teaching builds have no managed deadline.
+create function private.require_artifact_build_scope(p_host_id uuid, p_generation_id uuid)
+returns timestamptz language plpgsql set search_path = ''
+as $function$
+declare
+  v_deadline timestamptz;
+begin
+  select m.deadline into v_deadline
+  from private.task_generations g
+  left join private.managed_participants m on m.profile_id = g.profile_id and m.offering_id = g.offering_id
+  where g.generation_id = p_generation_id
+    and private.worker_supports_task_version(p_host_id, g.task_version_id)
+    and private.worker_builds_release(p_host_id, g.track_release_id);
+  if not found then
+    raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
+  end if;
+  if v_deadline <= clock_timestamp() then
+    raise sqlstate 'PT409' using message = 'instance_execution_window_closed';
+  end if;
+  return v_deadline;
+end
+$function$;
+
 create function private.claim_task_artifact_build(
   p_operation_id uuid,
   p_process_generation uuid,
@@ -29,6 +54,7 @@ declare
   v_generation private.task_generations%rowtype;
   v_state private.task_participant_states%rowtype;
   v_task_version private.task_versions%rowtype;
+  v_deadline timestamptz;
 begin
   perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.task_generation_operations as target
@@ -40,7 +66,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_build_claim';
   end if;
 
-  v_host := private.require_worker_host('artifact_builder', p_process_generation);
+  v_host := private.lock_worker_host('artifact_builder', p_process_generation);
   v_worker_host_id := v_host.worker_host_id;
 
   v_operation := private.lock_task_operation(p_operation_id);
@@ -91,9 +117,7 @@ begin
     raise sqlstate 'PT409' using message = 'task_version_not_found';
   end if;
 
-  if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
-    raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
-  end if;
+  v_deadline := private.require_artifact_build_scope(v_worker_host_id, v_generation.generation_id);
 
   if v_operation.status = 'claimed' then
     if v_operation.worker_host_id = v_worker_host_id
@@ -110,7 +134,8 @@ begin
              v_operation.lease_expires_at,
              v_operation.process_generation;
       return;
-    elsif v_operation.lease_expires_at > clock_timestamp() then
+    elsif v_operation.lease_expires_at > clock_timestamp()
+      and v_operation.worker_host_id is distinct from v_worker_host_id then
       raise sqlstate 'PT409' using message = 'task_operation_leased';
     end if;
   end if;
@@ -120,7 +145,7 @@ begin
       worker_host_id = v_worker_host_id,
       process_generation = p_process_generation,
       lease_token = gen_random_uuid(),
-      lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds),
+      lease_expires_at = least(v_deadline, clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)),
       attempt_count = operation.attempt_count + 1,
       claimed_at = clock_timestamp(),
       completed_at = null,
@@ -156,6 +181,7 @@ declare
   v_host private.worker_hosts%rowtype;
   v_operation private.task_generation_operations%rowtype;
   v_lease_expires_at timestamptz;
+  v_deadline timestamptz;
 begin
   perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.task_generation_operations as target
@@ -167,7 +193,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_build_renewal';
   end if;
 
-  v_host := private.require_worker_host('artifact_builder');
+  v_host := private.lock_worker_host('artifact_builder');
 
   v_operation := private.lock_task_operation(p_operation_id);
 
@@ -182,8 +208,9 @@ begin
     raise sqlstate 'PT409' using message = 'task_operation_lease_expired';
   end if;
 
+  v_deadline := private.require_artifact_build_scope(v_host.worker_host_id, v_operation.generation_id);
   update private.task_generation_operations as operation
-  set lease_expires_at = clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds)
+  set lease_expires_at = least(v_deadline, clock_timestamp() + pg_catalog.make_interval(secs => p_lease_seconds))
   where operation.operation_id = v_operation.operation_id
     and operation.status = 'claimed'
     and private.holds_worker_lease(v_host, operation, p_lease_token)
@@ -222,6 +249,7 @@ declare
   v_verifier_id uuid;
   v_previous private.task_verifiers%rowtype;
   v_previous_digest bytea;
+  v_managed boolean;
 begin
   perform private.lock_active_participant(target.offering_id, target.profile_id)
   from private.task_generation_operations as target
@@ -233,7 +261,7 @@ begin
     raise sqlstate 'PT400' using message = 'generated_verifier_request_required';
   end if;
 
-  v_host := private.require_worker_host('artifact_builder');
+  v_host := private.lock_worker_host('artifact_builder');
 
   v_operation := private.lock_task_operation(p_operation_id);
 
@@ -275,6 +303,8 @@ begin
   then
     raise sqlstate 'PT409' using message = 'task_generation_not_pending';
   end if;
+
+  v_managed := private.require_artifact_build_scope(v_host.worker_host_id, v_generation.generation_id) is not null;
 
   select stage.*
   into v_stage
@@ -330,10 +360,9 @@ begin
   end if;
 
   -- The participant-task lock above serializes registration and promotion.
-  -- Replay-sensitive stages compare using each historical pepper so rotation
-  -- cannot permit flag reuse. Reusable indicators still keep the same-generation
-  -- digest conflict check below.
-  if not v_stage.allow_generated_answer_reuse then
+  -- A replacement must match the first verifier for its run even on another
+  -- builder or after pepper rotation. Teaching replay checks use all answers.
+  if v_managed or not v_stage.allow_generated_answer_reuse then
     for v_previous in
       select verifier.*
       from private.task_verifiers as verifier
@@ -342,6 +371,8 @@ begin
         and verifier.task_id = v_generation.task_id
         and verifier.stage_key = v_stage.stage_key
         and verifier.generation_id <> v_generation.generation_id
+      order by verifier.created_at, verifier.generation_id
+      limit case when v_managed then 1 end
     loop
       v_previous_digest := private.task_hmac_digest(
         v_previous.pepper_key_id, v_normalized_answer
@@ -349,8 +380,10 @@ begin
       if v_previous_digest is null then
         raise sqlstate 'PT409' using message = 'verifier_history_unavailable';
       end if;
-      if v_previous_digest = v_previous.expected_digest then
-        raise sqlstate 'PT409' using message = 'generated_answer_reused';
+      if private.task_digest_matches(v_previous_digest, v_previous.expected_digest) then
+        if not v_managed then raise sqlstate 'PT409' using message = 'generated_answer_reused'; end if;
+      elsif v_managed then
+        raise sqlstate 'PT409' using message = 'managed_flag_changed';
       end if;
     end loop;
   end if;
@@ -454,7 +487,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_provenance';
   end if;
 
-  v_host := private.require_worker_host('artifact_builder');
+  v_host := private.lock_worker_host('artifact_builder');
   v_worker_host_id := v_host.worker_host_id;
 
   v_operation := private.lock_task_operation(p_operation_id);
@@ -532,8 +565,17 @@ begin
     raise sqlstate 'PT409' using message = 'task_generation_locked';
   end if;
 
-  if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
-    raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
+  if private.require_artifact_build_scope(v_worker_host_id, v_generation.generation_id) is not null then
+    if p_artifact_ref is distinct from 'sha256:' || p_artifact_digest then
+      raise sqlstate 'PT400' using message = 'invalid_artifact_provenance';
+    end if;
+    -- Serialize only managed commits of the same image. Completion retries
+    -- already returned above. Teaching downloads and base layers may repeat.
+    if not pg_try_advisory_xact_lock(hashtextextended('managed-image:' || p_artifact_digest, 0))
+      or exists (select 1 from private.task_generation_artifacts a
+        where a.artifact_digest = p_artifact_digest and a.artifact_ref = p_artifact_ref) then
+      raise sqlstate 'PT409' using message = 'managed_image_reused';
+    end if;
   end if;
 
   if exists (
@@ -687,7 +729,7 @@ begin
     raise sqlstate 'PT400' using message = 'invalid_artifact_failure_reason';
   end if;
 
-  v_host := private.require_worker_host('artifact_builder');
+  v_host := private.lock_worker_host('artifact_builder');
 
   v_operation := private.lock_task_operation(p_operation_id);
 
@@ -739,6 +781,7 @@ begin
     raise sqlstate 'PT409' using message = 'task_generation_not_pending';
   end if;
 
+  perform private.require_artifact_build_scope(v_host.worker_host_id, v_generation.generation_id);
   update private.task_generations as generation
   set slot = null,
       status = 'failed',

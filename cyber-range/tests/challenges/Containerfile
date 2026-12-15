@@ -1,0 +1,5 @@
+FROM docker.io/library/python:3.14-alpine@sha256:79f85c2af9a373515e2984df6b14215f22bb6b1015de7b3f007d9563a8cf5b75
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["python", "-IB", "-m", "http.server", "8080", "--directory", "/fixture/site"]
+COPY --chown=65532:65532 payload/ /fixture/

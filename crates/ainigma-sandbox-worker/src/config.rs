@@ -2,6 +2,7 @@ use crate::error::{Result, WorkerError};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub const DEFAULT_CPUS: u8 = 1;
@@ -61,6 +62,25 @@ pub enum IsolationProfile {
     /// Shellcode exercises whose intended path executes a setuid binary.
     /// This omits only `no-new-privileges`; all other containment remains.
     SetuidExercise,
+    /// Assigned by a fenced range delivery. Only the public deadline enters
+    /// engine state. Generation images already contain their private inputs.
+    RangeHttp { deadline_epoch: u64 },
+}
+
+impl IsolationProfile {
+    /// Also used when routing an adopted sandbox. A stale engine record
+    /// cannot extend the absolute deadline supplied by the database.
+    pub(crate) fn remaining(self) -> Result<Option<Duration>> {
+        let Self::RangeHttp { deadline_epoch } = self else {
+            return Ok(None);
+        };
+        let remaining = UNIX_EPOCH
+            .checked_add(Duration::from_secs(deadline_epoch))
+            .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| WorkerError::InvalidSpec("range deadline expired".into()))?;
+        Ok(Some(remaining))
+    }
 }
 
 impl FromStr for IsolationProfile {
@@ -246,6 +266,17 @@ impl SandboxSpec {
     pub fn validate(&self) -> Result<()> {
         self.image.validate()?;
         self.resources.validate()?;
+        self.isolation.remaining()?;
+        if matches!(self.isolation, IsolationProfile::RangeHttp { .. })
+            && (self.runtime != SandboxRuntime::Podman
+                || !matches!(self.image, ImageRef::Local(_))
+                || self.resources != ResourceSpec::default()
+                || self.service.as_ref().map(|service| service.guest_port) != Some(8080))
+        {
+            return Err(WorkerError::InvalidSpec(
+                "unsupported range HTTP sandbox profile".into(),
+            ));
+        }
         self.validate_service()
     }
 

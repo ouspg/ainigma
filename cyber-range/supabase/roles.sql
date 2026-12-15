@@ -14,6 +14,8 @@ begin
     from (values
       ('ainigma_function_owner'::name),
       ('ainigma_maintenance'::name),
+      ('ainigma_range_api'::name),
+      ('ainigma_range_gateway'::name),
       ('ainigma_publisher'::name),
       ('ainigma_artifact_builder'::name),
       ('ainigma_artifact_storage_uploader'::name),
@@ -104,3 +106,6 @@ begin
   end if;
 end
 $vault_permissions$;
+
+-- Keep the inherited public RPCs outside the range Data API.
+create schema if not exists range_public;

@@ -1,0 +1,114 @@
+---
+interface Props {
+  scene: "entry" | "overview";
+}
+const { scene } = Astro.props;
+const walls = `M0 -220H340V-100H300V-60H260V20H220
+  M20 -180H100V-140 M140 -180H220V-140H180 M260 -180H300V-140H260
+  M140 -140V-100H100 M180 -100H260V-60 M180 -60H220
+  M140 -60V-20H220 M100 -60H60V-100H20 M20 -60V20H60
+  M100 -20V20H140V100H220 M180 20V60H220
+  M300 -20V60H260V100H300 M340 20V140H260
+  M100 60H20V100H60 M100 100V140H180 M20 140V180H60
+  M100 180H220V140 M260 180H340 M0 220H340`;
+// The pilot moves 40 SVG units per second. Keep the whole loop visible in
+// the small banner and on phones by following the two upper lanes.
+const circuit = "M-220 -40H-160V-80H-120V0H-160V80H-240V40H-200V0H-240V-40Z";
+const paths = [
+  { path: circuit, length: 640, turns: "0;.34375;.71875;.84375;.96875" },
+  { path: "M-220 -40H-160V-80H-240V-40Z", length: 240, turns: "0;.41667;.91667" },
+];
+const dots = `M0 -200H320V-120H280V-80 M320 -80V120H240V160H320
+  M120 -200V-120 M160 -120V-160H200 M240 -200V-120H160V-80H240
+  M40 -160H80V-120H0 M40 -40V0H80V-40H120
+  M80 0V40H120V80H40 M80 80V120H0 M120 120H240V80
+  M200 120V160H40 M80 160V200H320 M280 0V40H240`;
+---
+<div class:list={["maze", scene]} data-maze>
+  <svg class="board" viewBox="-300 -190 600 380" aria-hidden="true" focusable="false">
+    <defs>
+      <path id={scene + "-wall"} d={walls} />
+      <radialGradient id={scene + "-fade"}>
+        <stop offset=".4" stop-color="#08091e" />
+        <stop offset="1" stop-color="#08091e" stop-opacity="0" />
+      </radialGradient>
+      <g id={scene + "-half"} fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <use href={"#" + scene + "-wall"} stroke="#202384" stroke-width="18" />
+        <use href={"#" + scene + "-wall"} stroke="#5262ff" stroke-width="16" />
+        <use href={"#" + scene + "-wall"} stroke="#151450" stroke-width="13.8" />
+        <use href={"#" + scene + "-wall"} stroke="#0a0a29" stroke-width="10" />
+        <path d={dots} stroke="#ffcba3" stroke-width="2.1" stroke-dasharray=".01 9.99" />
+      </g>
+      <g id={scene + "-flag"} shape-rendering="crispEdges">
+        <path fill="#c5ccff" d="M-5 -7H-3V6H0V8H-8V6H-5Z"/>
+        <path fill="#59f8cf" d="M-3 -7H2V-6H8V1H2V0H-3Z"/>
+        <path fill="#129999" d="M0 -6H2V0H0Z M2 0H8V2H2Z"/>
+        <path fill="#fff" d="M-3 -7H1V-6H-3Z"/>
+      </g>
+      <g id={scene + "-guard"} shape-rendering="crispEdges">
+        <path fill="currentColor" d="M-9 -4H-7V-2H-5V-4H-3V-6H3V-4H5V-2H7V-4H9V2H7V0H6V4H3V6H-3V4H-6V0H-7V2H-9Z"/>
+        <path fill="#14122e" d="M-4 -1H-2V-3H2V-1H4V2H2V3H-2V2H-4Z"/>
+        <path fill="#fff" d="M-1 -1H1V1H-1Z M-3 -5H1V-4H-3Z"/>
+      </g>
+      <g id={scene + "-bot"} shape-rendering="crispEdges">
+        <path fill="#ff8135" d="M-12 -1H-7V2H-12Z M-15 0H-12V1H-15Z">
+          <animate attributeName="opacity" values=".4;1;.7" dur=".36s" repeatCount="indefinite" />
+        </path>
+        <path fill="#ff9e22" d="M-8 -3H-5V4H-8Z M-5 -5H6V-3H8V5H5V7H-5Z M-4 7H-1V9H-5V8H-4Z M3 7H6V9H2V8H3Z"/>
+        <path fill="#ffdf32" d="M-6 -5H-4V-7H-1V-9H0V-7H5V-5H7V4H5V6H-4V4H-6Z M-2 -11H1V-8H-2Z"/>
+        <path fill="#fff5a8" d="M-4 -6H4V-5H-4Z M-5 -5H-3V-3H-5Z"/>
+        <path fill="#161436" d="M-2 -3H7V-2H8V2H7V3H-2V2H-3V-2H-2Z"/>
+        <path fill="#81ffff" d="M0 -1H2V2H0Z M5 -1H7V2H5Z"/>
+      </g>
+    </defs>
+
+    <use href={"#" + scene + "-half"} />
+    <use href={"#" + scene + "-half"} transform="scale(-1 1)" />
+    <g fill="none" stroke-linecap="round">
+      <path d={circuit} stroke="#ffe0a6" stroke-width="2.4" stroke-dasharray=".01 9.99" />
+      <path d={circuit} transform="scale(-1 1)" stroke="#ffcca9" stroke-width="2.1" stroke-dasharray=".01 9.99" />
+    </g>
+    <rect class="long-route" x="-185" y="-224" width="370" height="428" fill={`url(#${scene}-fade)`} />
+    <g class="flags">
+      <use href={"#" + scene + "-flag"} x="200" y="-120" />
+      <use href={"#" + scene + "-flag"} x="160" y="80" />
+    </g>
+    <g color="#fe669f" class="guard">
+      <animateMotion path="M224 -40H160V-80H240V-40H224" dur="9s" repeatCount="indefinite" />
+      <use href={"#" + scene + "-guard"} />
+    </g>
+    <g color="#62dafa" class="guard">
+      <animateMotion path="M200 25V40H240V80H160V0H200V25" dur="11s" repeatCount="indefinite" />
+      <use href={"#" + scene + "-guard"} />
+    </g>
+
+    {paths.map(({ path, length, turns }, index) => (
+      <g class={index === 0 ? "long-route" : "short-route"}>
+        <!-- Cover the dots just behind the pilot, then let them reappear. -->
+        <path d={path} fill="none" stroke="#08091e" stroke-width="4" stroke-dasharray={`90 ${length - 90}`}>
+          <animate attributeName="stroke-dashoffset" from="90" to={90 - length} dur={`${length / 40}s`} repeatCount="indefinite" />
+        </path>
+        <use class="flags" href={"#" + scene + "-flag"} x="-160" y="-80">
+          <animate attributeName="opacity" values="1;0;1" keyTimes={`0;${96 / length};.86`} calcMode="discrete" dur={`${length / 40}s`} repeatCount="indefinite" />
+        </use>
+        {index === 0 && (
+          <use class="flags" href={"#" + scene + "-flag"} x="-240" y="80">
+            <animate attributeName="opacity" values="1;0;1" keyTimes="0;.65;.97" calcMode="discrete" dur="16s" repeatCount="indefinite" />
+          </use>
+        )}
+        <g class="pilot">
+          <animateMotion path={path} dur={`${length / 40}s`} repeatCount="indefinite" />
+          <use href={"#" + scene + "-bot"}>
+            <animateTransform attributeName="transform" type="scale" values={index === 0 ? "1 1;-1 1;1 1;-1 1;1 1" : "1 1;-1 1;1 1"} keyTimes={turns} calcMode="discrete" dur={`${length / 40}s`} repeatCount="indefinite"/>
+          </use>
+        </g>
+      </g>
+    ))}
+  </svg>
+  <button class="motion" type="button" aria-label="Pause animation" title="Pause animation" hidden>
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+      <path class="pause" d="M3 2H6V14H3Z M10 2H13V14H10Z" />
+      <path class="play" d="M3 1L14 8L3 15Z" />
+    </svg>
+  </button>
+</div>

@@ -626,6 +626,50 @@ create table private.worker_hosts (
   )
 );
 
+-- A null offering alone never authorizes an instance worker. Maintenance
+-- creates this permanent scope together with the host, before publication.
+create table private.managed_worker_hosts (
+  worker_host_id uuid primary key references private.worker_hosts (worker_host_id) on delete restrict,
+  track_key private.track_key not null references private.tracks (track_key) on delete restrict
+);
+
+create trigger managed_worker_hosts_reject_mutation
+before update or delete on private.managed_worker_hosts
+for each row execute function private.reject_mutation();
+
+-- An explicit catalog can serve several managed tracks. The database keeps
+-- these bindings after a builder stops so history and cleanup still work.
+-- Ordinary single-track scopes retain their exact match.
+create table private.managed_track_members (
+  track_key private.track_key primary key,
+  scope_key private.track_key not null references private.tracks (track_key) on delete restrict,
+  check (track_key <> scope_key)
+);
+
+create trigger managed_track_members_reject_mutation
+before update or delete on private.managed_track_members
+for each row execute function private.reject_mutation();
+
+create function private.managed_track_allowed(p_scope text, p_track text)
+returns boolean language sql stable strict set search_path = ''
+begin atomic
+  select p_scope = p_track or exists (
+    select from private.managed_track_members where track_key = p_track and scope_key = p_scope
+  );
+end;
+
+-- Only the application's authenticated catalog function can bind a process
+-- to a digest. It verifies one immutable snapshot per track under the host lock.
+create table private.worker_release_registrations (
+  worker_host_id uuid not null references private.worker_hosts (worker_host_id) on delete restrict,
+  process_generation uuid not null,
+  release_digest private.sha256_hex not null,
+  primary key (worker_host_id, release_digest)
+);
+
+create index worker_release_registrations_digest_idx
+  on private.worker_release_registrations (release_digest);
+
 create table private.worker_task_support (
   worker_host_id uuid not null references private.worker_hosts (worker_host_id) on delete restrict,
   task_backend private.task_backend not null,
@@ -645,31 +689,31 @@ create trigger worker_hosts_set_updated_at
 before update on private.worker_hosts
 for each row execute function private.set_updated_at();
 
--- Registering a host is an operator action. The database login is checked here
--- so a random role name cannot be bound to a worker identity.
-create function private.register_worker_host(
+-- Both maintenance entry points validate the same dedicated database roles.
+-- Only a newly inserted host can acquire a scope. Retries must match it.
+create function private.register_scoped_worker_host(
   p_worker_host_id uuid,
   p_database_login_role name,
   p_worker_kind private.worker_kind,
   p_host_label text,
-  p_offering_id uuid default null
+  p_offering_id uuid,
+  p_managed_track text
 )
 returns uuid
 language plpgsql
-security definer
 set search_path = ''
 as $function$
 declare
-  v_worker_host_id uuid;
   v_role oid;
   v_capability_role name;
 begin
-  if p_worker_host_id is null or p_database_login_role is null or p_worker_kind is null then
+  if p_worker_host_id is null or p_database_login_role is null or p_worker_kind is null
+    or p_host_label is null then
     raise sqlstate 'PT400' using message = 'invalid_worker_registration';
   end if;
 
-  if (p_worker_kind = 'instance_worker' and p_offering_id is null)
-    or (p_worker_kind = 'artifact_builder' and p_offering_id is not null)
+  if (p_worker_kind = 'instance_worker' and num_nonnulls(p_offering_id, p_managed_track) <> 1)
+    or (p_worker_kind = 'artifact_builder' and num_nonnulls(p_offering_id, p_managed_track) <> 0)
   then
     raise sqlstate 'PT400' using message = 'invalid_worker_offering_scope';
   end if;
@@ -725,38 +769,58 @@ begin
     p_offering_id,
     p_host_label
   )
-  on conflict (worker_host_id) do nothing
-  returning worker_host_id into v_worker_host_id;
+  on conflict (worker_host_id) do nothing;
 
-  if v_worker_host_id is null then
-    select host.worker_host_id
-    into strict v_worker_host_id
-    from private.worker_hosts as host
-    where host.worker_host_id = p_worker_host_id;
-
-    if exists (
-      select 1
-      from private.worker_hosts as host
-      where host.worker_host_id = v_worker_host_id
-        and (
-          host.database_login_role <> p_database_login_role
-          or host.worker_kind <> p_worker_kind
-          or host.offering_id is distinct from p_offering_id
-          or host.host_label <> p_host_label
-        )
-    ) then
-      raise sqlstate 'PT409' using message = 'worker_registration_conflict';
+  if found then
+    if p_managed_track is not null then
+      insert into private.managed_worker_hosts (worker_host_id, track_key)
+      values (p_worker_host_id, p_managed_track);
     end if;
+  elsif not exists (
+    select 1 from private.worker_hosts as host
+    left join private.managed_worker_hosts as managed using (worker_host_id)
+    where host.worker_host_id = p_worker_host_id
+      and host.database_login_role = p_database_login_role
+      and host.worker_kind = p_worker_kind
+      and host.host_label = p_host_label
+      and host.offering_id is not distinct from p_offering_id
+      and managed.track_key is not distinct from p_managed_track
+  ) then
+    raise sqlstate 'PT409' using message = 'worker_registration_conflict';
   end if;
 
-  return v_worker_host_id;
+  return p_worker_host_id;
 end
 $function$;
 
--- Existing instance workers predate offering-scoped routing. They may remain
--- unbound while an operator audits their owned instances, but all new
--- registrations require a offering and every instance admission/claim path rejects an
--- unbound worker. This idempotent transition RPC refuses ambiguous ownership.
+create function private.register_worker_host(
+  p_worker_host_id uuid,
+  p_database_login_role name,
+  p_worker_kind private.worker_kind,
+  p_host_label text,
+  p_offering_id uuid default null
+)
+returns uuid language sql security definer set search_path = ''
+begin atomic
+  select private.register_scoped_worker_host(
+    p_worker_host_id, p_database_login_role, p_worker_kind, p_host_label, p_offering_id, null
+  );
+end;
+
+create function private.register_managed_worker_host(
+  p_worker_host_id uuid, p_database_login_role name, p_host_label text, p_track_key text
+)
+returns uuid language plpgsql security definer set search_path = ''
+as $function$
+begin
+  perform private.register_track(p_track_key);
+  return private.register_scoped_worker_host(
+    p_worker_host_id, p_database_login_role, 'instance_worker', p_host_label, null, p_track_key
+  );
+end
+$function$;
+
+-- Only legacy instance workers may transition from unbound to one offering.
 create function private.bind_instance_worker_offering(
   p_worker_host_id uuid,
   p_offering_id uuid
@@ -791,7 +855,9 @@ begin
     return v_worker.worker_host_id;
   end if;
 
-  if v_worker.offering_id is not null then
+  if v_worker.offering_id is not null or exists (
+    select 1 from private.managed_worker_hosts where worker_host_id = p_worker_host_id
+  ) then
     raise sqlstate 'PT409' using message = 'worker_offering_binding_conflict';
   end if;
 
@@ -892,9 +958,28 @@ begin
     raise sqlstate 'PT404' using message = 'worker_host_not_registered';
   elsif v_host.status <> 'active' or v_host.worker_kind <> p_worker_kind then
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
-  elsif v_host.current_process_generation <> p_process_generation then
+  elsif p_process_generation is not null
+    and v_host.current_process_generation is distinct from p_process_generation then
     raise sqlstate 'PT409' using message = 'worker_process_fenced';
   end if;
+  return v_host;
+end
+$function$;
+
+-- Mutating callbacks keep the host epoch and capability scope stable until
+-- the short database transaction ends. Runtime work happens outside it.
+create function private.lock_worker_host(
+  p_kind private.worker_kind, p_process_generation uuid default null
+)
+returns private.worker_hosts language plpgsql set search_path = ''
+as $function$
+declare v_host private.worker_hosts;
+begin
+  perform 1 from private.worker_hosts
+  where worker_host_id = private.current_worker_host_id() for share;
+  v_host := private.require_worker_host(p_kind, p_process_generation);
+  perform 1 from private.worker_task_support
+  where worker_host_id = v_host.worker_host_id for share;
   return v_host;
 end
 $function$;
@@ -919,7 +1004,7 @@ begin
 
   update private.worker_hosts as host
   set current_process_generation = p_process_generation,
-      last_seen_at = clock_timestamp()
+      last_seen_at = null
   where host.worker_host_id = v_worker_host_id
     and host.status = 'active';
 
@@ -927,12 +1012,74 @@ begin
     raise sqlstate 'PT403' using message = 'worker_host_not_active';
   end if;
 
+  delete from private.worker_release_registrations
+  where worker_host_id = v_worker_host_id and process_generation <> p_process_generation;
   return v_worker_host_id;
 end
 $function$;
 
 comment on function private.start_worker_process(uuid) is
   'Install a host-local process fencing epoch. This is not a health lease: a newer epoch fences and may recover only that host''s in-flight work; per-operation leases remain authoritative.';
+
+-- Ready processes report every ten seconds. Allow three missed reports and
+-- a small scheduling margin. An epoch installed at startup has no report.
+create function private.worker_recent(p_last_seen timestamptz)
+returns boolean language sql stable set search_path = ''
+begin atomic
+  select coalesce(p_last_seen >= statement_timestamp() - interval '35 seconds', false);
+end;
+
+create function private.heartbeat_worker_process(p_process_generation uuid)
+returns void language plpgsql security definer set search_path = ''
+as $function$
+begin
+  update private.worker_hosts h set last_seen_at = clock_timestamp()
+  where h.database_login_role = session_user::name and h.status = 'active'
+    and h.current_process_generation = p_process_generation;
+  if not found then
+    if not exists (select from private.worker_hosts h
+      where h.database_login_role = session_user::name and h.status = 'active') then
+      raise sqlstate 'PT403' using message = 'worker_host_not_active';
+    end if;
+    raise sqlstate 'PT409' using message = 'worker_process_fenced';
+  end if;
+end
+$function$;
+
+-- A dedicated builder is scoped to one track. A catalog builder needs the
+-- track binding created by authenticated registration as well as its grant.
+create function private.builder_supports_track(p_labels jsonb, p_track text)
+returns boolean language sql stable strict set search_path = ''
+begin atomic
+  select case when p_labels ? 'source_catalog' then
+    not p_labels ? 'source_track' and exists (
+      select from private.managed_track_members
+      where track_key = p_track and scope_key = p_labels->>'source_catalog'
+    )
+  else coalesce(p_labels->>'source_track' = p_track, false) end;
+end;
+
+-- A source release is built only by an authorized process that registered
+-- that exact manifest. Ordinary teaching hosts retain their version policy.
+create function private.worker_builds_release(p_host_id uuid, p_release_id uuid)
+returns boolean language sql stable set search_path = ''
+begin atomic
+  select exists (
+    select 1 from private.worker_hosts h
+    join private.track_releases r on r.id = p_release_id
+    left join private.worker_release_registrations b
+      on b.worker_host_id = h.worker_host_id and b.process_generation = h.current_process_generation
+    left join private.worker_task_support s
+      on s.worker_host_id = h.worker_host_id and s.task_backend = 'instance'
+    where h.worker_host_id = p_host_id and h.worker_kind = 'artifact_builder'
+      and h.status = 'active'
+      and case when r.artifact_ref like 'source://%' then
+        b.release_digest = r.track_release_digest
+        and private.builder_supports_track(s.labels, r.track_key)
+      else b.release_digest is null and not coalesce(s.labels ?| array['source_track', 'source_catalog'], false)
+      end
+  );
+end;
 
 comment on table private.task_definitions is
   'Stable authored task identities within a reusable track.';
@@ -943,6 +1090,8 @@ comment on table private.task_version_stages is
 comment on table private.track_release_tasks is
   'Exact task-version mappings included in one compiler release.';
 comment on table private.worker_hosts is
-  'Operator-managed bindings between worker hosts, dedicated database login roles, and one offering per active instance worker; legacy unbound instance workers are denied new work until bound.';
+  'Dedicated worker logins. Instance workers need one offering or an explicit managed track binding.';
+comment on table private.managed_worker_hosts is
+  'Immutable sandbox scope for managed participants on a track or its catalog and pinned source releases.';
 comment on function private.current_worker_host_id() is
   'Resolve worker authority from session_user; caller-supplied host IDs are not accepted.';

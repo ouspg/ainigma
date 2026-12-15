@@ -4,7 +4,7 @@
 # Compiles the Rust workers. The tag must match rust-toolchain.toml: rustup
 # refuses a different toolchain instead of downloading it on every build.
 # Debian's C library is older than the runtime image's, so its binaries run there.
-FROM docker.io/library/rust:1.98.1-slim-bookworm AS builder
+FROM docker.io/library/rust:1.99.1-slim-bookworm AS builder
 RUN apt-get update \
   && apt-get install --yes --no-install-recommends mold \
   && rm -rf /var/lib/apt/lists/*
@@ -18,7 +18,7 @@ ENTRYPOINT ["/usr/local/bin/ainigma-dev-build"]
 
 # Runs the workers, and the one-shot registration with psql. Podman runs
 # rootless as the sandbox worker's user, as on a NixOS worker host.
-FROM quay.io/podman/stable:v5.7.1 AS runtime
+FROM quay.io/podman/stable:v6.2.1 AS runtime
 RUN dnf install --assumeyes --setopt=install_weak_deps=False postgresql \
   && dnf clean all
 # The peer UIDs ingress and the worker check on the shared socket. The worker

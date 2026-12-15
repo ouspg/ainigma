@@ -2,7 +2,7 @@
   description = "Ainigma NixOS images, hosts, and worker packages";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     # Change this release tag explicitly; the flake lock keeps it immutable.
     crane.url = "github:ipetkov/crane/v0.24.0";
@@ -57,7 +57,7 @@
         podmanCompose.minimumVersion = "1.6.0";
         web = {
           nodejs = "nodejs_24";
-          npmHash = "sha256-6BCvOXUlz+b9wLKZvXSGlHROaiH7R2iVp+yDCaOe/O0=";
+          npmHash = "sha256-+gcR3VE/oThrutOWKiksuBNGHLV97fB9brfv523/6Jc=";
           # Recompute it from package-lock.json when the dependency graph changes:
           #   NPM_FETCHER_VERSION=2 nix shell --impure --no-write-lock-file \
           #     --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.aarch64-darwin.prefetch-npm-deps' \
@@ -65,7 +65,7 @@
           # The fetcher version must match `npmDepsFetcherVersion` in
           # infra/nix/packages/web.nix, and one hash serves every system because
           # the v2 cache holds the dependencies of all platforms.
-          npmDepsHash = "sha256-hYf8QMdbGvWwwU9/jtXt/A0ooysVIPCqnSkyRiq7N8M=";
+          npmDepsHash = "sha256-Zdec9KcFWUyrguGTY2kN4J4vdVc7Exh2G59rAi1w8hI=";
         };
       };
       stablePackages = nixpkgs.lib.genAttrs developmentSystems (

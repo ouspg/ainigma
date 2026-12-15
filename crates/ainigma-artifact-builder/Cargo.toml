@@ -5,13 +5,13 @@ edition = "2024"
 description = "Reusable durable task artifact-builder engine and output contract"
 
 [dependencies]
-hmac = "0.13"
+hmac = "0.13.0"
 libc = "0.2.191"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11.1"
-sqlx = { version = "0.9.0", default-features = false, features = [
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = [
   "json",
   "postgres",
   "runtime-tokio",
@@ -19,8 +19,8 @@ sqlx = { version = "0.9.0", default-features = false, features = [
   "uuid",
 ] }
 thiserror.workspace = true
-toml = "1.2.1"
-tokio = { version = "1.54.1", features = [
+toml = "1.2.3"
+tokio = { version = "1.54.2", features = [
   "fs",
   "io-util",
   "macros",
@@ -30,9 +30,9 @@ tokio = { version = "1.54.1", features = [
 ] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 tracing.workspace = true
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1.29.2", features = ["v4"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
-insta = "1"
-tempfile = "3"
+insta = "1.49.0"
+tempfile = "3.27.0"

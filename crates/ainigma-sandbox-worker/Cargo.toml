@@ -10,14 +10,14 @@ path = "src/main.rs"
 
 [dependencies]
 ainigma-ingress-worker = { path = "../ainigma-ingress-worker" }
-base16ct = { version = "1", features = ["alloc"] }
-clap = { version = "4.6", features = ["derive"] }
-ctrlc = { version = "3.5", features = ["termination"] }
+base16ct = { version = "1.0.0", features = ["alloc"] }
+clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = { version = "3.5.4", features = ["termination"] }
 libc = "0.2.191"
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11.1"
-sqlx = { version = "0.9.0", default-features = false, features = [
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = [
   "json",
   "postgres",
   "runtime-tokio",
@@ -26,10 +26,10 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 ] }
 # The SmolVM SDK. It drives a separate `smolvm` engine of its own minor version,
 # never one linked into this binary; see src/sandbox/smolvm.rs.
-smolmachines = { version = "1.36.1", optional = true }
+smolmachines = { version = "1.40.5", optional = true }
 
 thiserror.workspace = true
-tokio = { version = "1.54.1", features = [
+tokio = { version = "1.54.2", features = [
   "io-util",
   "macros",
   "net",
@@ -38,8 +38,8 @@ tokio = { version = "1.54.1", features = [
   "time",
 ] }
 tracing.workspace = true
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1.29.2", features = ["serde", "v4"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
 
 [features]
 # The VM backend. Off by default: a build without it refuses the `smolvm` runtime
@@ -51,4 +51,4 @@ name = "single_smolvm_demo"
 required-features = ["smolvm"]
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = "3.27.0"

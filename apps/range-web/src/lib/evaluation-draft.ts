@@ -4,6 +4,7 @@ import { controls, element, form, input, message, required, routeLink } from "./
 import {
   configurationDescription,
   maxConfigurations,
+  maxIterationLimit,
   maxRepetitions,
   maxTrials,
   plannedConfigurations,
@@ -18,7 +19,26 @@ import { apiError, type Read } from "./operations.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
 type Release = components["schemas"]["ReleaseRevision"];
+type VersionedTask = Release["tasks"][number];
 type Request = components["schemas"]["EvaluationRequest"];
+
+export function ingressLimitSummary(task: VersionedTask): string[] {
+  if (task.rate_limit_enabled === false) return ["Rate limits disabled"];
+  const limits: string[] = [];
+  if (task.max_concurrent_sessions !== null)
+    limits.push(
+      count(task.max_concurrent_sessions) +
+        (task.max_concurrent_sessions === 1 ? " concurrent session" : " concurrent sessions"),
+    );
+  if (task.bucket_capacity !== null) limits.push(count(task.bucket_capacity) + " burst requests");
+  if (task.refill_tokens !== null && task.refill_period_seconds !== null)
+    limits.push(
+      count(task.refill_tokens) + " requests per " + limitTime(task.refill_period_seconds),
+    );
+  if (task.rolling_hour_limit !== null)
+    limits.push(count(task.rolling_hour_limit) + " requests per hour");
+  return limits;
+}
 
 export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Draft | undefined) {
   const fields = controls("evaluation-start");
@@ -29,6 +49,9 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   const toggleTasks = required("evaluation-toggle-tasks", HTMLButtonElement);
   const timeout = input("evaluation-timeout");
   const repetitions = input("evaluation-repetitions");
+  const iterationLimit = input("evaluation-iteration-limit");
+  const showTimeRemaining = input("evaluation-show-time-remaining");
+  const showStageCount = input("evaluation-show-stage-count");
   const add = required("evaluation-add", HTMLButtonElement);
   const submit = required("evaluation-submit", HTMLButtonElement);
   const refresh = required("evaluation-options-refresh", HTMLButtonElement);
@@ -54,16 +77,35 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
     const currentRelease = releases.get(release.value);
     const maxTimeout = currentRelease?.duration_seconds ?? 0;
     const settings = getDraft()?.settings;
+    const rawIterationLimit = iterationLimit.value.trim();
+    const iterationLimitValue = rawIterationLimit === "" ? undefined : Number(rawIterationLimit);
     const current = snapshotConfiguration(
       settings,
       repetitions.valueAsNumber,
       timeout.valueAsNumber,
       maxTimeout,
+      iterationLimitValue,
+      showTimeRemaining.checked,
+      showStageCount.checked,
     );
     const planned = plannedConfigurations(configurations, current);
     const taskIds = selectedTasks();
     const total = trialCount(taskIds.length, planned);
-    return { currentRelease, maxTimeout, settings, current, planned, taskIds, total };
+    return {
+      currentRelease,
+      maxTimeout,
+      settings,
+      current,
+      planned,
+      taskIds,
+      total,
+      iterationLimitInvalid:
+        rawIterationLimit !== "" &&
+        (iterationLimitValue === undefined ||
+          !Number.isInteger(iterationLimitValue) ||
+          iterationLimitValue < 1 ||
+          iterationLimitValue > maxIterationLimit),
+    };
   }
 
   function planIssue({
@@ -73,20 +115,28 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
     total,
     maxTimeout,
     settings,
+    iterationLimitInvalid,
   }: ReturnType<typeof plan>) {
     if (!currentRelease) return "Choose a published release.";
     if (!taskIds.length) return "Select at least one challenge.";
     if (!agent.value) return "Choose an enabled agent.";
     if (!planned.length) {
       if (!settings?.model || !settings.harness) return "Choose a model and harness.";
+      if (!settings.tool_calling) return "Choose a tool calling mode.";
       if (!repetitions.validity.valid)
         return "Enter 1 to " + maxRepetitions + " whole repetitions per challenge.";
+      if (iterationLimitInvalid)
+        return (
+          "Enter a whole iteration limit from 1 to " +
+          count(maxIterationLimit) +
+          ", or leave it empty."
+        );
       return "Enter a whole number of seconds within the release’s timeout limit.";
     }
     const catalog = getDraft();
     if (!catalog) return "Waiting for the model catalog.";
     if (planned.some((item) => !catalog.supports(item)))
-      return "A saved model, harness or thinking level is unavailable. Reconnect the provider or remove that configuration.";
+      return "A saved model, harness, thinking level or tool calling mode is unavailable. Reconnect the provider or remove that configuration.";
     if (planned.some((item) => item.timeout_seconds > maxTimeout))
       return "Remove configurations that exceed this release’s timeout limit and add them with a shorter timeout.";
     if (total > maxTrials)
@@ -196,13 +246,8 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
       text.textContent = task.task_key;
       const metadata = document.createElement("span");
       metadata.className = "evaluation-task-meta";
-      const limits = [task.version, count(task.points) + " pts"];
-      if (task.max_concurrent_sessions !== null)
-        limits.push(
-          count(task.max_concurrent_sessions) +
-            (task.max_concurrent_sessions === 1 ? " session" : " sessions"),
-        );
-      if (task.bucket_capacity !== null) limits.push(count(task.bucket_capacity) + " req/burst");
+      metadata.dataset["rateLimit"] = task.rate_limit_enabled === false ? "disabled" : "enabled";
+      const limits = [task.version, count(task.points) + " pts", ...ingressLimitSummary(task)];
       metadata.textContent = limits.join(" · ");
       text.append(metadata);
       label.append(choice, text);
@@ -392,6 +437,9 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
     selectionChanged();
   });
   repetitions.addEventListener("input", selectionChanged);
+  iterationLimit.addEventListener("input", selectionChanged);
+  showTimeRemaining.addEventListener("change", selectionChanged);
+  showStageCount.addEventListener("change", selectionChanged);
   add.addEventListener("click", () => {
     const current = plan().current;
     if (

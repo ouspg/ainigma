@@ -10,6 +10,10 @@
     (builtins.fromTOML (builtins.readFile (root + "/crates/${crate}/Cargo.toml"))).package.version;
 
   rangeChatGuide = root + "/cyber-range/client/src/chat-guide.json";
+  rangeHttpTrace = lib.fileset.unions [
+    (root + "/crates/range-http-trace.rs")
+    (root + "/cyber-range/client/src/http-trace-policy.json")
+  ];
   artifactBuilderTestInputs = lib.fileset.unions [
     (root + "/tracks/software-hardware-security/track.toml")
     (root + "/crates/ainigma-artifact-builder/src/snapshots/ainigma_artifact_builder__contract__tests__repository_track_contract_snapshot.snap")
@@ -27,6 +31,7 @@
       (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
       artifactBuilderTestInputs
       rangeChatGuide
+      rangeHttpTrace
     ];
   };
 
@@ -76,6 +81,7 @@
         (crateSources "ainigma-task-service")
       ++ lib.optional (crate == "ainigma-artifact-builder") artifactBuilderTestInputs
       ++ lib.optional (crate == "ainigma-range-api") rangeChatGuide
+      ++ lib.optional (builtins.elem crate [ "ainigma-range-api" "ainigma-range-proxy" ]) rangeHttpTrace
       ++ lib.optional (crate == "ainigma-sandbox-worker")
         (crateSources "ainigma-ingress-worker")
       ++ lib.optional (crate == "ainigma-external-access-worker")
@@ -130,6 +136,7 @@ in {
         src = workerSource crate;
         cargoArtifacts = dependencies;
         cargoExtraArgs = "--locked --package ${crate}";
+        nativeCheckInputs = lib.optional (crate == "ainigma-artifact-builder") pkgs.gitMinimal;
         pname = crate;
         version = crateVersion crate;
       }

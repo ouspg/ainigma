@@ -4,8 +4,10 @@ import { chatgptProviderId, createDraft, type Draft } from "./chat-draft.ts";
 import type { ChatOption } from "./chat-intents.ts";
 import { setupChat } from "./chat.ts";
 import { isCatalogContinueUrl } from "./catalog-connection.ts";
+import { setupConnectionFields } from "./catalog-connection-fields.ts";
+import { setupModelSettings } from "./catalog-model-settings.ts";
 import { parseCodexAuthInput } from "./codex-auth.ts";
-import { element, form, message, required } from "./dom.ts";
+import { controls as formControls, element, form, input, message, required } from "./dom.ts";
 import { timestamp, type View } from "./format.ts";
 import { apiError, type Mutate, type Read } from "./operations.ts";
 
@@ -13,6 +15,7 @@ type Catalog = components["schemas"]["Catalog"];
 type Provider = Catalog["providers"][number];
 type Harness = Catalog["harnesses"][number];
 type EndpointCommand = components["schemas"]["CompatibleCommand"];
+type EndpointProfile = components["schemas"]["CompatibleProfile"];
 type Action = "connect" | "refresh" | "disconnect";
 type CodexAuth = components["schemas"]["CodexAuth"];
 
@@ -25,6 +28,28 @@ const providerStatus: Record<Provider["status"], string> = {
   external: "Separate setup",
   manual: "Manual handoff",
 };
+
+const endpointConfirmation: Record<EndpointCommand["action"], string> = {
+  create: "Endpoint connected.",
+  refresh: "Model list refreshed.",
+  remove: "Endpoint disconnected.",
+  rotate: "API key updated.",
+  configure_endpoint: "Connection settings saved.",
+  configure_model: "Model settings saved.",
+};
+const endpointFeedback: Partial<Record<EndpointCommand["action"], string>> = {
+  rotate: "compatible-key-message",
+  configure_endpoint: "compatible-connection-message",
+  configure_model: "compatible-model-message",
+};
+
+function endpointDisplayName(control: HTMLInputElement, feedback: string) {
+  const name = control.value.trim();
+  if (/^[a-zA-Z0-9 +._()-]{1,128}$/.test(name)) return name;
+  message(feedback, "Enter a name using letters, numbers, spaces or + . _ ( ) -", "error");
+  control.focus();
+  return undefined;
+}
 
 function harnessCard(harness: Harness, providers: ReadonlyMap<string, Provider>) {
   const card = document.createElement("li");
@@ -47,6 +72,11 @@ function harnessCard(harness: Harness, providers: ReadonlyMap<string, Provider>)
     const status = document.createElement("span");
     status.className = "state-label";
     status.textContent = harness.available ? "Detected" : "Unavailable on this host";
+    card.append(" ", status);
+  } else {
+    const status = document.createElement("span");
+    status.className = "state-label";
+    status.textContent = "Availability not checked";
     card.append(" ", status);
   }
   card.append(connections);
@@ -148,7 +178,10 @@ function providerCard(provider: Provider, connection?: HTMLElement) {
     scroller.append(modelTable(provider));
     card.append(scroller);
   } else if (provider.models.length) card.append(modelTable(provider));
-  else if (!connection && provider.status !== "external" && provider.status !== "manual") {
+  else if (
+    provider.status === "discovered" ||
+    (!connection && provider.status !== "external" && provider.status !== "manual")
+  ) {
     const empty = document.createElement("p");
     empty.className = "hint catalog-provider-empty";
     empty.textContent = "No models reported.";
@@ -192,12 +225,36 @@ export function setupCatalog(
   const modelSelect = required("evaluation-model", HTMLSelectElement);
   const harnessSelect = required("evaluation-harness", HTMLSelectElement);
   const effortSelect = required("evaluation-effort", HTMLSelectElement);
+  const toolCallingSelect = required("evaluation-tool-calling", HTMLSelectElement);
   const selectionStatus = element("evaluation-model-status");
+  const endpointSection = element("compatible-section");
+  const endpointProviders = element("compatible-providers");
   const endpointForm = form("compatible-form");
-  const profile = required("compatible-profile", HTMLSelectElement);
-  const endpointName = required("compatible-name", HTMLInputElement);
-  const endpointInfo = element("compatible-info");
-  const endpointSave = required("compatible-save", HTMLButtonElement);
+  const endpointName = input("compatible-name");
+  const endpointUrl = input("compatible-url");
+  const endpointKey = input("compatible-key");
+  const endpointKeyDialog = required("compatible-key-dialog", HTMLDialogElement);
+  const endpointNewKey = input("compatible-new-key");
+  const endpointConnectionDialog = required("compatible-connection-dialog", HTMLDialogElement);
+  const endpointConnectionName = input("compatible-connection-name");
+  const createConnectionFields = setupConnectionFields(
+    "compatible-create-connection",
+    "compatible-message",
+  );
+  const editConnectionFields = setupConnectionFields(
+    "compatible-edit-connection",
+    "compatible-connection-message",
+  );
+  const modelSettings = setupModelSettings(canEditEndpoint, changeEndpoint);
+  const endpointFields = [
+    formControls("compatible-form"),
+    formControls("compatible-key-form"),
+    formControls("compatible-connection-form"),
+    formControls("compatible-model-form"),
+  ];
+  let endpointCreationId: string | undefined;
+  let keyProfile: EndpointProfile | undefined;
+  let connectionProfile: { id: string; revision: EndpointProfile["revision"] } | undefined;
   let onSelection: () => void = () => {};
   const refresh = required("refresh-catalog", HTMLButtonElement);
   const content = element("catalog-content");
@@ -230,6 +287,7 @@ export function setupCatalog(
     ["model", modelSelect],
     ["harness", harnessSelect],
     ["effort", effortSelect],
+    ["tool_calling", toolCallingSelect],
   ] as const;
   for (const [field, control] of controls) {
     control.addEventListener("change", () => {
@@ -262,6 +320,12 @@ export function setupCatalog(
       choices.effort.length ? "Choose a thinking level" : "Choose a model first",
       draft.selected.effort,
     );
+    updateSelect(
+      toolCallingSelect,
+      choices.tool_calling,
+      choices.tool_calling.length ? "Choose a tool calling mode" : "Choose a model first",
+      draft.selected.tool_calling,
+    );
     selectionStatus.textContent = choices.model.length
       ? ""
       : "Connect a model provider to start an evaluation.";
@@ -282,9 +346,8 @@ export function setupCatalog(
     disconnectSubmit.disabled = disabled;
     importJson.disabled = disabled;
     required("catalog-import-submit", HTMLButtonElement).disabled = disabled;
-    required("compatible-fields", HTMLFieldSetElement).disabled = disabled;
-    for (const button of providers.querySelectorAll<HTMLButtonElement>("[data-endpoint]"))
-      button.disabled = disabled;
+    for (const fields of endpointFields) fields.disabled = disabled;
+    for (const button of endpointProviders.querySelectorAll("button")) button.disabled = disabled;
     const status = managed?.status;
     connection.hidden = managed === undefined;
     plan.hidden = status !== "discovered";
@@ -310,10 +373,10 @@ export function setupCatalog(
       control.replaceChildren();
       control.disabled = true;
     }
-    endpointForm.hidden = true;
-    profile.replaceChildren();
-    endpointName.value = "";
-    profile.onchange = null;
+    endpointSection.hidden = true;
+    endpointProviders.replaceChildren();
+    endpointKey.value = "";
+    createConnectionFields.clearValues();
     selectionStatus.textContent = "";
     onSelection();
     observed.removeAttribute("datetime");
@@ -330,12 +393,29 @@ export function setupCatalog(
     message("catalog-import-message", "");
   }
 
+  function resetEndpointForm() {
+    endpointForm.reset();
+    createConnectionFields.reset();
+    endpointCreationId = undefined;
+  }
+
+  function closeEndpointDialogs() {
+    endpointKey.value = "";
+    createConnectionFields.clearValues();
+    endpointNewKey.value = "";
+    endpointKeyDialog.close();
+    closeConnectionSettings();
+    modelSettings.close();
+  }
+
   function reset() {
     changingConnection = false;
     pending?.abort();
     pending = undefined;
     disconnectDialog.close();
     clearImport();
+    closeEndpointDialogs();
+    resetEndpointForm();
     message("catalog-connection-message", "");
     message("compatible-message", "");
     message("catalog-message", "");
@@ -348,6 +428,7 @@ export function setupCatalog(
     message("compatible-message", "");
     disconnectDialog.close();
     clearImport();
+    closeEndpointDialogs();
     message("catalog-connection-message", "");
     if (pending) {
       pending.abort();
@@ -382,7 +463,12 @@ export function setupCatalog(
       managed = ownerManaged ? { status: chatgpt?.status } : undefined;
       draft = createDraft(catalog);
       chat.setOptions({ draft, managed: ownerManaged });
-      configureEndpoints(catalog.profiles ?? [], providerById);
+      const profiles = new Map(
+        catalog.profiles?.map((profile) => [`compatible-${profile.id}`, profile]),
+      );
+      endpointSection.hidden = catalog.profiles === undefined;
+      if (endpointCreationId && profiles.has(`compatible-${endpointCreationId}`))
+        resetEndpointForm();
       if (catalog.observed_at !== null) {
         observed.dateTime = catalog.observed_at;
         observed.textContent = timestamp(catalog.observed_at);
@@ -391,16 +477,23 @@ export function setupCatalog(
         ...catalog.harnesses.map((harness) => harnessCard(harness, providerById)),
       );
       element("catalog-harnesses-empty").hidden = catalog.harnesses.length > 0;
-      providers.replaceChildren(
-        ...catalog.providers.map((provider) =>
-          providerCard(
-            provider,
-            provider === chatgpt ? connection : endpointControls(provider, catalog.profiles ?? []),
-          ),
-        ),
-      );
+      const providerCards: HTMLElement[] = [];
+      const endpointCards: HTMLElement[] = [];
+      for (const provider of catalog.providers) {
+        const profile = profiles.get(provider.id);
+        if (profile)
+          endpointCards.push(providerCard(provider, endpointControls(provider, profile)));
+        else
+          providerCards.push(providerCard(provider, provider === chatgpt ? connection : undefined));
+      }
+      providers.replaceChildren(...providerCards);
+      endpointProviders.replaceChildren(...endpointCards);
       if (managed && !chatgpt) providers.after(connection);
-      element("catalog-providers-empty").hidden = catalog.providers.length > 0;
+      const empty = element("catalog-providers-empty");
+      empty.hidden = providerCards.length > 0;
+      empty.textContent = endpointCards.length
+        ? "No other providers are configured."
+        : "No providers are configured.";
       showSelection();
       content.hidden = false;
       message("catalog-message", "");
@@ -419,104 +512,220 @@ export function setupCatalog(
     }
   }
 
-  function configureEndpoints(
-    profiles: NonNullable<Catalog["profiles"]>,
-    byId: ReadonlyMap<string, Provider>,
-  ) {
-    endpointInfo.textContent = profiles.length
-      ? "Select an approved endpoint. The server retrieves its key from Supabase Vault to discover models."
-      : "No approved endpoints. Add a profile on the host and provision its key in Supabase Vault.";
-    endpointForm.hidden = !profiles.length;
-    profile.replaceChildren(
-      ...profiles.map(({ base_url, id }) => new Option(base_url + " (" + id + ")", id)),
-    );
-    function selectProfile() {
-      const saved = byId.get("compatible-" + profile.value);
-      endpointName.value = saved?.name ?? profile.value;
-      endpointSave.textContent = saved
-        ? "Save and rediscover models"
-        : "Connect and discover models";
-    }
-    profile.onchange = selectProfile;
-    selectProfile();
-  }
-
-  function endpointControls(provider: Provider, profiles: NonNullable<Catalog["profiles"]>) {
-    const entry = profiles.find((item) => "compatible-" + item.id === provider.id);
-    if (!entry) return undefined;
-    const controls = document.createElement("div");
-    controls.className = "button-row catalog-connection";
+  function endpointControls(provider: Provider, profile: EndpointProfile) {
+    const connection = document.createElement("div");
+    connection.className = "catalog-connection";
     const url = document.createElement("code");
-    url.textContent = entry.base_url;
-    controls.append(url);
-    for (const action of ["refresh", "remove"] as const) {
+    url.textContent = profile.base_url;
+    const actions = document.createElement("div");
+    actions.className = "button-row";
+    function addAction(label: string, run: () => void, dialog = false) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button secondary compact";
-      button.dataset["endpoint"] = action;
-      button.textContent = action === "remove" ? "Disconnect" : "Refresh models";
+      button.textContent = label;
+      button.setAttribute("aria-label", `${label} for ${provider.name}`);
+      if (dialog) button.setAttribute("aria-haspopup", "dialog");
       button.addEventListener("click", () => {
-        if (
-          action === "remove" &&
-          !window.confirm(
-            "Disconnect " + provider.name + "? Pending runs will lose access to this endpoint.",
-          )
-        )
-          return;
-        changeEndpoint({ action, profile: entry.id });
+        if (canEditEndpoint()) run();
       });
-      controls.append(button);
+      actions.append(button);
     }
-    return controls;
+    addAction("Refresh models", () => changeEndpoint({ action: "refresh", profile: profile.id }));
+    addAction(
+      "Connection settings",
+      () => {
+        connectionProfile = { id: profile.id, revision: profile.revision };
+        endpointConnectionName.value = provider.name;
+        element("compatible-connection-url").textContent = profile.base_url;
+        editConnectionFields.reset(profile.connection, profile.header_names);
+        message("compatible-connection-message", "");
+        endpointConnectionDialog.showModal();
+      },
+      true,
+    );
+    addAction(
+      "Update API key",
+      () => {
+        keyProfile = profile;
+        element("compatible-key-url").textContent = profile.base_url;
+        message("compatible-key-message", "");
+        endpointKeyDialog.showModal();
+      },
+      true,
+    );
+    if (provider.models.length) {
+      addAction(
+        "Model settings",
+        () => modelSettings.open(profile.id, profile.revision, provider.models),
+        true,
+      );
+    }
+    addAction("Disconnect", () => {
+      if (
+        window.confirm(
+          `Disconnect ${provider.name}? This removes its saved key and ends access for pending runs.`,
+        )
+      )
+        changeEndpoint({ action: "remove", profile: profile.id });
+    });
+    connection.append(url, actions);
+    return connection;
+  }
+
+  function canEditEndpoint() {
+    return !endpointSection.hidden && !busy() && isOpen() && signedIn();
   }
 
   function changeEndpoint(body: EndpointCommand) {
-    if (busy() || !isOpen() || !signedIn()) return;
+    if (!canEditEndpoint()) return;
+    const feedback = endpointFeedback[body.action] ?? "compatible-message";
     changingConnection = true;
-    const done = (stillOnView: boolean, detail: string, error = false) => {
-      changingConnection = false;
-      if (stillOnView) message("compatible-message", detail, error ? "error" : "success");
-      if (!error || !draft) {
-        clearContent();
-        void load();
-      }
-    };
     void mutate(
       "compatible",
       (proof) => api.POST("/v1/catalog/compatible", { ...proof, body }),
-      (_, stillOnView) =>
-        done(
-          stillOnView,
-          body.action === "remove"
-            ? "Endpoint disconnected."
-            : "Endpoint saved. The model list is up to date.",
-        ),
+      (_, stillOnView) => {
+        changingConnection = false;
+        if (body.action === "create") resetEndpointForm();
+        closeEndpointDialogs();
+        if (stillOnView) {
+          const confirmation =
+            body.action === "rotate" && !body.api_key
+              ? "API key removed. Model discovery works without it."
+              : endpointConfirmation[body.action];
+          message("compatible-message", confirmation, "success");
+          element("compatible-message").focus();
+        }
+        clearContent();
+        void load();
+      },
       "Endpoint not found.",
       undefined,
-      (result, stillOnView) =>
-        done(
-          stillOnView,
+      (result, stillOnView) => {
+        changingConnection = false;
+        if (!stillOnView) return;
+        if (
+          result?.error?.error === "conflict" &&
+          (body.action === "configure_endpoint" || body.action === "configure_model")
+        ) {
+          message(
+            feedback,
+            "This endpoint changed while the settings were open. Cancel, refresh the catalog and reopen the settings.",
+            "error",
+          );
+          return;
+        }
+        message(
+          feedback,
           result
             ? apiError(result, "Endpoint not found.")
-            : "Could not confirm the change. Refresh the catalog.",
-          true,
-        ),
+            : "Could not confirm the change. Check the catalog before trying again.",
+          "error",
+        );
+      },
     );
+    if (feedback !== "compatible-message") {
+      message("compatible-message", "");
+      message(feedback, "Working…");
+    }
   }
 
   endpointForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const name = endpointName.value.trim();
-    if (!/^[a-zA-Z0-9 +._()-]{1,128}$/.test(name)) {
-      message(
-        "compatible-message",
-        "Enter a name using letters, numbers, spaces or + . _ ( ) -",
-        "error",
-      );
-      endpointName.focus();
+    if (!canEditEndpoint()) return;
+    const name = endpointDisplayName(endpointName, "compatible-message");
+    if (!name) return;
+    const options = createConnectionFields.read();
+    if (!options) return;
+    const baseUrl = endpointUrl.value.trim().replace(/\/+$/, "");
+    const apiKey = endpointKey.value.trim();
+    endpointKey.value = "";
+    createConnectionFields.clearValues();
+    endpointCreationId ??= crypto.randomUUID().replaceAll("-", "");
+    changeEndpoint({
+      action: "create",
+      profile: endpointCreationId,
+      name,
+      base_url: baseUrl,
+      ...(apiKey ? { api_key: apiKey } : {}),
+      ...(Object.keys(options.connection).length ? { connection: options.connection } : {}),
+      ...(options.headers.length ? { headers: Object.fromEntries(options.headers) } : {}),
+    });
+  });
+
+  for (const dialog of [endpointKeyDialog, endpointConnectionDialog, modelSettings.dialog]) {
+    dialog.addEventListener("cancel", (event) => {
+      if (busy()) event.preventDefault();
+      else if (dialog === endpointKeyDialog) endpointNewKey.value = "";
+      else if (dialog === endpointConnectionDialog) editConnectionFields.clearValues();
+    });
+  }
+  required("compatible-key-cancel", HTMLButtonElement).addEventListener("click", () => {
+    endpointNewKey.value = "";
+    endpointKeyDialog.close();
+  });
+  endpointKeyDialog.addEventListener("close", () => {
+    if (endpointKeyDialog.open) return;
+    keyProfile = undefined;
+    endpointNewKey.value = "";
+    message("compatible-key-message", "");
+  });
+  form("compatible-key-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!endpointKeyDialog.open || !keyProfile || !canEditEndpoint()) return;
+    const apiKey = endpointNewKey.value.trim();
+    endpointNewKey.value = "";
+    if (!apiKey) {
+      message("compatible-key-message", "Enter the new API key.", "error");
+      endpointNewKey.focus();
       return;
     }
-    changeEndpoint({ action: "save", profile: profile.value, name });
+    changeEndpoint({ action: "rotate", profile: keyProfile.id, api_key: apiKey });
+  });
+  required("compatible-key-remove", HTMLButtonElement).addEventListener("click", () => {
+    if (!endpointKeyDialog.open || !keyProfile || !canEditEndpoint()) return;
+    if (
+      !window.confirm(
+        "Remove the saved API key? Ainigma will first verify model discovery without it.",
+      )
+    )
+      return;
+    endpointNewKey.value = "";
+    changeEndpoint({ action: "rotate", profile: keyProfile.id });
+  });
+
+  function closeConnectionSettings() {
+    editConnectionFields.clearValues();
+    endpointConnectionDialog.close();
+  }
+
+  required("compatible-connection-cancel", HTMLButtonElement).addEventListener(
+    "click",
+    closeConnectionSettings,
+  );
+  endpointConnectionDialog.addEventListener("close", () => {
+    if (endpointConnectionDialog.open) return;
+    editConnectionFields.reset();
+    connectionProfile = undefined;
+    message("compatible-connection-message", "");
+  });
+  form("compatible-connection-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!endpointConnectionDialog.open || !connectionProfile || !canEditEndpoint()) return;
+    const name = endpointDisplayName(endpointConnectionName, "compatible-connection-message");
+    if (!name) return;
+    const options = editConnectionFields.read();
+    if (!options) return;
+    const changes = [...options.headers, ...options.removals];
+    editConnectionFields.clearValues();
+    changeEndpoint({
+      action: "configure_endpoint",
+      profile: connectionProfile.id,
+      ...(connectionProfile.revision ? { expected_revision: connectionProfile.revision } : {}),
+      name,
+      connection: options.connection,
+      ...(changes.length ? { headers: Object.fromEntries<string | null>(changes) } : {}),
+    });
   });
   required("evaluation-options-refresh", HTMLButtonElement).addEventListener("click", () => {
     if (!busy() && choosing()) void load();

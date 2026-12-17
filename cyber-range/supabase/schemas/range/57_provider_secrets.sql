@@ -13,17 +13,12 @@ create table private.range_provider_secrets (
   primary key (database_login_role, provider)
 );
 
-create function private.range_provider_id(p_owner uuid, p_provider text)
-returns uuid language plpgsql stable set search_path = ''
+create function private.range_require_provider_owner(p_owner uuid)
+returns void language plpgsql stable set search_path = ''
 as $function$
 declare
   v_owner uuid;
-  v_id uuid;
 begin
-  if p_provider is null or p_provider collate "C" !~ '^(chatgpt|compatible-[a-z0-9][a-z0-9._-]{0,31})$' then
-    raise invalid_parameter_value using message = 'invalid_range_provider';
-  end if;
-
   -- Refuse the default platform grants or later drift until the Vault owner
   -- reconciles access. The installer and the Vault owner administer Vault.
   if exists (
@@ -36,18 +31,28 @@ begin
     raise insufficient_privilege using message = 'range_provider_vault_access_unsafe';
   end if;
 
-  select b.user_id, s.vault_secret_id into v_owner, v_id
+  select b.user_id into v_owner
   from private.range_operators o
   left join private.range_provider_owners b on b.database_login_role = session_user
-  left join private.range_provider_secrets s on s.database_login_role = b.database_login_role
-    and b.user_id = o.user_id and s.provider = p_provider
   where o.user_id = p_owner and o.enabled;
   if not found or (v_owner is not null and v_owner <> p_owner)
     or not pg_has_role(session_user, 'ainigma_range_api', 'SET')
   then
     raise insufficient_privilege using message = 'range_provider_owner_required';
   end if;
-  return v_id;
+end
+$function$;
+
+create function private.range_provider_id(p_owner uuid, p_provider text)
+returns uuid language plpgsql stable set search_path = ''
+as $function$
+begin
+  if p_provider is null or p_provider collate "C" !~ '^(chatgpt|compatible-[a-z0-9][a-z0-9._-]{0,31})$' then
+    raise invalid_parameter_value using message = 'invalid_range_provider';
+  end if;
+  perform private.range_require_provider_owner(p_owner);
+  return (select vault_secret_id from private.range_provider_secrets
+    where database_login_role = session_user and provider = p_provider);
 end
 $function$;
 
@@ -68,7 +73,7 @@ $function$;
 -- @owner postgres: only the installer can invoke the Vault mutation functions.
 -- The caller supplies neither a Vault ID nor a name. The API binds both
 -- values as query parameters and never interpolates them into SQL.
-create function private.range_provider_write(
+create function private.range_provider_store(
   p_owner uuid, p_provider text, p_value text, p_expected text
 )
 returns boolean language plpgsql security definer set search_path = ''
@@ -106,5 +111,20 @@ begin
     raise no_data_found using message = 'range_provider_secret_missing';
   end if;
   return true;
+end
+$function$;
+
+-- Compatible credentials must change together with the endpoint revision.
+-- Only ChatGPT's token refresh can write a credential independently.
+create function private.range_provider_write(
+  p_owner uuid, p_provider text, p_value text, p_expected text
+)
+returns boolean language plpgsql security definer set search_path = ''
+as $function$
+begin
+  if p_provider is distinct from 'chatgpt' then
+    raise invalid_parameter_value using message = 'invalid_range_provider';
+  end if;
+  return private.range_provider_store(p_owner, p_provider, p_value, p_expected);
 end
 $function$;

@@ -4,10 +4,22 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./adapter": "./src/adapter.ts",
+    "./adapters/custom": "./src/adapters/custom.ts",
+    "./cli": "./src/runner-cli.ts",
+    "./custom-harness": "./src/custom-harness.ts",
+    "./extensions/codex-jsonl": "./src/extensions/codex-jsonl.ts",
+    "./forwarder": "./src/forwarder.ts",
     "./harness": "./src/harness.ts",
     "./host": "./src/host.ts",
+    "./loop": "./src/loop.ts",
     "./plan": "./src/plan.ts",
-    "./runner": "./src/runner.ts"
+    "./podman": "./src/podman.ts",
+    "./proxy": "./src/proxy.ts",
+    "./runner": "./src/runner.ts",
+    "./standalone": "./src/standalone.ts",
+    "./trace": "./src/trace.ts",
+    "./usage": "./src/usage.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit && vp check",

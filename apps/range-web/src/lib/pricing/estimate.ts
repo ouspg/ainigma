@@ -42,8 +42,7 @@ function perToken(rate: string): bigint {
   return BigInt(whole + fraction.padEnd(6, "0"));
 }
 
-// The sample producer supplies one fully attributed model and tariff per run.
-// The view merely renders this result. A live producer can supply its own lines.
+// Price estimates require explicit provider, model, tariff and complete usage data.
 export function estimateTokenPrice(card: RateCard, usage: Measurement): TokenPrice {
   if (usage.coverage !== "final_direct" && usage.coverage !== "settled_proxy")
     return unavailable("A complete, settled usage report is required.");
@@ -109,17 +108,6 @@ export function estimateTokenPrice(card: RateCard, usage: Measurement): TokenPri
     lines,
     picoUsd: lines.reduce((sum, line) => sum + line.picoUsd, 0n),
   };
-}
-
-export function priceSummary(prices: readonly TokenPrice[]) {
-  const estimates = prices.filter((price) => price.kind === "estimated");
-  if (new Set(estimates.map((price) => price.revision)).size > 1) return { kind: "mixed" } as const;
-  return {
-    kind: "common",
-    priced: estimates.length,
-    runs: prices.length,
-    picoUsd: estimates.reduce((sum, price) => sum + price.picoUsd, 0n),
-  } as const;
 }
 
 export function dollars(picoUsd: bigint, precision: "compact" | "exact" = "compact"): string {

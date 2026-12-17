@@ -17,6 +17,7 @@ use crate::{
     model::JsonObject,
     plan,
     subscription::{AccessError, Subscription},
+    tool_calling::ToolCallingMode,
 };
 
 const MAX_BYTES: u64 = 128 * 1024 - 1;
@@ -100,6 +101,18 @@ struct CatalogModel {
     default_effort: Option<CatalogEffort>,
     #[schema(max_items = 16)]
     efforts: Vec<CatalogEffort>,
+    /// Tool-calling protocols this model can use with an evaluation harness.
+    #[schema(max_items = 8)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tool_calling: Vec<ToolCallingMode>,
+    /// Operator-configured generation settings for compatible models.
+    #[schema(nullable = false, read_only)]
+    #[serde(
+        default,
+        deserialize_with = "crate::model::reject_derived",
+        skip_serializing_if = "Option::is_none"
+    )]
+    defaults: Option<crate::compatible::ModelDefaults>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize, ToSchema)]
@@ -166,6 +179,8 @@ impl CatalogModel {
     fn valid(&self) -> bool {
         token(&self.id, 64, b"._-")
             && valid_name(&self.name.0)
+            && self.tool_calling.len() <= 8
+            && distinct(self.tool_calling.iter())
             && self.efforts.len() <= 16
             && self
                 .default_effort
@@ -193,6 +208,12 @@ impl CatalogProvider {
 
 const ACP: &str = "ainigma-acp-v2";
 const ACP_NAME: &str = "Ainigma custom harness (ACP v2)";
+
+fn acp_available() -> bool {
+    // The trusted runner host performs a real ACP v2 initialization probe.
+    // An unset or negative result must not be reported as detected.
+    std::env::var("RANGE_ACP_HARNESS_AVAILABLE").is_ok_and(|value| value == "1")
+}
 
 fn codex_available() -> bool {
     // The trusted runner can be on the host while the API is in a container.
@@ -226,11 +247,16 @@ impl Catalog {
         };
         (
             version,
-            Self::subscription(status, models, codex_available()),
+            Self::subscription(status, models, codex_available(), acp_available()),
         )
     }
 
-    fn subscription(status: CatalogStatus, models: Vec<plan::Model>, codex: bool) -> Self {
+    fn subscription(
+        status: CatalogStatus,
+        models: Vec<plan::Model>,
+        codex: bool,
+        acp: bool,
+    ) -> Self {
         let provider = CatalogProvider {
             id: CatalogId("chatgpt".into()),
             name: CatalogName("ChatGPT subscription".into()),
@@ -243,6 +269,8 @@ impl Catalog {
                     is_default: model.is_default,
                     default_effort: model.default_effort.map(CatalogEffort),
                     efforts: model.efforts.into_iter().map(CatalogEffort).collect(),
+                    tool_calling: Vec::new(),
+                    defaults: None,
                 })
                 .collect(),
         };
@@ -250,7 +278,7 @@ impl Catalog {
             observed_at: Some(OffsetDateTime::now_utc()),
             managed: Some(true),
             profiles: None,
-            harnesses: [(ACP, ACP_NAME, true), ("codex", "Codex", codex)]
+            harnesses: [(ACP, ACP_NAME, acp), ("codex", "Codex", codex)]
                 .into_iter()
                 .map(|(id, name, available)| CatalogHarness {
                     id: CatalogId(id.into()),
@@ -291,7 +319,7 @@ impl Catalog {
             self.harnesses.push(CatalogHarness {
                 id: CatalogId(ACP.into()),
                 name: CatalogName(ACP_NAME.into()),
-                available: Some(true),
+                available: None,
                 provider_ids: vec![],
             });
         }
@@ -313,8 +341,10 @@ impl Catalog {
                         name: CatalogName(model.name),
                         id: model.id,
                         is_default: false,
-                        default_effort: None,
+                        default_effort: model.defaults.reasoning_effort.clone().map(CatalogEffort),
+                        defaults: Some(model.defaults),
                         efforts: model.efforts.into_iter().map(CatalogEffort).collect(),
+                        tool_calling: vec![ToolCallingMode::OpenAiChat],
                     })
                     .collect(),
             });
@@ -336,6 +366,7 @@ impl Catalog {
                 && matches!(provider.status, CatalogStatus::Discovered)
                 && provider.models.iter().any(|model| {
                     model.id == choice.model
+                        && model.tool_calling.contains(&choice.tool_calling)
                         && choice.effort.as_ref().is_none_or(|level| {
                             model.efforts.iter().any(|effort| &effort.0 == level)
                         })
@@ -390,5 +421,24 @@ impl Catalog {
         })
         .await
         .map_err(|_| Error::Unavailable)?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_harness_availability_reflects_host_probe_results() {
+        let catalog = Catalog::subscription(CatalogStatus::Discovered, Vec::new(), false, true);
+        let value = serde_json::to_value(catalog).unwrap();
+        let harnesses = value["harnesses"].as_array().unwrap();
+        let availability = |id: &str| {
+            harnesses.iter().find(|entry| entry["id"] == id).unwrap()["available"]
+                .as_bool()
+                .unwrap()
+        };
+        assert!(availability("ainigma-acp-v2"));
+        assert!(!availability("codex"));
     }
 }

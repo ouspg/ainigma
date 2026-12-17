@@ -1,9 +1,5 @@
 import { assert, describe, expect, it } from "vite-plus/test";
-import { priceCaption } from "../scoreboard-price.ts";
-import { createSampleReleases } from "../scoreboard-samples.ts";
-import { scoreboardGroups } from "../scoreboard.ts";
-import { dollars, estimateTokenPrice, priceSummary } from "./estimate.ts";
-import rateCard from "./rate-card.json";
+import { dollars, estimateTokenPrice } from "./estimate.ts";
 import type { ModelRates, RateCard } from "./rates.ts";
 
 const rates = {
@@ -91,7 +87,6 @@ describe("token price estimates", () => {
   it("prices measured zero with an absent cache-write rate", () => {
     const price = estimateTokenPrice(cardWith({ cacheWrite: null }), { ...usage, ...zero });
     expect(price).toMatchObject({ kind: "estimated", picoUsd: 0n });
-    expect(priceCaption(priceSummary([price]))).toBe("Total price $0.00");
   });
 
   it("prices cache reads with a zero rate", () => {
@@ -143,47 +138,5 @@ describe("token price estimates", () => {
       kind: "unavailable",
       reason: expect.stringMatching(reason),
     });
-  });
-});
-
-describe("scoreboard price captions", () => {
-  const priced = estimateTokenPrice(card, usage);
-  const gap = estimateTokenPrice(card, { ...usage, coverage: "incomplete" });
-  const differentRevision = estimateTokenPrice({ ...card, revision: "c".repeat(64) }, usage);
-
-  it.each([
-    ["an empty selection", [], ""],
-    ["no estimates", [gap], "Total price unavailable"],
-    ["estimates for every run", [priced, priced], "Total price $0.0127"],
-    ["a partial estimate", [priced, gap], "Subtotal $0.0064 · 1 of 2 runs priced"],
-    [
-      "mixed revisions",
-      [priced, differentRevision, gap],
-      "Total unavailable across different rate cards.",
-    ],
-  ] as const)("reports %s", (_description, prices, caption) => {
-    expect(priceCaption(priceSummary(prices))).toBe(caption);
-  });
-
-  it("shows a subtotal for sample standings with a gap in final usage", () => {
-    const [release] = createSampleReleases();
-    assert(release);
-    const runs = scoreboardGroups(release, {
-      assisted: false,
-      result: "final",
-      taskId: "",
-    }).flatMap((group) => group.runs);
-    const pricedRuns = runs.filter((run) => run.price.kind === "estimated");
-    expect(pricedRuns.length).toBeGreaterThan(0);
-    expect(pricedRuns.length).toBeLessThan(runs.length);
-    expect(pricedRuns.some((run) => run.status === "expired")).toBe(true);
-    expect(
-      pricedRuns.every(
-        (run) => run.price.kind === "estimated" && run.price.revision === rateCard.revision,
-      ),
-    ).toBe(true);
-    expect(priceCaption(priceSummary(runs.map((run) => run.price)))).toMatch(
-      new RegExp(`^Subtotal \\$.* · ${pricedRuns.length} of ${runs.length} runs priced$`),
-    );
   });
 });

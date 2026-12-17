@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Launch only the trusted range host or its provider-key provisioning command.
+# Launch the trusted range host or migrate an older ChatGPT registration.
 set -euo pipefail
 umask 077
 export -n AINIGMA_DEV_ADMIN_PASSWORD
 source infra/dev/range-owner.sh
 case "${1:-}" in
   console|migrate-chatgpt) [[ $# == 1 ]] || exit 2 ;;
-  vault-compatible) [[ $# == 2 || ( $# == 3 && $3 == --rotate ) ]] || exit 2 ;;
   *) exit 2 ;;
 esac
 

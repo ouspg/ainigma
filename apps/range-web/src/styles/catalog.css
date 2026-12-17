@@ -34,6 +34,44 @@
   min-width: 0;
   gap: 0.2rem;
 }
+.catalog-settings-dialog {
+  width: min(41rem, calc(100% - 2rem));
+}
+.catalog-settings {
+  padding: 0.6rem 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.catalog-settings summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.catalog-settings[open] summary {
+  margin-bottom: 0.35rem;
+}
+.catalog-settings h3 {
+  margin-top: 0.7rem;
+}
+.catalog-add-header {
+  margin-top: 0.55rem;
+}
+.catalog-header-row {
+  padding-bottom: 0.45rem;
+  margin: 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.catalog-fields textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0.36rem 0.56rem;
+  resize: vertical;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
+  font: 0.9rem/1.3 var(--mono);
+}
 .catalog-section {
   gap: 0.65rem;
 }

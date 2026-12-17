@@ -156,7 +156,7 @@ begin
     and t.offering_id = p_release.offering_id and t.track_release_id = p_release.release_id
     and t.availability = 'enabled';
   if not found then raise sqlstate 'PT404' using message = 'task_not_found'; end if;
-  if not private.range_manifest_registered(p_manifest.digest, p_manifest.track_key) then
+  if not private.range_release_registered(p_release.release_id) then
     raise sqlstate 'PT409' using message = 'builder_registration_required';
   end if;
   if not exists (
@@ -284,7 +284,7 @@ begin
     end if;
   end if;
   if (select count(*) from private.range_audit
-      where actor_id = v_key.key_id and action <> 'admit'
+      where actor_id = v_key.key_id and action not in ('admit', 'evaluation_inference')
         and occurred_at > statement_timestamp() - interval '1 minute') >= 120 then
     raise sqlstate 'PT429' using message = 'mutation_limit';
   end if;
@@ -339,10 +339,19 @@ begin
       if coalesce(p_body->>'outcome', '') not in ('completed', 'cancelled') then
         raise sqlstate 'PT400' using message = 'invalid_outcome';
       end if;
+      if p_body ? 'reason' and (
+        jsonb_typeof(p_body->'reason') <> 'string'
+        or p_body->>'reason' is null
+        or btrim(p_body->>'reason') <> p_body->>'reason'
+        or char_length(p_body->>'reason') not between 1 and 2000
+      ) then raise sqlstate 'PT400' using message = 'invalid_reason'; end if;
       if p_body->>'outcome' = 'completed' and v_snapshot is null then
         raise sqlstate 'PT400' using message = 'final_snapshot_required';
       end if;
       perform private.range_finish(v_run, p_body->>'outcome', v_key.key_id);
+      if p_body ? 'reason' then
+        update private.range_runs set close_reason = p_body->>'reason' where run_id = v_run.run_id;
+      end if;
       v_result := jsonb_build_object('status', p_body->>'outcome');
     else raise sqlstate 'PT400' using message = 'invalid_operation';
   end case;

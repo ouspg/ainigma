@@ -4,7 +4,13 @@ import { createDraft, dispatch } from "./chat-draft.ts";
 import { resolveChat } from "./chat-intents.ts";
 
 function setup() {
-  const model = { id: "shared", name: "Shared", default_effort: null, is_default: true };
+  const model = {
+    id: "shared",
+    name: "Shared",
+    default_effort: null,
+    is_default: true,
+    tool_calling: ["openai_chat" as const],
+  };
   return createDraft({
     providers: [
       {
@@ -46,6 +52,7 @@ describe("operator setup draft", () => {
       provider: "alpha",
       model: "shared",
       harness: "one",
+      tool_calling: "openai_chat" as const,
       repetitions: 1,
       timeout_seconds: 10,
     };
@@ -55,6 +62,8 @@ describe("operator setup draft", () => {
     expect(draft.supports({ ...base, provider: "beta" })).toBe(false);
     expect(draft.supports({ ...base, harness: "missing" })).toBe(false);
     expect(draft.supports({ ...base, model: "removed" })).toBe(false);
+    const { tool_calling: _toolCalling, ...withoutToolCalling } = base;
+    expect(draft.supports(withoutToolCalling)).toBe(false);
   });
   it("makes the billed model identifiable when provider display names collide", () => {
     const models = ["one", "two"].map((id) => ({
@@ -104,6 +113,7 @@ describe("operator setup draft", () => {
       model: "shared",
       harness: "one",
       effort: "high",
+      tool_calling: "openai_chat",
     });
     const previous = draft.selected;
     const beta = ref(draft, "Shared (Beta)");
@@ -112,6 +122,7 @@ describe("operator setup draft", () => {
       model: beta,
       effort: ref(draft, "Provider default"),
       harness: "",
+      tool_calling: ref(draft, "OpenAI Chat Completions tools"),
     });
     expect(draft.choose("effort", high)).toBeUndefined();
     expect(draft.choose("harness", harness)).toBeUndefined();
@@ -122,6 +133,7 @@ describe("operator setup draft", () => {
       model: "shared",
       harness: "one",
       effort: "high",
+      tool_calling: "openai_chat",
     });
     expect(draft.canUndo).toBe(false);
   });
@@ -189,6 +201,7 @@ describe("operator setup draft", () => {
               default_effort: "medium",
               efforts: ["medium", "high"],
               is_default: true,
+              tool_calling: ["openai_chat" as const],
             },
           ],
         },
@@ -212,6 +225,7 @@ describe("operator setup draft", () => {
       model: "test-model",
       harness: "codex",
       effort: "medium",
+      tool_calling: "openai_chat",
     });
 
     draft.choose("harness", ref(draft, "Custom"));

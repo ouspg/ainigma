@@ -1,122 +1,103 @@
-import { assert, describe, expect, it } from "vite-plus/test";
-import { createSampleReleases } from "./scoreboard-samples.ts";
-import { scoreboardGroups, validateScoreboard, type ScoreboardRelease } from "./scoreboard.ts";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  scoreboardGroups,
+  validateScoreboard,
+  type ScoreboardRelease,
+  type ScoreboardRun,
+  type ScoreboardStandings,
+} from "./scoreboard.ts";
 
-const sampleReleases = createSampleReleases();
-const final = { assisted: false, result: "final", taskId: "" } as const;
-const otherId = "00000000-0000-4000-8000-000000000001";
+const releaseId = "00000000-0000-4000-8000-000000000001";
+const taskId = "00000000-0000-4000-8000-000000000002";
+const otherTaskId = "00000000-0000-4000-8000-000000000003";
 
-function fixture() {
-  const [current, previous] = sampleReleases;
-  const cohort = current?.cohorts[0];
-  const first = cohort?.runs.find((run) => run.rank === 1);
-  const third = cohort?.runs.find((run) => run.rank === 3);
-  assert(current && previous && cohort && first && third);
-  return { current, previous, cohort, first, third };
+function release(): ScoreboardRelease {
+  return {
+    release_id: releaseId,
+    published_at: "2026-12-16T12:00:00Z",
+    tasks: [
+      { task_id: taskId, task_key: "fixture-one", version: "1.0.0", points: 100 },
+      { task_id: otherTaskId, task_key: "fixture-two", version: "1.1.0", points: 50 },
+    ],
+  } as ScoreboardRelease;
 }
 
-describe("scoreboard groups", () => {
-  it("keeps release results isolated when the selection stays the same", () => {
-    const { current, previous } = fixture();
-    for (const release of [current, previous]) {
-      const runs = scoreboardGroups(release, final).flatMap((group) => group.runs);
-      expect([...new Set(runs.map((run) => run.release_id))]).toEqual([release.release_id]);
-    }
+function run(
+  id: string,
+  task: string,
+  status: ScoreboardRun["status"],
+  rank: number | null,
+): ScoreboardRun {
+  return {
+    run_id: id,
+    release_id: releaseId,
+    task_id: task,
+    rank,
+    status,
+    max_points: task === taskId ? 100 : 50,
+    points: rank === 1 ? 100 : 0,
+  } as ScoreboardRun;
+}
+
+function standings(): ScoreboardStandings {
+  return {
+    runs: [
+      run("00000000-0000-4000-8000-000000000011", taskId, "completed", 1),
+      run("00000000-0000-4000-8000-000000000012", taskId, "expired", 1),
+    ],
+    provisional: [run("00000000-0000-4000-8000-000000000013", otherTaskId, "running", null)],
+    cancelled: [run("00000000-0000-4000-8000-000000000014", taskId, "cancelled", null)],
+    total_ranked: 2,
+    total_provisional: 1,
+    total_cancelled: 1,
+  };
+}
+
+describe("live scoreboard data", () => {
+  it("groups API rows by their release assignment and preserves server ranks", () => {
+    const data = standings();
+    const groups = scoreboardGroups(release(), data, { result: "ranked", taskId });
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.task.task_key).toBe("fixture-one");
+    expect(groups[0]?.runs.map((entry) => entry.rank)).toEqual([1, 1]);
   });
 
-  it("preserves competition ties and keeps ranks from a partial result", () => {
-    const { current, cohort, first, third } = fixture();
-    const release: ScoreboardRelease = { ...current, cohorts: [cohort] };
-    const ranks = (data: ScoreboardRelease) =>
-      scoreboardGroups(data, final).flatMap((group) => group.runs.map((run) => run.rank));
-    expect(ranks(release).slice(0, 3)).toEqual([1, 1, 3]);
-
-    const partial = { ...release, cohorts: [{ ...cohort, runs: [first, third] }] };
-    expect(() => validateScoreboard([partial])).not.toThrow();
-    expect(ranks(partial)).toEqual([1, 3]);
-  });
-
-  it("preserves separate cohorts for each effective limit and brief access policy", () => {
-    const { current, cohort, first } = fixture();
-    const shorter = {
-      ...cohort,
-      duration_seconds: cohort.duration_seconds / 2,
-      runs: [{ ...first, run_id: otherId }],
-    };
-    const groups = scoreboardGroups(
-      { ...current, cohorts: [...current.cohorts, shorter] },
-      { ...final, taskId: cohort.task.task_id },
-    );
-    expect(new Set(groups.map((group) => group.task.task_id))).toEqual(
-      new Set([cohort.task.task_id]),
-    );
-    expect(groups).toHaveLength(4);
-    expect(new Set(groups.map((group) => group.duration_seconds)).size).toBe(2);
-    expect(new Set(groups.map((group) => group.token_limit)).size).toBe(2);
-    expect(new Set(groups.map((group) => group.brief_access))).toEqual(
-      new Set(["at_readiness", "before_readiness"]),
+  it("selects only the requested status without inventing assignment settings", () => {
+    expect(
+      scoreboardGroups(release(), standings(), { result: "provisional", taskId: "" }),
+    ).toMatchObject([{ task: { task_key: "fixture-two" }, runs: [{ status: "running" }] }]);
+    expect(scoreboardGroups(release(), standings(), { result: "cancelled", taskId })).toMatchObject(
+      [{ task: { task_key: "fixture-one" }, runs: [{ status: "cancelled" }] }],
     );
   });
 
-  it("separates assistance and result states and omits empty cohorts", () => {
-    const { current, cohort } = fixture();
-    const task = { ...final, taskId: cohort.task.task_id };
-    const assisted = scoreboardGroups(current, { ...task, assisted: true });
-    expect(assisted).toHaveLength(1);
-    expect(assisted[0]).toMatchObject({ assisted: true });
-    expect(new Set(assisted.flatMap((group) => group.runs.map((run) => run.rank)))).toEqual(
-      new Set([null]),
-    );
-    expect(scoreboardGroups(current, task).every((group) => !group.assisted)).toBe(true);
-
-    for (const [result, status] of [
-      ["provisional", "running"],
-      ["cancelled", "cancelled"],
-    ] as const) {
-      const groups = scoreboardGroups(current, { ...task, result });
-      expect(groups).toHaveLength(1);
-      expect(new Set(groups.flatMap((group) => group.runs.map((run) => run.status)))).toEqual(
-        new Set([status]),
-      );
-      expect(groups.flatMap((group) => group.runs).every((run) => run.rank === null)).toBe(true);
-    }
-    expect(scoreboardGroups(current, { ...task, taskId: "missing" })).toEqual([]);
-  });
-});
-
-describe("scoreboard validation", () => {
-  it("accepts the published sample data", () => {
-    expect(() => validateScoreboard(sampleReleases)).not.toThrow();
+  it("accepts bounded API pages while preserving release-wide totals", () => {
+    const data = standings();
+    data.total_ranked = 101;
+    expect(() => validateScoreboard(release(), data)).not.toThrow();
   });
 
   it.each([
-    ["another release", { release_id: otherId }],
-    ["another task", { task_id: otherId }],
-    ["a different point ceiling", { max_points: 999 }],
-    ["a missing final rank", { rank: null }],
-    ["a ranked provisional result", { status: "running" }],
-    ["a ranked cancellation", { status: "cancelled" }],
-  ] as const)("rejects a run with %s", (_description, change) => {
-    const { current, cohort, first } = fixture();
-    expect(() =>
-      validateScoreboard([
-        { ...current, cohorts: [{ ...cohort, runs: [{ ...first, ...change }] }] },
-      ]),
-    ).toThrow();
+    ["a different release", { release_id: "00000000-0000-4000-8000-000000000099" }],
+    ["an unknown assignment", { task_id: "00000000-0000-4000-8000-000000000099" }],
+    ["the wrong point ceiling", { max_points: 999 }],
+    ["a running row in ranked results", { status: "running" }],
+    ["a cancelled row in ranked results", { status: "cancelled" }],
+  ] as const)("rejects %s", (_label, change) => {
+    const data = standings();
+    data.runs[0] = { ...data.runs[0]!, ...change } as ScoreboardRun;
+    expect(() => validateScoreboard(release(), data)).toThrow();
   });
 
-  it("rejects duplicate run IDs across cohorts", () => {
-    const { current, cohort, first } = fixture();
-    expect(() =>
-      validateScoreboard([
-        {
-          ...current,
-          cohorts: [
-            { ...cohort, runs: [first] },
-            { ...cohort, token_limit: cohort.token_limit * 2, runs: [first] },
-          ],
-        },
-      ]),
-    ).toThrow();
+  it("rejects a rank on a provisional row", () => {
+    const data = standings();
+    data.provisional[0] = { ...data.provisional[0]!, rank: 1 };
+    expect(() => validateScoreboard(release(), data)).toThrow();
+  });
+
+  it("rejects duplicate run IDs across returned result groups", () => {
+    const data = standings();
+    data.provisional[0] = { ...data.provisional[0]!, run_id: data.runs[0]!.run_id };
+    expect(() => validateScoreboard(release(), data)).toThrow();
   });
 });

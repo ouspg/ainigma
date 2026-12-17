@@ -22,6 +22,7 @@ grant select, insert on private.auth_user_links to ainigma_function_owner;
 grant select, insert, update on private.profile_identifiers to ainigma_function_owner;
 grant select, insert on private.tracks to ainigma_function_owner;
 grant select, insert on private.track_releases to ainigma_function_owner;
+grant select on private.track_release_sources to ainigma_function_owner;
 grant select, insert, update on public.offerings to ainigma_function_owner;
 grant select, insert, update on public.offering_memberships to ainigma_function_owner;
 grant select, insert on private.offering_membership_events to ainigma_function_owner;

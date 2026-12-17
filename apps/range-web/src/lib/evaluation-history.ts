@@ -10,7 +10,7 @@ type Trial = components["schemas"]["EvaluationTrial"];
 const statuses = { ...runStatus, queued: "Queued" };
 const score = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
-function stateLabel(status: keyof typeof statuses) {
+export function stateLabel(status: keyof typeof statuses) {
   const label = document.createElement("span");
   label.className = "state-label evaluation-state";
   label.dataset["state"] = status;
@@ -45,7 +45,7 @@ function cells(row: HTMLTableRowElement, values: readonly string[]) {
   for (const value of values) row.insertCell().textContent = value;
 }
 
-function resultPoints(points: number | null, maximum: number) {
+export function resultPoints(points: number | null, maximum: number) {
   return points === null ? "—" : score.format(points) + " / " + count(maximum);
 }
 
@@ -104,7 +104,7 @@ export function evaluationRecord(data: Evaluation) {
 }
 
 function trialRow(row: HTMLTableRowElement, trial: Trial) {
-  cells(row, [trial.task_key, count(trial.repetition)]);
+  cells(row, [count(trial.repetition)]);
   row.insertCell().append(stateLabel(trial.status));
   cells(row, [
     resultPoints(trial.points, trial.max_points),
@@ -121,8 +121,43 @@ function trialRow(row: HTMLTableRowElement, trial: Trial) {
   } else run.textContent = "—";
 }
 
-export function evaluationResults(data: Evaluation, expanded: ReadonlySet<number>) {
-  return evaluationGroups(data).map(({ configuration, runs, challenges }, index) => {
+function challengeCell(
+  trial: Trial,
+  average:
+    | {
+        planned: number;
+        finished: number;
+        mean_points: number | null;
+        mean_elapsed_ms: number | null;
+      }
+    | undefined,
+  plannedDefault: number,
+  rowSpan: number,
+) {
+  const cell = document.createElement("th");
+  cell.scope = "rowgroup";
+  if (rowSpan > 1) cell.rowSpan = rowSpan;
+  const name = document.createElement("span");
+  name.className = "evaluation-challenge-name";
+  name.textContent = trial.task_key;
+  const summary = document.createElement("span");
+  summary.className = "hint evaluation-challenge-average";
+  const elapsed = average?.mean_elapsed_ms;
+  summary.textContent =
+    "Scored " +
+    count(average?.finished ?? 0) +
+    " / " +
+    count(average?.planned ?? plannedDefault) +
+    " · Mean points " +
+    resultPoints(average?.mean_points ?? null, trial.max_points) +
+    " · Mean elapsed " +
+    (elapsed == null ? "—" : duration(elapsed));
+  cell.append(name, summary);
+  return cell;
+}
+
+export function evaluationResults(data: Evaluation) {
+  return evaluationGroups(data).map(({ configuration, runs, challenges }) => {
     const result = document.createElement("article");
     result.className = "evaluation-result";
     const title = heading(configuration.model);
@@ -130,29 +165,6 @@ export function evaluationResults(data: Evaluation, expanded: ReadonlySet<number
     const description = document.createElement("p");
     description.className = "hint evaluation-engine";
     description.textContent = configurationDescription(configuration);
-    const averages = table("Averages for " + configuration.model, [
-      "Challenge",
-      "Scored trials",
-      "Mean points",
-      "Mean elapsed",
-    ]);
-    for (const { trial, average } of challenges) {
-      const elapsed = average?.mean_elapsed_ms;
-      cells(averages.body.insertRow(), [
-        trial.task_key,
-        count(average?.finished ?? 0) +
-          " / " +
-          count(average?.planned ?? configuration.repetitions),
-        resultPoints(average?.mean_points ?? null, trial.max_points),
-        elapsed == null ? "—" : duration(elapsed),
-      ]);
-    }
-
-    const trials = document.createElement("details");
-    trials.dataset["configuration"] = String(index);
-    trials.open = expanded.has(index);
-    const summary = document.createElement("summary");
-    summary.textContent = count(runs.length) + (runs.length === 1 ? " trial" : " trials");
     const tableOfTrials = table("Trials for " + configuration.model, [
       "Challenge",
       "Repetition",
@@ -161,9 +173,17 @@ export function evaluationResults(data: Evaluation, expanded: ReadonlySet<number
       "Elapsed",
       "Run",
     ]);
-    for (const trial of runs) trialRow(tableOfTrials.body.insertRow(), trial);
-    trials.append(summary, tableOfTrials.wrapper);
-    result.append(title, description, averages.wrapper, trials);
+    const byChallenge = Map.groupBy(runs, (trial) => trial.task_id);
+    for (const { trial, average } of challenges) {
+      const group = byChallenge.get(trial.task_id) ?? [trial];
+      group.forEach((rowTrial, position) => {
+        const row = tableOfTrials.body.insertRow();
+        if (position === 0)
+          row.append(challengeCell(trial, average, configuration.repetitions, group.length));
+        trialRow(row, rowTrial);
+      });
+    }
+    result.append(title, description, tableOfTrials.wrapper);
     return result;
   });
 }

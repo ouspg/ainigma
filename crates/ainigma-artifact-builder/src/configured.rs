@@ -4,10 +4,11 @@
 use crate::contract::{
     AnswerSource, Builder, OutputContract, TaskBackend, TaskBuildContract, TaskContract,
 };
-use crate::source::RangeSource;
+use crate::source::{Catalog, RangeSource};
 use crate::{
     BuildOutput, BuildableVersion, DownloadOutput, InstructionOutput, Job, LeasedTask,
-    MAX_DOWNLOAD_SIZE_BYTES, MAX_TOTAL_DOWNLOAD_SIZE_BYTES, TaskBuild, Verifier, WorkerConfig,
+    MAX_DOWNLOAD_SIZE_BYTES, MAX_TOTAL_DOWNLOAD_SIZE_BYTES, TaskBuild, Verifier, WorkerCatalog,
+    WorkerConfig,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::{self, MapAccess, Visitor};
@@ -35,6 +36,7 @@ const ENTRYPOINT_OUTPUT_LIMIT: usize = 8 * 1024;
 const ENTRYPOINT_JOURNAL_LINES: usize = 8;
 const ENTRYPOINT_REASON_LINES: usize = 3;
 const ENTRYPOINT_REASON_LINE_CHARS: usize = 300;
+const ENTRYPOINT_MISSING_PATH_LIMIT: usize = 3;
 const MAX_GENERATED_ANSWERS_BYTES: usize = 16 * 1024;
 const MAX_GENERATED_ANSWER_BYTES: usize = 128;
 
@@ -110,17 +112,44 @@ impl ConfiguredTaskBuild {
     /// the worker can fence the current process or publish any inventory.
     pub fn discover(root: &Path, secret: Vec<u8>) -> Result<BTreeMap<String, Self>, String> {
         let secret = Self::secret(secret)?;
-        Ok(RangeSource::discover(root)?
+        let (tracks, _) = RangeSource::discover(root)?;
+        Ok(Self::range_builds(tracks, &secret))
+    }
+
+    /// Keep a revision loader only for committed Git catalogs. Plain directories
+    /// and explicit contracts serve their original in-memory snapshot.
+    pub fn discover_worker(root: &Path, secret: Vec<u8>) -> Result<WorkerCatalog<Self>, String> {
+        let secret = Self::secret(secret)?;
+        let (tracks, repo) = RangeSource::discover(root)?;
+        let mut catalog = WorkerCatalog::from(Self::range_builds(tracks, &secret));
+        if let Some(repo) = repo {
+            catalog.history = Some(Arc::new(move |track, revision, stop| {
+                let (contract, source) = repo
+                    .at_revision(revision, stop)?
+                    .remove(track)
+                    .ok_or("published track is absent from the pinned commit")?;
+                Ok(Self {
+                    contract,
+                    secret: Arc::clone(&secret),
+                    sources: Sources::Range(source),
+                })
+            }));
+        }
+        Ok(catalog)
+    }
+
+    fn range_builds(tracks: Catalog, secret: &Arc<[u8]>) -> BTreeMap<String, Self> {
+        tracks
             .into_iter()
             .map(|(key, (contract, source))| {
                 let build = Self {
                     contract,
-                    secret: Arc::clone(&secret),
+                    secret: Arc::clone(secret),
                     sources: Sources::Range(source),
                 };
                 (key, build)
             })
-            .collect())
+            .collect()
     }
 
     pub fn for_worker(
@@ -556,7 +585,19 @@ fn run_entrypoint(
             "task entrypoint failed"
         );
     }
-    Err(entrypoint_failure_message(status, &tail))
+    let missing_path = if matches!(status.code(), Some(126 | 127)) {
+        missing_path_entries(std::env::var_os("PATH").as_deref())
+    } else {
+        Vec::new()
+    };
+    if !missing_path.is_empty() {
+        tracing::error!(
+            %status,
+            missing_path = %missing_path.join(":"),
+            "task entrypoint PATH contains missing directories"
+        );
+    }
+    Err(entrypoint_failure_message(status, &tail, &missing_path))
 }
 
 // Inspect the exact local image before registering a verifier. A shared base,
@@ -711,13 +752,54 @@ fn captured_output(captured: &[u8], redactions: &[String]) -> String {
     text
 }
 
+fn missing_path_entries(path: Option<&std::ffi::OsStr>) -> Vec<String> {
+    let Some(path) = path else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for entry in std::env::split_paths(path) {
+        if entry.as_os_str().is_empty() || entry.is_dir() {
+            continue;
+        }
+        entries.push(entry.to_string_lossy().into_owned());
+        if entries.len() > ENTRYPOINT_MISSING_PATH_LIMIT {
+            break;
+        }
+    }
+    entries
+}
+
 /// The recorded terminal reason is bounded and may be surfaced by the
 /// application, so it carries only the end of the output with buildah's
 /// per-instruction progress lines removed: they hide the error and name build
 /// internals such as the derived buffer size.
-fn entrypoint_failure_message(status: ExitStatus, output: &str) -> String {
-    let summary = format!("task entrypoint exited with {status}");
+fn entrypoint_failure_message(status: ExitStatus, output: &str, missing_path: &[String]) -> String {
+    let mut summary = format!("task entrypoint exited with {status}");
     let excerpt = output_excerpt(output, ENTRYPOINT_REASON_LINES, true);
+    if matches!(status.code(), Some(126 | 127)) {
+        if missing_path.is_empty() {
+            if excerpt.is_empty() {
+                summary.push_str(match status.code() {
+                    Some(127) => ": command not found or not executable",
+                    _ => ": command not executable",
+                });
+            }
+        } else {
+            let mut detail = missing_path
+                .iter()
+                .take(ENTRYPOINT_MISSING_PATH_LIMIT)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if missing_path.len() > ENTRYPOINT_MISSING_PATH_LIMIT {
+                detail.push_str(", …");
+            }
+            summary.push_str(&format!(
+                "; PATH directories missing: {}",
+                head_chars(&detail, ENTRYPOINT_REASON_LINE_CHARS)
+            ));
+        }
+    }
     if excerpt.is_empty() {
         return summary;
     }
@@ -1462,6 +1544,44 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
         assert_eq!(
             output_excerpt(output, 4, false),
             "STEP 1/2: RUN nix build .#task1-b94-rootfs\n--> Using cache abc\nreal error\nError: cannot build"
+        );
+    }
+
+    #[test]
+    fn exit_127_reports_missing_path_directories() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = ExitStatus::from_raw(127 << 8);
+        let message = entrypoint_failure_message(
+            status,
+            "",
+            &["/nix/store/missing-toolchain/bin".to_owned()],
+        );
+        assert_eq!(
+            message,
+            "task entrypoint exited with exit status: 127; PATH directories missing: /nix/store/missing-toolchain/bin"
+        );
+        assert_eq!(
+            entrypoint_failure_message(status, "", &[]),
+            "task entrypoint exited with exit status: 127: command not found or not executable"
+        );
+    }
+
+    #[test]
+    fn missing_path_entries_ignore_existing_directories_and_bound_the_list() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        let joined = std::env::join_paths([root.path(), missing.as_path()]).unwrap();
+        assert_eq!(
+            missing_path_entries(Some(joined.as_os_str())),
+            vec![missing.to_string_lossy().into_owned()]
+        );
+        let many = (0..ENTRYPOINT_MISSING_PATH_LIMIT + 2)
+            .map(|index| root.path().join(format!("missing-{index}")))
+            .collect::<Vec<_>>();
+        let joined = std::env::join_paths(&many).unwrap();
+        assert_eq!(
+            missing_path_entries(Some(joined.as_os_str())).len(),
+            ENTRYPOINT_MISSING_PATH_LIMIT + 1
         );
     }
 }

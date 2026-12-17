@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstatSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
-import { pathToFileURL } from "node:url";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { seedRangeOperator } from "./range-auth.mjs";
 
 const main = import.meta.url === pathToFileURL(process.argv[1]).href;
 const local = main && process.argv[2] === "--local";
 const dir = local ? "cyber-range" : process.env.AINIGMA_DEV_SUPABASE_DIR;
+const localCredentials = fileURLToPath(new URL("../../../../.ainigma/range-operator.json", import.meta.url));
 export const project = basename(dir);
-if (local) {
-  assert.ok(process.stdout.isTTY, "Provision the development operator in a private terminal");
-} else {
+if (!local) {
   assert.match(project, /^range-test-[0-9a-f]{16}$/);
   assert.equal(dir, "/tmp/" + project);
   const info = lstatSync(dir);
@@ -59,10 +58,29 @@ export function sql(input, variables = {}) {
   }).trim();
 }
 
+function readLocalCredentials() {
+  try {
+    return JSON.parse(readFileSync(localCredentials, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function writeLocalCredentials(operator) {
+  mkdirSync(dirname(localCredentials), { recursive: true, mode: 0o700 });
+  chmodSync(dirname(localCredentials), 0o700);
+  writeFileSync(localCredentials, JSON.stringify(operator), { mode: 0o600 });
+  chmodSync(localCredentials, 0o600);
+}
+
 if (main) {
-  const operator = await seedRangeOperator({ status, sql }, "local-range");
+  const operator = await seedRangeOperator({ status, sql }, "local-range", {
+    saved: local ? readLocalCredentials() : undefined,
+    replaceExisting: local,
+  });
   if (local) {
-    console.log("Save these one-time development credentials in your password manager.");
+    writeLocalCredentials(operator);
+    console.log("Development operator credentials (cached in .ainigma/range-operator.json):");
     console.log("Email", operator.credentials.email);
     console.log("Password", operator.credentials.password);
     console.log("Authenticator setup key", operator.secret);

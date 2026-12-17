@@ -4,8 +4,9 @@ select extensions.no_plan();
 
 select t.executable_only_by('{ainigma_range_api}', 'only the range API has provider access',
   'private.range_provider_read(uuid,text)', 'private.range_provider_write(uuid,text,text,text)');
-select t.executable_only_by('{}', 'the Vault ID resolver is internal',
-  'private.range_provider_id(uuid,text)');
+select t.executable_only_by('{}', 'the Vault adapters and authorization checks are internal',
+  'private.range_require_provider_owner(uuid)', 'private.range_provider_id(uuid,text)',
+  'private.range_provider_store(uuid,text,text,text)');
 select t.tables_sealed('provider bindings are not a client interface',
   'private.range_provider_owners', 'private.range_provider_secrets');
 
@@ -42,7 +43,7 @@ select t.denied('ainigma_range_api',
   $$select private.range_provider_read(t.user_id('owner'), 'chatgpt')$$,
   '42501', 'range_provider_owner_required', 'another enabled operator cannot read through this login');
 select t.denied('ainigma_range_api',
-  $$select private.range_provider_write(t.user_id('owner'), 'compatible-test', 'fixture', null)$$,
+  $$select private.range_provider_write(t.user_id('owner'), 'chatgpt', 'fixture', null)$$,
   '42501', 'range_provider_owner_required', 'the login cannot store another operator’s keys');
 
 select t.denied('ainigma_range_api', format(
@@ -57,8 +58,13 @@ select t.denied('ainigma_range_api',
   $$select private.range_provider_write(t.user_id('staff'), 'chatgpt', null, null)$$,
   '22023', 'invalid_range_provider_value', 'null is not a valid new credential');
 
-select t.is('ainigma_range_api', $$select private.range_provider_write(
-  t.user_id('staff'), 'compatible-test._-1', '{"api_key":"fixture-key"}', null)$$,
+select t.denied('ainigma_range_api', $$select private.range_provider_write(
+  t.user_id('staff'), 'compatible-test._-1', 'fixture', null)$$,
+  '22023', 'invalid_range_provider', 'the API cannot bypass compatible endpoint revisions');
+select t.remember('compatible', '{"base_url":"https://example.test/v1","api_key":"fixture-key"}');
+select t.is('ainigma_range_api', $$select private.range_compatible_save(
+  t.user_id('staff'), '{"profile":"test._-1","name":"Fixture","base_url":"https://example.test/v1","models":[]}',
+  t.ref('compatible'), null)$$,
   true, 'each compatible profile has an independent credential');
 select t.is('ainigma_range_api', $$select private.range_provider_read(
   t.user_id('staff'), 'compatible-test')$$, null::text, 'a different profile cannot read that credential');
@@ -72,7 +78,7 @@ select t.is('ainigma_range_api', $$select private.range_provider_write(
   false, 'a stale refresh cannot overwrite the new token');
 select t.is('ainigma_range_api', t.ref('read'), '{"token":"fixture-two"}', 'refresh persists the latest token');
 select t.is('ainigma_range_api', $$select private.range_provider_read(
-  t.user_id('staff'), 'compatible-test._-1')$$, '{"api_key":"fixture-key"}', 'refresh leaves the key intact');
+  t.user_id('staff'), 'compatible-test._-1')$$, t.ref('compatible'), 'refresh leaves the key intact');
 select extensions.is((select count(*) from private.range_provider_secrets r
   join vault.secrets s on s.id = r.vault_secret_id
   join vault.decrypted_secrets d on d.id = s.id

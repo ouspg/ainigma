@@ -82,7 +82,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if matches!(command, Command::Generate { .. }) {
             return Err("range images require a leased artifact-builder job".into());
         }
-        ConfiguredTaskBuild::discover(Path::new(&root), secret()?)?.into()
+        ConfiguredTaskBuild::discover_worker(Path::new(&root), secret()?)?
     } else {
         let path =
             contract_path.ok_or("AINIGMA_TRACK_CONTRACT or AINIGMA_CHALLENGE_ROOT is required")?;

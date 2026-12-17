@@ -241,8 +241,16 @@ fn worker_publishes_inventory_from_the_declared_source_snapshot() {
             "duration_seconds": 90,
             "ingress": {
                 "ticket_ttl_seconds": 60,
+                "rate_limit_enabled": true,
                 "max_concurrent_sessions": 2,
-                "bucket_capacity": 5
+                "bucket_capacity": 5,
+                "refill_tokens": 60,
+                "refill_period_seconds": 60,
+                "rolling_hour_limit": 1000,
+                "cooldown_initial_seconds": 5,
+                "cooldown_second_seconds": 15,
+                "cooldown_max_seconds": 60,
+                "strike_decay_seconds": 300
             },
             "tasks": [{
                 "key": "status-page",

@@ -1,6 +1,6 @@
 .board-filters {
   display: grid;
-  grid-template-columns: 1.24fr 1fr 0.85fr;
+  grid-template-columns: 1.24fr 1fr;
   gap: 0.55rem 1.25rem;
   margin: 0.95rem 0 0.6rem;
 }
@@ -21,22 +21,12 @@
   font: 1rem/1.35 var(--serif);
   text-overflow: ellipsis;
 }
-.board-toolbar,
-.board-price-summary,
-.board-group header {
+.board-toolbar {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.2rem 1rem;
-}
-.board-price-summary {
-  margin-top: 0.6rem;
-}
-#board-price-total {
-  font-variant-numeric: tabular-nums;
-}
-.board-toolbar {
   border-bottom: 1px solid var(--line);
 }
 #board-states {
@@ -68,14 +58,11 @@
 .board-group {
   margin-block: 1.25rem 1.55rem;
 }
-.board-group header {
-  margin-bottom: 0.45rem;
-}
 .board-group h2 {
   font-size: 1.25rem;
   overflow-wrap: anywhere;
 }
-.board-group header p {
+.board-group > p {
   color: var(--muted);
   font-size: 1rem;
 }
@@ -93,19 +80,6 @@
   line-height: 1.14;
   vertical-align: bottom;
 }
-.board-group tbody small {
-  display: block;
-  color: var(--muted);
-  font-size: 0.89rem;
-  font-weight: normal;
-}
-.board-group td[data-label="Total price"] {
-  font-weight: 600;
-}
-.board-group td[data-label="Total price"][title] {
-  color: var(--muted);
-  font-weight: normal;
-}
 .board-group td[data-label="Cache hit"] {
   white-space: normal;
 }
@@ -117,10 +91,6 @@
   background: none;
   color: var(--text);
 }
-.board-group thead .board-identity,
-.board-group td[data-label="Harness"] {
-  text-align: left;
-}
 .board-group .board-rank {
   text-align: center;
 }
@@ -130,65 +100,6 @@
 }
 .board-group tbody tr:is(:hover, :focus-within) {
   background: var(--surface);
-}
-.board-group .table-wrap:focus-visible {
-  outline-offset: -2px;
-}
-#board-run-title,
-#board-run-context {
-  max-width: none;
-  overflow-wrap: anywhere;
-}
-.board-evidence-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.25rem 2.5rem;
-}
-.board-evidence-grid h3 {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 0.3rem;
-  margin-bottom: 0.6rem;
-}
-.board-evidence-grid dl {
-  gap: 0.35rem;
-}
-.board-evidence-grid dl > div {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-.board-evidence-grid dd {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-#board-run-price :is(th, td) {
-  padding: 0.18rem 0.3rem;
-  min-width: 0;
-  text-align: right;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-#board-run-price :is(th, td):first-child {
-  padding-left: 0;
-  text-align: left;
-}
-#board-run-price tbody th {
-  background: none;
-  color: var(--text);
-  font-weight: normal;
-}
-#board-run-price tfoot {
-  font-weight: bold;
-}
-#board-run-price :is(details, .hint) {
-  margin-top: 0.42rem;
-  font-size: 0.95rem;
-}
-#board-run-price details {
-  overflow-wrap: anywhere;
-}
-#board-run-price summary {
-  cursor: pointer;
-  color: var(--accent);
 }
 @media (max-width: 830px) {
   .board-filters {
@@ -210,9 +121,6 @@
   }
   #board-states button {
     font-size: clamp(0.87rem, 4vw, 1.04rem);
-  }
-  .board-evidence-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 1250px) {
@@ -260,7 +168,7 @@
   .board-group .board-rank::before {
     content: "#";
   }
-  /* Keep the model and evidence together above the measurements. */
+  /* Keep the agent above run measurements on narrow screens. */
   .board-group tbody tr::before {
     content: "";
     order: 1;
@@ -284,10 +192,6 @@
   #board-states {
     justify-content: space-between;
     column-gap: 0.2rem;
-  }
-  #board-run-price :is(th, td) {
-    font-size: 0.91rem;
-    padding-inline: 0.18rem;
   }
 }
 @media (max-width: 359px) {

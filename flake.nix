@@ -65,7 +65,7 @@
           # The fetcher version must match `npmDepsFetcherVersion` in
           # infra/nix/packages/web.nix, and one hash serves every system because
           # the v2 cache holds the dependencies of all platforms.
-          npmDepsHash = "sha256-n3wehwiGVCZ3N17sOSPWWbVYRXa69wvSRnRGUiinKG4=";
+          npmDepsHash = "sha256-x3pCdFnaVAU8K13oCqac3YwV4lrdim+9Nv06QJgYduk=";
         };
       };
       stablePackages = nixpkgs.lib.genAttrs developmentSystems (
@@ -206,6 +206,7 @@
         external-access-worker = externalAccessWorkerPackageSets.${workerSystem}.package;
         external-access-worker-image = externalAccessWorkerPackageSets.${workerSystem}.image;
         ingress-worker = rustWorkspaces.${workerSystem}.mkWorker "ainigma-ingress-worker" { };
+        range-proxy = rustWorkspaces.${workerSystem}.mkWorker "ainigma-range-proxy" { };
         range-api = rustWorkspaces.${workerSystem}.mkWorker "ainigma-range-api" {
           preCheck = ''
             export SSL_CERT_FILE="${stablePackages.${workerSystem}.cacert}/etc/ssl/certs/ca-bundle.crt"
@@ -221,6 +222,7 @@
             artifact-builder
             ingress-worker
             range-api
+            range-proxy
             sandbox-worker
             external-access-worker
             ;

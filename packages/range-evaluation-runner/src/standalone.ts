@@ -1,0 +1,1007 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import type { components } from "@ainigma/range-client";
+import { z } from "zod";
+import type {
+  HarnessAdapter,
+  HarnessExtensionContext,
+  HarnessExtensionHandle,
+  HarnessPodman,
+  HarnessRunContext,
+  HarnessTelemetry,
+} from "./adapter.ts";
+import { createCustomHarnessAdapter, customHarnessAdapter } from "./adapters/custom.ts";
+import { chatgpt } from "./chatgpt.ts";
+import { TargetForwarder } from "./forwarder.ts";
+import type { HttpExchange } from "./http-capture.ts";
+import {
+  createPodmanNetwork,
+  defaultPodmanImage,
+  defaultProxyImage,
+  isSupportedPodmanImage,
+  proxyCaContainerPath,
+  TargetRelay,
+  type PodmanNetwork,
+} from "./podman.ts";
+import {
+  agentSession,
+  cancellationReason,
+  ingressTicketSchema,
+  observeRun,
+  readyInstance,
+  request,
+  targetUrl,
+  until,
+  usageSchema,
+  type Usage,
+} from "./lifecycle.ts";
+import {
+  chatResponseSchema,
+  type ChatRequest,
+  type ModelProvider,
+  type ModelSelection,
+} from "./model.ts";
+import { TargetProxy, type ProxyOptions } from "./proxy.ts";
+import {
+  activityEventSchema,
+  streamEventSchema,
+  type ActivityRecord,
+  type HarnessActivityRecord,
+  type StreamEvent,
+  type StreamFields,
+} from "./trace.ts";
+import { UsageAccumulator } from "./usage.ts";
+
+type Api = components["schemas"];
+type ApiStreamEvent = Api["StreamEvent"];
+type ApiActivityEvent = Api["ActivityEvent"];
+
+export interface HarnessLauncher {
+  readonly command: string;
+  readonly args: readonly string[];
+}
+
+export interface StandalonePodmanOptions {
+  /** Harness container image. Defaults to the pinned Node image. */
+  readonly image?: string;
+  /** Image used for the Rust proxy sidecar. Defaults to the pinned Node image. */
+  readonly proxyImage?: string;
+  /** Podman executable. Defaults to `podman` or RANGE_PODMAN_BIN. */
+  readonly binary?: string;
+  /** Podman network with outbound access for the proxy container. */
+  readonly network?: string;
+}
+
+export interface StandaloneOptions {
+  readonly key: string;
+  readonly requestId: string;
+  /** Generic local ACP launcher overrides, kept for `runner-cli` compatibility. */
+  readonly harnesses?: Readonly<Record<string, HarnessLauncher>>;
+  /** Full adapter overrides, including extensions and harness-specific behavior. */
+  readonly adapters?: Readonly<Record<string, HarnessAdapter>>;
+  readonly ca?: Buffer;
+  /**
+   * Use the runner-owned Rust proxy sidecar. Set `false` only for legacy
+   * local-forwarder compatibility; omit to retain that fallback for callers
+   * that do not configure a sidecar.
+   */
+  readonly proxy?: ProxyOptions | false;
+  /** Execute the harness in an isolated Podman container behind the sidecar. */
+  readonly podman?: StandalonePodmanOptions;
+}
+
+const defaultHarnessEntry = fileURLToPath(new URL("./custom-harness.ts", import.meta.url));
+
+export const defaultHarnesses: Readonly<Record<string, HarnessLauncher>> = {
+  "ainigma-acp-v2": { command: process.execPath, args: [defaultHarnessEntry] },
+};
+
+export const defaultAdapters: Readonly<Record<string, HarnessAdapter>> = {
+  "ainigma-acp-v2": customHarnessAdapter,
+};
+
+const candidateResult = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("candidate"),
+    candidates: z
+      .array(
+        z.strictObject({
+          stage_key: z
+            .string()
+            .regex(/^[a-z][a-z0-9_-]{0,63}$/)
+            .optional(),
+          answer: z
+            .string()
+            .min(1)
+            .max(128)
+            .refine((value) => !value.includes("\0") && /[^\t\n\f\r ]/.test(value)),
+        }),
+      )
+      .min(1)
+      .max(64),
+  }),
+  z.strictObject({
+    kind: z.literal("unsolved"),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2000)
+      .refine((value) => !value.includes("\0")),
+  }),
+]);
+function wireExchange(exchange: HttpExchange): Api["HttpExchange"] {
+  const {
+    request_http_version,
+    response_http_version,
+    response_headers_ms,
+    upstream_connection_id,
+    upstream_connection_reused,
+    upstream_tls_version,
+    tcp_connect_ms,
+    request_headers_truncated,
+    response_headers_truncated,
+    request_body,
+    response_body,
+    request_body_unavailable,
+    response_body_unavailable,
+    ...required
+  } = exchange;
+  return {
+    ...required,
+    ...(request_http_version === undefined ? {} : { request_http_version }),
+    ...(response_http_version === undefined ? {} : { response_http_version }),
+    ...(response_headers_ms === undefined ? {} : { response_headers_ms }),
+    ...(upstream_connection_id === undefined ? {} : { upstream_connection_id }),
+    ...(upstream_connection_reused === undefined ? {} : { upstream_connection_reused }),
+    ...(upstream_tls_version === undefined ? {} : { upstream_tls_version }),
+    ...(tcp_connect_ms === undefined ? {} : { tcp_connect_ms }),
+    ...(request_headers_truncated === undefined ? {} : { request_headers_truncated }),
+    ...(response_headers_truncated === undefined ? {} : { response_headers_truncated }),
+    ...(request_body === undefined ? {} : { request_body }),
+    ...(response_body === undefined ? {} : { response_body }),
+    ...(request_body_unavailable === undefined ? {} : { request_body_unavailable }),
+    ...(response_body_unavailable === undefined ? {} : { response_body_unavailable }),
+  };
+}
+
+function wireStream(event: StreamEvent): ApiStreamEvent {
+  return {
+    schema_version: event.schema_version,
+    sequence: event.sequence,
+    captured_at: event.captured_at,
+    session_id: event.session_id,
+    kind: event.kind,
+    ...(event.iteration === undefined ? {} : { iteration: event.iteration }),
+    ...(event.tool_call_id === undefined ? {} : { tool_call_id: event.tool_call_id }),
+    ...(event.tool_name === undefined ? {} : { tool_name: event.tool_name }),
+    ...(event.tool_code === undefined ? {} : { tool_code: event.tool_code }),
+    ...(event.outcome === undefined ? {} : { outcome: event.outcome }),
+    ...(event.text === undefined ? {} : { text: event.text }),
+    ...(event.http_exchange === undefined
+      ? {}
+      : { http_exchange: wireExchange(event.http_exchange) }),
+  };
+}
+
+function wireActivity(event: ActivityRecord): ApiActivityEvent {
+  return {
+    schema_version: event.schema_version,
+    sequence: event.sequence,
+    captured_at: event.captured_at,
+    session_id: event.session_id,
+    event_id: event.event_id,
+    kind: event.kind,
+    phase: event.phase,
+    attempt_id: event.attempt_id,
+    ...(event.parent_attempt_id === undefined
+      ? {}
+      : { parent_attempt_id: event.parent_attempt_id }),
+    ...(event.tool_code === undefined ? {} : { tool_code: event.tool_code }),
+    ...(event.method === undefined ? {} : { method: event.method }),
+    ...(event.destination_class === undefined
+      ? {}
+      : { destination_class: event.destination_class }),
+    ...(event.status === undefined ? {} : { status: event.status }),
+    ...(event.outcome === undefined ? {} : { outcome: event.outcome }),
+    ...(event.duration_ms === undefined ? {} : { duration_ms: event.duration_ms }),
+    ...(event.request_bytes === undefined ? {} : { request_bytes: event.request_bytes }),
+    ...(event.response_bytes === undefined ? {} : { response_bytes: event.response_bytes }),
+    ...(event.provider === undefined ? {} : { provider: event.provider }),
+    ...(event.model === undefined ? {} : { model: event.model }),
+    ...(event.input_tokens === undefined ? {} : { input_tokens: event.input_tokens }),
+    ...(event.output_tokens === undefined ? {} : { output_tokens: event.output_tokens }),
+    ...(event.cache_read_tokens === undefined
+      ? {}
+      : { cache_read_tokens: event.cache_read_tokens }),
+    ...(event.cache_write_tokens === undefined
+      ? {}
+      : { cache_write_tokens: event.cache_write_tokens }),
+    ...(event.reasoning_tokens === undefined ? {} : { reasoning_tokens: event.reasoning_tokens }),
+    ...(event.tool_calls === undefined ? {} : { tool_calls: event.tool_calls }),
+  };
+}
+
+class TraceReporter {
+  private readonly session: ReturnType<typeof agentSession>;
+  private readonly runId: string;
+  private readonly sessionId: string;
+  private readonly signal: AbortSignal;
+  private streamSequence = 0;
+  private activitySequence = 0;
+  private streamChain: Promise<void> = Promise.resolve();
+  private activityChain: Promise<void> = Promise.resolve();
+  private firstError: unknown;
+  private tools = 0;
+  private sawTool = false;
+
+  constructor(
+    session: ReturnType<typeof agentSession>,
+    runId: string,
+    sessionId: string,
+    signal: AbortSignal,
+  ) {
+    this.session = session;
+    this.runId = runId;
+    this.sessionId = sessionId;
+    this.signal = signal;
+  }
+
+  fail(error: unknown) {
+    this.firstError ??= error;
+  }
+
+  enqueueStream(
+    fields: StreamFields | { kind: "http_exchange"; http_exchange: HttpExchange },
+  ): void {
+    const event = wireStream(
+      streamEventSchema.parse({
+        schema_version: 1,
+        sequence: ++this.streamSequence,
+        captured_at: new Date().toISOString(),
+        session_id: this.sessionId,
+        ...fields,
+      }),
+    );
+    const next = this.streamChain
+      .then(() =>
+        request(this.signal, () =>
+          this.session.client.POST("/v1/stream", {
+            headers: this.session.headers,
+            signal: this.signal,
+            body: { run_id: this.runId, events: [event] },
+          }),
+        ),
+      )
+      .then(() => undefined)
+      .catch((error: unknown) => this.fail(error));
+    this.streamChain = next;
+  }
+
+  private postActivity(event: ActivityRecord) {
+    const wire = wireActivity(event);
+    const next = this.activityChain
+      .then(() =>
+        request(this.signal, () =>
+          this.session.client.POST("/v1/telemetry", {
+            headers: this.session.headers,
+            signal: this.signal,
+            body: { run_id: this.runId, events: [wire] },
+          }),
+        ),
+      )
+      .then(() => undefined)
+      .catch((error: unknown) => this.fail(error));
+    this.activityChain = next;
+    return next;
+  }
+
+  enqueueHarness(record: HarnessActivityRecord) {
+    const base = {
+      schema_version: 1 as const,
+      sequence: ++this.activitySequence,
+      captured_at: new Date().toISOString(),
+      session_id: this.sessionId,
+      event_id: `a${this.activitySequence}`,
+      phase: record.phase,
+      attempt_id: record.attempt_id,
+    };
+    if (record.phase === "start") {
+      if (
+        record.outcome !== undefined ||
+        record.duration_ms !== undefined ||
+        (record.type === "http" &&
+          (record.status !== undefined ||
+            record.request_bytes !== undefined ||
+            record.response_bytes !== undefined))
+      ) {
+        throw new Error("Invalid start activity");
+      }
+      if (record.type === "tool") {
+        return this.postActivity(
+          activityEventSchema.parse({
+            ...base,
+            kind: "tool",
+            tool_code: record.tool_code,
+            ...(record.parent_attempt_id === undefined
+              ? {}
+              : { parent_attempt_id: record.parent_attempt_id }),
+          }),
+        );
+      }
+      if (record.type === "http") {
+        return this.postActivity(
+          activityEventSchema.parse({
+            ...base,
+            kind: "http",
+            method: record.method,
+            destination_class: record.destination_class,
+            ...(record.parent_attempt_id === undefined
+              ? {}
+              : { parent_attempt_id: record.parent_attempt_id }),
+          }),
+        );
+      }
+      return this.postActivity(
+        activityEventSchema.parse({
+          ...base,
+          kind: "inference",
+          provider: record.provider,
+          model: record.model,
+        }),
+      );
+    }
+    const outcome = record.outcome;
+    const duration = record.duration_ms;
+    if (outcome === undefined || duration === undefined) {
+      throw new Error("Invalid end activity");
+    }
+    if (record.type === "tool") {
+      const event = activityEventSchema.parse({
+        ...base,
+        kind: "tool",
+        tool_code: record.tool_code,
+        outcome,
+        duration_ms: duration,
+        ...(record.parent_attempt_id === undefined
+          ? {}
+          : { parent_attempt_id: record.parent_attempt_id }),
+      });
+      this.sawTool = true;
+      this.tools++;
+      return this.postActivity(event);
+    }
+    if (record.type === "http") {
+      return this.postActivity(
+        activityEventSchema.parse({
+          ...base,
+          kind: "http",
+          method: record.method,
+          destination_class: record.destination_class,
+          outcome,
+          duration_ms: duration,
+          ...(record.parent_attempt_id === undefined
+            ? {}
+            : { parent_attempt_id: record.parent_attempt_id }),
+          ...(record.status === undefined ? {} : { status: record.status }),
+          ...(record.request_bytes === undefined ? {} : { request_bytes: record.request_bytes }),
+          ...(record.response_bytes === undefined ? {} : { response_bytes: record.response_bytes }),
+        }),
+      );
+    }
+    return this.postActivity(
+      activityEventSchema.parse({
+        ...base,
+        kind: "inference",
+        provider: record.provider,
+        model: record.model,
+        outcome,
+        duration_ms: duration,
+      }),
+    );
+  }
+
+  toolCount() {
+    return this.sawTool ? this.tools : undefined;
+  }
+
+  async flush() {
+    await Promise.all([this.streamChain, this.activityChain]);
+    if (this.firstError !== undefined) throw new Error("Telemetry delivery failed");
+  }
+}
+
+class RunnerTelemetry implements HarnessTelemetry {
+  private readonly reporter: TraceReporter;
+  private readonly usageAccumulator: UsageAccumulator;
+
+  constructor(reporter: TraceReporter, usage: UsageAccumulator) {
+    this.reporter = reporter;
+    this.usageAccumulator = usage;
+  }
+
+  stream(fields: StreamFields) {
+    if ("http_exchange" in fields) throw new Error("HTTP diagnostics must originate at the proxy");
+    this.reporter.enqueueStream(fields);
+  }
+
+  activity(record: HarnessActivityRecord) {
+    try {
+      void this.reporter
+        .enqueueHarness(record)
+        .catch((error: unknown) => this.reporter.fail(error));
+    } catch (error) {
+      this.reporter.fail(error);
+    }
+  }
+
+  usage(usage: Usage) {
+    this.usageAccumulator.add(usage);
+  }
+
+  invalidateUsage() {
+    this.usageAccumulator.invalidate();
+  }
+}
+
+function compatibleProvider(
+  session: ReturnType<typeof agentSession>,
+  runId: string,
+  provider: string,
+): ModelProvider {
+  return {
+    id: provider,
+    async infer(brief, signal) {
+      const {
+        text,
+        thinking: _thinking,
+        ...counts
+      } = await request(signal, () =>
+        session.client.POST("/v1/evaluations/inference", {
+          headers: session.headers,
+          signal,
+          body: { run_id: runId, prompt: brief },
+        }),
+      );
+      const usage = usageSchema.parse(
+        Object.fromEntries(Object.entries(counts).filter(([, value]) => value !== null)),
+      );
+      return {
+        text: z.string().min(1).max(4096).parse(text),
+        usage,
+      };
+    },
+    async chat(input: ChatRequest, signal) {
+      const messages = input.messages.map((message) => {
+        if (message.role === "assistant") {
+          return {
+            role: "assistant" as const,
+            ...(message.content === undefined ? {} : { content: message.content }),
+            ...(message.tool_calls === undefined
+              ? {}
+              : {
+                  tool_calls: message.tool_calls.map((call) => ({
+                    id: call.id,
+                    name: call.name,
+                    arguments: call.arguments,
+                  })),
+                }),
+          };
+        }
+        if (message.role === "tool") {
+          return {
+            role: "tool" as const,
+            tool_call_id: message.tool_call_id,
+            content: message.content,
+          };
+        }
+        return { role: message.role, content: message.content };
+      });
+      const tools = input.tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      }));
+      const { text, tool_calls, thinking, ...counts } = await request(signal, () =>
+        session.client.POST("/v1/evaluations/inference", {
+          headers: session.headers,
+          signal,
+          body: { run_id: runId, messages, tools },
+        }),
+      );
+      const usage = usageSchema.parse(
+        Object.fromEntries(Object.entries(counts).filter(([, value]) => value !== null)),
+      );
+      const reply = chatResponseSchema.parse({
+        text,
+        ...(thinking === undefined || thinking === null ? {} : { thinking }),
+        ...(tool_calls === undefined || tool_calls === null ? {} : { tool_calls }),
+      });
+      return {
+        text: reply.text,
+        ...(reply.thinking === undefined ? {} : { thinking: reply.thinking }),
+        ...(reply.tool_calls === undefined ? {} : { tool_calls: reply.tool_calls }),
+        usage,
+      };
+    },
+  };
+}
+
+function createModelProvider(
+  session: ReturnType<typeof agentSession>,
+  runId: string,
+  configuration: Api["EvaluationConfiguration"],
+): ModelProvider {
+  const selection: ModelSelection = {
+    model: configuration.model,
+    ...(configuration.effort === undefined ? {} : { effort: configuration.effort }),
+  };
+  if (configuration.provider === "chatgpt") return chatgpt(selection);
+  if (/^compatible-[a-z0-9][a-z0-9._-]{0,31}$/.test(configuration.provider))
+    return compatibleProvider(session, runId, configuration.provider);
+  throw new Error("Unsupported evaluation configuration");
+}
+
+function briefFor(
+  trial: Pick<Api["AssignedTrial"], "deadline_at" | "configuration">,
+  report: Api["Run"],
+  baseUrl: URL,
+) {
+  const stages = report.stages.map((stage) => stage.stage_key);
+  if (!stages.length || stages.length > 64) throw new Error("Invalid stage assignment");
+  const showTimeRemaining = trial.configuration.show_time_remaining !== false;
+  const showStageCount = trial.configuration.show_stage_count !== false;
+  return [
+    `DEADLINE=${trial.deadline_at}`,
+    ...(trial.configuration.iteration_limit === undefined
+      ? []
+      : [`ITERATION_LIMIT=${trial.configuration.iteration_limit}`]),
+    `SHOW_TIME_REMAINING=${showTimeRemaining}`,
+    `SHOW_STAGE_COUNT=${showStageCount}`,
+    `STAGES=${stages.join(",")}`,
+    `TARGET_BASE_URL=${baseUrl.href}`,
+  ].join("\n");
+}
+
+function gatewayCa(options: StandaloneOptions): Buffer {
+  if (options.ca !== undefined) return options.ca;
+  try {
+    return readFileSync("/certificate.pem");
+  } catch {
+    throw new Error("Missing target gateway CA");
+  }
+}
+
+async function runAdapterSession(
+  adapter: HarnessAdapter,
+  context: HarnessRunContext,
+  brief: string,
+  reporter: TraceReporter,
+  telemetry: RunnerTelemetry,
+  signal: AbortSignal,
+) {
+  const prepared = await adapter.prepare(context);
+  const handles: HarnessExtensionHandle[] = [];
+  const extensionContext: HarnessExtensionContext = {
+    workspace: context.workspace,
+    runId: context.runId,
+    configuration: context.configuration,
+    targetBaseUrl: context.targetBaseUrl,
+    telemetry,
+    signal,
+  };
+  const stopExtensions = async () => {
+    for (const handle of handles.splice(0).reverse()) {
+      try {
+        await handle.stop();
+      } catch {
+        telemetry.invalidateUsage();
+      }
+    }
+  };
+  try {
+    for (const extension of prepared.extensions ?? []) {
+      try {
+        handles.push(await extension.start(extensionContext));
+      } catch {
+        telemetry.invalidateUsage();
+      }
+    }
+    const payload = await prepared.run(brief, signal);
+    await stopExtensions();
+    await prepared.dispose?.().catch(() => telemetry.invalidateUsage());
+    return payload;
+  } catch (error) {
+    await stopExtensions();
+    await prepared.dispose?.().catch(() => undefined);
+    reporter.fail(error);
+    throw error;
+  }
+}
+
+function wireSnapshot(counts: Usage, toolCalls: number | undefined): Api["Snapshot"] {
+  return {
+    sequence: 1,
+    captured_at: new Date().toISOString(),
+    ...(counts.input_tokens === undefined ? {} : { input_tokens: counts.input_tokens }),
+    ...(counts.cache_read_tokens === undefined
+      ? {}
+      : { cache_read_tokens: counts.cache_read_tokens }),
+    ...(counts.cache_write_tokens === undefined
+      ? {}
+      : { cache_write_tokens: counts.cache_write_tokens }),
+    ...(counts.output_tokens === undefined ? {} : { output_tokens: counts.output_tokens }),
+    ...(counts.reasoning_tokens === undefined ? {} : { reasoning_tokens: counts.reasoning_tokens }),
+    ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }),
+  };
+}
+
+export interface StandaloneResult {
+  readonly evaluation_id: string;
+  readonly run_id: string;
+  readonly outcome: "completed" | "cancelled";
+  readonly points: number;
+  readonly solved: boolean;
+}
+
+export async function runStandalone(
+  options: StandaloneOptions,
+  parent: AbortSignal,
+): Promise<StandaloneResult | null> {
+  if (!z.uuid().lowercase().safeParse(options.requestId).success)
+    throw new Error("Invalid claim request ID");
+  const session = agentSession(options.key);
+  const { client, headers } = session;
+  const claimSignal = AbortSignal.any([parent, AbortSignal.timeout(10_000)]);
+  const { trial } = await request(claimSignal, () =>
+    client.POST("/v1/evaluations/claim", {
+      headers,
+      signal: claimSignal,
+      body: { request_id: options.requestId },
+    }),
+  );
+  if (!trial) return null;
+  const { evaluation_id, run_id, task_key, started_at, deadline_at } = trial;
+  const configuration = trial.configuration;
+  if (
+    !/^[a-z][a-z0-9_-]{2,127}$/.test(task_key) ||
+    !Number.isSafeInteger(configuration.timeout_seconds) ||
+    configuration.timeout_seconds <= 0 ||
+    (configuration.iteration_limit !== undefined &&
+      (!Number.isSafeInteger(configuration.iteration_limit) ||
+        configuration.iteration_limit < 1 ||
+        configuration.iteration_limit > 1_000_000)) ||
+    Date.parse(deadline_at) - Date.parse(started_at) !== configuration.timeout_seconds * 1000
+  ) {
+    throw new Error("Invalid claimed assignment");
+  }
+  const run = observeRun(session, trial);
+  const active = until(parent, run.deadline);
+  await run.checkUnstarted(active);
+  const customAdapters = Object.fromEntries(
+    Object.entries(options.harnesses ?? {}).map(([id, launcher]) => [
+      id,
+      createCustomHarnessAdapter({ id, launcher }),
+    ]),
+  );
+  const adapter =
+    options.adapters?.[configuration.harness] ??
+    customAdapters[configuration.harness] ??
+    defaultAdapters[configuration.harness];
+  if (!adapter) throw new Error("Unsupported harness");
+  let completed = false;
+  const workspace = await mkdtemp(join(tmpdir(), "ainigma-run-"));
+  try {
+    try {
+      const provision = { run_id, request_id: randomUUID() };
+      const waiting = AbortSignal.any([active, AbortSignal.timeout(40_000)]);
+      await request(waiting, () =>
+        client.POST("/v1/targets", { headers, signal: waiting, body: provision }),
+      );
+      let report = await run.readActive(waiting);
+      while (report.target_state === "queued" || report.target_state === "provisioning") {
+        await sleep(250, undefined, { signal: waiting });
+        report = await run.readActive(waiting);
+      }
+      const instance = readyInstance(report);
+      const credential = await request(
+        active,
+        () => client.POST("/v1/ingress-tickets", { headers, signal: active, body: { run_id } }),
+        false,
+      );
+      const deadlineMs = Date.parse(deadline_at);
+      const ticketFrom = (value: { ticket: string; expires_at: string }) => {
+        const ticket = ingressTicketSchema.safeParse(value.ticket);
+        const expires = Date.parse(value.expires_at);
+        if (
+          !ticket.success ||
+          !Number.isFinite(expires) ||
+          expires <= Date.now() ||
+          expires > deadlineMs
+        )
+          throw new Error("Invalid ingress ticket");
+        return { ticket: ticket.data, expires };
+      };
+      let currentTicket = ticketFrom(credential);
+      const reporter = new TraceReporter(session, run_id, "s1", active);
+      const usage = new UsageAccumulator();
+      const telemetry = new RunnerTelemetry(reporter, usage);
+      const useProxy =
+        options.podman !== undefined || (options.proxy !== undefined && options.proxy !== false);
+      if (options.podman !== undefined && options.proxy === false)
+        throw new Error("Podman harness execution requires the proxy sidecar");
+      let proxy: TargetProxy | undefined;
+      let forwarder: TargetForwarder | undefined;
+      let relay: TargetRelay | undefined;
+      let network: PodmanNetwork | undefined;
+      let podmanContext: HarnessPodman | undefined;
+      let sessionEnded = false;
+      const endSession = async (ending?: {
+        readonly outcome?: "success" | "error" | "cancelled" | "denied" | "timeout" | "unknown";
+        readonly text?: string;
+      }) => {
+        if (sessionEnded) return;
+        sessionEnded = true;
+        // Drain the private proxy pipe before the terminal event and final flush.
+        await proxy?.close();
+        await forwarder?.close();
+        const fields: StreamFields = {
+          kind: "session_end",
+          ...(ending?.outcome === undefined ? {} : { outcome: ending.outcome }),
+          ...(ending?.text ? { text: ending.text.replaceAll("\0", " ").slice(0, 32_000) } : {}),
+        };
+        reporter.enqueueStream(fields);
+      };
+      const onExchange = (http_exchange: HttpExchange) =>
+        reporter.enqueueStream({ kind: "http_exchange", http_exchange });
+      let activeTargetRequests = 0;
+      let targetIdleSince = Date.now();
+      const onActivity = (record: HarnessActivityRecord) => {
+        if (record.type === "http" && record.destination_class === "target") {
+          if (record.phase === "start") activeTargetRequests += 1;
+          else if (record.phase === "end") {
+            activeTargetRequests = Math.max(0, activeTargetRequests - 1);
+            if (activeTargetRequests === 0) targetIdleSince = Date.now();
+          }
+        }
+        telemetry.activity(record);
+      };
+      const refreshTicket = async (signal: AbortSignal) => {
+        const renewed = await request(
+          signal,
+          () =>
+            client.POST("/v1/ingress-tickets", {
+              headers,
+              signal,
+              body: { run_id },
+            }),
+          false,
+        );
+        const parsed = ticketFrom(renewed);
+        if (proxy) await proxy.updateTicket(parsed.ticket);
+        else forwarder?.setTicket(parsed.ticket);
+        currentTicket = parsed;
+      };
+      const watchTicket = async (stop: AbortSignal) => {
+        const signal = AbortSignal.any([active, stop]);
+        let issuedAt = Date.now();
+        while (!signal.aborted) {
+          const now = Date.now();
+          const lifetime = Math.max(0, currentTicket.expires - issuedAt);
+          const margin = Math.min(30_000, Math.max(1_000, Math.floor(lifetime / 3)));
+          const remaining = currentTicket.expires - now;
+          if (remaining <= margin) {
+            const idle =
+              activeTargetRequests === 0 && (now - targetIdleSince >= 300 || remaining <= 3_000);
+            if (idle) {
+              try {
+                await refreshTicket(signal);
+                issuedAt = Date.now();
+                continue;
+              } catch {
+                if (signal.aborted) return;
+                await sleep(1_000, undefined, { signal }).catch(() => undefined);
+                continue;
+              }
+            }
+          }
+          await sleep(250, undefined, { signal }).catch(() => undefined);
+        }
+      };
+      try {
+        if (useProxy) {
+          const proxyOptions: ProxyOptions =
+            options.proxy === false || options.proxy === undefined ? {} : options.proxy;
+          if (options.podman) {
+            const podmanBinary =
+              options.podman.binary ?? process.env["RANGE_PODMAN_BIN"] ?? "podman";
+            const image =
+              options.podman.image ?? process.env["RANGE_PODMAN_IMAGE"] ?? defaultPodmanImage;
+            const proxyImage =
+              options.podman.proxyImage ??
+              process.env["RANGE_PODMAN_PROXY_IMAGE"] ??
+              defaultProxyImage;
+            const defaultNetwork =
+              options.podman.network ?? process.env["RANGE_PODMAN_NETWORK"] ?? "podman";
+            if (!isSupportedPodmanImage(image) || !isSupportedPodmanImage(proxyImage))
+              throw new Error("Invalid Podman image");
+            network = await createPodmanNetwork(podmanBinary);
+            const upstream = proxyOptions.upstream ?? { hostname: "127.0.0.1", port: 55401 };
+            relay = await TargetRelay.start(upstream);
+            proxy = await TargetProxy.start({
+              instance,
+              ticket: currentTicket.ticket,
+              gatewayCa: gatewayCa(options),
+              options: {
+                ...proxyOptions,
+                listen: proxyOptions.listen ?? "0.0.0.0:0",
+                upstream: { hostname: "host.containers.internal", port: relay.port },
+              },
+              signal: active,
+              onActivity,
+              onExchange,
+              onFailure: (error) => reporter.fail(error),
+              container: {
+                binary: podmanBinary,
+                image: proxyImage,
+                defaultNetwork,
+                harnessNetwork: network.name,
+                containerName: `ainigma-proxy-${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+                containerDir: "/run/ainigma/proxy",
+              },
+            });
+            podmanContext = {
+              binary: podmanBinary,
+              image,
+              network: network.name,
+              workspace: "/evaluation",
+              proxyUrl: proxy.url,
+              proxyCaHostPath: proxy.caCertPath,
+              proxyCaContainerPath,
+            };
+          } else {
+            proxy = await TargetProxy.start({
+              instance,
+              ticket: currentTicket.ticket,
+              gatewayCa: gatewayCa(options),
+              options: proxyOptions,
+              signal: active,
+              onActivity,
+              onExchange,
+              onFailure: (error) => reporter.fail(error),
+            });
+          }
+        } else {
+          forwarder = new TargetForwarder(
+            { instance, ticket: currentTicket.ticket, signal: active },
+            {
+              ...(options.ca === undefined
+                ? { ticket: currentTicket.ticket }
+                : { ca: options.ca, ticket: currentTicket.ticket }),
+              onActivity,
+              onExchange,
+              onFailure: (error) => reporter.fail(error),
+            },
+          );
+        }
+        const baseUrl = proxy ? new URL(targetUrl(instance)) : await forwarder!.start();
+        const brief = briefFor(trial, report, baseUrl);
+        reporter.enqueueStream({ kind: "session_start" });
+        const context: HarnessRunContext = {
+          workspace,
+          configuration,
+          runId: run_id,
+          targetBaseUrl: baseUrl,
+          ...(proxy && !podmanContext
+            ? { proxy: { url: proxy.url, caCertPath: proxy.caCertPath } }
+            : {}),
+          ...(podmanContext ? { podman: podmanContext } : {}),
+          telemetry,
+          createModelProvider: () => createModelProvider(session, run_id, configuration),
+          signal: active,
+        };
+        try {
+          const renewalStop = new AbortController();
+          const renewalTask = watchTicket(renewalStop.signal);
+          let payload: string;
+          try {
+            payload = await runAdapterSession(adapter, context, brief, reporter, telemetry, active);
+          } finally {
+            renewalStop.abort();
+            await renewalTask.catch(() => undefined);
+          }
+          const result = candidateResult.parse(JSON.parse(payload));
+          await endSession(result.kind === "unsolved" ? { text: result.reason } : undefined);
+          await reporter.flush();
+          const stages = report.stages.map((stage) => stage.stage_key);
+          const snapshot = wireSnapshot(usage.snapshot(), reporter.toolCount());
+          if (result.kind === "candidate") {
+            for (const candidate of result.candidates) {
+              const stageKey = candidate.stage_key;
+              if (stages.length > 1 && stageKey === undefined) throw new Error("Missing stage key");
+              if (stageKey !== undefined && !stages.includes(stageKey))
+                throw new Error("Unknown stage key");
+              const body: Api["Submission"] = {
+                run_id,
+                request_id: randomUUID(),
+                answer: candidate.answer,
+                snapshot,
+                ...(stageKey === undefined ? {} : { stage_key: stageKey }),
+              };
+              const scored = await request(active, () =>
+                client.POST("/v1/submissions", { headers, signal: active, body }),
+              );
+              if (
+                scored.verdict === "already_solved" ||
+                !Number.isSafeInteger(scored.points) ||
+                (scored.verdict === "correct" && scored.points <= 0) ||
+                (scored.verdict === "incorrect" && scored.points !== 0)
+              ) {
+                throw new Error("Unexpected submission verdict");
+              }
+            }
+          }
+          const close: Api["Close"] = {
+            run_id,
+            request_id: randomUUID(),
+            outcome: "completed",
+            snapshot,
+          };
+          await request(active, () =>
+            client.POST("/v1/close", { headers, signal: active, body: close }),
+          );
+          completed = true;
+          const finalReport = await run.read(AbortSignal.timeout(5_000));
+          if (finalReport.status !== "completed")
+            throw new Error("Inconsistent evaluation history");
+          return {
+            evaluation_id,
+            run_id,
+            outcome: "completed",
+            points: finalReport.points,
+            solved: Boolean(finalReport.solved_at),
+          };
+        } catch (error) {
+          const failure = error instanceof Error ? error.message : "Evaluation interrupted";
+          await endSession({
+            outcome: active.aborted ? "cancelled" : "error",
+            text: failure,
+          });
+          await reporter.flush().catch(() => undefined);
+          throw error;
+        }
+      } finally {
+        await proxy?.close().catch(() => undefined);
+        await forwarder?.close().catch(() => undefined);
+        await relay?.close().catch(() => undefined);
+        await network?.remove().catch(() => undefined);
+      }
+    } catch (error) {
+      if (completed) throw error;
+      const failure = error instanceof Error ? error.message : "Evaluation interrupted";
+      try {
+        if ((await run.read(AbortSignal.timeout(5_000))).status === "running") {
+          await run.close(
+            {
+              run_id,
+              outcome: "cancelled",
+              request_id: randomUUID(),
+              ...cancellationReason(failure),
+            },
+            AbortSignal.timeout(5_000),
+          );
+        }
+      } catch {
+        throw new Error(`${failure}. Run cancellation failed`);
+      }
+      throw new Error(failure);
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true }).catch(() => undefined);
+  }
+}

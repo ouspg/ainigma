@@ -286,7 +286,7 @@ begin
   select 1, generation.generation_id, task.task_key::text,
     version.task_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
-    case when v_host.worker_kind = 'artifact_builder' then release.track_release_digest end,
+    source.digest,
     case when v_host.worker_kind = 'instance_worker' then image.image_ref end,
     case when v_host.worker_kind = 'instance_worker' then image.image_digest end,
     task.track_key::text
@@ -294,11 +294,15 @@ begin
   join private.tasks as task on task.id = generation.task_id
   join private.task_versions as version on version.id = generation.task_version_id
   join private.track_releases as release on release.id = generation.track_release_id
+  left join lateral (
+    select private.worker_release_source(v_host.worker_host_id, generation.track_release_id) as digest
+    where v_host.worker_kind = 'artifact_builder'
+  ) as source on true
   left join private.task_instance_images as image on image.generation_id = generation.generation_id
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
     and (v_host.worker_kind <> 'artifact_builder'
-      or (private.worker_builds_release(v_host.worker_host_id, generation.track_release_id)
+      or (source.digest is not null
         and not exists (select 1 from private.managed_participants m
           where m.profile_id = generation.profile_id and m.deadline <= clock_timestamp())))
     and (

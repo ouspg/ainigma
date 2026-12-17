@@ -12,12 +12,13 @@
 //! input) is the strategy's contract, not the engine's.
 //!
 //! [`configured::ConfiguredTaskBuild`] executes validated TOML
-//! tasks through one shell-entrypoint protocol. The worker binary loads
-//! that TOML at startup; no track is compiled into it.
+//! tasks through one shell-entrypoint protocol. The worker snapshots the
+//! current catalog at startup and resolves published Git revisions on demand.
 
 pub mod configured;
 pub mod contract;
 mod download;
+mod history;
 mod source;
 
 pub use download::{
@@ -34,6 +35,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::watch;
 use tokio::time::{Duration, Instant, sleep, sleep_until, timeout};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
@@ -298,7 +300,7 @@ pub struct BuildOutput {
 
 /// One version in a claim. Teaching accepts compatible published versions
 /// (`private.task_version_compatible`), range builds require exact versions.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize)]
 pub struct BuildableVersion {
     pub track_key: String,
     pub task_key: String,
@@ -330,22 +332,29 @@ pub trait TaskBuild: Send + Sync {
 }
 
 /// One process serves either an explicit contract or a discovered directory.
-pub struct WorkerCatalog<B>(BTreeMap<String, Arc<B>>);
+pub struct WorkerCatalog<B> {
+    current: BTreeMap<String, Arc<B>>,
+    history: Option<history::Loader<B>>,
+}
 
 impl<B: TaskBuild> From<Arc<B>> for WorkerCatalog<B> {
     fn from(build: Arc<B>) -> Self {
-        Self(BTreeMap::from([(build.track_key().to_owned(), build)]))
+        Self {
+            current: BTreeMap::from([(build.track_key().to_owned(), build)]),
+            history: None,
+        }
     }
 }
 
 impl<B> From<BTreeMap<String, B>> for WorkerCatalog<B> {
     fn from(builds: BTreeMap<String, B>) -> Self {
-        Self(
-            builds
+        Self {
+            current: builds
                 .into_iter()
                 .map(|(key, build)| (key, Arc::new(build)))
                 .collect(),
-        )
+            history: None,
+        }
     }
 }
 
@@ -461,12 +470,14 @@ pub async fn run_worker_once<B: TaskBuild + 'static>(
 
 async fn serve<B: TaskBuild + 'static>(
     mut cfg: WorkerConfig,
-    WorkerCatalog(builds): WorkerCatalog<B>,
+    catalog: WorkerCatalog<B>,
     idle: Option<Duration>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let mut buildable = Vec::new();
-    for (track, build) in &builds {
-        if track != build.track_key() || (builds.len() > 1 && build.range_inventory().is_none()) {
+    for (track, build) in &catalog.current {
+        if track != build.track_key()
+            || (catalog.current.len() > 1 && build.range_inventory().is_none())
+        {
             return Err("invalid worker track catalog".into());
         }
         buildable.extend(build.buildable());
@@ -476,17 +487,35 @@ async fn serve<B: TaskBuild + 'static>(
     let (pool, generation, registration) = tokio::select! {
         biased;
         () = cfg.shutdown.cancelled() => return Ok(false),
-        result = timeout(STARTUP_TIMEOUT, start(&cfg, &builds)) => result??,
+        result = timeout(STARTUP_TIMEOUT, start(&cfg, &catalog.current)) => result??,
     };
+    let (updates, mut available) = watch::channel(history::Availability::new(buildable));
     let work = async {
-        let batches = buildable.chunks(MAX_BUILDABLE_VERSIONS);
-        let count = batches.len();
-        let mut batches = batches.cycle();
-        loop {
-            let claimed = tokio::select! {
-                biased;
+        // A one-shot worker gets a bounded initial scan. Persistent workers
+        // continue claiming current tasks while history is being discovered.
+        if idle.is_none()
+            && let Some(loader) = &catalog.history
+        {
+            tokio::select! {
                 () = cfg.shutdown.cancelled() => return Ok(false),
-                result = claim_next(&mut batches, count, |batch| claim_batch(&pool, generation, batch)) => result,
+                scan = timeout(STARTUP_TIMEOUT, history::scan(&pool, generation, loader, &updates)) => {
+                    match scan {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => tracing::warn!(%error, "historical release scan failed"),
+                        Err(_) => tracing::warn!("historical release scan timed out"),
+                    }
+                }
+            }
+        }
+        let mut next = 0;
+        loop {
+            let claimed = {
+                let versions = Arc::clone(&available.borrow_and_update().versions);
+                tokio::select! {
+                    biased;
+                    () = cfg.shutdown.cancelled() => return Ok(false),
+                    result = claim_next(&versions, &mut next, |batch| claim_batch(&pool, generation, batch)) => result,
+                }
             };
             let delay = match claimed {
                 Err(e) if idle.is_none() => return Err(e.into()),
@@ -499,7 +528,12 @@ async fn serve<B: TaskBuild + 'static>(
                     None => return Ok(false),
                 },
                 Ok(Some(job)) => {
-                    process(&pool, &cfg, &builds, &registration, job).await;
+                    let release = available
+                        .borrow()
+                        .releases
+                        .get(&job.task.source_digest)
+                        .cloned();
+                    process(&pool, &cfg, &catalog, &registration, release, job).await;
                     if idle.is_none() {
                         return Ok(true);
                     }
@@ -509,13 +543,27 @@ async fn serve<B: TaskBuild + 'static>(
             tokio::select! {
                 () = cfg.shutdown.cancelled() => return Ok(false),
                 () = sleep(delay) => {}
+                Ok(()) = available.changed() => {}
             }
+        }
+    };
+    let monitor = async {
+        let beat = heartbeats(&pool, generation);
+        if idle.is_some()
+            && let Some(loader) = &catalog.history
+        {
+            tokio::select! {
+                stopped = beat => stopped,
+                never = history::refresh(&pool, generation, loader, &updates) => never,
+            }
+        } else {
+            beat.await
         }
     };
     tokio::pin!(work);
     tokio::select! {
         result = &mut work => result,
-        stopped = heartbeats(&pool, generation) => {
+        stopped = monitor => {
             cfg.shutdown.cancel();
             let claimed = work.await?;
             stopped?;
@@ -527,8 +575,9 @@ async fn serve<B: TaskBuild + 'static>(
 async fn process<B: TaskBuild + 'static>(
     pool: &PgPool,
     cfg: &WorkerConfig,
-    builds: &BTreeMap<String, Arc<B>>,
+    catalog: &WorkerCatalog<B>,
     registrations: &BTreeMap<String, String>,
+    release: Option<Arc<history::Release>>,
     ClaimedJob {
         task,
         job,
@@ -539,20 +588,6 @@ async fn process<B: TaskBuild + 'static>(
     if cfg.shutdown.is_cancelled() || Instant::now() >= deadline {
         return;
     }
-    let Some(build) = builds.get(&task.track_key) else {
-        fail(
-            pool,
-            &job,
-            "claimed track is absent from the worker catalog",
-        )
-        .await;
-        return;
-    };
-    let digest = registrations.get(&task.track_key).map(String::as_str);
-    if let Err(error) = build.gate(&job, &task, digest) {
-        fail(pool, &job, &error).await;
-        return;
-    }
     // Keep the same lease monitor through blocking work and uploads.
     let stop = async {
         tokio::select! {
@@ -561,7 +596,57 @@ async fn process<B: TaskBuild + 'static>(
         }
     };
     tokio::pin!(stop);
-    if let Some(result) = run_build(cfg, build, &job, &mut stop).await {
+    let (build, digest) = if let Some(release) = &release {
+        if release.track_key != task.track_key || !release.task_digests.contains_key(&job.task_key)
+        {
+            fail(
+                pool,
+                &job,
+                "claimed task is absent from the published selection",
+            )
+            .await;
+            return;
+        }
+        let Some(loader) = &catalog.history else {
+            tracing::error!("registered historical source has no loader");
+            return;
+        };
+        let build = tokio::select! {
+            biased;
+            reason = &mut stop => {
+                tracing::warn!(generation = %job.generation_id, %reason, "stopping source read");
+                return;
+            }
+            result = release.load(loader) => match result {
+                Ok(build) => build,
+                Err(error) => {
+                    // A temporarily unavailable local object must not terminally fail work.
+                    tracing::warn!(generation = %job.generation_id, %error, "historical source unavailable; leaving lease for recovery");
+                    return;
+                }
+            }
+        };
+        (Arc::new(build), Some(release.manifest_digest.as_str()))
+    } else {
+        let Some(build) = catalog.current.get(&task.track_key) else {
+            fail(
+                pool,
+                &job,
+                "claimed track is absent from the worker catalog",
+            )
+            .await;
+            return;
+        };
+        (
+            Arc::clone(build),
+            registrations.get(&task.track_key).map(String::as_str),
+        )
+    };
+    if let Err(error) = build.gate(&job, &task, digest) {
+        fail(pool, &job, &error).await;
+        return;
+    }
+    if let Some(result) = run_build(cfg, &build, &job, &mut stop).await {
         tokio::select! {
             biased;
             reason = stop => tracing::warn!(generation = %job.generation_id, %reason, "stopping publication"),
@@ -833,11 +918,15 @@ async fn watch_lease<F: Future<Output = Result<Instant, String>>>(
 // Poll each batch at most once before sleeping. Resume after the last attempt
 // so continuously busy tracks cannot starve tracks in other batches.
 async fn claim_next<'a, T, F: Future<Output = Result<Option<T>, String>>>(
-    batches: &mut impl Iterator<Item = &'a [BuildableVersion]>,
-    count: usize,
+    versions: &'a [BuildableVersion],
+    next: &mut usize,
     mut claim: impl FnMut(&'a [BuildableVersion]) -> F,
 ) -> Result<Option<T>, String> {
-    for batch in batches.take(count) {
+    let count = versions.len().div_ceil(MAX_BUILDABLE_VERSIONS);
+    for _ in 0..count {
+        let start = *next * MAX_BUILDABLE_VERSIONS;
+        *next = (*next + 1) % count;
+        let batch = &versions[start..versions.len().min(start + MAX_BUILDABLE_VERSIONS)];
         if let Some(job) = claim(batch).await? {
             return Ok(Some(job));
         }
@@ -1042,11 +1131,9 @@ mod tests {
                 version: "1.0.0".into(),
             })
             .collect();
-        let batches = versions.chunks(MAX_BUILDABLE_VERSIONS);
-        let count = batches.len();
-        let mut batches = batches.cycle();
+        let mut next = 0;
         for expected in [0, 256, 512, 0] {
-            let claimed = claim_next(&mut batches, count, |batch| {
+            let claimed = claim_next(&versions, &mut next, |batch| {
                 std::future::ready(Ok(Some(&batch[0])))
             })
             .await
@@ -1054,7 +1141,7 @@ mod tests {
             assert_eq!(claimed, Some(&versions[expected]));
         }
         let mut checked = Vec::new();
-        let empty = claim_next(&mut batches, count, |batch| {
+        let empty = claim_next(&versions, &mut next, |batch| {
             checked.push(batch.len());
             std::future::ready(Ok(None::<()>))
         })
@@ -1062,8 +1149,7 @@ mod tests {
         .unwrap();
         assert_eq!(empty, None);
         assert_eq!(checked, [256, 1, 256]);
-        let mut empty = [].chunks(MAX_BUILDABLE_VERSIONS).cycle();
-        let claimed = claim_next(&mut empty, 0, |_| async {
+        let claimed = claim_next(&[], &mut 0, |_| async {
             panic!("empty catalog must never claim a job");
         })
         .await

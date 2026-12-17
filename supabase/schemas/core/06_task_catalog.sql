@@ -1075,26 +1075,37 @@ begin atomic
   else coalesce(p_labels->>'source_track' = p_track, false) end;
 end;
 
--- A source release is built only by an authorized process that registered
--- that exact manifest. Ordinary teaching hosts retain their version policy.
+-- A source builder must hold the release itself or an inventory attested
+-- for the whole release. Return the digest that this process registered so
+-- the builder can independently check its local snapshot under the lease.
+create function private.worker_release_source(p_host_id uuid, p_release_id uuid)
+returns text language sql stable set search_path = ''
+begin atomic
+  select coalesce(b.release_digest, r.track_release_digest)
+  from private.worker_hosts h
+  join private.track_releases r on r.id = p_release_id
+  left join private.worker_release_registrations b
+    on b.worker_host_id = h.worker_host_id and b.process_generation = h.current_process_generation
+  left join private.worker_task_support s
+    on s.worker_host_id = h.worker_host_id and s.task_backend = 'instance'
+  where h.worker_host_id = p_host_id and h.worker_kind = 'artifact_builder'
+    and h.status = 'active'
+    and case when r.artifact_ref like 'source://%' then
+      private.builder_supports_track(s.labels, r.track_key)
+      and (b.release_digest = r.track_release_digest or exists (
+        select from private.track_release_sources source
+        where source.track_release_id = r.id and source.inventory_digest = b.release_digest
+      ))
+    else b.release_digest is null and not coalesce(s.labels ?| array['source_track', 'source_catalog'], false)
+    end
+  order by b.release_digest = r.track_release_digest desc, b.release_digest
+  limit 1;
+end;
+
 create function private.worker_builds_release(p_host_id uuid, p_release_id uuid)
 returns boolean language sql stable set search_path = ''
 begin atomic
-  select exists (
-    select 1 from private.worker_hosts h
-    join private.track_releases r on r.id = p_release_id
-    left join private.worker_release_registrations b
-      on b.worker_host_id = h.worker_host_id and b.process_generation = h.current_process_generation
-    left join private.worker_task_support s
-      on s.worker_host_id = h.worker_host_id and s.task_backend = 'instance'
-    where h.worker_host_id = p_host_id and h.worker_kind = 'artifact_builder'
-      and h.status = 'active'
-      and case when r.artifact_ref like 'source://%' then
-        b.release_digest = r.track_release_digest
-        and private.builder_supports_track(s.labels, r.track_key)
-      else b.release_digest is null and not coalesce(s.labels ?| array['source_track', 'source_catalog'], false)
-      end
-  );
+  select private.worker_release_source(p_host_id, p_release_id) is not null;
 end;
 
 comment on table private.task_definitions is

@@ -102,6 +102,10 @@ Exercise [chat](platform-ui.md#21-restricted-chat-controls) in a browser with te
 
 Republish identical inventory from two revisions: one release/offering. Limit-only changes require explicit choice. Reject changed image under unchanged version. Publish new version, inspect task history and evaluate old release once. Existing runs and latest release stay pinned. Enforce staff scope on history and retries.
 
+Start a builder on newer `HEAD` with an earlier published commit available locally. Check that the same process can build both releases from their own pinned inputs. With the earlier commit missing locally, verify that the older release can't start new runs. Make the commit available and verify admission without restarting the builder.
+
+Run the isolated publication and recovery check with `vp run range:test:stack history`.
+
 | Action or fault                                                                                        | Required observation                                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Publish during a run; start another on the new release.                                                | Independent revisions, images, limits and results. Stale drafts cannot overwrite.                                                                        |

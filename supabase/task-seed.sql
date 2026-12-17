@@ -8,23 +8,21 @@ grant ainigma_maintenance to postgres;
 
 select set_config(
   'ainigma_seed.task_pepper_id',
-  coalesce(
-    (
-      select verifier.pepper_key_id::text
-      from private.task_verifiers as verifier
-      where verifier.task_key = 'investigation-flag'
-        and verifier.verifier_kind = 'shared'
-      limit 1
-    ),
-    private.register_task_verifier_pepper(
+  private.register_task_verifier_pepper(
+    coalesce(
+      (
+        select secret.id
+        from vault.secrets as secret
+        where secret.name = 'ainigma-task-seed-pepper'
+      ),
       vault.create_secret(
         'ainigma-task-seed-pepper',
         'ainigma-task-seed-pepper',
         'Development-only task verifier pepper',
         null
       )
-    )::text
-  ),
+    )
+  )::text,
   false
 );
 

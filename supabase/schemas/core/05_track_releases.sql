@@ -29,3 +29,15 @@ comment on column private.track_releases.artifact_ref is
 
 create index track_releases_latest_idx
   on private.track_releases (track_key, created_at desc, id);
+
+-- A compiler may attest that a larger inventory contains the exact sources
+-- of this release. The original release digest always works without a link.
+create table private.track_release_sources (
+  track_release_id uuid not null references private.track_releases (id) on delete restrict,
+  inventory_digest private.sha256_hex not null,
+  primary key (track_release_id, inventory_digest)
+);
+
+create trigger track_release_sources_reject_mutation
+before update or delete on private.track_release_sources
+for each row execute function private.reject_mutation();

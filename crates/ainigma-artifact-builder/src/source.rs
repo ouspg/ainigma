@@ -13,6 +13,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf, absolute};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+
+#[path = "git_source.rs"]
+mod git;
 
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SOURCE_FILES: usize = 4096;
@@ -39,14 +43,60 @@ pub struct RangeSource {
     tasks: BTreeMap<String, BTreeMap<String, Arc<SourceFile>>>,
 }
 
+pub(crate) type Catalog = BTreeMap<String, (TaskBuildContract, RangeSource)>;
+
+#[derive(Default)]
+struct CatalogSnapshot {
+    tracks: Catalog,
+    budget: SnapshotBudget,
+}
+
+impl CatalogSnapshot {
+    fn add(
+        &mut self,
+        base: &Path,
+        file: impl Read,
+        revision: Option<&str>,
+        read: impl FnMut(&Path, u64) -> io::Result<SourceFile>,
+    ) -> Result<(), String> {
+        let contract = TaskBuildContract::read_range(file)?;
+        let key = contract.track_key().to_owned();
+        if self.tracks.contains_key(&key) {
+            return Err(format!("duplicate track_key '{key}'"));
+        }
+        // Build paths are root-relative, but only the directory containing
+        // the contract may supply this track's inputs.
+        let mut source =
+            RangeSource::snapshot(&contract, base, Path::new(""), &mut self.budget, read)?;
+        if let Some(id) = revision {
+            source.inventory["source_revision"] = id.into();
+        }
+        self.tracks.insert(key, (contract, source));
+        Ok(())
+    }
+}
+
+/// Retain the configured directory, including when HEAD no longer has any tracks.
+pub(crate) struct GitRepository(File);
+
+impl GitRepository {
+    pub fn at_revision(&self, revision: &str, stop: &CancellationToken) -> Result<Catalog, String> {
+        git::discover(&self.0, Some(revision), stop)?.ok_or_else(|| "missing Git repository".into())
+    }
+}
+
 impl RangeSource {
-    pub fn discover(root: &Path) -> Result<BTreeMap<String, (TaskBuildContract, Self)>, String> {
+    /// Committed catalogs always use Git objects. A plain directory or an
+    /// unborn repository uses a filesystem snapshot without a Git revision.
+    pub fn discover(root: &Path) -> Result<(Catalog, Option<GitRepository>), String> {
         let directory = open_directory(root)
             .map_err(|error| format!("cannot open challenge root '{}': {error}", root.display()))?;
+        if let Some(tracks) = git::discover(&directory, None, &CancellationToken::new())? {
+            return Ok((tracks, Some(GitRepository(directory))));
+        }
         let names = child_directories(&directory)
             .map_err(|error| format!("cannot scan challenge root '{}': {error}", root.display()))?;
-        let mut tracks = BTreeMap::new();
-        let mut budget = SnapshotBudget::default();
+        let mut snapshot = CatalogSnapshot::default();
         for name in names {
             let child = open_beneath(&directory, &name, true)
                 .map_err(|error| format!("cannot open '{}': {error}", name.display()))?;
@@ -57,22 +107,20 @@ impl RangeSource {
                     result.map_err(|error| format!("cannot open '{}': {error}", path.display()))?
                 }
             };
-            if file.metadata().map_err(|error| error.to_string())?.nlink() != 1 {
-                return Err(format!("'{}' must not be hard linked", path.display()));
+            let metadata = file.metadata().map_err(|error| error.to_string())?;
+            if !metadata.is_file() || metadata.nlink() != 1 {
+                return Err(format!(
+                    "'{}' must be a regular file without hard links",
+                    path.display()
+                ));
             }
-            let contract = TaskBuildContract::read_range(file)
+            snapshot
+                .add(&name, file, None, |path, limit| {
+                    SourceFile::read(&child, path, limit)
+                })
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            let key = contract.track_key().to_owned();
-            if tracks.contains_key(&key) {
-                return Err(format!("{}: duplicate track_key '{key}'", path.display()));
-            }
-            // Build paths are root-relative, but only the opened child may
-            // supply this track's inputs.
-            let source = Self::snapshot(&contract, &child, &name, Path::new(""), &mut budget)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            tracks.insert(key, (contract, source));
         }
-        Ok(tracks)
+        Ok((snapshot.tracks, None))
     }
 
     /// Only read files named by this contract, inside the directory containing it.
@@ -88,19 +136,19 @@ impl RangeSource {
             .map_err(|error| format!("cannot open range contract: {error}"))?;
         Self::snapshot(
             contract,
-            &directory,
             base,
             &project_root,
             &mut SnapshotBudget::default(),
+            |path, limit| SourceFile::read(&directory, path, limit),
         )
     }
 
     fn snapshot(
         contract: &TaskBuildContract,
-        directory: &File,
         base: &Path,
         project_root: &Path,
         budget: &mut SnapshotBudget,
+        mut read: impl FnMut(&Path, u64) -> io::Result<SourceFile>,
     ) -> Result<Self, String> {
         let mut inventory = contract.inventory().map_err(|error| error.to_string())?;
         let mut remaining = MAX_SOURCE_BYTES;
@@ -145,10 +193,9 @@ impl RangeSource {
                         return Err(format!("range catalog exceeds {MAX_CATALOG_FILES} files"));
                     }
                     let limit = remaining.min(MAX_CATALOG_BYTES - budget.bytes);
-                    let file =
-                        Arc::new(SourceFile::read(directory, &path, limit).map_err(|error| {
-                            format!("cannot snapshot '{}': {error}", path.display())
-                        })?);
+                    let file = Arc::new(read(&path, limit).map_err(|error| {
+                        format!("cannot snapshot '{}': {error}", path.display())
+                    })?);
                     budget.files += 1;
                     budget.bytes += file.contents.len() as u64;
                     remaining -= file.contents.len() as u64;
@@ -189,6 +236,14 @@ impl RangeSource {
 }
 
 impl SourceFile {
+    fn new(contents: Vec<u8>, executable: bool) -> Self {
+        Self {
+            digest: Sha256::digest(&contents).into(),
+            contents,
+            executable,
+        }
+    }
+
     fn read(directory: &File, path: &Path, remaining: u64) -> io::Result<Self> {
         let file = open_beneath(directory, path, false)?;
         let metadata = file.metadata()?;
@@ -208,11 +263,7 @@ impl SourceFile {
         if contents.len() as u64 != length {
             return Err(io::Error::other("input changed while reading"));
         }
-        Ok(Self {
-            digest: Sha256::digest(&contents).into(),
-            contents,
-            executable: metadata.mode() & 0o111 != 0,
-        })
+        Ok(Self::new(contents, metadata.mode() & 0o111 != 0))
     }
 
     fn write(&self, path: &Path) -> io::Result<()> {
@@ -234,7 +285,7 @@ fn child_directories(root: &File) -> io::Result<Vec<PathBuf>> {
     for entry in Dir::read_from(root)? {
         let entry = entry?;
         let name = OsStr::from_bytes(entry.file_name().to_bytes());
-        if name == "." || name == ".." {
+        if name == "." || name == ".." || name == ".git" {
             continue;
         }
         if names.len() >= MAX_ROOT_ENTRIES {
@@ -492,5 +543,269 @@ mod tests {
             .err()
             .unwrap();
         assert!(error.contains("64 MiB"));
+    }
+
+    fn discover_revision(root: &Path, revision: Option<&str>) -> Result<Catalog, String> {
+        match revision {
+            None => RangeSource::discover(root).map(|(tracks, _)| tracks),
+            Some(id) => GitRepository(open_directory(root).map_err(|e| e.to_string())?)
+                .at_revision(id, &CancellationToken::new()),
+        }
+    }
+
+    fn fixture_git(root: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .current_dir(root)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(root: &Path) -> String {
+        fixture_git(root, &["add", "."]);
+        fixture_git(root, &["commit", "-qm", "fixture"]);
+        fixture_git(root, &["rev-parse", "HEAD"])
+    }
+
+    #[tokio::test]
+    async fn historical_release_reloads_only_the_published_selection_alongside_head() {
+        use crate::TaskBuild;
+        use crate::configured::ConfiguredTaskBuild;
+        use crate::history::{Availability, Release};
+
+        let project = repository();
+        let root = project.path();
+        let contract = root.join("private/challenge.toml");
+        fs::write(&contract, two_tasks()).unwrap();
+        let directory = ConfiguredTaskBuild::discover_worker(root, vec![1; 32]).unwrap();
+        assert!(directory.history.is_none());
+        let inventory = directory.current["test-range"].range_inventory().unwrap();
+        let digest = inventory["tasks"][0]["digest"].as_str().unwrap();
+        fixture_git(root, &["init", "-q"]);
+        let first = commit(root);
+
+        fs::write(&contract, two_tasks().replace("1.2.3", "1.2.4")).unwrap();
+        let head = commit(root);
+        fs::write(&contract, "uncommitted").unwrap();
+        let catalog = ConfiguredTaskBuild::discover_worker(root, vec![1; 32]).unwrap();
+        let loader = catalog.history.as_ref().unwrap();
+        let current = &catalog.current["test-range"];
+        assert_eq!(current.range_inventory().unwrap()["source_revision"], head);
+        let release = |revision: &str, key: &str, digest: &str| {
+            Arc::new(Release {
+                track_key: "test-range".into(),
+                source_revision: revision.into(),
+                manifest_digest: "a".repeat(64),
+                task_digests: BTreeMap::from([(key.into(), digest.into())]),
+            })
+        };
+        let published = release(&first, "task-one", digest);
+        let mut available = Availability::new(current.buildable());
+        for _ in 0..2 {
+            let old = published.load(loader).await.unwrap();
+            let versions = published.selected_versions(&old).unwrap();
+            assert_eq!(versions.len(), 1);
+            assert_eq!(versions[0].task_key, "task-one");
+            assert_eq!(versions[0].version, "1.2.3");
+            available.add(Arc::clone(&published), versions);
+        }
+        assert_eq!(available.versions.len(), 3);
+        assert_eq!(available.versions[0].version, "1.2.4");
+        let route = &available.releases[&published.manifest_digest];
+        let reloaded = route.load(loader).await.unwrap();
+        assert_eq!(
+            reloaded.range_inventory().unwrap()["source_revision"],
+            first
+        );
+        for bad in [
+            release(&first, "task-two", digest),
+            release(&first, "task-one", &"0".repeat(64)),
+            release(&head, "task-one", digest),
+            release(&"f".repeat(40), "task-one", digest),
+        ] {
+            assert!(bad.load(loader).await.is_err());
+        }
+        assert_eq!(fixture_git(root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(fs::read_to_string(&contract).unwrap(), "uncommitted");
+
+        // A catalog can drop the last current track and still serve its history.
+        fs::remove_file(contract).unwrap();
+        commit(root);
+        let empty = ConfiguredTaskBuild::discover_worker(root, vec![1; 32]).unwrap();
+        assert!(empty.current.is_empty());
+        assert!(route.load(empty.history.as_ref().unwrap()).await.is_ok());
+    }
+
+    #[test]
+    fn git_snapshots_pin_contract_inputs_and_modes_without_changing_the_checkout() {
+        for format in ["sha1", "sha256"] {
+            let project = repository();
+            let root = project.path();
+            let contract = root.join("private/challenge.toml");
+            let input = root.join("private/tasks/src/app");
+            fs::write(&contract, two_tasks()).unwrap();
+            fs::write(&input, b"old\0$Format:%H$").unwrap();
+            fs::set_permissions(&input, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::write(
+                root.join(".gitattributes"),
+                "private/tasks/src/app export-ignore\n",
+            )
+            .unwrap();
+            let local = discover_revision(root, None).unwrap();
+            let expected = local["test-range"].1.inventory();
+            assert!(expected.get("source_revision").is_none());
+            fixture_git(root, &["init", "-q", &format!("--object-format={format}")]);
+            let unborn = discover_revision(root, None).unwrap();
+            assert_eq!(unborn["test-range"].1.inventory(), expected);
+            assert!(discover_revision(root, Some(&"a".repeat(40))).is_err());
+
+            let first = commit(root);
+            fs::write(&input, b"new").unwrap();
+            fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).unwrap();
+            fs::write(
+                &contract,
+                two_tasks().replace("duration_seconds = 40", "duration_seconds = 50"),
+            )
+            .unwrap();
+            let second = commit(root);
+            fixture_git(root, &["replace", &first, &second]);
+            fs::write(&input, b"uncommitted").unwrap();
+            fs::write(&contract, "invalid worktree contract").unwrap();
+
+            let head = discover_revision(root, None).unwrap();
+            let latest = head["test-range"].1.inventory();
+            assert_eq!(latest["source_revision"], second);
+            assert_eq!(latest["duration_seconds"], 50);
+            assert_ne!(latest["tasks"][0]["digest"], expected["tasks"][0]["digest"]);
+            let old = discover_revision(root, Some(&first)).unwrap();
+            let snapshot = &old["test-range"].1;
+            let mut committed = expected.clone();
+            committed["source_revision"] = first.into();
+            assert_eq!(snapshot.inventory(), &committed);
+            let dest = root.join("materialized");
+            snapshot.materialize("task-one", &dest).unwrap();
+            assert_eq!(fs::read(dest.join("src/app")).unwrap(), b"old\0$Format:%H$");
+            assert_eq!(
+                fs::metadata(dest.join("src/app")).unwrap().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(fs::read(input).unwrap(), b"uncommitted");
+            assert_eq!(fixture_git(root, &["rev-parse", "HEAD"]), second);
+        }
+    }
+
+    #[test]
+    fn revision_is_an_exact_local_commit_of_the_catalog_repository() {
+        let project = repository();
+        let root = project.path();
+        fixture_git(root, &["init", "-q"]);
+        fs::write(root.join("private/challenge.toml"), two_tasks()).unwrap();
+        let id = commit(root);
+        let tree = fixture_git(root, &["rev-parse", "HEAD^{tree}"]);
+        let blob = fixture_git(root, &["rev-parse", "HEAD:private/challenge.toml"]);
+        for revision in [
+            "",
+            "HEAD",
+            "refs/heads/main",
+            &id[..12],
+            &"A".repeat(40),
+            &"a".repeat(40),
+            &tree,
+            &blob,
+        ] {
+            assert!(
+                discover_revision(root, Some(revision)).is_err(),
+                "{revision}"
+            );
+        }
+        let nested = root.join("nested");
+        fs::create_dir(&nested).unwrap();
+        assert!(discover_revision(&nested, None).unwrap().is_empty());
+        assert!(discover_revision(&nested, Some(&id)).is_err());
+        let dot_git = nested.join(".git");
+        fs::write(&dot_git, "gitdir: ../.git\n").unwrap();
+        assert!(discover_revision(&nested, None).is_err());
+        fs::remove_file(&dot_git).unwrap();
+        symlink("../.git", &dot_git).unwrap();
+        assert!(discover_revision(&nested, Some(&id)).is_err());
+        fs::write(root.join(".git/objects/info/alternates"), "/unrelated\n").unwrap();
+        assert!(discover_revision(root, Some(&id)).is_err());
+    }
+
+    #[test]
+    fn unavailable_git_objects_cannot_remove_a_track_or_enable_a_worktree_fallback() {
+        let project = repository();
+        let root = project.path();
+        fixture_git(root, &["init", "-q"]);
+        fs::write(root.join("private/challenge.toml"), two_tasks()).unwrap();
+        fs::create_dir(root.join("unrelated")).unwrap();
+        fs::write(root.join("unrelated/notes"), b"unrelated").unwrap();
+        let id = commit(root);
+        let blob = fixture_git(root, &["rev-parse", "HEAD:private/challenge.toml"]);
+        fixture_git(root, &["pack-refs", "--all"]);
+        assert_eq!(discover_revision(root, None).unwrap().len(), 1);
+        for object in [blob, id] {
+            fs::remove_file(
+                root.join(".git/objects")
+                    .join(&object[..2])
+                    .join(&object[2..]),
+            )
+            .unwrap();
+            assert!(discover_revision(root, None).is_err());
+        }
+    }
+
+    #[test]
+    fn committed_links_missing_inputs_and_oversized_contracts_fail_closed() {
+        let project = repository();
+        let root = project.path();
+        fixture_git(root, &["init", "-q"]);
+        let contract = root.join("private/challenge.toml");
+        fs::write(&contract, two_tasks()).unwrap();
+        let initial = commit(root);
+        let input = root.join("private/tasks/src/app");
+        fs::remove_file(&input).unwrap();
+        symlink("../other", &input).unwrap();
+        commit(root);
+        assert!(discover_revision(root, None).is_err());
+        fs::remove_file(&input).unwrap();
+        commit(root);
+        fs::write(&input, b"only in the worktree").unwrap();
+        assert!(discover_revision(root, None).is_err());
+        fs::write(&contract, " ".repeat(crate::contract::MAX_RANGE_BYTES + 1)).unwrap();
+        commit(root);
+        assert!(discover_revision(root, None).is_err());
+        fs::write(&contract, two_tasks()).unwrap();
+        fixture_git(root, &["add", "."]);
+        fixture_git(
+            root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{initial},submodule"),
+            ],
+        );
+        fixture_git(root, &["commit", "-qm", "gitlink"]);
+        assert!(discover_revision(root, None).is_err());
+        assert!(discover_revision(root, Some(&initial)).is_ok());
     }
 }

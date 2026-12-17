@@ -20,6 +20,10 @@
   gap: 0.3rem;
 }
 
+.evaluation-field-label {
+  font-weight: 600;
+}
+
 .evaluation-field .button-row:has(button[hidden]) {
   display: none;
 }
@@ -132,7 +136,7 @@
 
 #evaluation-retry,
 #evaluation-record,
-#evaluation-cancel-button {
+.evaluation-record-actions {
   margin-top: 0.75rem;
 }
 
@@ -159,12 +163,6 @@
   background: var(--surface);
 }
 
-.evaluation-result summary {
-  cursor: pointer;
-  color: var(--accent);
-  padding-block: 0.3rem;
-}
-
 .evaluation-result table {
   font-size: 0.9rem;
 }
@@ -173,12 +171,525 @@
   padding: 0.35rem 0.5rem;
 }
 
-.evaluation-result td:first-child {
-  min-width: 11ch;
+.evaluation-result tbody th {
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  white-space: normal;
+  vertical-align: top;
+}
+
+.evaluation-challenge-name,
+.evaluation-challenge-average {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-challenge-average {
+  margin-top: 0.15rem;
+  font-weight: 400;
 }
 
 .evaluation-result .table-wrap {
   background: var(--field);
+}
+
+.evaluation-live-message {
+  margin-top: 0.5rem;
+}
+
+.evaluation-live,
+.evaluation-live-configurations {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.evaluation-live {
+  margin-top: 0.75rem;
+}
+
+.evaluation-live-config {
+  min-width: 0;
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.evaluation-live-config > h3 {
+  margin: 0;
+}
+
+.evaluation-live-trials {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.evaluation-live-trial {
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.evaluation-live-trial:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.evaluation-live-trial-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.evaluation-live-trial-head > strong {
+  overflow-wrap: anywhere;
+}
+
+.evaluation-live-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
+#evaluation-trace-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  block-size: min(75dvh, 56rem);
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.evaluation-trace-picker {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+}
+
+.evaluation-trace-picker select {
+  width: min(28rem, 100%);
+  min-height: 2.4rem;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
+  padding: 0.36rem 0.56rem;
+  text-overflow: ellipsis;
+}
+
+.evaluation-inspector {
+  min-width: 0;
+  min-block-size: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.evaluation-inspector-panel {
+  min-width: 0;
+  min-block-size: 0;
+  flex: 1 1 auto;
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.evaluation-trial-reason,
+.evaluation-inspector-tabs {
+  flex: none;
+}
+
+.evaluation-inspector-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.35rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.evaluation-inspector-tabs button {
+  padding: 0.35rem 0.65rem;
+  min-height: 2.4rem;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.evaluation-inspector-tabs button:hover {
+  color: var(--text);
+}
+
+.evaluation-inspector-tabs button[aria-selected="true"] {
+  color: var(--gold);
+  box-shadow: inset 0 -2px currentColor;
+}
+
+.evaluation-inspector-panel .feedback {
+  margin: 0;
+}
+
+.evaluation-inspector-list .hint {
+  overflow-wrap: anywhere;
+}
+
+.evaluation-inspector-list li:first-child {
+  margin-top: 0;
+}
+
+.evaluation-inspector-list .trace-entry[data-kind="assistant_thought"] {
+  border-left-color: var(--muted);
+}
+
+.evaluation-inspector-list .trace-entry[data-kind="assistant_thought"] .trace-text {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.evaluation-inspector-list .trace-details > summary.record-heading {
+  cursor: pointer;
+}
+
+.evaluation-inspector-list .trace-details[open] > summary.record-heading {
+  margin-bottom: 0.35rem;
+}
+
+.evaluation-trace-details > summary {
+  padding: 0.35rem 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.evaluation-trace-details[open] > summary {
+  margin-bottom: 0.5rem;
+}
+
+.evaluation-request-table td:nth-child(3) {
+  max-width: 26rem;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-inspector-list .trace-entry {
+  gap: 0.35rem;
+  padding-left: 0.7rem;
+  border-left: 2px solid var(--line);
+}
+
+.evaluation-inspector-list .trace-entry[data-kind="system_message"],
+.evaluation-inspector-list .trace-entry[data-kind="assistant_message"] {
+  border-left-color: var(--gold);
+}
+
+.evaluation-inspector-list .trace-entry[data-kind="user_message"] {
+  border-left-color: var(--accent);
+}
+
+.evaluation-inspector-list .trace-entry[data-kind="tool_call"],
+.evaluation-inspector-list .trace-entry[data-kind="tool_result"] {
+  border-left-color: var(--muted);
+}
+
+.evaluation-inspector-list
+  .trace-entry:is(
+    [data-kind="session_start"],
+    [data-kind="session_end"],
+    [data-kind="iteration_start"],
+    [data-kind="iteration_end"],
+    [data-kind="status"]
+  ) {
+  border-left-color: transparent;
+  padding-left: 0;
+}
+
+.evaluation-inspector-list
+  .trace-entry:is([data-kind="iteration_start"], [data-kind="iteration_end"])
+  .record-heading
+  strong {
+  color: var(--muted);
+}
+
+.evaluation-inspector-list .trace-entry .trace-text {
+  max-block-size: 28rem;
+  margin: 0;
+  overflow: auto;
+  border-left: 0;
+  background: var(--field);
+}
+
+.evaluation-inspector-list .trace-tool-text {
+  font: 0.87rem var(--mono);
+}
+
+.evaluation-activity-overview {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.evaluation-inference-usage {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.evaluation-inference-usage h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.evaluation-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+
+.evaluation-usage-grid dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.evaluation-usage-grid dd {
+  margin: 0.1rem 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.evaluation-activity-overview h4 {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.evaluation-activity-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+
+.evaluation-activity-summary > div {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.evaluation-activity-summary dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.evaluation-activity-summary dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.evaluation-activity-table {
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+
+.evaluation-activity-table table {
+  font-size: 0.88rem;
+}
+
+.evaluation-activity-table :is(th, td) {
+  padding: 0.3rem 0.45rem;
+}
+
+.evaluation-activity-table td:first-child {
+  min-width: 9ch;
+}
+
+.evaluation-activity-detail {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-prompt-meta {
+  margin: 0;
+}
+
+.evaluation-prompt-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.evaluation-prompt-block {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.evaluation-prompt-block > summary.record-heading {
+  cursor: pointer;
+}
+
+.evaluation-prompt-block[open] > summary.record-heading {
+  margin-bottom: 0.35rem;
+}
+
+.evaluation-live-reason {
+  margin: 0.3rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-trial-reason {
+  margin: 0 0 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.trace-reason-preview {
+  display: block;
+  flex-basis: 100%;
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-prompt-block .trace-text {
+  max-block-size: 32rem;
+  margin: 0;
+  overflow: auto;
+  background: var(--field);
+}
+
+.evaluation-request-filter {
+  display: grid;
+  gap: 0.3rem;
+  width: min(24rem, 100%);
+}
+
+.evaluation-request-table {
+  overflow-x: auto;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+
+.evaluation-request-table :is(td, th) {
+  padding: 0.35rem 0.55rem;
+  font-size: 0.93rem;
+}
+
+.evaluation-request-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-raised);
+}
+
+.evaluation-request-table td:nth-child(2) {
+  min-width: auto;
+}
+
+.evaluation-request-table tbody th {
+  background: transparent;
+  font-weight: 400;
+}
+
+.evaluation-request-table tbody tr:has(button[aria-expanded="true"]) {
+  background: var(--accent-surface);
+}
+
+.evaluation-request-link {
+  background: transparent;
+  border: 0;
+  padding: 0.1rem 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.evaluation-request-link:hover {
+  color: var(--gold);
+}
+
+.evaluation-request-detail {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+
+.evaluation-request-metadata {
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: 0.55rem 1rem;
+}
+
+.evaluation-request-metadata > div {
+  display: block;
+}
+
+.evaluation-exchange {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.evaluation-request-timing,
+.evaluation-exchange section {
+  min-width: 0;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+
+.evaluation-request-timing h4,
+.evaluation-exchange h4 {
+  margin: 0 0 0.35rem;
+}
+
+.evaluation-exchange-fields > div {
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+}
+
+.evaluation-exchange-pairs {
+  gap: 0.2rem;
+  font-family: var(--mono);
+}
+
+.evaluation-exchange-pairs dt {
+  overflow-wrap: anywhere;
+}
+
+.evaluation-exchange :is(code, pre) {
+  font: 0.87rem var(--mono);
+}
+
+.evaluation-exchange-body {
+  max-block-size: 15rem;
+  margin: 0;
+  padding: 0.4rem 0.55rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 1px solid var(--line);
 }
 
 .evaluation-state:is([data-state="completed"], [data-state="running"]) {
@@ -190,13 +701,18 @@
 }
 
 @media (max-width: 480px) {
+  .evaluation-exchange-fields > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .evaluation-options {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .evaluation-challenges,
   .evaluation-configuration,
-  .evaluation-result {
+  .evaluation-result,
+  #evaluation-trace-workspace {
     padding-inline: 0.6rem;
   }
 }

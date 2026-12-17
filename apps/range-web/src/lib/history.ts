@@ -28,13 +28,16 @@ export function releaseOverview(current: Release) {
 }
 
 export function releaseLabel(release: Release, latest = false) {
-  return (latest ? "Latest · " : "") + timestamp(release.published_at);
+  const total = release.tasks.length;
+  const challenges = `${count(total)} ${total === 1 ? "challenge" : "challenges"}`;
+  return `${latest ? "Latest · " : ""}${release.track_key} · ${timestamp(release.published_at)} · ${challenges}`;
 }
 
 export function setupHistory(api: Client, read: Read) {
   const inventory = element("release-inventory");
   const release = required("history-release", HTMLSelectElement);
   const rows = required("release-tasks", HTMLTableSectionElement);
+  const standings = required("history-standings", HTMLAnchorElement);
   const latest = required("latest-releases", HTMLButtonElement);
   const older = required("older-releases", HTMLButtonElement);
   let releases: Release[] = [];
@@ -45,6 +48,7 @@ export function setupHistory(api: Client, read: Read) {
     loading = undefined;
     releases = [];
     inventory.hidden = true;
+    standings.removeAttribute("href");
     for (const node of [release, rows]) node.replaceChildren();
     for (const id of ["version-summary", "release-limits", "history-message"])
       element(id).replaceChildren();
@@ -89,10 +93,14 @@ export function setupHistory(api: Client, read: Read) {
       limitTime(current.duration_seconds) +
       " · Ticket up to " +
       limitTime(current.ticket_ttl_seconds);
+    standings.href = `#standings/${current.release_id}`;
     inventory.hidden = false;
   }
 
-  async function load(after?: string) {
+  async function load({
+    after,
+    selectedRelease,
+  }: { after?: string; selectedRelease?: string } = {}) {
     clear();
     const controller = new AbortController();
     loading = controller;
@@ -113,7 +121,7 @@ export function setupHistory(api: Client, read: Read) {
       const next = reply.data.next_after;
       older.hidden = !next;
       older.onclick = () => {
-        if (next) void load(next);
+        if (next) void load({ after: next });
       };
       if (!releases.length) {
         message("history-message", "No published releases are visible.");
@@ -121,6 +129,8 @@ export function setupHistory(api: Client, read: Read) {
       }
       for (const [index, entry] of releases.entries())
         release.add(new Option(releaseLabel(entry, !after && index === 0), entry.release_id));
+      if (selectedRelease && releases.some((entry) => entry.release_id === selectedRelease))
+        release.value = selectedRelease;
       showRelease();
       message("history-message", "");
     } catch {

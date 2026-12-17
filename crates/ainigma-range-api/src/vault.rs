@@ -1,6 +1,6 @@
 //! Only the trusted host uses these calls. Neither secret values nor their
 //! Vault identifiers are part of the HTTP API or of the model catalog.
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::time::Duration;
 
@@ -31,7 +31,7 @@ pub enum Vault {
 // Check the actual session before sending either secret. A check inside
 // the function would be too late for bind logs. Require the same protection
 // before reading a refresh token that might be spent by the next request.
-async fn private_connection(db: &PgPool) -> Result<PoolConnection<Postgres>, Error> {
+pub(crate) async fn private_connection(db: &PgPool) -> Result<PoolConnection<Postgres>, Error> {
     let mut conn = db.acquire().await.map_err(|_| Error::Unavailable)?;
     let private = sqlx::query_scalar::<_, bool>(
         "select current_setting('log_parameter_max_length') = '0'
@@ -296,28 +296,6 @@ pub async fn command(args: &[String]) -> Result<(), &'static str> {
                 .write_all(&output)
                 .map_err(|_| "subscription reply failed")
         }
-        [cmd, id, flags @ ..]
-            if cmd == "vault-compatible" && (flags.is_empty() || flags == ["--rotate"]) =>
-        {
-            if io::stdin().is_terminal() {
-                return Err("supply the provider key on standard input from a private source");
-            }
-            let mut input = read_input(4097)?;
-            if input.last() == Some(&b'\n') {
-                input.pop();
-            }
-            let key = String::from_utf8(input).map_err(|_| "invalid provider key")?;
-            let vault = Vault::Database(ainigma_range_api::database().await?);
-            compatible::provision(&vault, owner, id, key, !flags.is_empty())
-                .await
-                .map_err(|error| match error {
-                    Error::Conflict => {
-                        "provider already configured, base changed, or concurrent update"
-                    }
-                    Error::InvalidInput => "invalid provider profile or key",
-                    _ => "unable to verify provider key in Vault",
-                })
-        }
         _ => Err("invalid vault command"),
     }
 }
@@ -329,11 +307,13 @@ mod tests {
     fn plan_usage_preserves_writes_and_does_not_zero_fill_unknowns() {
         let reply = plan_reply(compatible::Completion {
             text: "answer".into(),
+            thinking: None,
             input_tokens: Some(20),
             output_tokens: None,
             reasoning_tokens: None,
             cache_read_tokens: Some(0),
             cache_write_tokens: Some(3),
+            tool_calls: None,
         });
         assert_eq!(
             reply,

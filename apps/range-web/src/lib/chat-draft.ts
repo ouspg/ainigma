@@ -1,11 +1,13 @@
 import { chatTool, type components } from "@ainigma/range-client";
 import type { View } from "./format.ts";
 import type { ChatChoices, ChatOption, Resolved } from "./chat-intents.ts";
+import { toolCallingLabel } from "./evaluation-plan.ts";
 
 type Catalog = components["schemas"]["Catalog"];
 type Field = keyof ChatChoices;
-type Selected = Readonly<Record<Field, string>>;
-const empty: Selected = { model: "", harness: "", effort: "" };
+type DraftField = Field | "tool_calling";
+type Selected = Readonly<Record<DraftField, string>>;
+const empty: Selected = { model: "", harness: "", effort: "", tool_calling: "" };
 export const chatgptProviderId = "chatgpt";
 
 function option(label: string, ...aliases: string[]): ChatOption {
@@ -34,6 +36,10 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
             "Provider default",
           ),
           efforts: model.efforts.map((value) => option(value)),
+          toolCalling: (model.tool_calling ?? []).map((mode) => ({
+            ...option(toolCallingLabel(mode), mode),
+            mode,
+          })),
         }))
       : [],
   );
@@ -52,7 +58,7 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
   let selected = empty;
   let previous: Selected | undefined;
   const model = () => models.find((item) => item.ref === selected.model);
-  function choices(): ChatChoices {
+  function choices(): ChatChoices & { tool_calling: readonly ChatOption[] } {
     const current = model();
     return {
       model: models,
@@ -60,20 +66,26 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
         ? harnesses.filter((item) => item.providers.includes(current.provider))
         : harnesses,
       effort: current ? [current.defaultEffort, ...current.efforts] : [],
+      tool_calling: current ? current.toolCalling : [],
     };
   }
-  function choose(field: Field, ref: string) {
+  function choose(field: DraftField, ref: string) {
     const chosen = choices()[field].find((item) => item.ref === ref);
     if (!chosen) return;
     if (selected[field] !== ref) {
       previous = selected;
       selected = { ...selected, [field]: ref };
       if (field === "model") {
+        const current = model();
         const compatible = choices().harness.some((item) => item.ref === selected.harness);
+        const toolCalling =
+          current?.toolCalling.find((item) => item.ref === selected.tool_calling) ??
+          current?.toolCalling[0];
         selected = {
           ...selected,
-          effort: model()?.defaultEffort.ref ?? "",
+          effort: current?.defaultEffort.ref ?? "",
           harness: compatible ? selected.harness : "",
+          tool_calling: toolCalling?.ref ?? "",
         };
       }
     }
@@ -101,6 +113,7 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
         model: current?.model,
         harness: harnesses.find((item) => item.ref === selected.harness)?.id,
         effort: current?.efforts.find((item) => item.ref === selected.effort)?.label,
+        tool_calling: current?.toolCalling.find((item) => item.ref === selected.tool_calling)?.mode,
       };
     },
     supports({
@@ -108,6 +121,7 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
       model,
       harness,
       effort,
+      tool_calling,
     }: components["schemas"]["EvaluationConfiguration"]) {
       return (
         harnesses.some((item) => item.id === harness && item.providers.includes(provider)) &&
@@ -115,7 +129,9 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
           (item) =>
             item.provider === provider &&
             item.model === model &&
-            (effort === undefined || item.efforts.some((level) => level.label === effort)),
+            (effort === undefined || item.efforts.some((level) => level.label === effort)) &&
+            tool_calling !== undefined &&
+            item.toolCalling.some((choice) => choice.mode === tool_calling),
         )
       );
     },

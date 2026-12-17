@@ -63,6 +63,7 @@ create table private.task_ingress_policies (
   task_id uuid not null references private.tasks (id) on delete restrict,
   revision private.positive_integer not null,
   enabled boolean not null,
+  rate_limit_enabled boolean not null default true,
   max_concurrent_sessions private.positive_integer not null,
   refill_tokens private.positive_integer not null,
   refill_period_seconds private.positive_integer not null,
@@ -531,25 +532,26 @@ declare
   v_override jsonb := coalesce(p_override, '{}'::jsonb);
   v_revision integer;
   v_enabled boolean := true;
-  v_max_concurrent integer := 1;
-  v_refill_tokens integer := 6;
+  v_rate_limit_enabled boolean := true;
+  v_max_concurrent integer := 8;
+  v_refill_tokens integer := 60;
   v_refill_period integer := 60;
-  v_bucket_capacity integer := 3;
-  v_hour_limit integer := 60;
+  v_bucket_capacity integer := 60;
+  v_hour_limit integer := 1000;
   v_duration integer := 300;
   v_idle integer := 120;
   v_input bigint := 1048576;
   v_output bigint := 8388608;
-  v_cooldown_initial integer := 30;
-  v_cooldown_second integer := 120;
-  v_cooldown_max integer := 600;
-  v_strike_decay integer := 3600;
+  v_cooldown_initial integer := 5;
+  v_cooldown_second integer := 15;
+  v_cooldown_max integer := 60;
+  v_strike_decay integer := 300;
 begin
   if p_task_id is null
     or not private.jsonb_matches_object_shape(
       v_override,
       '{}'::jsonb,
-      '{"enabled":"boolean","max_concurrent_sessions":"number","refill_tokens":"number","refill_period_seconds":"number","bucket_capacity":"number","rolling_hour_limit":"number","session_duration_seconds":"number","idle_timeout_seconds":"number","max_input_bytes":"number","max_output_bytes":"number","cooldown_initial_seconds":"number","cooldown_second_seconds":"number","cooldown_max_seconds":"number","strike_decay_seconds":"number"}'::jsonb
+      '{"enabled":"boolean","rate_limit_enabled":"boolean","max_concurrent_sessions":"number","refill_tokens":"number","refill_period_seconds":"number","bucket_capacity":"number","rolling_hour_limit":"number","session_duration_seconds":"number","idle_timeout_seconds":"number","max_input_bytes":"number","max_output_bytes":"number","cooldown_initial_seconds":"number","cooldown_second_seconds":"number","cooldown_max_seconds":"number","strike_decay_seconds":"number"}'::jsonb
     )
     or exists (
       select 1
@@ -563,6 +565,7 @@ begin
 
   begin
     v_enabled := coalesce((v_override->>'enabled')::boolean, v_enabled);
+    v_rate_limit_enabled := coalesce((v_override->>'rate_limit_enabled')::boolean, v_rate_limit_enabled);
     v_max_concurrent := coalesce((v_override->>'max_concurrent_sessions')::integer, v_max_concurrent);
     v_refill_tokens := coalesce((v_override->>'refill_tokens')::integer, v_refill_tokens);
     v_refill_period := coalesce((v_override->>'refill_period_seconds')::integer, v_refill_period);
@@ -612,6 +615,7 @@ begin
   from private.task_ingress_policies as policy
   where policy.task_id = p_task_id
     and policy.enabled = v_enabled
+    and policy.rate_limit_enabled = v_rate_limit_enabled
     and policy.max_concurrent_sessions = v_max_concurrent
     and policy.refill_tokens = v_refill_tokens
     and policy.refill_period_seconds = v_refill_period
@@ -633,13 +637,13 @@ begin
     from private.task_ingress_policies as policy
     where policy.task_id = p_task_id;
     insert into private.task_ingress_policies (
-      task_id, revision, enabled, max_concurrent_sessions,
+      task_id, revision, enabled, rate_limit_enabled, max_concurrent_sessions,
       refill_tokens, refill_period_seconds, bucket_capacity, rolling_hour_limit,
       session_duration_seconds, idle_timeout_seconds, max_input_bytes, max_output_bytes,
       cooldown_initial_seconds, cooldown_second_seconds, cooldown_max_seconds,
       strike_decay_seconds
     ) values (
-      p_task_id, v_revision, v_enabled, v_max_concurrent,
+      p_task_id, v_revision, v_enabled, v_rate_limit_enabled, v_max_concurrent,
       v_refill_tokens, v_refill_period, v_bucket_capacity, v_hour_limit,
       v_duration, v_idle, v_input, v_output,
       v_cooldown_initial, v_cooldown_second, v_cooldown_max, v_strike_decay
@@ -1103,6 +1107,7 @@ returns table (
   connection_host text,
   connection_port integer,
   ingress_enabled boolean,
+  rate_limit_enabled boolean,
   max_concurrent_sessions integer,
   remaining_admissions integer,
   retry_at timestamptz,
@@ -1129,6 +1134,7 @@ as $function$
     instance.connection_host,
     instance.connection_port,
     policy.enabled,
+    policy.rate_limit_enabled,
     policy.max_concurrent_sessions::integer,
     greatest(0, least(
       policy.rolling_hour_limit::integer - coalesce(recent.admissions, 0)::integer,
@@ -1581,7 +1587,7 @@ begin
       and older.state in ('reserved', 'active', 'closing')
       and (older.admitted_at, older.session_id) <= (v_session.admitted_at, v_session.session_id);
 
-    if v_rank > v_policy.max_concurrent_sessions
+    if (v_policy.rate_limit_enabled and v_rank > v_policy.max_concurrent_sessions)
       or v_input_bytes < (case when v_side = 'ingress' then v_session.ingress_input_bytes else v_session.worker_input_bytes end)
       or v_output_bytes < (case when v_side = 'ingress' then v_session.ingress_output_bytes else v_session.worker_output_bytes end)
       or v_input_bytes > v_session.max_input_bytes
@@ -1595,9 +1601,9 @@ begin
           max_input_bytes = v_session.max_input_bytes,
           max_output_bytes = v_session.max_output_bytes,
           outcome = coalesce(session.outcome,
-            case when v_rank > v_policy.max_concurrent_sessions then 'concurrency_tightened' else 'limit_reached' end),
+            case when v_policy.rate_limit_enabled and v_rank > v_policy.max_concurrent_sessions then 'concurrency_tightened' else 'limit_reached' end),
           close_reason = coalesce(session.close_reason,
-            case when v_rank > v_policy.max_concurrent_sessions
+            case when v_policy.rate_limit_enabled and v_rank > v_policy.max_concurrent_sessions
               then 'newer session closed by tightened concurrency policy'
               else 'session limit reached or invalid cumulative counter' end)
       where session.session_id = v_session_id;
@@ -2010,136 +2016,138 @@ begin
   perform private.reap_ingress_sessions(
     v_profile_id, v_task.id, v_now
   );
-  insert into private.task_ingress_accounting (
-    profile_id, task_id, applied_revision, bucket_tokens, bucket_updated_at
-  ) values (
-    v_profile_id, v_task.id, v_policy.revision,
-    v_policy.bucket_capacity, v_now
-  ) on conflict (profile_id, task_id) do nothing;
-  select accounting.* into strict v_account
-  from private.task_ingress_accounting as accounting
-  where accounting.profile_id = v_profile_id
-    and accounting.task_id = v_task.id
-  for update;
+  if v_policy.rate_limit_enabled then
+    insert into private.task_ingress_accounting (
+      profile_id, task_id, applied_revision, bucket_tokens, bucket_updated_at
+    ) values (
+      v_profile_id, v_task.id, v_policy.revision,
+      v_policy.bucket_capacity, v_now
+    ) on conflict (profile_id, task_id) do nothing;
+    select accounting.* into strict v_account
+    from private.task_ingress_accounting as accounting
+    where accounting.profile_id = v_profile_id
+      and accounting.task_id = v_task.id
+    for update;
 
-  select policy.* into strict v_old_policy
-  from private.task_ingress_policies as policy
-  where policy.task_id = v_account.task_id
-    and policy.revision = v_account.applied_revision;
-  v_elapsed_seconds := greatest(
-    0::numeric,
-    extract(epoch from v_now - v_account.bucket_updated_at)
-  );
-  v_account.bucket_tokens := least(
-    v_old_policy.bucket_capacity::numeric,
-    v_account.bucket_tokens
-      + (v_elapsed_seconds * v_old_policy.refill_tokens::numeric
-        / v_old_policy.refill_period_seconds::numeric)
-  );
-  -- A larger new capacity never manufactures credit; a smaller one clamps it.
-  v_account.bucket_tokens := least(v_account.bucket_tokens, v_policy.bucket_capacity::numeric);
-  v_account.bucket_updated_at := v_now;
-  v_account.applied_revision := v_policy.revision;
-
-  if v_account.restriction_until is not null and v_account.restriction_until > v_now then
-    update private.task_ingress_accounting as accounting
-    set bucket_tokens = v_account.bucket_tokens,
-        bucket_updated_at = v_account.bucket_updated_at,
-        applied_revision = v_account.applied_revision
-    where accounting.profile_id = v_account.profile_id
-      and accounting.task_id = v_account.task_id;
-    return query select false, 'admission_restricted'::text, v_account.restriction_until,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
-    return;
-  end if;
-
-  select count(*) into v_active_count
-  from private.ingress_sessions as session
-  where session.profile_id = v_profile_id
-    and session.task_id = v_task.id
-    and session.state in ('reserved', 'active', 'closing')
-    and not (
-      (session.ingress_closed_at is not null or session.ingress_lease_expires_at <= v_now)
-      and (
-        session.worker_closed_at is not null
-        or session.worker_lease_expires_at is null
-        or session.worker_lease_expires_at <= v_now
-      )
+    select policy.* into strict v_old_policy
+    from private.task_ingress_policies as policy
+    where policy.task_id = v_account.task_id
+      and policy.revision = v_account.applied_revision;
+    v_elapsed_seconds := greatest(
+      0::numeric,
+      extract(epoch from v_now - v_account.bucket_updated_at)
     );
-  if v_active_count >= v_policy.max_concurrent_sessions then
-    update private.task_ingress_accounting as accounting
-    set bucket_tokens = v_account.bucket_tokens,
-        bucket_updated_at = v_account.bucket_updated_at,
-        applied_revision = v_account.applied_revision
-    where accounting.profile_id = v_account.profile_id
-      and accounting.task_id = v_account.task_id;
-    return query select false, 'session_limit'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
-    return;
-  end if;
+    v_account.bucket_tokens := least(
+      v_old_policy.bucket_capacity::numeric,
+      v_account.bucket_tokens
+        + (v_elapsed_seconds * v_old_policy.refill_tokens::numeric
+          / v_old_policy.refill_period_seconds::numeric)
+    );
+    -- A larger new capacity never manufactures credit; a smaller one clamps it.
+    v_account.bucket_tokens := least(v_account.bucket_tokens, v_policy.bucket_capacity::numeric);
+    v_account.bucket_updated_at := v_now;
+    v_account.applied_revision := v_policy.revision;
 
-  select count(*), min(session.admitted_at) + interval '1 hour'
-  into v_hour_count, v_hour_retry
-  from private.ingress_sessions as session
-  where session.profile_id = v_profile_id
-    and session.task_id = v_task.id
-    and session.admitted_at > v_now - interval '1 hour';
-
-  if v_account.bucket_tokens < 1 or v_hour_count >= v_policy.rolling_hour_limit then
-    if v_account.last_violation_at is null
-      or v_account.last_violation_at + pg_catalog.make_interval(secs => v_policy.strike_decay_seconds) <= v_now
-    then
-      v_account.strikes := 0;
+    if v_account.restriction_until is not null and v_account.restriction_until > v_now then
+      update private.task_ingress_accounting as accounting
+      set bucket_tokens = v_account.bucket_tokens,
+          bucket_updated_at = v_account.bucket_updated_at,
+          applied_revision = v_account.applied_revision
+      where accounting.profile_id = v_account.profile_id
+        and accounting.task_id = v_account.task_id;
+      return query select false, 'admission_restricted'::text, v_account.restriction_until,
+        null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+        null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+      return;
     end if;
-    v_account.strikes := v_account.strikes + 1;
-    v_cooldown_seconds := case
-      when v_account.strikes = 1 then v_policy.cooldown_initial_seconds
-      when v_account.strikes = 2 then v_policy.cooldown_second_seconds
-      else v_policy.cooldown_max_seconds
-    end;
-    if v_account.bucket_tokens < 1 then
-      v_rate_retry := v_now + pg_catalog.make_interval(
-        secs => ceil(
-          (1 - v_account.bucket_tokens)
-          * v_policy.refill_period_seconds::numeric
-          / v_policy.refill_tokens::numeric
-        )::integer
+
+    select count(*) into v_active_count
+    from private.ingress_sessions as session
+    where session.profile_id = v_profile_id
+      and session.task_id = v_task.id
+      and session.state in ('reserved', 'active', 'closing')
+      and not (
+        (session.ingress_closed_at is not null or session.ingress_lease_expires_at <= v_now)
+        and (
+          session.worker_closed_at is not null
+          or session.worker_lease_expires_at is null
+          or session.worker_lease_expires_at <= v_now
+        )
       );
+    if v_active_count >= v_policy.max_concurrent_sessions then
+      update private.task_ingress_accounting as accounting
+      set bucket_tokens = v_account.bucket_tokens,
+          bucket_updated_at = v_account.bucket_updated_at,
+          applied_revision = v_account.applied_revision
+      where accounting.profile_id = v_account.profile_id
+        and accounting.task_id = v_account.task_id;
+      return query select false, 'session_limit'::text, null::timestamptz,
+        null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+        null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+      return;
     end if;
-    v_account.restriction_started_at := v_now;
-    v_account.restriction_until := greatest(
-      v_now + pg_catalog.make_interval(secs => v_cooldown_seconds),
-      coalesce(v_rate_retry, v_now),
-      case when v_hour_count >= v_policy.rolling_hour_limit then v_hour_retry else v_now end
-    );
-    v_account.last_violation_at := v_now;
+
+    select count(*), min(session.admitted_at) + interval '1 hour'
+    into v_hour_count, v_hour_retry
+    from private.ingress_sessions as session
+    where session.profile_id = v_profile_id
+      and session.task_id = v_task.id
+      and session.admitted_at > v_now - interval '1 hour';
+
+    if v_account.bucket_tokens < 1 or v_hour_count >= v_policy.rolling_hour_limit then
+      if v_account.last_violation_at is null
+        or v_account.last_violation_at + pg_catalog.make_interval(secs => v_policy.strike_decay_seconds) <= v_now
+      then
+        v_account.strikes := 0;
+      end if;
+      v_account.strikes := v_account.strikes + 1;
+      v_cooldown_seconds := case
+        when v_account.strikes = 1 then v_policy.cooldown_initial_seconds
+        when v_account.strikes = 2 then v_policy.cooldown_second_seconds
+        else v_policy.cooldown_max_seconds
+      end;
+      if v_account.bucket_tokens < 1 then
+        v_rate_retry := v_now + pg_catalog.make_interval(
+          secs => ceil(
+            (1 - v_account.bucket_tokens)
+            * v_policy.refill_period_seconds::numeric
+            / v_policy.refill_tokens::numeric
+          )::integer
+        );
+      end if;
+      v_account.restriction_started_at := v_now;
+      v_account.restriction_until := greatest(
+        v_now + pg_catalog.make_interval(secs => v_cooldown_seconds),
+        coalesce(v_rate_retry, v_now),
+        case when v_hour_count >= v_policy.rolling_hour_limit then v_hour_retry else v_now end
+      );
+      v_account.last_violation_at := v_now;
+      update private.task_ingress_accounting as accounting
+      set applied_revision = v_account.applied_revision,
+          bucket_tokens = v_account.bucket_tokens,
+          bucket_updated_at = v_account.bucket_updated_at,
+          strikes = v_account.strikes,
+          last_violation_at = v_account.last_violation_at,
+          restriction_started_at = v_account.restriction_started_at,
+          restriction_until = v_account.restriction_until
+      where accounting.profile_id = v_account.profile_id
+        and accounting.task_id = v_account.task_id;
+      return query select false, 'admission_restricted'::text, v_account.restriction_until,
+        null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+        null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+      return;
+    end if;
+
+    v_account.bucket_tokens := v_account.bucket_tokens - 1;
     update private.task_ingress_accounting as accounting
     set applied_revision = v_account.applied_revision,
         bucket_tokens = v_account.bucket_tokens,
         bucket_updated_at = v_account.bucket_updated_at,
-        strikes = v_account.strikes,
-        last_violation_at = v_account.last_violation_at,
-        restriction_started_at = v_account.restriction_started_at,
-        restriction_until = v_account.restriction_until
+        restriction_started_at = null,
+        restriction_until = null
     where accounting.profile_id = v_account.profile_id
       and accounting.task_id = v_account.task_id;
-    return query select false, 'admission_restricted'::text, v_account.restriction_until,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
-    return;
   end if;
-
-  v_account.bucket_tokens := v_account.bucket_tokens - 1;
-  update private.task_ingress_accounting as accounting
-  set applied_revision = v_account.applied_revision,
-      bucket_tokens = v_account.bucket_tokens,
-      bucket_updated_at = v_account.bucket_updated_at,
-      restriction_started_at = null,
-      restriction_until = null
-  where accounting.profile_id = v_account.profile_id
-    and accounting.task_id = v_account.task_id;
 
   -- A session lasts its policy duration. The task deadline is enforced
   -- live instead: the lab never outlives it, leases never outlive the lab, and

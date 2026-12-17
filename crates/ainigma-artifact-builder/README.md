@@ -2,10 +2,45 @@
 
 The artifact builder consumes leased `build_task_artifact` work from PostgreSQL. Schema 3 TOML contracts select the task recipes and entrypoints. Choose one source configuration.
 
-- Set `AINIGMA_CHALLENGE_ROOT` to a directory of range tracks. The worker discovers each immediate subdirectory containing `challenge.toml`, ordered by directory name. On NixOS set `ainigma.artifactBuilder.source` to that directory and `contract = null`.
+- Set `AINIGMA_CHALLENGE_ROOT` to the root of the local track repository. The worker discovers each immediate subdirectory containing `challenge.toml`, ordered by directory name. An ordinary directory or an unborn repository can supply development inputs.
 - For a single contract, set `AINIGMA_TRACK_CONTRACT` and the corresponding `AINIGMA_PROJECT_ROOT`. Teaching deployments use this mode.
 
-Restart the worker after changing the directory. All registrations commit with the new process identity. Missing tracks disappear from live discovery, and historical releases remain available for reporting. An empty directory advertises no tracks. A malformed contract, duplicate track key or symlink in the root fails startup. Directory discovery permits 4,096 immediate entries and up to 32,768 declared source files totaling 512 MiB. Per-track limits are 4,096 files and 64 MiB.
+In range directory mode with a committed Git repository, the builder reads
+contracts and declared build inputs from `HEAD` at startup. It records that
+commit as `source_revision` in the inventory and the published release. Use
+a standalone checkout with a self-contained `.git` directory. A plain
+directory or unborn repository uses the files present at startup and retains
+a content fingerprint for provenance.
+
+Restart the worker to refresh the current catalog after changing its directory
+or advancing `HEAD`. The builder registers the current inventory under the new
+process identity. Missing tracks disappear from live discovery, and historical
+releases remain available for reporting. An empty directory advertises no
+tracks. A malformed contract, duplicate track key or symlink in the root fails
+startup. Directory discovery permits 4,096 immediate entries and up to 32,768
+declared source files totaling 512 MiB. Per-track limits are 4,096 files and
+64 MiB.
+
+## Serve published Git releases
+
+The running builder reads the published commits in its authorized range scope
+from PostgreSQL. It loads each available commit directly from the configured
+repository and verifies the pinned tasks and settings against the release's
+fingerprints. The same worker can serve verified historical releases alongside
+its current inventory. A Git-backed release becomes eligible once a live
+builder verifies its inputs and a compatible sandbox route is available.
+
+Keep published commits reachable in the track repository. If a commit is
+missing from the configured clone, fetch its retained ref using Git. The
+running builder reads local Git objects and picks up newly available commits
+without changing the checkout. Directory-based releases can be restored by
+registering the original inputs again. See the [local stack instructions](../../infra/dev/README.md#run-an-older-release).
+
+On NixOS, set `ainigma.artifactBuilder.contract = null` for range directory
+mode. Set `ainigma.artifactBuilder.source` to an absolute path string for a
+self-contained Git checkout readable by the service account outside its
+protected home directories. Ordinary Git flake inputs omit the Git metadata
+the builder needs to resolve commits.
 
 ## Instance services
 
@@ -40,7 +75,7 @@ never selects a host port, isolation policy or ingress credentials.
 
 ## Range contract and publication
 
-A range contract declares `[ingress]`, task metadata and explicit build inputs. Its optional `duration_seconds` defaults to 120. Resolve `build.directory` from the configured root and keep it inside the directory containing the TOML. Both the entrypoint and `inputs` paths are relative to that build directory. The builder fingerprints file bytes and executable bits at startup. The worker snapshots those inputs so a later filesystem change cannot alter an active process's catalog or build.
+A range contract declares `[ingress]`, task metadata and explicit build inputs. Its optional `duration_seconds` defaults to 120. Resolve `build.directory` from the configured root and keep it inside the directory containing the TOML. Both the entrypoint and `inputs` paths are relative to that build directory. The builder fingerprints and snapshots file bytes and executable bits when it loads an inventory. Builds use the verified snapshot.
 
 ```toml
 schema_version = 3
@@ -95,7 +130,7 @@ For range jobs the builder invokes `/bin/sh <entrypoint>` in a private copy of t
 | `AINIGMA_ASSIGNMENT_KEY` | Published task key.                                               |
 | `AINIGMA_PARAM_<NAME>`   | Non-secret TOML parameters.                                       |
 
-For `instance` tasks the shell entrypoint writes the local Podman image ID (`sha256:` followed by 64 lowercase hexadecimal digits) to the declared output. The sandbox must share this private image store. A Dockerfile, Containerfile or Nix flake can be an input to the entrypoint. Keep the base and task layers reusable. Supply private files only to the last layer, outside the Nix store and shared build context. Include a generation marker even when a replacement reuses the same answers. Set the image label `io.ainigma.generation` to `AINIGMA_GENERATION_ID`. The builder verifies the local image ID, layer presence and label before accepting a managed output. The entrypoint owns the contents of the layers.
+For `instance` tasks the shell entrypoint writes the local Podman image ID (`sha256:` followed by 64 lowercase hexadecimal digits) to the declared output. The sandbox must share this private image store. A Dockerfile, Containerfile or Nix flake can be an input to the entrypoint. Keep the base and task layers reusable. Supply private files only to the last layer, outside the Nix store and shared build context. Include a generation marker even when a replacement reuses the same answers. Set the image label `io.ainigma.generation` to `AINIGMA_GENERATION_ID`. The builder verifies the local image ID, layer presence and label before accepting a managed output. The entrypoint owns the contents of the layers. When an entrypoint exits with status 126 or 127, the recorded reason names any PATH directories missing inside the worker, so a missing toolchain path is diagnosable even when entrypoint output is private.
 
 The builder derives flags for managed stages from a stable secret and run-specific identity, writes them to the private flags directory and registers private verifiers under its lease. Replacement generations of a run retain the same answers. Keep the salt stable across restarts and replicas.
 

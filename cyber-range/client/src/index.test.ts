@@ -6,6 +6,42 @@ const origin = "http://localhost:55400";
 const runId = "515f7fe2-6752-4dcc-a749-facb4b1f7123";
 const path = { run_id: runId };
 const agent = { agent_id: runId, name: "Example", enabled: true };
+
+it("accepts saved defaults for eight large compatible catalogs", async () => {
+  const client = createRangeClient(origin);
+  const defaults = {
+    stop: Array.from({ length: 4 }, (_, i) => String(i).repeat(256)),
+    logit_bias: Object.fromEntries(
+      Array.from({ length: 128 }, (_, i) => [String(1_000_000_000 + i), 1 / 3]),
+    ),
+  };
+  const models = Array.from({ length: 84 }, (_, i) => {
+    const id = `model-${i}`;
+    return { id, name: id, efforts: [], defaults };
+  });
+  const profiles = Array.from({ length: 8 }, (_, i) => ({
+    id: `profile-${i}`,
+    base_url: "https://example.test/v1",
+    connection: {},
+    header_names: [],
+  }));
+  const catalog = {
+    profiles,
+    endpoints: profiles.map(({ id }) => ({
+      id: `compatible-${id}`,
+      name: id,
+      profile: id,
+      models,
+    })),
+  };
+  expect(JSON.stringify(catalog).length).toBeGreaterThan(3 * 1024 * 1024);
+  const result = await client.POST("/v1/catalog/compatible", {
+    body: { action: "refresh", profile: "profile-0" },
+    fetch: async () => Response.json(catalog),
+  });
+  expect(result.data?.endpoints.at(-1)?.models.at(-1)?.defaults).toEqual(defaults);
+});
+
 const run = {
   ...path,
   task_id: runId,
@@ -39,6 +75,59 @@ const run = {
 };
 
 describe("range contract", () => {
+  it("accepts legacy and measured HTTP exchanges and rejects invalid observations", async () => {
+    const client = createRangeClient(origin);
+    const preview = {
+      attempt_id: "http-1",
+      url: "https://target.test/",
+      request_headers: [],
+      response_headers: [],
+      request_body_truncated: false,
+      response_body_truncated: false,
+    };
+    const observed = {
+      ...preview,
+      request_http_version: "HTTP/1.1",
+      response_http_version: "HTTP/2",
+      upstream_tls_version: "TLS 1.3",
+      upstream_connection_id: 1,
+      upstream_connection_reused: false,
+      tcp_connect_ms: 2,
+      response_headers_ms: 9,
+    };
+    const historical = { ...observed, dns_ms: 0, tls_handshake_ms: 7 };
+    const read = (http_exchange: object) => {
+      const event = {
+        schema_version: 1,
+        sequence: 1,
+        session_id: "s1",
+        captured_at: run.started_at,
+        kind: "http_exchange",
+        http_exchange,
+      };
+      return client.GET("/v1/runs/{run_id}/stream", {
+        params: { path },
+        fetch: async () => Response.json({ events: [event], next_after: 1 }),
+      });
+    };
+    for (const exchange of [preview, observed, historical]) {
+      expect((await read(exchange)).data?.events[0]?.http_exchange).toEqual(exchange);
+    }
+    for (const invalid of [
+      { request_http_version: "HTTP/1.5" },
+      { response_http_version: null },
+      { upstream_tls_version: "unknown" },
+      { upstream_connection_id: 0 },
+      { upstream_connection_reused: "false" },
+      { dns_ms: -1 },
+      { tcp_connect_ms: 0.1 },
+      { tls_handshake_ms: null },
+      { response_headers_ms: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      await expect(read({ ...observed, ...invalid })).rejects.toThrow("Invalid range response");
+    }
+  });
+
   it("accepts unknown model effort and rejects unexpected provider data", async () => {
     const client = createRangeClient(origin);
     const read = (catalog: object) =>

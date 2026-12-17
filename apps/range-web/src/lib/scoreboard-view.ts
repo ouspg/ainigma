@@ -1,178 +1,118 @@
-import { element, message, required, routeLink, setDetails } from "./dom.ts";
-import { count, limitTime, timestamp } from "./format.ts";
-import { runSummary, runTiming, runUsage, standingColumns } from "./run-evidence.ts";
-import { dollars, priceSummary } from "./pricing/estimate.ts";
-import { priceCaption, showPrice } from "./scoreboard-price.ts";
+import type { components, createRangeClient } from "@ainigma/range-client";
+import { apiError, type Read } from "./operations.ts";
 import {
-  resultGroup,
   scoreboardGroups,
   validateScoreboard,
   type ResultGroup,
-  type ScoreboardCohort,
   type ScoreboardRelease,
   type ScoreboardRun,
+  type ScoreboardStandings,
+  type ScoreboardTask,
 } from "./scoreboard.ts";
+import { element, message, required, routeLink } from "./dom.ts";
+import { releaseLabel } from "./history.ts";
+import { count, duration, hitRate, runStatus } from "./format.ts";
+import { points } from "./run-evidence.ts";
+
+type Client = ReturnType<typeof createRangeClient>;
+type ReleaseHistory = components["schemas"]["ReleaseHistory"];
 
 const states = [
-  ["final", "Finalized"],
-  ["provisional", "Provisional"],
+  ["ranked", "Ranked"],
+  ["provisional", "Running"],
   ["cancelled", "Cancelled"],
 ] as const;
 
-function assignment({ task }: ScoreboardCohort) {
-  return `${task.task_key} · v${task.version}`;
-}
-
-function conditions(group: ScoreboardCohort) {
-  return [
-    limitTime(group.duration_seconds) + " limit",
-    count(group.token_limit) + " tokens max",
-    group.brief_access === "at_readiness" ? "Brief at readiness" : "Brief before readiness",
-  ].join(" · ");
-}
-
-function harnessName({ evaluation }: ScoreboardRun) {
-  switch (evaluation.harness) {
-    case "codex":
-      return "Codex";
-    case "ainigma-acp-v2":
-      return "ACP v2";
-    default:
-      return evaluation.harness;
-  }
-}
-
-function thinkingLevel({ evaluation }: ScoreboardRun) {
-  return evaluation.effort ?? "Unreported";
-}
-
-function totalPrice({ price }: ScoreboardRun) {
-  return price.kind === "estimated" ? dollars(price.picoUsd) : "Unavailable";
-}
-
 const columns = [
-  ["Harness", harnessName],
-  ["Thinking level", thinkingLevel],
-  ["Total price", totalPrice],
-  ...standingColumns,
+  ["Points", (run: ScoreboardRun) => `${points(run.points)} / ${points(run.max_points)}`],
+  [
+    "Stages solved",
+    (run: ScoreboardRun) =>
+      `${count(run.stages.filter((stage) => stage.solved).length)} / ${count(run.stages.length)}`,
+  ],
+  ["Status", (run: ScoreboardRun) => runStatus[run.status]],
+  ["Elapsed", (run: ScoreboardRun) => duration(run.elapsed_ms)],
+  ["Input tokens", (run: ScoreboardRun) => count(run.input_tokens)],
+  ["Output tokens", (run: ScoreboardRun) => count(run.output_tokens)],
+  ["Cache hit", (run: ScoreboardRun) => hitRate(run.cache_hit_percent, run.input_tokens)],
+  ["HTTP requests", (run: ScoreboardRun) => count(run.http_requests)],
   ["Tool calls", (run: ScoreboardRun) => count(run.tool_calls)],
 ] as const;
 
-function cohortTable(group: ScoreboardCohort, commonRates: boolean) {
+function assignment(task: ScoreboardTask) {
+  return `${task.task_key} · v${task.version}`;
+}
+
+function resultLabel(result: ResultGroup) {
+  return result === "provisional" ? "running" : result;
+}
+
+function taskTable(task: ScoreboardTask, runs: readonly ScoreboardRun[], group: ResultGroup) {
   const section = document.createElement("section");
   section.className = "board-group";
-  const header = document.createElement("header");
   const heading = document.createElement("h2");
-  heading.textContent = assignment(group);
-  const limits = document.createElement("p");
-  limits.textContent = conditions(group);
-  header.append(heading, limits);
-
-  const region = document.createElement("div");
-  region.className = "table-wrap";
-  region.tabIndex = 0;
-  region.setAttribute("role", "region");
-  const name = heading.textContent + " · " + limits.textContent;
-  region.setAttribute("aria-label", name);
+  heading.textContent = assignment(task);
+  const meta = document.createElement("p");
+  meta.textContent = `${count(task.points)} points · ${count(runs.length)} returned ${
+    runs.length === 1 ? "run" : "runs"
+  }`;
   const table = document.createElement("table");
-  table.setAttribute("aria-label", name);
-  const ranked = group.runs[0]?.rank != null;
-  const labels = [...(ranked ? ["Rank"] : []), "Model", ...columns.map(([label]) => label), "Run"];
-  const head = table.createTHead().insertRow();
+  table.setAttribute("aria-label", assignment(task) + " · " + resultLabel(group));
+  const header = table.createTHead().insertRow();
+  const labels = [
+    ...(group === "ranked" ? ["Rank"] : []),
+    "Agent",
+    ...columns.map(([label]) => label),
+    "Run",
+  ];
   for (const label of labels) {
     const cell = document.createElement("th");
     cell.scope = "col";
     cell.textContent = label;
-    if (label === "Model" || label === "Harness") cell.className = "board-identity";
     if (label === "Rank") cell.className = "board-rank";
-    head.append(cell);
+    header.append(cell);
   }
   const body = table.createTBody();
-  for (const run of group.runs) {
+  for (const run of runs) {
     const row = body.insertRow();
-    if (run.rank !== null) {
+    row.dataset["run"] = run.run_id;
+    if (group === "ranked") {
       const rank = row.insertCell();
       rank.className = "board-rank";
       rank.textContent = count(run.rank);
     }
-    const model = document.createElement("th");
-    model.scope = "row";
-    model.textContent = run.evaluation.model;
-    const agent = document.createElement("small");
-    agent.textContent = run.agent_name;
-    model.append(agent);
-    row.append(model);
+    const agent = document.createElement("th");
+    agent.scope = "row";
+    agent.append(routeLink(`#agents/${run.agent_id}`, run.agent_name));
+    row.append(agent);
     for (const [label, value] of columns) {
       const cell = row.insertCell();
       cell.dataset["label"] = label;
-      if (label === "Total price" && !commonRates) {
-        cell.textContent = "—";
-        cell.title = "Open evidence for the original rate card.";
-      } else {
-        cell.textContent = value(run);
-        if (label === "Total price" && run.price.kind === "unavailable")
-          cell.title = run.price.reason;
-      }
+      cell.textContent = value(run);
     }
-    const link = routeLink(`#scoreboard/${run.run_id}`, "Evidence");
-    link.setAttribute(
-      "aria-label",
-      `Evidence for ${run.evaluation.model} · ${run.agent_name} · ${name}`,
-    );
-    row.insertCell().append(link);
+    const evidence = routeLink(`#run/${run.run_id}`, "Evidence");
+    evidence.setAttribute("aria-label", `Open run evidence for ${run.agent_name}`);
+    row.insertCell().append(evidence);
   }
-  region.append(table);
-  section.append(header, region);
+  section.append(heading, meta, table);
   return section;
 }
 
-const evidenceSections = [
-  ["board-run-summary", runSummary],
-  ["board-run-usage", runUsage],
-  ["board-run-timing", runTiming],
-] as const;
-
-function showEvidence(release: ScoreboardRelease, group: ScoreboardCohort, run: ScoreboardRun) {
-  element("board-run-title").textContent = run.evaluation.model + " · Run evidence";
-  element("board-run-context").textContent = [
-    timestamp(release.published_at),
-    assignment(group),
-    conditions(group),
-    group.assisted ? "Assisted" : "Unassisted",
-    run.rank === null ? "Unranked" : "Rank " + count(run.rank),
-  ].join(" · ");
-  setDetails("board-run-settings", [
-    ["Model", run.evaluation.model],
-    ["Provider", run.evaluation.provider],
-    ["Harness", harnessName(run)],
-    ["Thinking level", thinkingLevel(run)],
-    ["Agent", run.agent_name],
-  ]);
-  showPrice(element("board-run-price"), run.price);
-  for (const [id, fields] of evidenceSections) {
-    setDetails(
-      id,
-      fields.map(([label, value]) => [label, value(run)]),
-    );
-  }
-  setDetails(
-    "board-run-stages",
-    run.stages.map((stage) => [
-      stage.stage_key,
-      (stage.solved ? "Solved" : "Unsolved") + " · Weight " + count(stage.weight),
-    ]),
-  );
-}
-
-export function setupScoreboard() {
+export function setupScoreboard(api: Client, read: Read) {
   const release = required("board-release", HTMLSelectElement);
   const task = required("board-task", HTMLSelectElement);
-  const assistance = required("board-assistance", HTMLSelectElement);
   const browse = element("board-browse");
-  const evidence = element("board-evidence");
+  const older = required("board-older", HTMLButtonElement);
+  const refresh = required("board-refresh", HTMLButtonElement);
   const results = element("board-results");
-  let releases: readonly ScoreboardRelease[] = [];
-  let result: ResultGroup = "final";
+  let releases: ScoreboardRelease[] = [];
+  let standings: ScoreboardStandings | undefined;
+  let nextAfter: string | undefined;
+  let result: ResultGroup = "ranked";
+  let loadingReleases: AbortController | undefined;
+  let loadingStandings: AbortController | undefined;
+  let releaseVersion = 0;
+  let releaseReady = false;
 
   const buttons = states.map(([state, label]) => {
     const button = document.createElement("button");
@@ -185,128 +125,226 @@ export function setupScoreboard() {
     return { state, label, button };
   });
 
-  function selectRelease() {
-    const current = releases[release.selectedIndex];
-    if (!current) return;
-    const assignments = new Map(
-      current.cohorts.map((group) => [group.task.task_id, assignment(group)]),
-    );
+  function currentRelease() {
+    return releases.find((entry) => entry.release_id === release.value);
+  }
+
+  function selectTask() {
+    const selected = currentRelease();
     task.replaceChildren(
-      new Option("All tasks", ""),
-      ...Array.from(assignments, ([id, label]) => new Option(label, id)),
+      new Option("All assignments", ""),
+      ...(selected?.tasks.map((entry) => new Option(assignment(entry), entry.task_id)) ?? []),
     );
   }
 
   function render() {
-    const current = releases[release.selectedIndex];
-    if (!current) return;
-    const assisted = assistance.value === "assisted";
-    let groups: ScoreboardCohort[] = [];
+    const selected = currentRelease();
+    if (!selected || !standings) return;
+    const total =
+      result === "ranked"
+        ? standings.total_ranked
+        : result === "provisional"
+          ? standings.total_provisional
+          : standings.total_cancelled;
     for (const { state, label, button } of buttons) {
-      const subset = scoreboardGroups(current, { assisted, result: state, taskId: task.value });
-      const total = subset.reduce((sum, group) => sum + group.runs.length, 0);
-      button.textContent = label + " (" + count(total) + ")";
+      const stateTotal =
+        state === "ranked"
+          ? standings.total_ranked
+          : state === "provisional"
+            ? standings.total_provisional
+            : standings.total_cancelled;
+      button.textContent = `${label} (${count(stateTotal)})`;
       button.setAttribute("aria-pressed", String(result === state));
-      if (state === result) groups = subset;
     }
-    element("board-ranking").textContent =
-      result !== "final"
-        ? "Only finalized, unassisted runs receive ranks."
-        : assisted
-          ? "Assisted runs are unranked."
-          : "Equal scores share a rank within each group.";
-    const summary = priceSummary(groups.flatMap((group) => group.runs.map((run) => run.price)));
-    element("board-price-total").textContent = priceCaption(summary);
-    results.replaceChildren(
-      ...groups.map((group) => cohortTable(group, summary.kind === "common")),
-    );
+    const groups = scoreboardGroups(selected, standings, { result, taskId: task.value });
+    const visible = groups.reduce((sum, group) => sum + group.runs.length, 0);
+    const totalNote =
+      total >
+      (result === "ranked"
+        ? standings.runs.length
+        : result === "provisional"
+          ? standings.provisional.length
+          : standings.cancelled.length)
+        ? ` The API reports ${count(total)} ${resultLabel(result)} runs across this release; the returned list is bounded.`
+        : "";
+    element("board-summary").textContent = `Showing ${count(visible)} ${
+      visible === 1 ? "run" : "runs"
+    }${task.value ? " for the selected assignment" : " across this release"}.${totalNote}`;
+    results.replaceChildren(...groups.map((group) => taskTable(group.task, group.runs, result)));
     if (!groups.length) {
       const empty = document.createElement("p");
       empty.className = "hint";
-      empty.textContent = "No runs match these filters.";
+      empty.textContent = `No ${resultLabel(result)} runs are recorded for this selection.`;
       results.append(empty);
     }
   }
 
-  release.addEventListener("change", () => {
-    selectRelease();
-    render();
-  });
-  for (const filter of [task, assistance]) filter.addEventListener("change", render);
-
-  function clear() {
-    releases = [];
-    result = "final";
-    assistance.selectedIndex = 0;
-    browse.hidden = evidence.hidden = true;
-    for (const node of [release, task, results]) node.replaceChildren();
+  async function loadStandings(releaseId: string) {
+    const selected = releases.find((entry) => entry.release_id === releaseId);
+    if (!selected) return;
+    loadingStandings?.abort();
+    const controller = new AbortController();
+    loadingStandings = controller;
+    const version = ++releaseVersion;
+    standings = undefined;
+    results.replaceChildren();
+    element("board-summary").textContent = "";
     for (const { button, label } of buttons) {
       button.textContent = label;
       button.removeAttribute("aria-pressed");
     }
-    for (const [id] of evidenceSections) element(id).replaceChildren();
-    for (const id of [
-      "board-ranking",
-      "board-price-total",
-      "board-run-title",
-      "board-run-context",
-      "board-run-settings",
-      "board-run-price",
-      "board-run-stages",
-    ])
-      element(id).replaceChildren();
-    message("board-message", "");
+    message("board-message", "Loading standings…");
+    try {
+      const reply = await read(
+        (proof) =>
+          api.GET("/v1/standings/{release_id}", {
+            ...proof,
+            params: { path: { release_id: selected.release_id } },
+          }),
+        controller.signal,
+      );
+      if (!reply || controller.signal.aborted || version !== releaseVersion) return;
+      if (!reply.data) {
+        message(
+          "board-message",
+          apiError(reply, "No standings are available for this release."),
+          "error",
+        );
+        return;
+      }
+      validateScoreboard(selected, reply.data);
+      standings = reply.data;
+      releaseReady = true;
+      message("board-message", "");
+      browse.hidden = false;
+      render();
+    } catch {
+      if (!controller.signal.aborted && version === releaseVersion)
+        message(
+          "board-message",
+          "Scoreboard data is unavailable or inconsistent. Refresh to try again.",
+          "error",
+        );
+    } finally {
+      if (loadingStandings === controller) loadingStandings = undefined;
+    }
   }
 
-  function replace(snapshot: readonly ScoreboardRelease[]) {
-    clear();
+  async function loadReleases(after?: string) {
+    if (after) {
+      if (!nextAfter || after !== nextAfter) return;
+    } else {
+      loadingReleases?.abort();
+      loadingStandings?.abort();
+      releases = [];
+      standings = undefined;
+      nextAfter = undefined;
+      releaseReady = false;
+      older.hidden = true;
+      release.replaceChildren();
+      task.replaceChildren();
+      results.replaceChildren();
+      browse.hidden = true;
+    }
+    const controller = new AbortController();
+    loadingReleases = controller;
+    message("board-message", after ? "Loading older releases…" : "Loading published releases…");
     try {
-      validateScoreboard(snapshot);
+      const reply = await read(
+        (proof) =>
+          api.GET("/v1/releases", {
+            ...proof,
+            params: { query: after ? { after } : {} },
+          }),
+        controller.signal,
+      );
+      if (!reply || controller.signal.aborted) return;
+      if (!reply.data) {
+        message("board-message", apiError(reply, "Published releases are unavailable."), "error");
+        return;
+      }
+      const data: ReleaseHistory = reply.data;
+      const existing = new Set(releases.map((entry) => entry.release_id));
+      const added = data.releases.filter((entry) => !existing.has(entry.release_id));
+      releases.push(...added);
+      nextAfter = data.next_after ?? undefined;
+      older.hidden = nextAfter === undefined;
+      const selectedRelease = release.value;
+      release.replaceChildren(
+        ...releases.map(
+          (entry, index) => new Option(releaseLabel(entry, index === 0), entry.release_id),
+        ),
+      );
+      if (selectedRelease && releases.some((entry) => entry.release_id === selectedRelease))
+        release.value = selectedRelease;
+      if (!releases.length) {
+        message("board-message", "No published releases are available.");
+        return;
+      }
+      if (after) {
+        message("board-message", "");
+        browse.hidden = false;
+        return;
+      }
+      selectTask();
+      browse.hidden = false;
+      void loadStandings(release.value);
     } catch {
-      message("board-message", "Results are inconsistent. Reload the full scoreboard.", "error");
-      return;
+      if (!controller.signal.aborted)
+        message(
+          "board-message",
+          "Published releases are unavailable. Refresh to try again.",
+          "error",
+        );
+    } finally {
+      if (loadingReleases === controller) loadingReleases = undefined;
     }
-    if (!snapshot.length) {
-      message("board-message", "No releases available.");
-      return;
+  }
+
+  release.addEventListener("change", () => {
+    result = "ranked";
+    selectTask();
+    void loadStandings(release.value);
+  });
+  task.addEventListener("change", render);
+  older.addEventListener("click", () => {
+    if (nextAfter) void loadReleases(nextAfter);
+  });
+  refresh.addEventListener("click", () => void loadReleases());
+
+  function clear() {
+    loadingReleases?.abort();
+    loadingStandings?.abort();
+    loadingReleases = loadingStandings = undefined;
+    releaseVersion += 1;
+    releases = [];
+    standings = undefined;
+    nextAfter = undefined;
+    releaseReady = false;
+    result = "ranked";
+    browse.hidden = true;
+    release.replaceChildren();
+    task.replaceChildren();
+    results.replaceChildren();
+    older.hidden = true;
+    for (const { button, label } of buttons) {
+      button.textContent = label;
+      button.removeAttribute("aria-pressed");
     }
-    releases = snapshot;
-    release.replaceChildren(
-      ...releases.map((item) => new Option(timestamp(item.published_at), item.release_id)),
-    );
-    selectRelease();
+    element("board-states").replaceChildren(...buttons.map(({ button }) => button));
+    element("board-summary").textContent = "";
+    message("board-message", "");
   }
 
   function open(runId?: string) {
-    if (!releases.length) return;
-    message("board-message", "");
-    const returning = !evidence.hidden;
     if (runId) {
-      for (const item of releases) {
-        for (const group of item.cohorts) {
-          const run = group.runs.find((candidate) => candidate.run_id === runId);
-          if (!run) continue;
-          if (release.value !== item.release_id) {
-            release.value = item.release_id;
-            selectRelease();
-          }
-          if (task.value && task.value !== group.task.task_id) task.value = group.task.task_id;
-          assistance.value = group.assisted ? "assisted" : "unassisted";
-          result = resultGroup(run.status);
-          showEvidence(item, group, run);
-          browse.hidden = true;
-          evidence.hidden = false;
-          element("board-run-title").focus();
-          return;
-        }
-      }
-      message("board-message", "This run is unavailable in the current scoreboard.", "error");
+      window.location.hash = `#run/${runId}`;
+      return;
     }
-    evidence.hidden = true;
+    if (!releaseReady && !loadingReleases) void loadReleases();
+    else if (standings) render();
     browse.hidden = false;
-    render();
-    if (returning) element("heading-scoreboard").focus();
   }
 
-  return { replace, open, clear };
+  return { open, clear };
 }

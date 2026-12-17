@@ -1,5 +1,7 @@
 ---
 import "../styles/catalog.css";
+import CompatibleConnectionFields from "./CompatibleConnectionFields.astro";
+import CompatibleModelSettings from "./CompatibleModelSettings.astro";
 ---
 
 <section id="view-catalog" data-view="catalog" aria-labelledby="heading-catalog" hidden>
@@ -9,6 +11,7 @@ import "../styles/catalog.css";
   </div>
   <p class="lede">Connect a provider and review the models, thinking levels and harnesses it offers. Choose settings for a run in <a href="#evaluations">Evaluations</a>.</p>
   <p class="feedback" id="catalog-connection-message" role="status"></p>
+  <p class="feedback" id="compatible-message" role="status" tabindex="-1"></p>
   <p class="feedback" id="catalog-message" role="status"></p>
   <div id="catalog-content" class="catalog-content" hidden>
     <p class="hint catalog-snapshot">Last checked <time id="catalog-observed-at"></time></p>
@@ -29,25 +32,29 @@ import "../styles/catalog.css";
         </div>
       </div>
     </section>
-    <section class="catalog-section" aria-labelledby="compatible-heading">
+    <section class="catalog-section" id="compatible-section" aria-labelledby="compatible-heading" hidden>
       <h2 id="compatible-heading">OpenAI-compatible endpoints</h2>
-      <p class="hint" id="compatible-info"></p>
-      <form id="compatible-form" method="post" action="/" hidden>
-        <fieldset id="compatible-fields">
+      <p class="hint" id="compatible-info">Use the OpenAI API base URL or replace it with your provider’s endpoint. Ainigma discovers models there and stores any API key in Supabase Vault.</p>
+      <form id="compatible-form" method="post" action="/" autocomplete="off" aria-describedby="compatible-info">
+        <fieldset>
           <div class="catalog-fields">
-            <label>API base URL
-              <select id="compatible-profile" required></select>
-            </label>
             <label>Display name
               <input id="compatible-name" maxlength="128" required autocomplete="off" />
             </label>
+            <label>API base URL
+              <input id="compatible-url" type="url" value="https://api.openai.com/v1" maxlength="512" required autocomplete="off" spellcheck="false" />
+            </label>
+            <label>API key (optional)
+              <input id="compatible-key" type="password" maxlength="4096" autocomplete="off" />
+            </label>
           </div>
+          <CompatibleConnectionFields id="compatible-create-connection" />
           <div class="button-row">
-            <button id="compatible-save" type="submit" class="button primary compact">Connect and discover models</button>
+            <button type="submit" class="button primary compact">Connect and discover models</button>
           </div>
         </fieldset>
       </form>
-      <p class="feedback" role="status" id="compatible-message"></p>
+      <div class="catalog-providers" id="compatible-providers"></div>
     </section>
     <section class="catalog-section" aria-labelledby="catalog-harnesses-heading">
       <h2 id="catalog-harnesses-heading">Harnesses</h2>
@@ -56,6 +63,58 @@ import "../styles/catalog.css";
       <ul class="catalog-harnesses" id="catalog-harnesses" role="list"></ul>
     </section>
   </div>
+  <dialog class="card operator-dialog" id="compatible-key-dialog" aria-labelledby="compatible-key-heading" aria-describedby="compatible-key-url compatible-key-hint">
+    <form id="compatible-key-form" method="dialog" autocomplete="off">
+      <h2 id="compatible-key-heading">Update API key</h2>
+      <code id="compatible-key-url"></code>
+      <p class="hint" id="compatible-key-hint">Ainigma checks model discovery with the new key before saving it.</p>
+      <fieldset>
+        <label for="compatible-new-key">New API key</label>
+        <input id="compatible-new-key" type="password" maxlength="4096" autocomplete="off" required autofocus />
+        <p class="feedback" id="compatible-key-message" role="status"></p>
+        <div class="button-row">
+          <button class="button secondary" id="compatible-key-cancel" type="button">Cancel</button>
+          <button class="button danger" id="compatible-key-remove" type="button">Remove key</button>
+          <button class="button primary" type="submit">Save key</button>
+        </div>
+      </fieldset>
+    </form>
+  </dialog>
+  <dialog class="card operator-dialog catalog-settings-dialog" id="compatible-connection-dialog" aria-labelledby="compatible-connection-heading" aria-describedby="compatible-connection-hint">
+    <form id="compatible-connection-form" method="dialog" autocomplete="off">
+      <h2 id="compatible-connection-heading">Connection settings</h2>
+      <code id="compatible-connection-url"></code>
+      <p class="hint" id="compatible-connection-hint">Add a new connection to use a different API base URL. Ainigma checks model discovery before saving changes here.</p>
+      <fieldset>
+        <label for="compatible-connection-name">Display name</label>
+        <input id="compatible-connection-name" maxlength="128" required autocomplete="off" autofocus />
+        <CompatibleConnectionFields id="compatible-edit-connection" editing />
+        <p class="feedback" id="compatible-connection-message" role="status"></p>
+        <div class="button-row">
+          <button class="button secondary" id="compatible-connection-cancel" type="button">Cancel</button>
+          <button class="button primary" type="submit">Save connection settings</button>
+        </div>
+      </fieldset>
+    </form>
+  </dialog>
+  <template id="compatible-header-template">
+    <div class="catalog-header-row">
+      <div class="catalog-fields">
+        <label>Header name
+          <input data-header-name maxlength="64" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>Value
+          <input data-header-value type="password" maxlength="2048" autocomplete="off" />
+        </label>
+      </div>
+      <label class="checkbox" data-remove-saved-header hidden>
+        <input type="checkbox" />
+        <span>Remove saved header</span>
+      </label>
+      <button class="button secondary compact" data-remove-new-header type="button">Remove header</button>
+    </div>
+  </template>
+  <CompatibleModelSettings />
   <dialog class="card operator-dialog" id="catalog-disconnect-dialog" aria-labelledby="catalog-disconnect-heading" aria-describedby="catalog-disconnect-hint">
     <form id="catalog-confirm-disconnect" method="dialog">
       <h2 id="catalog-disconnect-heading">Disconnect ChatGPT?</h2>

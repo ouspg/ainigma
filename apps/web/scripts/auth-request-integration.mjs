@@ -18,7 +18,7 @@ import { benchmarkAuthRequests } from "./auth-request-benchmark.mjs";
 const projectRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const status = JSON.parse(
   execFileSync(`${projectRoot}node_modules/.bin/supabase`, ["status", "-o", "json"], {
-    cwd: projectRoot,
+    cwd: process.env.AINIGMA_AUTH_TEST_SUPABASE_WORKDIR ?? projectRoot,
     encoding: "utf8",
     timeout: 15_000,
     stdio: ["ignore", "pipe", "pipe"],
@@ -229,6 +229,11 @@ try {
   assert.equal(anonymous.status, 401, "Private endpoint must reject an anonymous request.");
   assert.match(anonymous.headers["cache-control"], /no-store/);
   assert.equal(calls.length, 0, "Anonymous rejection must not perform external data work.");
+  const anonymousStaff = await request("/staff/");
+  assert.equal(anonymousStaff.status, 302);
+  assert.match(anonymousStaff.headers.location, /\/login\/\?next=%2Fstaff%2F/);
+  assert.match(anonymousStaff.headers["cache-control"], /no-store/);
+  assert.deepEqual(anonymousStaff.calls, []);
   const crossOrigin = await request("/auth/start", {
     method: "POST",
     headers: {
@@ -239,30 +244,34 @@ try {
   });
   assert.equal(crossOrigin.status, 403, "Mutation origin must be enforced by the real pipeline.");
 
-  const persona =
-    localAuthPersonaRecords[benchmarking ? "multiCourseParticipant" : "memberCourseA"];
-  const link = await admin.auth.admin.generateLink({ type: "magiclink", email: persona.email });
-  assert(
-    link.error === null && link.data.user.id === persona.userId,
-    "Authenticate the expected seeded user.",
-  );
   // The production callback accepts only the OAuth code flow, which needs GitHub.
   // Store the seeded session exactly as @supabase/ssr does; every later request
   // then refreshes, rewrites and revokes it through the real Astro pipeline.
-  const seededSession = createServerClient(api.origin, status.PUBLISHABLE_KEY, {
-    global: { fetch: boundedFetch },
-    cookies: {
-      getAll: () => [...cookieJar].map(([name, value]) => ({ name, value })),
-      setAll: (cookies) => cookies.forEach(({ name, value }) => cookieJar.set(name, value)),
-    },
-  });
-  const verified = await seededSession.auth.verifyOtp({
-    token_hash: link.data.properties.hashed_token,
-    type: "magiclink",
-  });
-  assert(verified.error === null && verified.data.session, "Sign in the seeded user.");
-  assert(cookieJar.size > 0, "The seeded session must be stored as cookies.");
-  sessionExpiresAt = verified.data.session.expires_at;
+  async function signInPersona(persona) {
+    cookieJar.clear();
+    const link = await admin.auth.admin.generateLink({ type: "magiclink", email: persona.email });
+    assert(
+      link.error === null && link.data.user.id === persona.userId,
+      "Authenticate the expected seeded user.",
+    );
+    const seededSession = createServerClient(api.origin, status.PUBLISHABLE_KEY, {
+      global: { fetch: boundedFetch },
+      cookies: {
+        getAll: () => [...cookieJar].map(([name, value]) => ({ name, value })),
+        setAll: (cookies) => cookies.forEach(({ name, value }) => cookieJar.set(name, value)),
+      },
+    });
+    const verified = await seededSession.auth.verifyOtp({
+      token_hash: link.data.properties.hashed_token,
+      type: "magiclink",
+    });
+    assert(verified.error === null && verified.data.session, "Sign in the seeded user.");
+    assert(cookieJar.size > 0, "The seeded session must be stored as cookies.");
+    sessionExpiresAt = verified.data.session.expires_at;
+  }
+  await signInPersona(
+    localAuthPersonaRecords[benchmarking ? "multiCourseParticipant" : "memberCourseA"],
+  );
 
   function forceRefresh() {
     assert(Number.isSafeInteger(sessionExpiresAt), "Auth must return the real session expiry.");
@@ -326,6 +335,9 @@ try {
       privateFeed.calls.filter((path) => path === "/rest/v1/rpc/list_my_activity").length,
       1,
     );
+    const learnerStaff = await requestWithClockCheck("/staff/", 404);
+    assert.match(learnerStaff.headers["cache-control"], /no-store/);
+    assert(!learnerStaff.calls.includes("/rest/v1/rpc/list_offering_roster"));
     calls.length = 0;
     const signOut = await request("/auth/sign-out", {
       method: "POST",
@@ -339,6 +351,39 @@ try {
       "Sign-out requires no preliminary identity lookup.",
     );
     assert.equal((await request("/api/activity")).status, 401);
+
+    await signInPersona(localAuthPersonaRecords.staff);
+    const staffRoster = await requestWithClockCheck("/staff/", 200);
+    assert.match(staffRoster.headers["cache-control"], /no-store/);
+    assert.equal(staffRoster.headers["referrer-policy"], "no-referrer");
+    assert(staffRoster.calls.includes("/rest/v1/rpc/list_offering_roster"));
+    const staffAttempts = await requestWithClockCheck("/staff/?view=attempts", 200);
+    assert(staffAttempts.calls.includes("/rest/v1/rpc/list_offering_task_submissions"));
+    const staffGrades = await requestWithClockCheck("/staff/?view=grades", 200);
+    assert(staffGrades.calls.includes("/rest/v1/rpc/list_offering_task_scores"));
+    const absentAttempt = await requestWithClockCheck(
+      "/staff/?view=attempts&attempt=2fdd7186-3a4b-4a80-82bf-0ef07b67d332",
+      404,
+    );
+    assert(absentAttempt.calls.includes("/rest/v1/rpc/get_offering_task_submission"));
+    assert(!absentAttempt.calls.includes("/rest/v1/rpc/list_offering_task_submissions"));
+    const fixtureAttemptId = process.env.AINIGMA_AUTH_TEST_STAFF_ATTEMPT_ID;
+    if (fixtureAttemptId) {
+      assert.match(fixtureAttemptId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+      const retainedAttempt = await requestWithClockCheck(
+        `/staff/?view=attempts&attempt=${fixtureAttemptId}`,
+        200,
+      );
+      assert.match(retainedAttempt.headers["cache-control"], /no-store/);
+      assert(retainedAttempt.calls.includes("/rest/v1/rpc/get_offering_task_submission"));
+      assert(!retainedAttempt.calls.includes("/rest/v1/rpc/list_offering_task_submissions"));
+    }
+    const otherCourse = await requestWithClockCheck(
+      "/staff/?offering=test-course-b-test-course-b-local",
+      404,
+    );
+    assert.match(otherCourse.headers["cache-control"], /no-store/);
+    assert(!otherCourse.calls.includes("/rest/v1/rpc/list_offering_roster"));
   }
 } catch (error) {
   process.stderr.write(
@@ -365,5 +410,5 @@ try {
 }
 if (!process.exitCode && !benchmarking)
   console.log(
-    `PASS: real Astro refresh, activity reuse, rewrite cookies, endpoint policy and sign-out; ${clockFailures} PostgREST clock failure(s) observed`,
+    `PASS: Astro refresh, activity reuse, rewrite cookies, staff course authorization and sign-out; ${clockFailures} PostgREST clock failure(s) observed`,
   );

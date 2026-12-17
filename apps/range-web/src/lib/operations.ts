@@ -12,6 +12,7 @@ export const mutationForms = [
   "publish",
   "evaluation-start",
   "evaluation-cancel",
+  "evaluation-delete",
   "compatible",
   "register",
   "issue",

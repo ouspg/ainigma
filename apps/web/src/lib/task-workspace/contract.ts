@@ -55,6 +55,7 @@ export const ingressConnectionStatusSchema = z.object({
   connectionHost: z.string().min(1).nullable(),
   connectionPort: z.number().int().min(1).max(65_535).nullable(),
   ingressEnabled: z.boolean(),
+  rateLimitEnabled: z.boolean(),
   maxConcurrentSessions: z.number().int().positive(),
   remainingAdmissions: z.number().int().nonnegative(),
   retryAt: z.string().nullable(),

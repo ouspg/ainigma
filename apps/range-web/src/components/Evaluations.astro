@@ -6,7 +6,7 @@ import "../styles/evaluations.css";
 <section id="view-evaluations" data-view="evaluations" aria-labelledby="heading-evaluations" hidden>
   <h1 id="heading-evaluations" tabindex="-1">Evaluations</h1>
   <div id="evaluation-index">
-    <p class="lede">Choose challenges and compare configurations. Each trial’s timer starts when the assigned agent claims it.</p>
+    <p class="lede">Choose challenges and compare configurations. Starting an evaluation queues work that the trusted runner executes automatically; each trial’s timer starts when it is claimed.</p>
 
     <section class="section-card" aria-labelledby="evaluation-plan-heading">
       <div class="section-header">
@@ -56,6 +56,23 @@ import "../styles/evaluations.css";
                 <label for="evaluation-repetitions">Repetitions per challenge</label>
                 <input type="number" id="evaluation-repetitions" min="1" step="1" value="1" required />
               </div>
+              <div class="evaluation-field">
+                <label for="evaluation-iteration-limit">Iteration limit (optional)</label>
+                <input type="number" id="evaluation-iteration-limit" min="1" max="1000000" step="1" placeholder="No limit" aria-describedby="evaluation-iteration-limit-hint" />
+                <p class="hint" id="evaluation-iteration-limit-hint">Leave empty to run until the time limit.</p>
+              </div>
+              <div class="evaluation-field">
+                <span class="evaluation-field-label">Model prompt visibility</span>
+                <label class="checkbox">
+                  <input type="checkbox" id="evaluation-show-time-remaining" checked />
+                  <span>Show time remaining</span>
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="evaluation-show-stage-count" checked />
+                  <span>Show stage count</span>
+                </label>
+                <p class="hint">The target URL is always included in the model prompt.</p>
+              </div>
             </div>
             <div class="evaluation-actions">
               <button class="button secondary" id="evaluation-add" type="button">Add configuration</button>
@@ -99,19 +116,41 @@ import "../styles/evaluations.css";
       <button class="button secondary compact" id="evaluation-detail-refresh" type="button">Refresh evaluation</button>
     </div>
     <p class="feedback" role="status" id="evaluation-detail-message"></p>
+    <p class="feedback evaluation-live-message" role="status" id="evaluation-live-message"></p>
     <div id="evaluation-detail-result" hidden>
       <section class="section-card" aria-labelledby="evaluation-record-heading">
         <h2 id="evaluation-record-heading">Evaluation record</h2>
         <dl id="evaluation-record"></dl>
-        <div class="button-row">
+        <div class="button-row evaluation-record-actions">
           <button class="button danger" id="evaluation-cancel-button" type="button" hidden>Cancel evaluation</button>
+          <button class="button danger" id="evaluation-delete-button" type="button" hidden>Delete evaluation</button>
         </div>
         <p class="feedback" role="status" id="evaluation-cancel-message"></p>
+        <p class="feedback" role="status" id="evaluation-delete-message"></p>
       </section>
       <section class="section-card" aria-labelledby="evaluation-results-heading">
         <h2 id="evaluation-results-heading">Results by configuration</h2>
         <p class="hint">Averages include completed and expired trials.</p>
         <div id="evaluation-results" class="evaluation-results"></div>
+      </section>
+      <section class="section-card" aria-labelledby="evaluation-live-heading" id="evaluation-live-section">
+        <div class="section-header">
+          <h2 id="evaluation-live-heading">Trial telemetry</h2>
+        </div>
+        <div id="evaluation-live" class="evaluation-live">
+          <p id="evaluation-live-empty" class="hint" hidden>No trials have started yet.</p>
+          <details id="evaluation-trace-details" class="evaluation-trace-details" hidden>
+            <summary>Trial trace</summary>
+            <div id="evaluation-trace-workspace" hidden>
+              <label class="evaluation-trace-picker" for="evaluation-trace-trial">
+                Inspect trial
+                <select id="evaluation-trace-trial"></select>
+              </label>
+              <div id="evaluation-trace-inspector"></div>
+            </div>
+          </details>
+          <div id="evaluation-live-configurations" class="evaluation-live-configurations"></div>
+        </div>
       </section>
     </div>
   </div>
@@ -123,6 +162,17 @@ import "../styles/evaluations.css";
       <div class="button-row">
         <button class="button secondary" value="dismiss" autofocus>Keep evaluation</button>
         <button class="button danger" value="confirm">Cancel evaluation</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="operator-dialog" id="evaluation-delete-dialog" aria-labelledby="evaluation-delete-heading">
+    <form id="evaluation-delete" method="dialog">
+      <h2 id="evaluation-delete-heading">Delete this evaluation?</h2>
+      <p>This permanently removes the evaluation, its runs and all recorded telemetry. This cannot be undone.</p>
+      <div class="button-row">
+        <button class="button secondary" value="dismiss" autofocus>Keep evaluation</button>
+        <button class="button danger" value="confirm">Delete evaluation</button>
       </div>
     </form>
   </dialog>

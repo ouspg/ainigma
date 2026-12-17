@@ -2,17 +2,21 @@
 savepoint evaluation_plans;
 select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('replacement-process'))$$);
 select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('replacement-process'))$$);
+-- The old plan below must lack a compatible source. Adding a sibling alone
+-- would leave the original release buildable from this inventory.
 select t.remember('matrix-manifest', t.value('ainigma_artifact_builder',
   $$select private.register_range_inventory(t.id('replacement-process'),
-    jsonb_set(t.ref('inventory')::jsonb, '{tasks,1}', ((t.ref('inventory')::jsonb#>'{tasks,0}') - 'alias')
-      || jsonb_build_object('key', 'other-answer', 'points', 55, 'digest', repeat('e', 64))))$$));
+    jsonb_set(t.ref('inventory')::jsonb, '{tasks}', jsonb_build_array(
+      task || jsonb_build_object('version', '1.0.1', 'digest', repeat('c', 64)),
+      (task - 'alias') || jsonb_build_object('key', 'other-answer', 'points', 55, 'digest', repeat('e', 64)))))
+    from (select t.ref('inventory')::jsonb#>'{tasks,0}' as task) fixture$$));
 select t.remember('matrix-release', t.value('ainigma_range_api', $$select private.range_publish(
   t.ref('staff-session'), jsonb_build_object('manifest_digest', t.ref('matrix-manifest')))$$));
 select t.remember('matrix', jsonb_build_object(
   'agent_id', k.agent_id, 'release_id', release->'release_id', 'request_id', gen_random_uuid(),
   'task_ids', jsonb_build_array(release#>'{tasks,1,task_id}', release#>'{tasks,0,task_id}'),
   'configurations', '[
-    {"provider":"compatible-fixture","model":"Meta/Llama-3.1","harness":"fixture","effort":"high","repetitions":2,"timeout_seconds":45},
+    {"provider":"compatible-fixture","model":"Meta/Llama-3.1","harness":"fixture","effort":"high","tool_calling":"openai_chat","show_time_remaining":false,"show_stage_count":true,"repetitions":2,"timeout_seconds":45},
     {"provider":"external","model":"model-2","harness":"other","repetitions":1,"timeout_seconds":120}
   ]'::jsonb)::text)
 from private.range_keys k cross join (select t.ref('matrix-release')::jsonb as release) fixture
@@ -39,7 +43,9 @@ select t.denied('ainigma_range_api', format($$select private.range_evaluation_cr
   patch), 'PT400', 'invalid_configuration', 'reject invalid configuration ' || patch)
 from unnest(array['{"timeout_seconds":0}', '{"timeout_seconds":3601}', '{"timeout_seconds":0.5}',
   '{"repetitions":21}', '{"repetitions":0}', '{"model":"bad model"}', '{"provider":"service://host"}',
-  '{"credential":"not-a-credential"}', '{"effort":null}']) patch;
+  '{"credential":"not-a-credential"}', '{"effort":null}', '{"tool_calling":"unknown"}',
+  '{"tool_calling":null}', '{"show_time_remaining":"false"}', '{"show_time_remaining":null}',
+  '{"show_stage_count":1}', '{"show_stage_count":null}']) patch;
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   jsonb_set(t.ref('matrix')::jsonb, '{configurations}', (select jsonb_agg(
     (t.ref('matrix')::jsonb#>'{configurations,0}') || jsonb_build_object('model', i::text, 'repetitions', 20))
@@ -181,11 +187,24 @@ select t.is_json('ainigma_range_api', $$select private.range_evaluation_inferenc
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
   t.ref('inference')::jsonb)$$, t.ref('claimed')::jsonb, 'the host receives the bound inference configuration');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
-  t.ref('inference')::jsonb)$$, '{"trial":null}', 'an inference grant cannot be spent twice');
+  t.ref('inference')::jsonb)$$, t.ref('claimed')::jsonb, 'a live trial may repeat backend-mediated inference')
+from generate_series(2,130) request;
+select extensions.is((select inference_requests from private.range_evaluation_trials
+  where run_id = t.id('trial-run')), 130, 'a live trial has no fixed inference request cap');
+select t.row_count('private.range_audit', jsonb_build_object('action', 'evaluation_inference',
+  'actor_id', t.id('owner-key-id'), 'resource_id', t.id('trial-run')), 130,
+  'each reserved inference leaves one audit event without a fixed cap');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+  jsonb_build_object('run_id', gen_random_uuid(), 'owner_id', t.user_id('staff')))$$,
+  '{"trial":null}', 'an unknown run cannot reserve an inference');
 select t.remember('finish-trial', jsonb_build_object(
   'run_id', t.id('trial-run'), 'request_id', gen_random_uuid(), 'outcome', 'completed',
   'snapshot', jsonb_build_object('sequence', 1, 'captured_at', clock_timestamp(), 'input_tokens', 22))::text);
 select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), t.ref('finish-trial')::jsonb)$$);
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+  t.ref('inference')::jsonb)$$, '{"trial":null}', 'a closed trial cannot reserve another inference');
+select extensions.is((select inference_requests from private.range_evaluation_trials
+  where run_id = t.id('trial-run')), 130, 'a closed trial leaves its request counter unchanged');
 select t.denied('ainigma_range_api', $$select private.range_close(t.ref('other-key'), t.ref('finish-trial')::jsonb)$$,
   'PT404', 'run_not_found', 'even an exact mutation replay requires the assigned key');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
@@ -197,6 +216,13 @@ select extensions.isnt(t.id('trial-run'), t.id('repeated-run'), 'repetitions get
 select extensions.ok(private.range_evaluation_list(t.ref('staff-session'), '{}')#>'{evaluations,0}'
   @> '{"status":"running","trial_count":6,"finished_count":1}'::jsonb,
   'progress counts terminal runs across all configurations');
+select t.remember('repeat-cancel', jsonb_build_object('run_id', t.id('repeated-run'),
+  'request_id', gen_random_uuid(), 'outcome', 'cancelled', 'reason', 'Target failed')::text);
+select t.is_json('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), t.ref('repeat-cancel')::jsonb)$$,
+  '{"status":"cancelled"}', 'a runner cancellation reason is accepted');
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.id('repeated-run')))->>'reason'$$, 'Target failed',
+  'the close reason is returned for the trial and run');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_cancel(
   t.ref('staff-session'), t.ref('plan-id')::jsonb)$$, t.ref('plan-id')::jsonb, 'cancel the plan');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_cancel(
@@ -205,10 +231,18 @@ select extensions.ok((select plan->>'status' = 'cancelled'
   and plan#>>'{trials,0,status}' = 'completed' and plan#>>'{trials,0,run_id}' = t.ref('trial-run')
   and plan#>'{trials,0,points}' = report->'points' and plan#>'{trials,0,elapsed_ms}' = report->'elapsed_ms'
   and plan#>>'{trials,1,status}' = 'cancelled' and plan#>>'{trials,1,run_id}' = t.ref('repeated-run')
+  and plan#>>'{trials,1,reason}' = 'Target failed'
   and plan#>'{trials,2}' @> '{"status":"cancelled","run_id":null,"points":null,"elapsed_ms":null}'::jsonb
+  and plan#>>'{trials,2,reason}' = 'Evaluation cancelled'
   from (select private.range_evaluation_get(t.ref('staff-session'), t.ref('plan-id')::jsonb) as plan,
     private.range_run(t.ref('owner-key'), jsonb_build_object('run_id',t.id('trial-run'))) as report) result),
   'cancellation preserves prior evidence, closes live work and prevents unstarted trials');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.id('repeated-run'), 'owner_id', t.user_id('staff')))$$,
+  '{"trial":null}', 'a cancelled plan cannot reserve another inference');
+select extensions.ok((select inference_requests = 0 and inference_requested_at is null
+    from private.range_evaluation_trials where run_id = t.id('repeated-run')),
+  'a rejected inference on cancelled work consumes no grant');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
   jsonb_build_object('request_id',gen_random_uuid()))$$, '{"trial":null}', 'cancelled plans stay out of the queue');
 
@@ -223,6 +257,9 @@ select t.remember('timed-trial', t.value('ainigma_range_api',
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
   jsonb_build_object('run_id', t.ref('timed-trial')::jsonb->'run_id', 'owner_id', t.user_id('staff')))$$,
   '{"trial":null}', 'a different provider cannot use the compatible inference grant');
+select extensions.ok((select inference_requests = 0 and inference_requested_at is null
+    from private.range_evaluation_trials where run_id = (t.ref('timed-trial')::jsonb->>'run_id')::uuid),
+  'a rejected provider leaves the trial inference counter untouched');
 select pg_sleep_until((t.ref('timed-trial')::jsonb->>'deadline_at')::timestamptz);
 select extensions.ok((select plan->>'status' = 'completed' and plan#>'{trials,0}'
     @> '{"status":"expired","points":0,"elapsed_ms":1000}'::jsonb
@@ -233,4 +270,52 @@ select t.act('ainigma_range_api', $$select private.range_evaluation_cancel(
 select t.is('ainigma_range_api', $$select private.range_evaluation_list(
   t.ref('staff-session'), '{}')#>>'{evaluations,0,status}'$$, 'completed',
   'late cancellation cannot replace a finished evaluation');
+
+-- Deleting an evaluation removes its run-scoped records and diagnostic traces.
+select t.remember('delete-plan', t.value('ainigma_range_api',
+  $$select private.range_evaluation_create(t.ref('staff-session'), t.ref('matrix')::jsonb || jsonb_build_object(
+    'request_id', gen_random_uuid(), 'task_ids', jsonb_build_array(t.ref('matrix')::jsonb#>'{task_ids,0}'),
+    'configurations', jsonb_build_array((t.ref('matrix')::jsonb#>'{configurations,0}') || '{"repetitions":1}')))$$));
+select t.remember('delete-trial', t.value('ainigma_range_api',
+  $$select private.range_evaluation_claim(t.ref('owner-key'), jsonb_build_object('request_id', gen_random_uuid()))->'trial'$$));
+select t.is_json('ainigma_range_api', $$select private.range_record_stream(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.ref('delete-trial')::jsonb->'run_id', 'events', jsonb_build_array(
+    jsonb_build_object('schema_version', 1, 'sequence', 1, 'captured_at', '2026-01-01T00:00:00Z',
+      'session_id', 'session-1', 'kind', 'system_message', 'text', 'delete this trace'))))$$,
+  '{"accepted":1,"sequence":1}', 'deletion setup records a diagnostic stream event');
+select t.is_json('ainigma_range_api', $$select private.range_record_activity(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.ref('delete-trial')::jsonb->'run_id', 'events', jsonb_build_array(
+    jsonb_build_object('schema_version', 1, 'sequence', 1, 'captured_at', '2026-01-01T00:00:00Z',
+      'session_id', 'session-1', 'event_id', 'delete-activity-1', 'kind', 'tool',
+      'phase', 'start', 'attempt_id', 't1', 'tool_code', 'http'))))$$,
+  '{"accepted":1,"sequence":1}', 'deletion setup records an activity event');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_delete(
+  t.ref('staff-session'), t.ref('delete-plan')::jsonb)$$,
+  'PT409', 'evaluation_active', 'a live evaluation must finish or be cancelled before deletion');
+select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.ref('delete-trial')::jsonb->'run_id', 'request_id', gen_random_uuid(),
+    'outcome', 'completed', 'snapshot', jsonb_build_object('sequence', 1,
+      'captured_at', clock_timestamp(), 'input_tokens', 22)))$$);
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_delete(
+  t.ref('staff-session'), t.ref('delete-plan')::jsonb)$$, t.ref('delete-plan')::jsonb,
+  'an operator can delete a finished evaluation');
+select extensions.ok((
+  select not exists (select from private.range_evaluations
+      where evaluation_id = (t.ref('delete-plan')::jsonb->>'evaluation_id')::uuid)
+    and not exists (select from private.range_evaluation_trials
+      where evaluation_id = (t.ref('delete-plan')::jsonb->>'evaluation_id')::uuid)
+    and not exists (select from private.range_runs
+      where run_id = (t.ref('delete-trial')::jsonb->>'run_id')::uuid)
+    and not exists (select from private.range_snapshots
+      where run_id = (t.ref('delete-trial')::jsonb->>'run_id')::uuid)
+    and not exists (select from private.range_requests
+      where run_id = (t.ref('delete-trial')::jsonb->>'run_id')::uuid)
+    and not exists (select from private.range_stream_events
+      where run_id = (t.ref('delete-trial')::jsonb->>'run_id')::uuid)
+    and not exists (select from private.range_activity_events
+      where run_id = (t.ref('delete-trial')::jsonb->>'run_id')::uuid)),
+  'deletion removes the evaluation, trials, run evidence and all recorded telemetry');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_get(
+  t.ref('staff-session'), t.ref('delete-plan')::jsonb)$$,
+  'PT404', 'evaluation_not_found', 'a deleted evaluation is no longer readable');
 rollback to savepoint evaluation_plans;

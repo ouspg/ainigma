@@ -76,6 +76,47 @@ begin atomic
     'normalizer', 'exact-v1', 'verifier_kind', 'generated', 'max_answer_bytes', 128);
 end;
 
+-- Validate a stored ingress policy. Older approvals omit the newer rate-limit
+-- fields and receive core defaults when the policy is published.
+create function private.range_valid_ingress_policy(p_policy jsonb)
+returns boolean language sql immutable strict set search_path = ''
+begin atomic
+  select private.jsonb_matches_object_shape(p_policy,
+    '{"max_concurrent_sessions":"number","bucket_capacity":"number"}',
+    '{"rate_limit_enabled":"boolean","refill_tokens":"number","refill_period_seconds":"number","rolling_hour_limit":"number","cooldown_initial_seconds":"number","cooldown_second_seconds":"number","cooldown_max_seconds":"number","strike_decay_seconds":"number"}')
+    and private.jsonb_is_nonnegative_integer(p_policy->'max_concurrent_sessions')
+    and p_policy->'max_concurrent_sessions' between '1'::jsonb and '16'::jsonb
+    and private.jsonb_is_nonnegative_integer(p_policy->'bucket_capacity')
+    and p_policy->'bucket_capacity' between '1'::jsonb and '60'::jsonb
+    and (not p_policy ? 'rate_limit_enabled'
+      or jsonb_typeof(p_policy->'rate_limit_enabled') = 'boolean')
+    and (not p_policy ? 'refill_tokens' or (
+      private.jsonb_is_nonnegative_integer(p_policy->'refill_tokens')
+      and p_policy->'refill_tokens' between '1'::jsonb and '60'::jsonb))
+    and (not p_policy ? 'refill_period_seconds' or (
+      private.jsonb_is_nonnegative_integer(p_policy->'refill_period_seconds')
+      and p_policy->'refill_period_seconds' between '1'::jsonb and '3600'::jsonb))
+    and (not p_policy ? 'rolling_hour_limit' or (
+      private.jsonb_is_nonnegative_integer(p_policy->'rolling_hour_limit')
+      and p_policy->'rolling_hour_limit' between '1'::jsonb and '1000'::jsonb))
+    and (not p_policy ? 'cooldown_initial_seconds' or (
+      private.jsonb_is_nonnegative_integer(p_policy->'cooldown_initial_seconds')
+      and p_policy->'cooldown_initial_seconds' between '1'::jsonb and '3600'::jsonb))
+    and (not p_policy ? 'cooldown_second_seconds' or (
+      private.jsonb_is_nonnegative_integer(p_policy->'cooldown_second_seconds')
+      and p_policy->'cooldown_second_seconds' between '1'::jsonb and '7200'::jsonb))
+    and (not p_policy ? 'cooldown_max_seconds' or (
+      private.jsonb_is_nonnegative_integer(p_policy->'cooldown_max_seconds')
+      and p_policy->'cooldown_max_seconds' between '1'::jsonb and '86400'::jsonb))
+    and (not p_policy ? 'strike_decay_seconds' or (
+      private.jsonb_is_nonnegative_integer(p_policy->'strike_decay_seconds')
+      and p_policy->'strike_decay_seconds' between '60'::jsonb and '86400'::jsonb))
+    and coalesce(p_policy->'cooldown_initial_seconds', '5'::jsonb)
+      <= coalesce(p_policy->'cooldown_second_seconds', '15'::jsonb)
+    and coalesce(p_policy->'cooldown_second_seconds', '15'::jsonb)
+      <= coalesce(p_policy->'cooldown_max_seconds', '60'::jsonb);
+end;
+
 -- Validate the stored form independently of the installer. Existing immutable
 -- approvals can omit the ingress policy and already carry an explicit stage.
 create function private.range_valid_http_task(p_task jsonb)
@@ -90,14 +131,7 @@ begin atomic
     and p_task#>'{points,numerator}' between '1'::jsonb and '1000000'::jsonb
     and (p_task->'points') - 'numerator' = '{"denominator":1}'::jsonb
     and private.jsonb_is_nonnegative_integer(p_task#>'{points,denominator}')
-    and (not p_task ? 'ingress_policy' or (
-      private.jsonb_matches_object_shape(p_task->'ingress_policy',
-        '{"max_concurrent_sessions":"number","bucket_capacity":"number"}')
-      and private.jsonb_is_nonnegative_integer(p_task#>'{ingress_policy,max_concurrent_sessions}')
-      and private.jsonb_is_nonnegative_integer(p_task#>'{ingress_policy,bucket_capacity}')
-      and p_task#>'{ingress_policy,max_concurrent_sessions}' between '1'::jsonb and '16'::jsonb
-      and p_task#>'{ingress_policy,bucket_capacity}' between '1'::jsonb and '60'::jsonb
-    ))
+    and (not p_task ? 'ingress_policy' or private.range_valid_ingress_policy(p_task->'ingress_policy'))
     and case when jsonb_array_length(p_task->'stages') between 1 and 64 then (
       select count(*) = count(distinct value->>'stage_key')
         and bool_and(value->>'stage_key' ~ '^[a-z][a-z0-9_-]{0,63}$'
@@ -266,7 +300,9 @@ create table private.range_runs (
   foreign key (profile_id, deadline_at) references private.managed_participants (profile_id, deadline),
   status text not null default 'running' check (status in ('running','completed','cancelled','expired')),
   closed_at timestamptz,
-  check ((closed_at is null) = (status = 'running'))
+  close_reason private.reason_text,
+  check ((closed_at is null) = (status = 'running')),
+  check (close_reason is null or closed_at is not null)
 );
 create index range_runs_expiry_idx on private.range_runs (deadline_at) where status = 'running';
 create index range_runs_release_idx on private.range_runs (release_id);
@@ -290,6 +326,52 @@ create table private.range_snapshots (
   counters jsonb not null,
   primary key (run_id, sequence)
 );
+
+-- Sanitized tool and HTTP activity reported by a harness. These records are
+-- scoring evidence: no commands, URLs, headers, bodies, outputs or errors.
+create table private.range_activity_events (
+  run_id uuid not null references private.range_runs (run_id),
+  sequence bigint not null check (sequence between 1 and 9007199254740991),
+  schema_version integer not null default 1 check (schema_version = 1),
+  captured_at timestamptz not null check (isfinite(captured_at)),
+  received_at timestamptz not null default clock_timestamp(),
+  session_id text not null,
+  event_id text not null,
+  kind text not null check (kind in ('tool', 'http', 'inference')),
+  phase text not null check (phase in ('start', 'end')),
+  payload jsonb not null,
+  primary key (run_id, sequence),
+  unique (run_id, event_id)
+);
+create index range_activity_events_run_idx on private.range_activity_events (run_id, sequence);
+
+-- Optional diagnostics for sanitized conversation, progress and HTTP exchanges.
+-- Kept separate from scoring evidence. Private reasoning is never stored.
+create table private.range_stream_events (
+  run_id uuid not null references private.range_runs (run_id),
+  sequence bigint not null check (sequence between 1 and 9007199254740991),
+  schema_version integer not null default 1 check (schema_version = 1),
+  captured_at timestamptz not null check (isfinite(captured_at)),
+  received_at timestamptz not null default clock_timestamp(),
+  session_id text not null,
+  kind text not null check (
+    kind in (
+      'session_start', 'session_end', 'iteration_start', 'iteration_end',
+      'system_message', 'user_message', 'assistant_thought', 'assistant_message', 'tool_call',
+      'tool_result', 'status', 'http_exchange'
+    )
+  ),
+  iteration integer check (iteration between 0 and 2147483647),
+  tool_call_id text,
+  tool_name text check (tool_name ~ '^[a-z][a-z0-9_-]{0,63}$'),
+  tool_code text check (tool_code in ('shell', 'file', 'browser', 'http', 'mcp', 'delegation', 'other')),
+  outcome text check (outcome in ('success', 'error', 'cancelled', 'denied', 'timeout', 'unknown')),
+  text text,
+  http_exchange jsonb,
+  check ((kind = 'http_exchange') = (http_exchange is not null)),
+  primary key (run_id, sequence)
+);
+create index range_stream_events_run_idx on private.range_stream_events (run_id, sequence);
 
 -- Store the response, never the request. Fingerprints use the original
 -- versioned scoring key even after rotation.

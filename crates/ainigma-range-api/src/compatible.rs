@@ -1,40 +1,97 @@
-//! An operator selects a named, host-provisioned connection. The browser never
-//! supplies an address, credential, or HTTP options to the provider client.
+//! Operator-managed provider connections and bounded SDK calls.
 mod provider;
-mod storage;
+mod settings;
+#[cfg(test)]
+mod settings_tests;
 
 use std::{
-    collections::BTreeMap,
-    env,
-    path::Path,
-    sync::{Arc, RwLock},
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Semaphore;
+use sqlx::{PgPool, types::Json};
+use tokio::{sync::Semaphore, time::timeout};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::{catalog::valid_name, error::Error, model::JsonObject, vault::Vault};
+use crate::tool_calling::{InferenceMessage, InferenceTool, ToolCallingMode};
+use crate::{
+    catalog::{token, valid_model_id, valid_name},
+    error::Error,
+    model::{JsonObject, present, present_object},
+    vault::private_connection,
+};
+use provider::Authorized;
 pub use provider::Completion;
-use provider::Profile;
-use storage::{Entry, Storage};
+pub use settings::{ConnectionSettings, ModelDefaults};
+
+const MAX_MODELS: usize = 256;
+
+fn default_base() -> String {
+    async_openai::config::OPENAI_API_BASE.to_owned()
+}
 
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CompatibleCommand {
-    Save {
-        #[schema(pattern = "^[a-z0-9][a-z0-9._-]{0,31}$")]
+    Create {
         profile: String,
-        #[schema(pattern = "^[a-zA-Z0-9+._()-](?:[a-zA-Z0-9 +._()-]{0,126}[a-zA-Z0-9+._()-])?$")]
         name: String,
+        /// Defaults to the OpenAI SDK base URL, https://api.openai.com/v1.
+        #[serde(default = "default_base")]
+        #[schema(max_length = 512)]
+        base_url: String,
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false, write_only, max_length = 4096)]
+        api_key: Option<String>,
+        #[serde(default, deserialize_with = "settings::connection")]
+        connection: ConnectionSettings,
+        #[serde(default, deserialize_with = "settings::headers")]
+        #[schema(write_only)]
+        headers: BTreeMap<String, String>,
+    },
+    ConfigureEndpoint {
+        profile: String,
+        /// Revision seen when the editor opened. Stale edits return a conflict.
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false)]
+        expected_revision: Option<Uuid>,
+        name: String,
+        /// Omit to keep existing connection settings. An empty object resets them.
+        #[serde(default, deserialize_with = "present_object")]
+        #[schema(nullable = false)]
+        connection: Option<ConnectionSettings>,
+        /// Preserve omitted headers, set strings and remove null entries.
+        #[serde(default, deserialize_with = "settings::headers")]
+        #[schema(write_only)]
+        headers: BTreeMap<String, Option<String>>,
+    },
+    Rotate {
+        profile: String,
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false, write_only, max_length = 4096)]
+        api_key: Option<String>,
     },
     Refresh {
-        #[schema(pattern = "^[a-z0-9][a-z0-9._-]{0,31}$")]
         profile: String,
     },
+    ConfigureModel {
+        profile: String,
+        /// Revision seen when the editor opened. Stale edits return a conflict.
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false)]
+        expected_revision: Option<Uuid>,
+        model: String,
+        #[schema(max_items = 16)]
+        efforts: Vec<String>,
+        /// Omit to keep existing defaults. An empty object resets them.
+        #[serde(default, deserialize_with = "present_object")]
+        #[schema(nullable = false)]
+        defaults: Option<ModelDefaults>,
+    },
     Remove {
-        #[schema(pattern = "^[a-z0-9][a-z0-9._-]{0,31}$")]
         profile: String,
     },
 }
@@ -53,8 +110,14 @@ pub struct CompatibleCatalog {
 pub struct CompatibleProfile {
     #[schema(pattern = "^[a-z0-9][a-z0-9._-]{0,31}$")]
     pub id: String,
+    #[schema(required = false, read_only)]
+    pub revision: Uuid,
     #[schema(max_length = 512)]
     pub base_url: String,
+    #[schema(required = false)]
+    pub connection: ConnectionSettings,
+    #[schema(required = false, max_items = 16)]
+    pub header_names: Vec<String>,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
@@ -79,6 +142,8 @@ pub struct CompatibleModel {
     pub name: String,
     #[schema(max_items = 16)]
     pub efforts: Vec<String>,
+    #[schema(required = false)]
+    pub defaults: ModelDefaults,
 }
 
 #[derive(Clone, Default)]
@@ -86,228 +151,457 @@ pub struct Service(Option<Arc<Host>>);
 
 struct Host {
     owner: Uuid,
-    vault: Vault,
-    profiles: BTreeMap<String, Profile>,
-    storage: Storage,
-    entries: RwLock<Arc<Vec<Entry>>>,
-    writer: Arc<Semaphore>,
+    db: PgPool,
+    allow_loopback: bool,
     requests: Semaphore,
     chat: crate::chat::Turns,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    profile: String,
+    name: String,
+    base_url: String,
+    models: Vec<String>,
+    efforts: BTreeMap<String, Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "settings::connection",
+        skip_serializing_if = "ConnectionSettings::is_empty"
+    )]
+    connection: ConnectionSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    header_names: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    model_defaults: BTreeMap<String, ModelDefaults>,
+    #[serde(skip_serializing)]
+    revision: Uuid,
+}
+
+impl Entry {
+    fn for_edit(existing: Option<&Self>, expected_revision: Option<Uuid>) -> Result<Self, Error> {
+        if expected_revision
+            .is_some_and(|expected| existing.is_none_or(|entry| entry.revision != expected))
+        {
+            return Err(Error::Conflict);
+        }
+        existing.cloned().ok_or(Error::NotFound)
+    }
+
+    fn provider(&self) -> String {
+        format!("compatible-{}", self.profile)
+    }
+
+    fn efforts(&self, model: &str) -> &[String] {
+        self.efforts.get(model).map_or(&[], Vec::as_slice)
+    }
+
+    fn valid(&self) -> bool {
+        token(&self.profile, 32, b"._-")
+            && valid_name(&self.name)
+            && self.connection.valid()
+            && self.header_names.len() <= 16
+            && self.header_names.is_sorted_by(|a, b| a < b)
+            && self
+                .header_names
+                .iter()
+                .all(|name| settings::valid_header_name(name))
+            && provider::valid_models(&self.models)
+            && self.efforts.len() <= MAX_MODELS
+            && self.efforts.iter().all(|(id, values)| {
+                let mut seen = BTreeSet::new();
+                valid_model_id(id)
+                    && values.len() <= 16
+                    && values.iter().all(|v| token(v, 32, b"_-") && seen.insert(v))
+            })
+            && self.model_defaults.len() <= MAX_MODELS
+            && self
+                .model_defaults
+                .iter()
+                .all(|(id, defaults)| valid_model_id(id) && defaults.valid(self.efforts(id)))
+    }
+
+    fn configure_model(
+        &mut self,
+        model: String,
+        efforts: Vec<String>,
+        defaults: Option<ModelDefaults>,
+    ) -> Result<(), Error> {
+        if !self.models.contains(&model) {
+            return Err(Error::InvalidInput);
+        }
+        if let Some(defaults) = defaults {
+            if defaults == ModelDefaults::default() {
+                self.model_defaults.remove(&model);
+            } else {
+                self.model_defaults.insert(model.clone(), defaults);
+            }
+        }
+        if efforts.is_empty() {
+            self.efforts.remove(&model);
+        } else {
+            self.efforts.insert(model, efforts);
+        }
+        // Keep settings across temporary discovery gaps. Only reclaim space
+        // for an active model when a settings map would exceed its quota.
+        if self.efforts.len() > MAX_MODELS || self.model_defaults.len() > MAX_MODELS {
+            let active: BTreeSet<_> = self.models.iter().collect();
+            self.efforts.retain(|id, _| active.contains(id));
+            self.model_defaults.retain(|id, _| active.contains(id));
+        }
+        self.valid().then_some(()).ok_or(Error::InvalidInput)
+    }
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Credential {
     base_url: String,
-    api_key: String,
+    // An explicitly keyless endpoint still needs a complete Vault envelope.
+    #[serde(deserialize_with = "Option::deserialize")]
+    api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    headers: BTreeMap<String, String>,
 }
 
 impl Credential {
-    fn parse(value: &str, profile: &Profile) -> Result<Self, Error> {
+    fn decode(raw: &str, entry: &Entry) -> Result<Self, Error> {
         let JsonObject(stored): JsonObject<Self> =
-            serde_json::from_str(value).map_err(|_| Error::InvalidInput)?;
-        if stored.base_url != profile.base_url() {
-            return Err(Error::Conflict);
+            serde_json::from_str(raw).map_err(|_| Error::Unavailable)?;
+        if stored.base_url != entry.base_url || !stored.headers.keys().eq(entry.header_names.iter())
+        {
+            return Err(Error::Unavailable);
         }
+        stored.validate().map_err(|_| Error::Unavailable)?;
         Ok(stored)
     }
-}
 
-/// A host can only provision a declared endpoint. Re-running after a lost
-/// response is safe, and rotation cannot change the approved destination.
-pub async fn provision(
-    vault: &Vault,
-    owner: Uuid,
-    id: &str,
-    key: String,
-    rotate: bool,
-) -> Result<(), Error> {
-    let path = env::var_os("RANGE_COMPATIBLE_FILE").ok_or(Error::InvalidInput)?;
-    let profile = Storage::approved(Path::new(&path), owner, id)?;
-    provider::validate_key(&key)?;
-    let provider = format!("compatible-{id}");
-    let previous = vault.read(owner, &provider).await?;
-    if let Some(raw) = &previous {
-        let stored = Credential::parse(raw, &profile)?;
-        if stored.api_key == key {
-            return Ok(());
+    fn patch_headers(&mut self, headers: BTreeMap<String, Option<String>>) -> Result<(), Error> {
+        // A single patch can replace all sixteen names with sixteen new ones.
+        if headers.len() > 32 {
+            return Err(Error::InvalidInput);
         }
-        if !rotate {
-            return Err(Error::Conflict);
+        for (name, value) in headers {
+            if let Some(value) = value {
+                self.headers.insert(name, value);
+            } else {
+                self.headers.remove(&name);
+            }
         }
-    } else if rotate {
-        return Err(Error::NotFound);
+        Ok(())
     }
-    let value = serde_json::to_string(&Credential {
-        base_url: profile.base_url().to_owned(),
-        api_key: key,
-    })
-    .map_err(|_| Error::Internal)?;
-    if !vault
-        .write(owner, &provider, &value, previous.as_deref())
-        .await?
-    {
-        return Err(Error::Conflict);
+
+    fn validate(&self) -> Result<(), Error> {
+        if let Some(key) = &self.api_key {
+            provider::validate_key(key)?;
+        }
+        settings::validate_headers(&self.headers)
     }
-    if vault.read(owner, &provider).await?.as_ref() != Some(&value) {
-        return Err(Error::Unavailable);
+
+    fn encode(&self) -> Result<String, Error> {
+        self.validate()?;
+        let secret = serde_json::to_string(self).map_err(|_| Error::Internal)?;
+        // JSON escaping can increase the size beyond the Vault envelope bound.
+        if secret.len() > 16 * 1024 {
+            return Err(Error::InvalidInput);
+        }
+        Ok(secret)
     }
-    Ok(())
 }
 
 impl Host {
-    async fn authorized(&self, id: &str, profile: &Profile) -> Result<provider::Authorized, Error> {
-        let raw = self
-            .vault
-            .read(self.owner, &format!("compatible-{id}"))
-            .await?
+    async fn entries(&self) -> Result<Vec<Entry>, Error> {
+        timeout(Duration::from_secs(3), async {
+            let Json(entries): Json<Vec<Entry>> =
+                sqlx::query_scalar("select private.range_compatible_list($1)")
+                    .bind(self.owner)
+                    .fetch_one(&self.db)
+                    .await
+                    .map_err(Error::from)?;
+            if entries.len() > 8 || !entries.iter().all(Entry::valid) {
+                return Err(Error::Unavailable);
+            }
+            Ok(entries)
+        })
+        .await
+        .map_err(|_| Error::Unavailable)?
+    }
+
+    async fn credential(&self, entry: &Entry) -> Result<Credential, Error> {
+        timeout(Duration::from_secs(4), async {
+            let mut conn = private_connection(&self.db).await?;
+            // Both STABLE functions see the same statement snapshot. Never
+            // pair an older model/tenant selection with rotated credentials.
+            let raw = sqlx::query_scalar::<_, Option<String>>(
+                "select case when exists (
+                    select from jsonb_array_elements(private.range_compatible_list($1)) as endpoint
+                    where endpoint->>'profile' = $2 and (endpoint->>'revision')::uuid = $3
+                ) then private.range_provider_read($1, $4) end",
+            )
+            .bind(self.owner)
+            .bind(&entry.profile)
+            .bind(entry.revision)
+            .bind(entry.provider())
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|_| Error::Unavailable)?
             .ok_or(Error::Unavailable)?;
-        let stored = Credential::parse(&raw, profile).map_err(|_| Error::Unavailable)?;
-        profile
-            .authorize(stored.api_key)
-            .map_err(|_| Error::Unavailable)
+            Credential::decode(&raw, entry)
+        })
+        .await
+        .map_err(|_| Error::Unavailable)?
     }
 
-    fn snapshot(&self) -> Result<Arc<Vec<Entry>>, Error> {
-        self.entries
-            .read()
-            .map(|state| Arc::clone(&state))
-            .map_err(|_| Error::Internal)
+    async fn discover(&self, entry: &mut Entry, credential: &Credential) -> Result<(), Error> {
+        let _slot = self.requests.try_acquire().map_err(|_| Error::Throttled)?;
+        entry.models = Authorized::new(&entry.connection, credential, self.allow_loopback)?
+            .discover()
+            .await?;
+        Ok(())
     }
 
-    fn catalog(&self, entries: &[Entry]) -> CompatibleCatalog {
-        CompatibleCatalog {
-            profiles: self
-                .profiles
-                .iter()
-                .map(|(id, profile)| CompatibleProfile {
-                    id: id.clone(),
-                    base_url: profile.base_url().to_owned(),
-                })
-                .collect(),
-            endpoints: entries
-                .iter()
-                .map(|entry| {
-                    let profile = &self.profiles[&entry.profile];
-                    CompatibleEndpoint {
-                        id: format!("compatible-{}", entry.profile),
-                        name: entry.name.clone(),
-                        profile: entry.profile.clone(),
-                        models: entry
-                            .models
-                            .iter()
-                            .map(|id| CompatibleModel {
-                                id: id.clone(),
-                                name: id.clone(),
-                                efforts: profile.efforts(id).to_vec(),
-                            })
-                            .collect(),
-                    }
-                })
-                .collect(),
+    async fn connect(
+        &self,
+        session: &str,
+        mut entry: Entry,
+        expected: Option<Uuid>,
+        credential: Credential,
+    ) -> Result<(), Error> {
+        let secret = credential.encode()?;
+        entry.header_names = credential.headers.keys().cloned().collect();
+        if entry.base_url != credential.base_url || !entry.valid() {
+            return Err(Error::InvalidInput);
         }
+        self.discover(&mut entry, &credential).await?;
+        self.save(session, &entry, expected, Some(secret)).await
+    }
+
+    async fn save(
+        &self,
+        session: &str,
+        entry: &Entry,
+        expected: Option<Uuid>,
+        secret: Option<String>,
+    ) -> Result<(), Error> {
+        let saved = timeout(Duration::from_secs(3), async {
+            let mut conn = private_connection(&self.db).await?;
+            // Resolve the still-live session in the same statement as the write.
+            sqlx::query_scalar::<_, bool>(
+                "select private.range_compatible_save(
+                    (private.range_session($1, '{}'::jsonb)->>'user_id')::uuid,$2,$3,$4)",
+            )
+            .bind(session)
+            .bind(Json(entry))
+            .bind(secret)
+            .bind(expected)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(Error::from)
+        })
+        .await
+        .map_err(|_| Error::Unavailable)??;
+        if !saved {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    async fn remove(&self, session: &str, entry: &Entry) -> Result<(), Error> {
+        let removed = timeout(Duration::from_secs(3), async {
+            let mut conn = private_connection(&self.db).await?;
+            sqlx::query_scalar::<_, bool>(
+                "select private.range_compatible_remove(
+                    (private.range_session($1, '{}'::jsonb)->>'user_id')::uuid,$2,$3)",
+            )
+            .bind(session)
+            .bind(&entry.profile)
+            .bind(entry.revision)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(Error::from)
+        })
+        .await
+        .map_err(|_| Error::Unavailable)??;
+        if !removed {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+}
+
+fn catalog(entries: Vec<Entry>) -> CompatibleCatalog {
+    CompatibleCatalog {
+        profiles: entries
+            .iter()
+            .map(|entry| CompatibleProfile {
+                id: entry.profile.clone(),
+                revision: entry.revision,
+                base_url: entry.base_url.clone(),
+                connection: entry.connection.clone(),
+                header_names: entry.header_names.clone(),
+            })
+            .collect(),
+        endpoints: entries
+            .into_iter()
+            .map(|entry| CompatibleEndpoint {
+                id: entry.provider(),
+                name: entry.name,
+                profile: entry.profile,
+                models: entry
+                    .models
+                    .into_iter()
+                    .map(|id| CompatibleModel {
+                        efforts: entry.efforts.get(&id).cloned().unwrap_or_default(),
+                        defaults: entry.model_defaults.get(&id).cloned().unwrap_or_default(),
+                        name: id.clone(),
+                        id,
+                    })
+                    .collect(),
+            })
+            .collect(),
     }
 }
 
 impl Service {
-    pub fn from_env(owner: Option<Uuid>, vault: Vault) -> Result<Self, &'static str> {
-        let Some(path) = env::var_os("RANGE_COMPATIBLE_FILE") else {
-            return Ok(Self::default());
-        };
-        let owner = owner.ok_or("RANGE_COMPATIBLE_FILE requires RANGE_CATALOG_OWNER")?;
-        Self::open(Path::new(&path), owner, vault)
-            .map_err(|_| "invalid or inaccessible compatible profiles or endpoint state")
+    pub fn new(owner: Option<Uuid>, db: PgPool, allow_loopback: bool) -> Self {
+        Self(owner.map(|owner| {
+            Arc::new(Host {
+                owner,
+                db,
+                allow_loopback,
+                requests: Semaphore::new(4),
+                chat: crate::chat::Turns::default(),
+            })
+        }))
     }
 
-    fn open(path: &Path, owner: Uuid, vault: Vault) -> Result<Self, Error> {
-        let (storage, profiles) = Storage::open(path, owner)?;
-        let entries = storage.load(owner, &profiles)?;
-        Ok(Self(Some(Arc::new(Host {
-            owner,
-            vault,
-            profiles,
-            storage,
-            entries: RwLock::new(Arc::new(entries)),
-            writer: Arc::new(Semaphore::new(1)),
-            requests: Semaphore::new(4),
-            chat: crate::chat::Turns::default(),
-        }))))
-    }
-
-    fn host(&self, user: Uuid) -> Result<&Arc<Host>, Error> {
+    fn host(&self, user: Uuid) -> Result<&Host, Error> {
         self.0
-            .as_ref()
+            .as_deref()
             .filter(|host| host.owner == user)
             .ok_or(Error::Forbidden)
     }
 
-    pub fn list(&self, user: Uuid) -> Result<Option<CompatibleCatalog>, Error> {
+    pub async fn list(&self, user: Uuid) -> Result<Option<CompatibleCatalog>, Error> {
         if self.0.is_none() {
             return Ok(None);
         }
-        let host = self.host(user)?;
-        Ok(Some(host.catalog(&host.snapshot()?)))
+        Ok(Some(catalog(self.host(user)?.entries().await?)))
     }
 
     pub async fn apply(
         &self,
         user: Uuid,
+        session: &str,
         command: CompatibleCommand,
     ) -> Result<CompatibleCatalog, Error> {
         let host = self.host(user)?;
-        let before = host.snapshot()?;
-        let (id, name) = match command {
-            CompatibleCommand::Save { profile, name } => {
-                if !valid_name(&name) {
-                    return Err(Error::InvalidInput);
-                }
-                (profile, Some(name))
-            }
-            CompatibleCommand::Refresh { profile } => {
-                let entry = before
-                    .iter()
-                    .find(|e| e.profile == profile)
-                    .ok_or(Error::NotFound)?;
-                (profile, Some(entry.name.clone()))
-            }
-            CompatibleCommand::Remove { profile } => (profile, None),
+        let profile = match &command {
+            CompatibleCommand::Create { profile, .. }
+            | CompatibleCommand::ConfigureEndpoint { profile, .. }
+            | CompatibleCommand::Rotate { profile, .. }
+            | CompatibleCommand::Refresh { profile }
+            | CompatibleCommand::ConfigureModel { profile, .. }
+            | CompatibleCommand::Remove { profile } => profile,
         };
-        let profile = host.profiles.get(&id).ok_or(Error::InvalidInput)?;
-        let mut next = before.as_ref().clone();
-        next.retain(|entry| entry.profile != id);
-        if let Some(name) = name {
-            let _slot = host.requests.try_acquire().map_err(|_| Error::Throttled)?;
-            let models = host.authorized(&id, profile).await?.discover().await?;
-            next.push(Entry {
-                profile: id,
-                base_url: profile.base_url().to_owned(),
+        if !token(profile, 32, b"._-") {
+            return Err(Error::InvalidInput);
+        }
+        let entries = host.entries().await?;
+        let existing = entries.iter().find(|entry| entry.profile == *profile);
+        match command {
+            CompatibleCommand::Create {
+                profile,
                 name,
-                models,
-            });
-            next.sort_by(|a, b| a.profile.cmp(&b.profile));
+                base_url,
+                api_key,
+                connection,
+                headers,
+            } => {
+                let base_url = base_url.trim().trim_end_matches('/').to_owned();
+                let credential = Credential {
+                    base_url: base_url.clone(),
+                    api_key,
+                    headers,
+                };
+                if let Some(entry) = existing {
+                    if entry.name != name
+                        || entry.base_url != base_url
+                        || entry.connection != connection
+                        || host.credential(entry).await? != credential
+                    {
+                        return Err(Error::Conflict);
+                    }
+                    return Ok(catalog(entries));
+                }
+                if entries.len() >= 8 {
+                    return Err(Error::Conflict);
+                }
+                let entry = Entry {
+                    profile,
+                    name,
+                    base_url,
+                    models: Vec::new(),
+                    efforts: BTreeMap::new(),
+                    connection,
+                    header_names: Vec::new(),
+                    model_defaults: BTreeMap::new(),
+                    revision: Uuid::nil(),
+                };
+                host.connect(session, entry, None, credential).await?;
+            }
+            CompatibleCommand::ConfigureEndpoint {
+                name,
+                expected_revision,
+                connection,
+                headers,
+                ..
+            } => {
+                let mut entry = Entry::for_edit(existing, expected_revision)?;
+                let mut credential = host.credential(&entry).await?;
+                let expected = entry.revision;
+                entry.name = name;
+                if let Some(connection) = connection {
+                    entry.connection = connection;
+                }
+                credential.patch_headers(headers)?;
+                host.connect(session, entry, Some(expected), credential)
+                    .await?;
+            }
+            CompatibleCommand::Rotate { api_key, .. } => {
+                let entry = existing.ok_or(Error::NotFound)?;
+                let mut credential = host.credential(entry).await?;
+                credential.api_key = api_key;
+                host.connect(session, entry.clone(), Some(entry.revision), credential)
+                    .await?;
+            }
+            CompatibleCommand::Refresh { .. } => {
+                let mut entry = existing.cloned().ok_or(Error::NotFound)?;
+                let credential = host.credential(&entry).await?;
+                host.discover(&mut entry, &credential).await?;
+                host.save(session, &entry, Some(entry.revision), None)
+                    .await?;
+            }
+            CompatibleCommand::ConfigureModel {
+                model,
+                expected_revision,
+                efforts,
+                defaults,
+                ..
+            } => {
+                let mut entry = Entry::for_edit(existing, expected_revision)?;
+                entry.configure_model(model, efforts, defaults)?;
+                host.save(session, &entry, Some(entry.revision), None)
+                    .await?;
+            }
+            CompatibleCommand::Remove { .. } => {
+                if let Some(entry) = existing {
+                    host.remove(session, entry).await?;
+                }
+            }
         }
-
-        // A late discovery cannot silently undo a concurrent removal or rename.
-        // Keep the writer permit in the worker if the HTTP caller disconnects.
-        let writer = Arc::clone(&host.writer)
-            .try_acquire_owned()
-            .map_err(|_| Error::Conflict)?;
-        if !Arc::ptr_eq(&before, &host.snapshot()?) {
-            return Err(Error::Conflict);
-        }
-        let host = Arc::clone(host);
-        tokio::task::spawn_blocking(move || {
-            let _writer = writer;
-            host.storage.replace(host.owner, &next)?;
-            let next = Arc::new(next);
-            *host.entries.write().map_err(|_| Error::Internal)? = Arc::clone(&next);
-            // After rename the live view must track the visible file even if
-            // durability cannot be confirmed. A retry can confirm it again.
-            host.storage.sync()?;
-            Ok(host.catalog(&next))
-        })
-        .await
-        .map_err(|_| Error::Internal)?
+        host.entries().await.map(catalog)
     }
 
     /// One in-flight turn per owner, twelve turns per minute and no duplicate
@@ -332,27 +626,62 @@ impl Service {
         let id = provider
             .strip_prefix("compatible-")
             .ok_or(Error::InvalidInput)?;
-        let profile = host.profiles.get(id).ok_or(Error::NotFound)?;
-        let enabled = host
-            .snapshot()?
-            .iter()
-            .any(|entry| entry.profile == id && entry.models.iter().any(|m| m == model));
-        if !enabled {
-            return Err(Error::NotFound);
-        }
-        if effort.is_some_and(|value| !profile.efforts(model).iter().any(|e| e == value))
-            || prompt.len() > 32768
-            || prompt.trim().is_empty()
-        {
+        if prompt.len() > 32768 || prompt.trim().is_empty() {
             return Err(Error::InvalidInput);
         }
         let _slot = host.requests.try_acquire().map_err(|_| Error::Throttled)?;
-        host.authorized(id, profile)
+        let entry = host
+            .entries()
             .await?
-            .complete(model, prompt, effort)
+            .into_iter()
+            .find(|entry| entry.profile == id && entry.models.iter().any(|m| m == model))
+            .ok_or(Error::NotFound)?;
+        if effort.is_some_and(|value| !entry.efforts(model).iter().any(|e| e == value)) {
+            return Err(Error::InvalidInput);
+        }
+        let credential = host.credential(&entry).await?;
+        let fallback = ModelDefaults::default();
+        let defaults = entry.model_defaults.get(model).unwrap_or(&fallback);
+        Authorized::new(&entry.connection, &credential, host.allow_loopback)?
+            .complete(model, prompt, defaults, effort)
+            .await
+    }
+
+    /// One structured tool-capable completion. Messages and MCP-style tool
+    /// definitions come only from the runner-owned private inference channel.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn complete_chat(
+        &self,
+        user: Uuid,
+        provider: &str,
+        mode: ToolCallingMode,
+        model: &str,
+        messages: &[InferenceMessage],
+        tools: &[InferenceTool],
+        effort: Option<&str>,
+    ) -> Result<Completion, Error> {
+        let host = self.host(user)?;
+        let id = provider
+            .strip_prefix("compatible-")
+            .ok_or(Error::InvalidInput)?;
+        if messages.is_empty() || messages.len() > 64 || tools.len() > 16 {
+            return Err(Error::InvalidInput);
+        }
+        let _slot = host.requests.try_acquire().map_err(|_| Error::Throttled)?;
+        let entry = host
+            .entries()
+            .await?
+            .into_iter()
+            .find(|entry| entry.profile == id && entry.models.iter().any(|m| m == model))
+            .ok_or(Error::NotFound)?;
+        if effort.is_some_and(|value| !entry.efforts(model).iter().any(|e| e == value)) {
+            return Err(Error::InvalidInput);
+        }
+        let credential = host.credential(&entry).await?;
+        let fallback = ModelDefaults::default();
+        let defaults = entry.model_defaults.get(model).unwrap_or(&fallback);
+        Authorized::new(&entry.connection, &credential, host.allow_loopback)?
+            .complete_chat(mode, model, messages, tools, defaults, effort)
             .await
     }
 }
-
-#[cfg(test)]
-mod tests;

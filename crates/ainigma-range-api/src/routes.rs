@@ -33,7 +33,7 @@ use uuid::Uuid;
 
 use crate::{
     App,
-    auth::{self, Agent, LoginOrigin, Operator, OperatorOrAgent},
+    auth::{self, Agent, LoginOrigin, Operator, OperatorOrAgent, Runner},
     benchmark::{Benchmark, Selection},
     catalog::Catalog,
     chat::{ChatCommand, ChatResult},
@@ -59,12 +59,14 @@ enum Access {
     LoginOrigin,
     Operator,
     Agent,
+    Runner,
     OperatorOrAgent,
 }
 
 impl Access {
     fn security(&self, method: &Method) -> Option<Vec<SecurityRequirement>> {
         let agent = || SecurityRequirement::new("agent", [] as [&str; 0]);
+        let runner = || SecurityRequirement::new("runner", [] as [&str; 0]);
         let operator = || {
             let session = SecurityRequirement::new("session", [] as [&str; 0])
                 .add("refresh", [] as [&str; 0]);
@@ -78,6 +80,7 @@ impl Access {
             Self::LoginOrigin => None,
             Self::Operator => Some(vec![operator()]),
             Self::Agent => Some(vec![agent()]),
+            Self::Runner => Some(vec![runner()]),
             Self::OperatorOrAgent => Some(vec![agent(), operator()]),
         }
     }
@@ -98,6 +101,14 @@ impl Access {
                 "security comes from the route guard"
             );
             operation.security = self.security(&method);
+        }
+        // A single diagnostic event can include two escaped body previews and
+        // two bounded header lists. Structured evaluation inference carries a
+        // bounded tool conversation and its tool definitions.
+        if route.1.paths.contains_key("/v1/stream")
+            || route.1.paths.contains_key("/v1/evaluations/inference")
+        {
+            route.2 = route.2.layer(DefaultBodyLimit::max(192 * 1024));
         }
         if matches!(self, Self::Operator | Self::OperatorOrAgent) {
             route.2 = route.2.layer(middleware::from_fn(auth::authenticate));
@@ -120,18 +131,27 @@ pub fn api() -> (Router<App>, openapi::OpenApi) {
         LoginOrigin => [login],
         Operator => [
             session, logout, catalog, catalog_connection, catalog_chat, compatible_endpoint,
-            publish, agent, list_agents, agent_detail, disable_agent,
+            publish, publish_selection, agent, list_agents, agent_detail, disable_agent,
             issue_key, rotate_key, revoke_key, activity, cancel_run, standings, benchmark,
-            challenges, releases, assign_run, evidence,
+            challenges, releases, assign_run, evidence, run_stream, run_telemetry,
             create_evaluation, list_evaluations, evaluation_detail, cancel_evaluation,
+            delete_evaluation,
         ],
-        Agent => [start, target, issue_ingress_ticket, submit, snapshot, close, claim_evaluation, evaluation_inference],
+        Agent => [
+            start, target, issue_ingress_ticket, submit, snapshot, close, claim_evaluation,
+            evaluation_inference, record_stream, record_activity,
+        ],
+        Runner => [runner_lease, runner_heartbeat, runner_release],
         OperatorOrAgent => [run],
     };
     spec.info.license = None;
     let components = spec.components.get_or_insert_default();
     components.add_security_scheme(
         "agent",
+        SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+    );
+    components.add_security_scheme(
+        "runner",
         SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
     );
     components.add_security_scheme(
@@ -180,7 +200,11 @@ fn allows_query(request: &Request) -> bool {
             && (matches!(path, "/v1/agents" | "/v1/releases" | "/v1/challenges")
                 || path
                     .strip_prefix("/v1/runs/")
-                    .and_then(|path| path.strip_suffix("/evidence"))
+                    .and_then(|path| {
+                        path.strip_suffix("/evidence")
+                            .or_else(|| path.strip_suffix("/stream"))
+                            .or_else(|| path.strip_suffix("/telemetry"))
+                    })
                     .is_some_and(|id| canonical_uuid(id).is_ok())
                 || path
                     .strip_prefix("/v1/agents/")
@@ -281,6 +305,18 @@ async fn call<T: DeserializeOwned + Send + Unpin + 'static>(
     Ok(Json(result))
 }
 
+async fn runner_call<T: DeserializeOwned + Send + Unpin + 'static>(
+    db: &PgPool,
+    sql: &'static str,
+    body: impl Serialize + Send + Sync,
+) -> Result<Json<T>, Error> {
+    let query = sqlx::query_scalar::<_, DbJson<T>>(sql).bind(DbJson(body));
+    let DbJson(result) = timeout(Duration::from_secs(5), query.fetch_one(db))
+        .await
+        .map_err(|_| Error::Unavailable)??;
+    Ok(Json(result))
+}
+
 #[derive(Deserialize)]
 struct Identity {
     user_id: Uuid,
@@ -373,14 +409,14 @@ async fn catalog(
         Some(manager) => manager.catalog().await?,
         None => Catalog::load(app.catalog_file).await?,
     };
-    if let Some(data) = app.compatible.list(operator.user_id)? {
+    if let Some(data) = app.compatible.list(operator.user_id).await? {
         catalog.add_endpoints(data)?;
     }
     revalidate(&app.db, &token, operator.user_id).await?;
     Ok(Json(catalog))
 }
 
-/// Discover models and manage a host-provisioned connection as its owner.
+/// Discover models and manage an OpenAI-compatible connection as its owner.
 #[utoipa::path(post, path = "/v1/catalog/compatible", request_body = CompatibleCommand, responses((status = 200, description = "Success", body = CompatibleCatalog), Error))]
 async fn compatible_endpoint(
     State(app): State<App>,
@@ -389,7 +425,7 @@ async fn compatible_endpoint(
 ) -> Result<Json<CompatibleCatalog>, Error> {
     let owner = live_operator(&app.db, &token).await?.user_id;
     app.catalog_access.authorize(owner)?;
-    let result = app.compatible.apply(owner, command).await;
+    let result = app.compatible.apply(owner, &token, command).await;
     live_operator(&app.db, &token).await?;
     result.map(Json)
 }
@@ -507,6 +543,29 @@ async fn publish(
     }
     let published: Json<Published> =
         call(&app.db, "select private.range_publish($1,$2)", &token, body).await?;
+    published.validate()?;
+    Ok(published)
+}
+
+/// Publish selected task versions from a registered inventory. The database pins the content and computes its release digest.
+#[utoipa::path(post, path = "/v1/publish-selection", request_body = PublishSelection, responses((status = 200, description = "Success", body = Published), Error))]
+async fn publish_selection(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<PublishSelection>,
+) -> Result<Json<Published>, Error> {
+    if !ainigma_range_api::hex_digest(&body.manifest_digest)
+        || !(1..=64).contains(&body.task_keys.len())
+    {
+        return Err(Error::InvalidInput);
+    }
+    let published: Json<Published> = call(
+        &app.db,
+        "select private.range_publish_selection($1,$2)",
+        &token,
+        body,
+    )
+    .await?;
     published.validate()?;
     Ok(published)
 }
@@ -679,6 +738,21 @@ async fn cancel_evaluation(
     .await
 }
 
+#[utoipa::path(post, path = "/v1/evaluations/delete", request_body = EvaluationId, responses((status = 200, description = "Success", body = EvaluationId), Error))]
+async fn delete_evaluation(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(JsonObject(input)): Input<JsonObject<EvaluationId>>,
+) -> Result<Json<EvaluationId>, Error> {
+    call(
+        &app.db,
+        "select private.range_evaluation_delete($1,$2)",
+        &token,
+        input,
+    )
+    .await
+}
+
 /// Claim at most one assignment with the agent's own credentials. Retry with the same request ID.
 #[utoipa::path(post, path = "/v1/evaluations/claim", request_body = EvaluationClaim, responses((status = 200, description = "Success", body = EvaluationAssignment), Error))]
 async fn claim_evaluation(
@@ -703,9 +777,7 @@ async fn evaluation_inference(
     Agent(token): Agent,
     Input(JsonObject(input)): Input<JsonObject<EvaluationInference>>,
 ) -> Result<Json<Completion>, Error> {
-    if input.prompt.trim().is_empty() || input.prompt.len() > 15_000 {
-        return Err(Error::InvalidInput);
-    }
+    input.validate()?;
     let owner = app.catalog_access.owner.ok_or(Error::Forbidden)?;
     let Json(assignment): Json<EvaluationAssignment> = call(
         &app.db,
@@ -719,19 +791,67 @@ async fn evaluation_inference(
         .try_into()
         .map_err(|_| Error::Closed)?;
     let config = trial.configuration;
-    timeout(
-        remaining,
-        app.compatible.complete(
-            owner,
-            &config.provider,
-            &config.model,
-            &input.prompt,
-            config.effort.as_deref(),
-        ),
-    )
+    timeout(remaining, async {
+        match (&input.prompt, &input.messages) {
+            (Some(prompt), None) => {
+                app.compatible
+                    .complete(
+                        owner,
+                        &config.provider,
+                        &config.model,
+                        prompt,
+                        config.effort.as_deref(),
+                    )
+                    .await
+            }
+            (None, Some(messages)) => {
+                app.compatible
+                    .complete_chat(
+                        owner,
+                        &config.provider,
+                        config.tool_calling,
+                        &config.model,
+                        messages,
+                        input.tools.as_deref().unwrap_or(&[]),
+                        config.effort.as_deref(),
+                    )
+                    .await
+            }
+            _ => Err(Error::InvalidInput),
+        }
+    })
     .await
     .map_err(|_| Error::Closed)?
     .map(Json)
+}
+
+/// Lease one queued evaluation agent to the authenticated trusted runner.
+#[utoipa::path(post, path = "/v1/runner/lease", responses((status = 200, description = "Success", body = RunnerLeaseResponse), Error))]
+async fn runner_lease(
+    State(app): State<App>,
+    _: Runner,
+) -> Result<Json<RunnerLeaseResponse>, Error> {
+    runner_call(&app.db, "select private.range_runner_lease($1)", json!({})).await
+}
+
+/// Extend a live runner lease while its trial runs.
+#[utoipa::path(post, path = "/v1/runner/heartbeat", request_body = RunnerLeaseRequest, responses((status = 200, description = "Success", body = RunnerHeartbeatResponse), Error))]
+async fn runner_heartbeat(
+    State(app): State<App>,
+    _: Runner,
+    Input(JsonObject(body)): Input<JsonObject<RunnerLeaseRequest>>,
+) -> Result<Json<RunnerHeartbeatResponse>, Error> {
+    runner_call(&app.db, "select private.range_runner_heartbeat($1)", body).await
+}
+
+/// Release a runner lease and revoke its ephemeral agent key.
+#[utoipa::path(post, path = "/v1/runner/release", request_body = RunnerLeaseRequest, responses((status = 200, description = "Success", body = RunnerReleased), Error))]
+async fn runner_release(
+    State(app): State<App>,
+    _: Runner,
+    Input(JsonObject(body)): Input<JsonObject<RunnerLeaseRequest>>,
+) -> Result<Json<RunnerReleased>, Error> {
+    runner_call(&app.db, "select private.range_runner_release($1)", body).await
 }
 
 /// Inspect cumulative observations and linked submission results, newest first.
@@ -940,6 +1060,117 @@ async fn snapshot(
     call(
         &app.db,
         "select private.range_snapshot($1,$2)",
+        &token,
+        body,
+    )
+    .await
+}
+
+fn trace_cursor_query(query: Option<&str>) -> Result<(Option<i64>, Option<i64>), Error> {
+    let mut after = None;
+    let mut before = None;
+    if let Some(query) = query {
+        for part in query.split('&').filter(|part| !part.is_empty()) {
+            let (name, value) = part.split_once('=').ok_or(Error::InvalidInput)?;
+            let n = value.parse::<u64>().map_err(|_| Error::InvalidInput)?;
+            if n > MAX_SAFE_INTEGER || n.to_string() != value {
+                return Err(Error::InvalidInput);
+            }
+            let slot = match name {
+                "after" => &mut after,
+                "before" => &mut before,
+                _ => return Err(Error::InvalidInput),
+            };
+            if slot.replace(n as i64).is_some() {
+                return Err(Error::InvalidInput);
+            }
+        }
+    }
+    if after.is_some() && before.is_some() {
+        return Err(Error::InvalidInput);
+    }
+    Ok((after, before))
+}
+
+/// Record sanitized conversation, progress and HTTP diagnostics for the operator stream.
+#[utoipa::path(post, path = "/v1/stream", request_body = StreamBatch, responses((status = 200, description = "Success", body = TraceAccepted), Error))]
+async fn record_stream(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(body): Input<StreamBatch>,
+) -> Result<Json<TraceAccepted>, Error> {
+    if !(1..=32).contains(&body.events.len()) || body.events.iter().any(|e| e.validate().is_err()) {
+        return Err(Error::InvalidInput);
+    }
+    call(
+        &app.db,
+        "select private.range_record_stream($1,$2)",
+        &token,
+        &body,
+    )
+    .await
+}
+
+/// Record sanitized tool and HTTP activity evidence.
+#[utoipa::path(post, path = "/v1/telemetry", request_body = ActivityBatch, responses((status = 200, description = "Success", body = TraceAccepted), Error))]
+async fn record_activity(
+    State(app): State<App>,
+    Agent(token): Agent,
+    Input(body): Input<ActivityBatch>,
+) -> Result<Json<TraceAccepted>, Error> {
+    if !(1..=64).contains(&body.events.len()) || body.events.iter().any(|e| e.validate().is_err()) {
+        return Err(Error::InvalidInput);
+    }
+    call(
+        &app.db,
+        "select private.range_record_activity($1,$2)",
+        &token,
+        &body,
+    )
+    .await
+}
+
+/// Poll operator diagnostics after a forward cursor or before a backward cursor.
+/// A byte-limited page can have fewer than 100 events. Continue until the cursor is null.
+#[utoipa::path(get, path = "/v1/runs/{run_id}/stream", params(("run_id" = Uuid, Path), ("after" = Option<i64>, Query), ("before" = Option<i64>, Query)), responses((status = 200, description = "Success", body = StreamPage), Error))]
+async fn run_stream(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<Uuid>, PathRejection>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<StreamPage>, Error> {
+    let Path(run_id) = path.map_err(|_| Error::InvalidInput)?;
+    let (after, before) = trace_cursor_query(query.as_deref())?;
+    let mut body = json!({"run_id": run_id});
+    if let Some(after) = after {
+        body["after"] = json!(after);
+    }
+    if let Some(before) = before {
+        body["before"] = json!(before);
+    }
+    call(&app.db, "select private.range_stream($1,$2)", &token, body).await
+}
+
+/// Poll sanitized tool, HTTP and inference activity evidence after or before a cursor.
+#[utoipa::path(get, path = "/v1/runs/{run_id}/telemetry", params(("run_id" = Uuid, Path), ("after" = Option<i64>, Query), ("before" = Option<i64>, Query)), responses((status = 200, description = "Success", body = ActivityPage), Error))]
+async fn run_telemetry(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<Uuid>, PathRejection>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<ActivityPage>, Error> {
+    let Path(run_id) = path.map_err(|_| Error::InvalidInput)?;
+    let (after, before) = trace_cursor_query(query.as_deref())?;
+    let mut body = json!({"run_id": run_id});
+    if let Some(after) = after {
+        body["after"] = json!(after);
+    }
+    if let Some(before) = before {
+        body["before"] = json!(before);
+    }
+    call(
+        &app.db,
+        "select private.range_activity_events($1,$2)",
         &token,
         body,
     )

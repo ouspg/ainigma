@@ -1,0 +1,127 @@
+---
+import PageFrame from "../../components/shell/PageFrame.astro";
+import StaffWorkspace from "../../components/staff/StaffWorkspace.astro";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { isSessionInvalidatingError } from "../../lib/auth/session-errors";
+import { getLocale } from "../../lib/i18n";
+import { invalidateSessionAndRedirect } from "../../lib/middleware/page-context";
+import { requestPipelineState, requireRouteContext } from "../../lib/middleware/request-state";
+import { logOperationError } from "../../lib/observability/log";
+import { localizedPath, routes } from "../../lib/routes";
+import { PublicRpcError } from "../../lib/supabase/rpc";
+import {
+  loadStaffAttempt,
+  loadStaffAttempts,
+  loadStaffGrades,
+  loadStaffMembers,
+  type StaffMember,
+} from "../../lib/teaching-staff/data";
+import { readStaffView, staffHref, visibleStaffMembers } from "../../lib/teaching-staff/workspace";
+
+const { offerings, profile } = requireRouteContext(Astro.locals.routeContext, "teachingStaff");
+const { viewer } = requestPipelineState(Astro);
+if (viewer.kind !== "loaded" || viewer.viewer.kind !== "authenticated") {
+  throw new Error("Missing verified teaching staff context");
+}
+
+const view = readStaffView(Astro.url.searchParams);
+if (!view) return new Response("Not found", { status: 404 });
+const { filters, section } = view;
+const selected = view.offering
+  ? offerings.find(({ routeKey }) => routeKey === view.offering)
+  : offerings[0];
+if (!selected) return new Response("Not found", { status: 404 });
+
+const locale = getLocale(Astro.currentLocale);
+const action = localizedPath(locale, routes.staff.path());
+const href = (params: Parameters<typeof staffHref>[1]) => staffHref(action, params);
+Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+Astro.response.headers.set("Referrer-Policy", "no-referrer");
+
+let members: readonly StaffMember[] | undefined;
+let rosterCounts: { active: number; staff: number; total: number } | undefined;
+let attempts: Awaited<ReturnType<typeof loadStaffAttempts>>["items"] | undefined;
+let grades: Awaited<ReturnType<typeof loadStaffGrades>>["items"] | undefined;
+let detail: Awaited<ReturnType<typeof loadStaffAttempt>> | undefined;
+let olderHref: string | undefined;
+const newestHref =
+  (section === "grades" && view.beforeScore !== undefined) ||
+  (section === "attempts" && view.before)
+    ? href({ offering: selected.routeKey, view: section, task: filters.task })
+    : undefined;
+
+try {
+  if (section === "members") {
+    const roster = await loadStaffMembers(viewer.supabase, selected.routeKey);
+    const active = roster.filter((member) => member.status === "active");
+    members = visibleStaffMembers(roster, filters);
+    rosterCounts = {
+      active: active.length,
+      staff: active.filter((member) => member.role !== "participant").length,
+      total: roster.length,
+    };
+  } else if (section === "grades") {
+    const page = await loadStaffGrades(viewer.supabase, selected.routeKey, {
+      ...(filters.task ? { taskKey: filters.task } : {}),
+      ...(view.beforeScore !== undefined ? { before: view.beforeScore } : {}),
+    });
+    grades = page.items;
+    if (page.next !== undefined) {
+      olderHref = href({
+        offering: selected.routeKey,
+        view: "grades",
+        task: filters.task,
+        before_score: String(page.next),
+      });
+    }
+  } else if (view.attemptId) {
+    detail = await loadStaffAttempt(viewer.supabase, selected.routeKey, view.attemptId);
+  } else {
+    const options = {
+      ...(filters.task ? { taskKey: filters.task } : {}),
+      ...(view.before ? { before: view.before } : {}),
+    };
+    const page = await loadStaffAttempts(viewer.supabase, selected.routeKey, options);
+    attempts = page.items;
+    if (page.next) {
+      olderHref = href({
+        offering: selected.routeKey,
+        view: "attempts",
+        task: filters.task,
+        before: page.next.submittedAt,
+        before_id: page.next.submissionId,
+      });
+    }
+  }
+} catch (error) {
+  if (isSessionInvalidatingError(error)) {
+    return invalidateSessionAndRedirect(Astro);
+  }
+  if (error instanceof PublicRpcError && error.rpcCode === "PT404") {
+    return new Response("Not found", { status: 404 });
+  }
+  logOperationError(Astro, "teaching.staff.load.error", error);
+  return new Response("The teaching staff workspace is temporarily unavailable.", { status: 503 });
+}
+---
+
+<BaseLayout title="Teaching staff | Ainigma" description="Course rosters and grading activity" {locale}>
+  <PageFrame currentPath={routes.staff.path()} {locale} {profile}>
+    <StaffWorkspace
+      {offerings}
+      {selected}
+      {section}
+      {filters}
+      {href}
+      {action}
+      cursor={view.before}
+      {...(members ? { members } : {})}
+      {...(rosterCounts ? { rosterCounts } : {})}
+      {...(attempts ? { attempts } : {})}
+      {...(grades ? { grades } : {})}
+      {...(detail ? { detail } : {})}
+      {...(newestHref ? { newestHref } : {})}
+      {...(olderHref ? { olderHref } : {})}
+    />
+  </PageFrame>
+</BaseLayout>

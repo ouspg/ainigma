@@ -1,103 +1,96 @@
 import type { components } from "@ainigma/range-client";
 import { uuid } from "./format.ts";
-import type { TokenPrice } from "./pricing/estimate.ts";
-
-// Never use fictional results as a fallback for an unavailable live source.
-export const scoreboardPreview = import.meta.env.DEV || import.meta.env.MODE === "demo";
 
 type Schema = components["schemas"];
-export type Standing = Schema["Standing"];
+export type ScoreboardRelease = Schema["ReleaseRevision"];
+export type ScoreboardRun = Schema["Standing"];
+export type ScoreboardStandings = Schema["Standings"];
+export type ScoreboardTask = ScoreboardRelease["tasks"][number];
 
-export type ScoreboardRun = Standing & {
-  evaluation: { provider: string; model: string; harness: string; effort: string | null };
-  price: TokenPrice;
-};
+export type ResultGroup = "ranked" | "provisional" | "cancelled";
 
-// The current standings API supplies the rows. The scoreboard also needs
-// the effective conditions and assistance recorded for each comparison group.
-export type ScoreboardCohort = {
-  task: Pick<Schema["VersionedTask"], "task_id" | "task_key" | "version" | "points">;
-  duration_seconds: number;
-  token_limit: number;
-  brief_access: "at_readiness" | "before_readiness";
-  assisted: boolean;
-  runs: readonly ScoreboardRun[];
-};
-export type ScoreboardRelease = Pick<Schema["ReleaseRevision"], "release_id" | "published_at"> & {
-  cohorts: readonly ScoreboardCohort[];
-};
-
-export type ResultGroup = "final" | "provisional" | "cancelled";
-
-type Selection = { assisted: boolean; result: ResultGroup; taskId: string };
-
-export function resultGroup(status: Standing["status"]): ResultGroup {
-  switch (status) {
-    case "completed":
-    case "expired":
-      return "final";
-    case "running":
-      return "provisional";
-    case "cancelled":
-      return "cancelled";
+function validateRows(
+  rows: readonly ScoreboardRun[],
+  group: ResultGroup,
+  releaseId: string,
+  tasks: ReadonlyMap<string, ScoreboardTask>,
+  runIds: Set<string>,
+) {
+  for (const run of rows) {
+    const task = tasks.get(run.task_id);
+    const invalidRank = run.rank === null || !Number.isSafeInteger(run.rank) || run.rank < 1;
+    if (
+      !uuid.test(run.run_id) ||
+      runIds.has(run.run_id) ||
+      run.release_id !== releaseId ||
+      task === undefined ||
+      run.max_points !== task.points ||
+      !Number.isFinite(run.points) ||
+      run.points < 0 ||
+      run.points > run.max_points ||
+      (group === "ranked"
+        ? invalidRank || (run.status !== "completed" && run.status !== "expired")
+        : run.rank !== null ||
+          (group === "provisional" ? run.status !== "running" : run.status !== "cancelled"))
+    )
+      throw new Error("Inconsistent scoreboard run");
+    runIds.add(run.run_id);
   }
 }
 
-// Reject an inconsistent snapshot as a unit. Ranks and scores belong to the
-// source, including competition ties and any gaps in the supplied ranks.
-export function validateScoreboard(releases: readonly ScoreboardRelease[]): void {
-  const seenReleases = new Set<string>();
-  const seenRuns = new Set<string>();
-  for (const release of releases) {
+export function validateScoreboard(
+  release: ScoreboardRelease,
+  standings: ScoreboardStandings,
+): void {
+  if (
+    !uuid.test(release.release_id) ||
+    !Number.isFinite(Date.parse(release.published_at)) ||
+    !Array.isArray(release.tasks) ||
+    !release.tasks.length ||
+    !Array.isArray(standings.runs) ||
+    !Array.isArray(standings.provisional) ||
+    !Array.isArray(standings.cancelled) ||
+    !Number.isSafeInteger(standings.total_ranked) ||
+    !Number.isSafeInteger(standings.total_provisional) ||
+    !Number.isSafeInteger(standings.total_cancelled) ||
+    standings.total_ranked < standings.runs.length ||
+    standings.total_provisional < standings.provisional.length ||
+    standings.total_cancelled < standings.cancelled.length
+  )
+    throw new Error("Invalid scoreboard response");
+
+  const tasks = new Map<string, ScoreboardTask>();
+  for (const task of release.tasks) {
     if (
-      !uuid.test(release.release_id) ||
-      seenReleases.has(release.release_id) ||
-      !Number.isFinite(Date.parse(release.published_at))
+      !uuid.test(task.task_id) ||
+      tasks.has(task.task_id) ||
+      !Number.isSafeInteger(task.points) ||
+      task.points < 0
     )
-      throw new Error("Invalid scoreboard release");
-    seenReleases.add(release.release_id);
-    const groups = new Set<string>();
-    for (const cohort of release.cohorts) {
-      const { task, assisted, duration_seconds, token_limit, brief_access } = cohort;
-      const key = JSON.stringify([
-        task.task_id,
-        duration_seconds,
-        token_limit,
-        brief_access,
-        assisted,
-      ]);
-      if (groups.has(key)) throw new Error("Duplicate comparison group");
-      groups.add(key);
-      for (const run of cohort.runs) {
-        const ranked = !assisted && resultGroup(run.status) === "final";
-        if (
-          !uuid.test(run.run_id) ||
-          seenRuns.has(run.run_id) ||
-          run.release_id !== release.release_id ||
-          run.task_id !== task.task_id ||
-          run.max_points !== task.points ||
-          (ranked
-            ? run.rank === null || !Number.isSafeInteger(run.rank) || run.rank < 1
-            : run.rank !== null)
-        )
-          throw new Error("Inconsistent scoreboard run");
-        seenRuns.add(run.run_id);
-      }
-    }
+      throw new Error("Invalid scoreboard assignment");
+    tasks.set(task.task_id, task);
   }
+
+  const runIds = new Set<string>();
+  validateRows(standings.runs, "ranked", release.release_id, tasks, runIds);
+  validateRows(standings.provisional, "provisional", release.release_id, tasks, runIds);
+  validateRows(standings.cancelled, "cancelled", release.release_id, tasks, runIds);
 }
 
 export function scoreboardGroups(
   release: ScoreboardRelease,
-  selection: Selection,
-): ScoreboardCohort[] {
-  return release.cohorts.flatMap((cohort) => {
-    if (
-      cohort.assisted !== selection.assisted ||
-      (selection.taskId && cohort.task.task_id !== selection.taskId)
-    )
-      return [];
-    const runs = cohort.runs.filter((run) => resultGroup(run.status) === selection.result);
-    return runs.length ? [{ ...cohort, runs }] : [];
+  standings: ScoreboardStandings,
+  selection: { result: ResultGroup; taskId: string },
+) {
+  const rows =
+    selection.result === "ranked"
+      ? standings.runs
+      : selection.result === "provisional"
+        ? standings.provisional
+        : standings.cancelled;
+  return release.tasks.flatMap((task) => {
+    if (selection.taskId && task.task_id !== selection.taskId) return [];
+    const runs = rows.filter((run) => run.task_id === task.task_id);
+    return runs.length ? [{ task, runs }] : [];
   });
 }

@@ -1,0 +1,36 @@
+{
+  "observed_at": "2026-12-16T00:00:00Z",
+  "harnesses": [
+    {
+      "id": "ainigma-acp-v2",
+      "name": "Ainigma custom harness (ACP v2)",
+      "available": true,
+      "provider_ids": ["chatgpt"]
+    }
+  ],
+  "providers": [
+    {
+      "id": "chatgpt",
+      "name": "Test provider",
+      "status": "discovered",
+      "models": [
+        {
+          "id": "test-model",
+          "name": "Test model",
+          "is_default": true,
+          "default_effort": null,
+          "efforts": [],
+          "tool_calling": ["openai_chat"]
+        },
+        {
+          "id": "test-model-2",
+          "name": "Test model 2",
+          "is_default": false,
+          "default_effort": null,
+          "efforts": [],
+          "tool_calling": ["openai_chat"]
+        }
+      ]
+    }
+  ]
+}

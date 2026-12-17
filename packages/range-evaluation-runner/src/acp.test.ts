@@ -187,7 +187,6 @@ test.each([
   "answer.payload = 'a'.repeat(33000)",
   "duplicate = true",
   "stopReason = 'error'",
-  "background = [{type:'tool_call', toolCallId:'job'}]",
   "running = false",
   "ack.messageId = 'different'",
   "idle = false",
@@ -222,4 +221,122 @@ test.each([
   expect(await closed).toEqual([0, null]);
   expect(diagnostics()).toBe("");
   expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+});
+
+test("generic ACP v2 accepts chunks, announced child sessions, optional background and state usage", async () => {
+  const genericPeer = `
+    import { createInterface } from "node:readline";
+    const send = body => process.stdout.write(JSON.stringify({jsonrpc: "2.0", ...body}) + "\\n");
+    const root = "root-1", child = "child-1", messageId = "ack-1";
+    const update = (sessionId, payload) =>
+      send({method: "session/update", params: {sessionId, update: payload}});
+    for await (const line of createInterface({input: process.stdin})) {
+      const {id, method, params} = JSON.parse(line);
+      if (method === "initialize") {
+        send({id, result: {
+          protocolVersion: 2,
+          info: {name: "generic", version: "1"},
+          capabilities: {session: {}},
+        }});
+      }
+      if (method === "session/new") {
+        process.stderr.write(JSON.stringify(params));
+        send({id, result: {sessionId: root}});
+      }
+      if (method === "session/prompt") {
+        send({id, result: {messageId}});
+        update(root, {sessionUpdate: "user_message_chunk", messageId,
+          content: {type: "text", text: "Review "}});
+        update(root, {sessionUpdate: "state_update", state: "running"});
+        update(root, {sessionUpdate: "subagent_update", sessionId: child, title: "helper"});
+        update(child, {sessionUpdate: "state_update", state: "running"});
+        update(child, {sessionUpdate: "agent_message_chunk", messageId: "child-msg",
+          content: {type: "text", text: "child text"}});
+        update(root, {sessionUpdate: "user_message_chunk", messageId,
+          content: {type: "text", text: "invoice 123"}});
+        update(child, {sessionUpdate: "state_update", state: "idle", stopReason: "end_turn"});
+        update(root, {sessionUpdate: "state_update", state: "idle", stopReason: "end_turn",
+          background: [{type: "tool_call", toolCallId: "job"}],
+          usage: {totalTokens: 100, inputTokens: 60, outputTokens: 40, thoughtTokens: 5,
+            cachedReadTokens: 10, cachedWriteTokens: 2}});
+      }
+      if (method === "session/close") send({id, result: {}});
+    }
+  `;
+  const { child, closed, diagnostics } = start(genericPeer);
+  const updates: string[] = [];
+  const states: Array<{ sessionId: string; usage: unknown }> = [];
+  const actual = await runAcp(
+    child,
+    prompt,
+    AbortSignal.timeout(3000),
+    (update, sessionId) => {
+      updates.push(`${sessionId}:${update.sessionUpdate}`);
+    },
+    {
+      cwd: "/tmp/ainigma-workspace",
+      session: {
+        systemPrompt: { mode: "append", content: [{ type: "text", text: "Use the result tool." }] },
+      },
+      requirePrivateResult: false,
+      result: Promise.resolve("generic-result"),
+      onState: (update, sessionId) => {
+        states.push({
+          sessionId,
+          usage: (update as { usage?: unknown }).usage,
+        });
+      },
+    },
+  );
+  expect(actual).toBe("generic-result");
+  expect(await closed).toEqual([0, null]);
+  expect(updates).toContain("root-1:user_message_chunk");
+  expect(updates).toContain("child-1:state_update");
+  expect(states).toContainEqual({
+    sessionId: "root-1",
+    usage: {
+      totalTokens: 100,
+      inputTokens: 60,
+      outputTokens: 40,
+      thoughtTokens: 5,
+      cachedReadTokens: 10,
+      cachedWriteTokens: 2,
+    },
+  });
+  expect(JSON.parse(diagnostics())).toMatchObject({
+    cwd: "/tmp/ainigma-workspace",
+    systemPrompt: {
+      mode: "append",
+      content: [{ type: "text", text: "Use the result tool." }],
+    },
+  });
+});
+
+test("generic ACP v2 rejects an update from an unannounced child session", async () => {
+  const rogue = `
+    import { createInterface } from "node:readline";
+    const send = body => process.stdout.write(JSON.stringify({jsonrpc: "2.0", ...body}) + "\\n");
+    for await (const line of createInterface({input: process.stdin})) {
+      const {id, method} = JSON.parse(line);
+      if (method === "initialize") send({id, result: {protocolVersion: 2,
+        info: {name: "rogue", version: "1"}, capabilities: {session: {}}}});
+      if (method === "session/new") send({id, result: {sessionId: "root-1"}});
+      if (method === "session/prompt") {
+        send({id, result: {messageId: "ack-1"}});
+        send({method: "session/update", params: {sessionId: "unknown-child",
+          update: {sessionUpdate: "agent_message_chunk", messageId: "m",
+            content: {type: "text", text: "hidden"}}}});
+      }
+    }
+  `;
+  const { child, closed, diagnostics } = start(rogue);
+  await expect(
+    runAcp(child, prompt, AbortSignal.timeout(3000), undefined, {
+      cwd: "/tmp/ainigma-workspace",
+      requirePrivateResult: false,
+      result: Promise.resolve("generic-result"),
+    }),
+  ).rejects.toThrow("ACP session failed");
+  expect(await closed).toEqual([0, null]);
+  expect(diagnostics()).toBe("");
 });

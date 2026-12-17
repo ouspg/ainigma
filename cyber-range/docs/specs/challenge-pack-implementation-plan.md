@@ -61,6 +61,14 @@ Use standard non-root isolation except WEB-05/06, which require approved browser
 
 Before approval, exercise both profiles and HTTP readiness on the [local stack](../../README.md#run-the-local-fixture) with real workers and test-only challenges. Measure cold starts, load, storage, processes and memory including private browser shared memory. Deny unsupported profiles; never relax isolation, use host namespaces or grant extra privileges.
 
+### 2.4 Shared application experience and defect isolation
+
+Use the archived Meridian application's recognizable Northline identity and its persistent navigation, workspace context, searchable operational tables, clear record states and keyboard access. Extend it into a believable multi-page portal rather than an endpoint directory or a single work-order screen. Every task image presents the same dashboard and the same navigable business workflows: catalog, inventory, invoices, invoice design/import, storefront search, support, campaign link preview, files/sharing, diagnostics, workspace membership and account settings.
+
+Keep the presentation and ordinary workflow behavior in one shared corrected application. Render normal server-backed pages with linked records, details, bounded forms, feedback, empty states and responsive navigation. Keep the public brief neutral and independent of implementation and grading. Do not expose API maps, task IDs, vulnerability labels, hidden records, grading routes, operator notes or answers in page content.
+
+Each task version applies exactly one backend patch to the shared corrected core. Patches may change only the designated operation that implements the task's stated defect. Do not branch the navigation, page markup, data, ordinary workflows or target behavior by task selector. A corrected control uses the same interface and data and rejects the reference defect while preserving the normal task workflow. All unrelated pages and operations must continue to behave like the corrected control.
+
 ## 3. Browser and identity boundaries
 
 WEB-05/06 distinguish transient preview from persistence across visits. Review using fresh, separate, sandboxed browser sessions restricted to the assigned application. No operator origins, platform tokens, external sites or host files.
@@ -131,6 +139,7 @@ With test-only challenges, exercise three independently issued flags through act
 | PACK-16 | WEB-08 distinguishes read authority from WEB-11 sharing authority. Corrected controls preserve legitimate access and prevent unauthorized state changes. |
 | PACK-17 | WEB-12 respects tenant boundaries in the corrected variant and preserves permitted administration within the assigned tenant.                            |
 | PACK-18 | WEB-13 protects role assignment while allowing ordinary edits. Verify actual effective permissions and persisted state.                                  |
+| PACK-19 | All thirteen variants expose the same complete multi-page portal and ordinary workflows. Only the assigned backend operation differs; corrected controls preserve every normal page and workflow.             |
 
 ### 6.3 Release and maintenance
 

@@ -1,0 +1,693 @@
+---
+import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
+import { VStack } from "@astryxdesign/core/Stack";
+import { Heading, Text } from "@astryxdesign/core/Text";
+import type {
+  AttemptCursor,
+  StaffAttempt,
+  StaffAttemptDetail,
+  StaffGrade,
+  StaffMember,
+  StaffOffering,
+} from "../../lib/teaching-staff/data";
+
+import type { StaffSection } from "../../lib/teaching-staff/workspace";
+
+interface Props {
+  offerings: readonly StaffOffering[];
+  selected?: StaffOffering | undefined;
+  section: StaffSection;
+  members?: readonly StaffMember[] | undefined;
+  rosterCounts?: { active: number; staff: number; total: number } | undefined;
+  grades?: readonly StaffGrade[] | undefined;
+  attempts?: readonly StaffAttempt[] | undefined;
+  detail?: StaffAttemptDetail | undefined;
+  cursor?: AttemptCursor | undefined;
+  newestHref?: string | undefined;
+  olderHref?: string | undefined;
+  filters: { search: string; role: string; membership: string; task: string };
+  href: (params: {
+    offering?: string;
+    view?: StaffSection;
+    task?: string;
+    attempt?: string;
+    before?: string;
+    before_id?: string;
+  }) => string;
+  action: string;
+}
+
+const {
+  offerings,
+  selected,
+  section,
+  members = [],
+  rosterCounts,
+  grades = [],
+  attempts = [],
+  detail,
+  cursor,
+  newestHref,
+  olderHref,
+  filters,
+  href,
+  action,
+} = Astro.props;
+
+const sectionLabels = { members: "Members", grades: "Grades", attempts: "Attempts" };
+const roleLabels = { owner: "Owner", staff: "Staff", participant: "Learner" };
+const membershipLabels = { active: "Active", suspended: "Suspended", revoked: "Revoked" };
+const offeringLabels = { draft: "Draft", published: "Published", archived: "Archived" };
+const verdictLabels = {
+  correct: "Correct",
+  incorrect: "Incorrect",
+  invalid_format: "Invalid format",
+  verifier_error: "Verifier error",
+  submitted_for_review: "Submitted for review",
+};
+const stageSourceLabels = { bookmark: "Bookmark", solve: "Solve", review: "Staff review" };
+const reviewLabels = {
+  reviewed: "Reviewed",
+  pending: "Awaiting review",
+  automatic: "Automatic",
+};
+
+const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
+const timestamp = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+const count = new Intl.NumberFormat("en-GB");
+const rosterFiltered = Boolean(filters.search || filters.role || filters.membership);
+const showGrades = section === "grades";
+const suggestedTasks = [...new Set((showGrades ? grades : attempts).map(({ task_key }) => task_key))].sort();
+
+function reviewState(attempt: StaffAttempt): keyof typeof reviewLabels {
+  if (attempt.review_event_id != null) return "reviewed";
+  return attempt.verdict === "submitted_for_review" ? "pending" : "automatic";
+}
+
+function points(numerator: string | null, denominator: string | null) {
+  if (numerator == null || denominator == null) return "—";
+  return denominator === "1" ? numerator : `${numerator}/${denominator}`;
+}
+
+function attemptPoints(attempt: StaffAttempt) {
+  switch (reviewState(attempt)) {
+    case "reviewed":
+      return points(attempt.review_points_awarded_numerator, attempt.review_points_awarded_denominator);
+    case "pending":
+      return "—";
+    case "automatic":
+      return points(attempt.automatic_points_awarded_numerator, attempt.automatic_points_awarded_denominator);
+  }
+}
+
+function attemptList(offering: StaffOffering, before?: AttemptCursor) {
+  return {
+    offering: offering.routeKey,
+    view: "attempts" as const,
+    ...(filters.task ? { task: filters.task } : {}),
+    ...(before ? { before: before.submittedAt, before_id: before.submissionId } : {}),
+  };
+}
+---
+
+<section class="staff-workspace" aria-labelledby="staff-heading" lang="en">
+  <VStack gap={6}>
+    <header class="staff-header">
+      <VStack gap={1} className="staff-header-title">
+        <Heading id="staff-heading" level={1}>Teaching staff</Heading>
+        {selected && (
+          <Text as="p" color="secondary">
+            {selected.code} · {selected.offeringKey} · {roleLabels[selected.role]}
+          </Text>
+        )}
+      </VStack>
+
+      {offerings.length > 0 && (
+        <form class="staff-course-form" method="get" {action}>
+          <input type="hidden" name="view" value={section} />
+          <label for="staff-course">
+            Course offering
+            <select id="staff-course" name="offering" required>
+              {!selected && (
+                <option value="" disabled selected>Select a course offering</option>
+              )}
+              {offerings.map((offering) => (
+                <option
+                  value={offering.routeKey}
+                  selected={offering.routeKey === selected?.routeKey}
+                >
+                  {offering.code} · {offering.offeringKey} ({offeringLabels[offering.status]})
+                </option>
+              ))}
+            </select>
+          </label>
+          <button class="staff-button" type="submit">Open course</button>
+        </form>
+      )}
+    </header>
+
+    {selected ? (
+      <>
+        <nav class="staff-tabs" aria-label="Course staff views">
+          {(["members", "grades", "attempts"] as const).map((view) => (
+            <a href={href({ offering: selected.routeKey, view })} aria-current={section === view ? "page" : undefined}>
+              {sectionLabels[view]}
+            </a>
+          ))}
+        </nav>
+
+        <Layout className="staff-layout" height="auto" padding={0}>
+          {section === "members" && rosterCounts && (
+            <LayoutPanel
+              slot="end"
+              className="staff-summary-panel"
+              role="complementary"
+              label="Roster summary"
+              padding={0}
+              width="13rem"
+              isScrollable={false}
+            >
+              <VStack gap={3}>
+                <Heading level={2}>Roster summary</Heading>
+                <dl class="staff-summary">
+                  <dt>Memberships</dt><dd>{count.format(rosterCounts.total)}</dd>
+                  <dt>Active</dt><dd>{count.format(rosterCounts.active)}</dd>
+                  <dt>Active staff</dt><dd>{count.format(rosterCounts.staff)}</dd>
+                </dl>
+              </VStack>
+            </LayoutPanel>
+          )}
+
+          <LayoutContent padding={0} label={`Course ${sectionLabels[section].toLowerCase()}`} isScrollable={false}>
+            {section === "members" ? (
+              <VStack gap={4} className="staff-content">
+                <Heading level={2}>Members</Heading>
+                <form class="staff-filters" method="get" {action} aria-label="Filter course members">
+                  <input type="hidden" name="offering" value={selected.routeKey} />
+                  <input type="hidden" name="view" value="members" />
+                  <label for="staff-search">
+                    Name
+                    <input id="staff-search" type="search" name="search" value={filters.search} maxlength="100" placeholder="Search by name" />
+                  </label>
+                  <label for="staff-role">
+                    Role
+                    <select id="staff-role" name="role">
+                      <option value="">All roles</option>
+                      {Object.entries(roleLabels).map(([value, name]) => (
+                        <option {value} selected={filters.role === value}>{name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label for="staff-membership">
+                    Membership
+                    <select id="staff-membership" name="membership">
+                      <option value="">All statuses</option>
+                      {Object.entries(membershipLabels).map(([value, name]) => (
+                        <option {value} selected={filters.membership === value}>{name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <button class="staff-button" type="submit">Apply filters</button>
+                  {rosterFiltered && (
+                    <a class="staff-filter-clear" href={href({ offering: selected.routeKey, view: "members" })}>Clear filters</a>
+                  )}
+                </form>
+
+                {members.length ? (
+                  <>
+                    <Text as="p" type="supporting" color="secondary">
+                      {count.format(members.length)} {members.length === 1 ? "member" : "members"}{rosterFiltered ? " matching filters" : ""}
+                    </Text>
+                    <section class="staff-table-region" aria-label="Course members table" tabindex="0">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th scope="col">Name</th>
+                            <th scope="col">Role</th>
+                            <th scope="col">Membership</th>
+                            <th scope="col">Joined</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {members.map((member) => (
+                            <tr>
+                              <th scope="row">{member.display_name || "Unnamed member"}</th>
+                              <td>{roleLabels[member.role]}</td>
+                              <td>
+                                <span class="staff-status" data-status={member.status}>{membershipLabels[member.status]}</span>
+                                {member.status === "suspended" && member.suspended_at && (
+                                  <time class="staff-meta" datetime={member.suspended_at}>{date.format(new Date(member.suspended_at))}</time>
+                                )}
+                                {member.status === "revoked" && member.revoked_at && (
+                                  <time class="staff-meta" datetime={member.revoked_at}>{date.format(new Date(member.revoked_at))}</time>
+                                )}
+                              </td>
+                              <td><time datetime={member.created_at}>{date.format(new Date(member.created_at))}</time></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </section>
+                  </>
+                ) : (
+                  <p class="staff-empty">{rosterFiltered ? "No course members match these filters." : "This course has no membership records."}</p>
+                )}
+              </VStack>
+            ) : section === "attempts" && detail ? (
+              <VStack gap={4} className="staff-content">
+                <a href={href(attemptList(selected, cursor))} class="staff-back">← Back to attempts</a>
+                <VStack gap={1}>
+                  <Heading level={2}>Attempt {detail.attempt_number}</Heading>
+                  <Text as="p" color="secondary">{detail.participant_display_name || "Unnamed learner"}</Text>
+                </VStack>
+                <dl class="staff-details">
+                  <dt>Task</dt>
+                  <dd><a href={href({ ...attemptList(selected), task: detail.task_key })}>{detail.task_key}</a></dd>
+                  <dt>Version</dt><dd>{detail.task_version}</dd>
+                  <dt>Stage</dt><dd>{detail.stage_key}</dd>
+                  <dt>Submitted</dt>
+                  <dd><time datetime={detail.submitted_at}>{timestamp.format(new Date(detail.submitted_at))} UTC</time></dd>
+                  <dt>Original verdict</dt><dd>{verdictLabels[detail.verdict]}</dd>
+                  <dt>Review status</dt>
+                  <dd><span class="staff-status" data-status={reviewState(detail)}>{reviewLabels[reviewState(detail)]}</span></dd>
+                  <dt>Attempt points</dt><dd>{attemptPoints(detail)}</dd>
+                  <dt>Current stage</dt>
+                  <dd>
+                    {detail.current_completed ? "Complete" : "Incomplete"}
+                    {detail.completion_source && ` · ${stageSourceLabels[detail.completion_source]}`}
+                  </dd>
+                  <dt>Current stage points</dt>
+                  <dd>{points(detail.current_points_awarded_numerator, detail.current_points_awarded_denominator)}</dd>
+                </dl>
+
+                <VStack as="section" gap={2} aria-labelledby="staff-feedback-heading">
+                  <Heading id="staff-feedback-heading" level={3}>Staff feedback</Heading>
+                  {detail.reviewed_at && (
+                    <Text as="p" type="supporting" color="secondary">
+                      {detail.reviewer_display_name || "Staff reviewer"} · <time datetime={detail.reviewed_at}>{timestamp.format(new Date(detail.reviewed_at))} UTC</time>
+                    </Text>
+                  )}
+                  <p class="staff-feedback">
+                    {detail.review_feedback || (detail.review_event_id != null ? "No written feedback." : "No staff review has been recorded.")}
+                  </p>
+                </VStack>
+
+                {detail.answer_available && detail.submitted_answer != null ? (
+                  <details class="staff-answer">
+                    <summary>View retained answer</summary>
+                    <pre>{detail.submitted_answer}</pre>
+                  </details>
+                ) : (
+                  <Text as="p" type="supporting" color="secondary">The submitted answer is unavailable.</Text>
+                )}
+              </VStack>
+            ) : (
+              <VStack gap={4} className="staff-content">
+                <Heading level={2}>{sectionLabels[section]}</Heading>
+                {showGrades && (
+                  <Text as="p" color="secondary">
+                    These records show credit earned for individual task stages. For submissions awaiting review
+                    or with no recorded credit, open <a href={href(attemptList(selected))}>Attempts</a>.
+                  </Text>
+                )}
+                <form class="staff-filters" method="get" {action} aria-label={`Filter ${sectionLabels[section].toLowerCase()}`}>
+                  <input type="hidden" name="offering" value={selected.routeKey} />
+                  <input type="hidden" name="view" value={section} />
+                  <label for="staff-task">
+                    Task key
+                    <input id="staff-task" type="search" name="task" value={filters.task} maxlength="128" placeholder="All tasks" list="staff-task-suggestions" />
+                  </label>
+                  <datalist id="staff-task-suggestions">
+                    {suggestedTasks.map((task) => <option value={task} />)}
+                  </datalist>
+                  <button class="staff-button" type="submit">Apply filter</button>
+                  {filters.task && (
+                    <a class="staff-filter-clear" href={href({ offering: selected.routeKey, view: section })}>Clear filter</a>
+                  )}
+                </form>
+
+                {showGrades ? (
+                  grades.length ? (
+                    <>
+                      <Text as="p" type="supporting" color="secondary">Latest grade records first · All times UTC</Text>
+                      <section class="staff-table-region" aria-label="Recorded stage credit" tabindex="0">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th scope="col">Learner</th>
+                              <th scope="col">Task and stage</th>
+                              <th scope="col" class="staff-points">Earned points</th>
+                              <th scope="col" class="staff-points">Available points</th>
+                              <th scope="col">Source</th>
+                              <th scope="col">Recorded</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {grades.map((grade) => (
+                              <tr>
+                                <th scope="row">{grade.participant_display_name || "Unnamed learner"}</th>
+                                <td>
+                                  <a
+                                    href={href({ offering: selected.routeKey, view: "attempts", task: grade.task_key })}
+                                    aria-label={`${grade.task_key} attempts`}
+                                  >{grade.task_key}</a>
+                                  <span class="staff-meta">{grade.stage_key}</span>
+                                </td>
+                                <td class="staff-points">{points(grade.earned_points_numerator, grade.earned_points_denominator)}</td>
+                                <td class="staff-points">{points(grade.available_points_numerator, grade.available_points_denominator)}</td>
+                                <td>{stageSourceLabels[grade.completion_source]}</td>
+                                <td><time datetime={grade.completed_at}>{timestamp.format(new Date(grade.completed_at))}</time></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </section>
+                    </>
+                  ) : (
+                    <p class="staff-empty">{filters.task ? "No recorded stage credit for this task." : "No recorded stage credit on this page."}</p>
+                  )
+                ) : attempts.length ? (
+                  <>
+                    <Text as="p" type="supporting" color="secondary">Newest submissions first · All times UTC</Text>
+                    <section class="staff-table-region" aria-label="Course attempts table" tabindex="0">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th scope="col">Learner</th>
+                            <th scope="col">Task and stage</th>
+                            <th scope="col">Verdict</th>
+                            <th scope="col">Review</th>
+                            <th scope="col" class="staff-points">Points</th>
+                            <th scope="col">Submitted</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {attempts.map((attempt) => (
+                            <tr>
+                              <th scope="row">
+                                <a
+                                  href={href({ ...attemptList(selected, cursor), attempt: attempt.submission_id })}
+                                  aria-label={`Inspect attempt ${attempt.attempt_number} for ${attempt.participant_display_name || "unnamed learner"}, ${attempt.task_key}, stage ${attempt.stage_key}`}
+                                >
+                                  {attempt.participant_display_name || "Unnamed learner"}
+                                </a>
+                                <span class="staff-meta">Attempt {attempt.attempt_number}</span>
+                              </th>
+                              <td>
+                                <a href={href({ ...attemptList(selected), task: attempt.task_key })}>{attempt.task_key}</a>
+                                <span class="staff-meta">{attempt.stage_key}</span>
+                              </td>
+                              <td>{verdictLabels[attempt.verdict]}</td>
+                              <td><span class="staff-status" data-status={reviewState(attempt)}>{reviewLabels[reviewState(attempt)]}</span></td>
+                              <td class="staff-points">{attemptPoints(attempt)}</td>
+                              <td><time datetime={attempt.submitted_at}>{timestamp.format(new Date(attempt.submitted_at))}</time></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </section>
+                  </>
+                ) : (
+                  <p class="staff-empty">{cursor ? "No further attempts on this page." : filters.task ? "No attempts have been submitted for this task." : "No attempts have been submitted."}</p>
+                )}
+
+                {(newestHref || olderHref) && (
+                  <nav class="staff-pagination" aria-label={`${sectionLabels[section]} pages`}>
+                    {newestHref && <a href={newestHref}>{showGrades ? "← Newest grade records" : "← Newest attempts"}</a>}
+                    {olderHref && <a href={olderHref}>{showGrades ? "Older grade records" : "Older attempts"} →</a>}
+                  </nav>
+                )}
+              </VStack>
+            )}
+          </LayoutContent>
+        </Layout>
+      </>
+    ) : (
+      <p class="staff-empty">
+        {offerings.length ? "Select a course offering to see its members, grades, and attempts." : "You have no course offerings with active staff access."}
+      </p>
+    )}
+  </VStack>
+</section>
+
+<style>
+  .staff-workspace {
+    max-inline-size: 90rem;
+    inline-size: 100%;
+    margin-inline: auto;
+    padding: var(--spacing-6) clamp(var(--spacing-3), 4vw, var(--spacing-8));
+  }
+
+  .staff-header,
+  .staff-course-form,
+  .staff-filters,
+  .staff-tabs,
+  .staff-pagination {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .staff-header {
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--spacing-3) var(--spacing-6);
+  }
+
+  :global(.staff-header-title),
+  :global(.staff-layout),
+  :global(.staff-content) {
+    min-inline-size: 0;
+  }
+
+  .staff-course-form,
+  .staff-filters {
+    align-items: flex-end;
+    gap: var(--spacing-2) var(--spacing-3);
+  }
+
+  .staff-course-form {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .staff-course-form label,
+  .staff-filters label {
+    display: grid;
+    gap: var(--spacing-1);
+    min-inline-size: 0;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .staff-course-form select,
+  .staff-filters :is(input:not([type="hidden"]), select),
+  .staff-button {
+    min-block-size: 2.5rem;
+    max-inline-size: min(100%, 28rem);
+    padding: var(--spacing-1) var(--spacing-2);
+    border: var(--border-width) solid var(--color-border-control);
+    border-radius: var(--radius-element);
+    background-color: var(--color-background-card);
+    color: var(--color-text-primary);
+    font: inherit;
+  }
+
+  .staff-button {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-on-accent);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+
+  .staff-button:hover {
+    box-shadow: inset 0 0 0 2px var(--color-on-accent);
+  }
+
+  .staff-filter-clear {
+    align-self: flex-end;
+    padding-block: var(--spacing-1);
+    font-size: var(--font-size-sm);
+  }
+
+  .staff-tabs {
+    gap: var(--spacing-4);
+    border-block-end: var(--border-width) solid var(--color-border);
+  }
+
+  .staff-tabs a {
+    padding: var(--spacing-2) var(--spacing-1);
+    border-block-end: 2px solid transparent;
+    color: var(--color-text-secondary);
+    text-decoration: none;
+    font-weight: var(--font-weight-medium);
+  }
+
+  .staff-tabs a[aria-current="page"] {
+    border-block-end-color: var(--color-accent);
+    color: var(--color-text-accent);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .staff-tabs a:hover {
+    color: var(--color-text-accent);
+    text-decoration: underline;
+  }
+
+  :global(.staff-summary-panel) {
+    flex-shrink: 0;
+    padding-inline-start: var(--spacing-6) !important;
+  }
+
+  .staff-summary,
+  .staff-details {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+    gap: var(--spacing-2) var(--spacing-3);
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .staff-summary dt,
+  .staff-details dt {
+    color: var(--color-text-secondary);
+  }
+
+  .staff-summary dd,
+  .staff-details dd {
+    margin: 0;
+  }
+
+  .staff-summary dd,
+  .staff-points {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .staff-table-region {
+    max-inline-size: 100%;
+    overflow-x: auto;
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-element);
+  }
+
+  .staff-table-region table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--font-size-sm);
+  }
+
+  .staff-table-region :is(th, td) {
+    padding: var(--spacing-2) var(--spacing-3);
+    border-block-end: var(--border-width) solid var(--color-border);
+    text-align: start;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  .staff-table-region thead th {
+    background: var(--color-background-muted);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+  }
+
+  .staff-table-region .staff-points {
+    text-align: end;
+  }
+
+  .staff-table-region tbody tr:last-child > * {
+    border-block-end: 0;
+  }
+
+  .staff-table-region tbody tr:nth-child(even) {
+    background: var(--color-background-surface);
+  }
+
+  .staff-table-region time {
+    white-space: nowrap;
+  }
+
+  .staff-meta {
+    display: block;
+    font-weight: var(--font-weight-normal);
+    color: var(--color-text-secondary);
+  }
+
+  .staff-status {
+    display: inline-block;
+    padding-inline: var(--spacing-1);
+    border-radius: var(--radius-inner);
+    background: var(--color-background-muted);
+    color: var(--color-text-primary);
+  }
+
+  .staff-status[data-status="active"],
+  .staff-status[data-status="reviewed"] {
+    background: var(--color-success-muted);
+    color: var(--color-on-success-muted);
+  }
+
+  .staff-status[data-status="suspended"],
+  .staff-status[data-status="pending"] {
+    background: var(--color-warning-muted);
+    color: var(--color-on-warning-muted);
+  }
+
+  .staff-empty,
+  .staff-answer {
+    margin: 0;
+    padding: var(--spacing-3);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-element);
+    color: var(--color-text-secondary);
+  }
+
+  .staff-back {
+    align-self: flex-start;
+  }
+
+  .staff-pagination {
+    gap: var(--spacing-2) var(--spacing-4);
+  }
+
+  .staff-feedback,
+  .staff-answer pre {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .staff-answer summary {
+    cursor: pointer;
+    color: var(--color-text-primary);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .staff-answer pre {
+    margin-block-start: var(--spacing-2);
+    font-family: var(--font-family-code);
+    font-size: var(--font-size-sm);
+  }
+
+  @media (max-width: 62rem) {
+    :global(.staff-summary-panel) {
+      display: none !important;
+    }
+  }
+
+  @media (max-width: 34rem) {
+    .staff-course-form label {
+      inline-size: 100%;
+    }
+
+    .staff-table-region :is(th, td) {
+      padding-inline: var(--spacing-2);
+    }
+  }
+</style>

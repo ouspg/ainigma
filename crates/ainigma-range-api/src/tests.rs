@@ -98,6 +98,7 @@ fn app(permits: usize) -> App {
         catalog_file: None,
         catalog_access: Default::default(),
         compatible: Default::default(),
+        runner_token: None,
         requests: Arc::new(Semaphore::new(permits)),
     }
 }
@@ -159,6 +160,7 @@ async fn every_operation_enforces_and_documents_its_access_class() {
         [missing, denied, write, denied],
     );
     let agent_only = (json!([{"agent": []}]), [missing, write, denied, denied]);
+    let runner_only = (json!([{"runner": []}]), [missing, denied, denied, denied]);
     let shared = (
         json!([{"agent": []}, {"session": [], "refresh": []}]),
         [missing, read, read, read],
@@ -173,9 +175,15 @@ async fn every_operation_enforces_and_documents_its_access_class() {
         ("get", "/v1/evaluations", &operator_read),
         ("get", "/v1/evaluations/{evaluation_id}", &operator_read),
         ("post", "/v1/evaluations/cancel", &operator_write),
+        ("post", "/v1/evaluations/delete", &operator_write),
         ("post", "/v1/evaluations/inference", &agent_only),
         ("post", "/v1/evaluations/claim", &agent_only),
+        ("post", "/v1/runner/lease", &runner_only),
+        ("post", "/v1/runner/heartbeat", &runner_only),
+        ("post", "/v1/runner/release", &runner_only),
         ("get", "/v1/runs/{run_id}/evidence", &operator_read),
+        ("get", "/v1/runs/{run_id}/stream", &operator_read),
+        ("get", "/v1/runs/{run_id}/telemetry", &operator_read),
         ("get", "/v1/catalog", &operator_read),
         ("post", "/v1/catalog/connection", &operator_write),
         ("post", "/v1/catalog/compatible", &operator_write),
@@ -186,6 +194,7 @@ async fn every_operation_enforces_and_documents_its_access_class() {
         ("get", "/v1/standings/{release_id}", &operator_read),
         ("post", "/v1/logout", &operator_write),
         ("post", "/v1/publish", &operator_write),
+        ("post", "/v1/publish-selection", &operator_write),
         ("post", "/v1/agents", &operator_write),
         ("post", "/v1/agents/disable", &operator_write),
         ("post", "/v1/keys", &operator_write),
@@ -198,6 +207,8 @@ async fn every_operation_enforces_and_documents_its_access_class() {
         ("post", "/v1/ingress-tickets", &agent_only),
         ("post", "/v1/submissions", &agent_only),
         ("post", "/v1/snapshots", &agent_only),
+        ("post", "/v1/stream", &agent_only),
+        ("post", "/v1/telemetry", &agent_only),
         ("post", "/v1/close", &agent_only),
         ("get", "/v1/runs/{run_id}", &shared),
     ];
@@ -255,6 +266,96 @@ async fn every_operation_enforces_and_documents_its_access_class() {
     assert!(paths.is_empty(), "unclassified operations: {paths:?}");
 }
 
+#[tokio::test]
+async fn runner_operations_require_the_configured_runner_token() {
+    let token = "a".repeat(64);
+    let mut state = app(2);
+    state.runner_token = Some(token.clone());
+    state.db.close().await;
+    let router = routes::router(state, Router::new());
+    let lease_id = Uuid::new_v4();
+    for path in [
+        "/v1/runner/lease",
+        "/v1/runner/heartbeat",
+        "/v1/runner/release",
+    ] {
+        let body = if path == "/v1/runner/lease" {
+            "{}".to_owned()
+        } else {
+            json!({"lease_id": lease_id}).to_string()
+        };
+        let call = |authorization: Option<String>| {
+            let request = post(path);
+            let request = match authorization {
+                Some(value) => request.header(header::AUTHORIZATION, value),
+                None => request,
+            };
+            router
+                .clone()
+                .oneshot(request.body(Body::from(body.clone())).unwrap())
+        };
+        assert_eq!(
+            call(Some(format!("Bearer {token}")))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{path} with the configured token"
+        );
+        for invalid in [
+            format!("Bearer {}", "b".repeat(64)),
+            format!("Bearer {}", "a".repeat(63)),
+            "Bearer not-hex".to_owned(),
+            agent_bearer(),
+        ] {
+            assert_eq!(
+                call(Some(invalid)).await.unwrap().status(),
+                StatusCode::FORBIDDEN,
+                "{path} with an invalid bearer"
+            );
+        }
+        assert_eq!(
+            call(None).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED,
+            "{path} without a bearer"
+        );
+        let with_cookie = post(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::COOKIE, session_cookie())
+            .body(Body::from(body.clone()))
+            .unwrap();
+        assert_eq!(
+            router.clone().oneshot(with_cookie).await.unwrap().status(),
+            StatusCode::FORBIDDEN,
+            "{path} must reject cookie sessions"
+        );
+    }
+    let unconfigured = app(2);
+    let router = routes::router(unconfigured, Router::new());
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(
+                post("/v1/runner/lease")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        router
+            .oneshot(post("/v1/runner/lease").body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 async fn expect(
     router: &Router,
     request: Builder,
@@ -267,6 +368,8 @@ async fn expect(
     let path = match request.uri().path() {
         path if method == "get" && path.starts_with("/v1/agents/") => "/v1/agents/{agent_id}",
         path if method == "get" && path.ends_with("/activity") => "/v1/runs/{run_id}/activity",
+        path if method == "get" && path.ends_with("/stream") => "/v1/runs/{run_id}/stream",
+        path if method == "get" && path.ends_with("/telemetry") => "/v1/runs/{run_id}/telemetry",
         path => path,
     }
     .to_owned();
@@ -674,6 +777,45 @@ async fn malformed_and_oversized_input_never_echoes_request_data() {
 }
 
 #[tokio::test]
+async fn stream_upload_budget_covers_escaped_previews_and_remains_bounded() {
+    let application = app(2);
+    application.db.close().await;
+    let router = routes::router(application, Router::new());
+    let body = json!({
+        "run_id": Uuid::new_v4(),
+        "events": [{
+            "schema_version": 1, "sequence": 1, "session_id": "s1",
+            "captured_at": "2026-01-01T00:00:00Z", "kind": "http_exchange",
+            "http_exchange": {
+                "attempt_id": "exchange-1", "url": "https://target.test/",
+                "request_headers": [], "response_headers": [],
+                "request_body": "\n".repeat(8192), "response_body": "\n".repeat(8192),
+                "request_body_truncated": true, "response_body_truncated": true
+            }
+        }]
+    })
+    .to_string();
+    assert!(body.len() > 16 * 1024);
+    // Closed pool proves the larger valid event reached the authorized write path.
+    expect(
+        &router,
+        agent("/v1/stream"),
+        body,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+    )
+    .await;
+    expect(
+        &router,
+        agent("/v1/stream"),
+        " ".repeat(192 * 1024 + 1),
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "too_large",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn impossible_measurements_cannot_reach_scoring() {
     let router = routes::router(app(2), Router::new());
     for values in [
@@ -981,8 +1123,8 @@ fn catalog_snapshot() -> Value {
         "harnesses": [{"id":"test", "name":"Test Harness","available":true, "provider_ids":["test-1","manual"]}],
         "providers": [
             {"id":"test-1", "name":"Test (local)", "status":"discovered", "models":[
-                {"id":"model.1", "name":"Model 1+", "is_default":true, "default_effort":"low", "efforts":["low","high"]},
-                {"id":"model_2", "name":"Model 2", "is_default":false, "default_effort":null, "efforts":[]}
+                {"id":"model.1", "name":"Model 1+", "is_default":true, "default_effort":"low", "efforts":["low","high"], "tool_calling":["openai_chat"]},
+                {"id":"model_2", "name":"Model 2", "is_default":false, "default_effort":null, "efforts":[], "tool_calling":["openai_chat"]}
             ]},
             {"id":"manual", "name":"Manual", "status":"manual", "models":[]}
         ]
@@ -1289,6 +1431,10 @@ fn evaluation_catalog_binds_provider_model_harness_and_optional_effort() {
         serde_json::from_value::<EvaluationConfiguration>(data).unwrap()
     };
     assert!(catalog.supports(&config("test-1", "model.1", "test", Some("low"))));
+    let mut no_tools = catalog_snapshot();
+    no_tools["providers"][0]["models"][0]["tool_calling"] = json!([]);
+    let no_tools: Catalog = serde_json::from_value(no_tools).unwrap();
+    assert!(!no_tools.supports(&config("test-1", "model.1", "test", Some("low"))));
     let mut snapshot = catalog_snapshot();
     snapshot["harnesses"][0]["available"] = json!(false);
     let unavailable: Catalog = serde_json::from_value(snapshot).unwrap();
@@ -1306,6 +1452,7 @@ fn evaluation_catalog_binds_provider_model_harness_and_optional_effort() {
                     id: "lab/Model-1".into(),
                     name: "lab/Model-1".into(),
                     efforts: vec!["high".into()],
+                    defaults: Default::default(),
                 }],
             }],
         })

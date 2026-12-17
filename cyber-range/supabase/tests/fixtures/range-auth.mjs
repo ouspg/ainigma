@@ -13,7 +13,7 @@ function unwrap({ data, error }) {
 
 // Only the account belongs to the fixture. The platform owns worker identities,
 // challenge discovery, publication, runs and all state derived from them.
-export async function seedRangeOperator({ status, sql }, track) {
+export async function seedRangeOperator({ status, sql }, track, { saved, replaceExisting = false } = {}) {
   assert.match(track, /^[a-z][a-z0-9-]{2,63}$/, "Invalid operator scope");
   assert.match(status.API_URL, /^http:\/\/127\.0\.0\.1:\d+$/);
   const auth = (key) =>
@@ -24,12 +24,24 @@ export async function seedRangeOperator({ status, sql }, track) {
           fetch(url, { ...init, signal: AbortSignal.timeout(10_000), redirect: "error" }),
       },
     }).auth;
-  const credentials = { email: staff.email, password: randomBytes(32).toString("hex") + "Ab1!" };
   const admin = auth(status.SECRET_KEY).admin;
   const userId = staff.userId;
   const friendlyName = "Ainigma development";
+  const freshCredentials = () => ({
+    email: staff.email,
+    password: randomBytes(32).toString("hex") + "Ab1!",
+  });
+  const savedValid =
+    saved?.credentials?.email === staff.email &&
+    typeof saved.credentials.password === "string" &&
+    saved.credentials.password.length > 0 &&
+    typeof saved.secret === "string" &&
+    saved.secret.length > 0;
+  let credentials;
+  let secret;
   const existing = await admin.getUserById(userId);
   if (existing.error?.status === 404) {
+    credentials = freshCredentials();
     const { user } = unwrap(
       await admin.createUser({
         id: userId,
@@ -50,7 +62,11 @@ export async function seedRangeOperator({ status, sql }, track) {
           or exists(select from private.range_audit where action = 'provision_operator' and resource_id = :'id');`,
       { id: userId },
     );
-    assert.equal(registered, "f", "The development operator already exists");
+    if (registered === "t") {
+      if (savedValid) return { credentials: saved.credentials, secret: saved.secret };
+      if (!replaceExisting) throw new Error("The development operator already exists");
+    }
+    credentials = freshCredentials();
     const { factors } = unwrap(await admin.mfa.listFactors({ userId }));
     assert.ok(factors.every((factor) => factor.friendly_name === friendlyName));
     for (const factor of factors) {
@@ -61,7 +77,7 @@ export async function seedRangeOperator({ status, sql }, track) {
   const client = auth(status.PUBLISHABLE_KEY);
   unwrap(await client.signInWithPassword(credentials));
   const factor = unwrap(await client.mfa.enroll({ factorType: "totp", friendlyName }));
-  const { secret } = factor.totp;
+  ({ secret } = factor.totp);
   unwrap(await client.mfa.challengeAndVerify({ factorId: factor.id, code: totp(secret) }));
   unwrap(await client.signOut({ scope: "local" }));
   const assigned = sql(

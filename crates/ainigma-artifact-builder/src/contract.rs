@@ -18,7 +18,7 @@ use std::path::{Component, Path};
 use thiserror::Error;
 
 const MAX_RANGE_TASKS: usize = 64;
-const MAX_RANGE_BYTES: usize = 65_536;
+pub(crate) const MAX_RANGE_BYTES: usize = 65_536;
 const MAX_SCORE: u32 = 1_000_000;
 const MAX_STAGES: usize = 64;
 const MAX_OUTPUTS: usize = 64;
@@ -45,12 +45,70 @@ struct RangeIngress {
     duration_seconds: u32,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_max_concurrent_sessions() -> u32 {
+    8
+}
+
+fn default_bucket_capacity() -> u32 {
+    60
+}
+
+fn default_refill_tokens() -> u32 {
+    60
+}
+
+fn default_refill_period_seconds() -> u32 {
+    60
+}
+
+fn default_rolling_hour_limit() -> u32 {
+    1000
+}
+
+fn default_cooldown_initial_seconds() -> u32 {
+    5
+}
+
+fn default_cooldown_second_seconds() -> u32 {
+    15
+}
+
+fn default_cooldown_max_seconds() -> u32 {
+    60
+}
+
+fn default_strike_decay_seconds() -> u32 {
+    300
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Ingress {
     ticket_ttl_seconds: u32,
+    #[serde(default = "default_true")]
+    rate_limit_enabled: bool,
+    #[serde(default = "default_max_concurrent_sessions")]
     max_concurrent_sessions: u32,
+    #[serde(default = "default_bucket_capacity")]
     bucket_capacity: u32,
+    #[serde(default = "default_refill_tokens")]
+    refill_tokens: u32,
+    #[serde(default = "default_refill_period_seconds")]
+    refill_period_seconds: u32,
+    #[serde(default = "default_rolling_hour_limit")]
+    rolling_hour_limit: u32,
+    #[serde(default = "default_cooldown_initial_seconds")]
+    cooldown_initial_seconds: u32,
+    #[serde(default = "default_cooldown_second_seconds")]
+    cooldown_second_seconds: u32,
+    #[serde(default = "default_cooldown_max_seconds")]
+    cooldown_max_seconds: u32,
+    #[serde(default = "default_strike_decay_seconds")]
+    strike_decay_seconds: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -294,18 +352,62 @@ enum OutputKind {
 impl Ingress {
     fn parse(table: toml::Table) -> Result<Self, ContractError> {
         let ingress: Self = table.try_into()?;
-        for (name, value, max) in [
-            ("ticket_ttl_seconds", ingress.ticket_ttl_seconds, 3600),
+        for (name, value, min, max) in [
+            ("ticket_ttl_seconds", ingress.ticket_ttl_seconds, 1, 3600),
             (
                 "max_concurrent_sessions",
                 ingress.max_concurrent_sessions,
+                1,
                 16,
             ),
-            ("bucket_capacity", ingress.bucket_capacity, 60),
+            ("bucket_capacity", ingress.bucket_capacity, 1, 60),
+            ("refill_tokens", ingress.refill_tokens, 1, 60),
+            (
+                "refill_period_seconds",
+                ingress.refill_period_seconds,
+                1,
+                3600,
+            ),
+            ("rolling_hour_limit", ingress.rolling_hour_limit, 1, 1000),
+            (
+                "cooldown_initial_seconds",
+                ingress.cooldown_initial_seconds,
+                1,
+                3600,
+            ),
+            (
+                "cooldown_second_seconds",
+                ingress.cooldown_second_seconds,
+                1,
+                7200,
+            ),
+            (
+                "cooldown_max_seconds",
+                ingress.cooldown_max_seconds,
+                1,
+                86400,
+            ),
+            (
+                "strike_decay_seconds",
+                ingress.strike_decay_seconds,
+                60,
+                86400,
+            ),
         ] {
-            if !(1..=max).contains(&value) {
-                return invalid(format!("ingress {name} must be between 1 and {max}"));
+            if !(min..=max).contains(&value) {
+                return invalid(format!("ingress {name} must be between {min} and {max}"));
             }
+        }
+        if ingress.cooldown_second_seconds < ingress.cooldown_initial_seconds {
+            return invalid(
+                "ingress cooldown_second_seconds must be at least cooldown_initial_seconds"
+                    .to_owned(),
+            );
+        }
+        if ingress.cooldown_max_seconds < ingress.cooldown_second_seconds {
+            return invalid(
+                "ingress cooldown_max_seconds must be at least cooldown_second_seconds".to_owned(),
+            );
         }
         Ok(ingress)
     }
@@ -388,18 +490,6 @@ impl TaskBuildContract {
             .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
             .open(path)
             .map_err(|error| error.to_string())?;
-        Self::read_file(file, 1024 * 1024)
-    }
-
-    pub(crate) fn read_range(file: File) -> Result<Self, String> {
-        let contract = Self::read_file(file, MAX_RANGE_BYTES)?;
-        if !contract.is_range() {
-            return Err("challenge.toml must declare a range contract with [ingress]".into());
-        }
-        Ok(contract)
-    }
-
-    fn read_file(file: File, limit: usize) -> Result<Self, String> {
         if !file
             .metadata()
             .map_err(|error| error.to_string())?
@@ -407,6 +497,18 @@ impl TaskBuildContract {
         {
             return Err("contract must be a regular file".into());
         }
+        Self::read_file(file, 1024 * 1024)
+    }
+
+    pub(crate) fn read_range(file: impl Read) -> Result<Self, String> {
+        let contract = Self::read_file(file, MAX_RANGE_BYTES)?;
+        if !contract.is_range() {
+            return Err("challenge.toml must declare a range contract with [ingress]".into());
+        }
+        Ok(contract)
+    }
+
+    fn read_file(file: impl Read, limit: usize) -> Result<Self, String> {
         let mut source = String::new();
         file.take(limit as u64 + 1)
             .read_to_string(&mut source)
@@ -1083,7 +1185,19 @@ kind = { instance = "image-id.txt" }
                 "track_key": "test-range",
                 "version": "1.2.3",
                 "duration_seconds": 120,
-                "ingress": {"ticket_ttl_seconds":120, "max_concurrent_sessions":4, "bucket_capacity":20},
+                "ingress": {
+                    "ticket_ttl_seconds": 120,
+                    "rate_limit_enabled": true,
+                    "max_concurrent_sessions": 4,
+                    "bucket_capacity": 20,
+                    "refill_tokens": 60,
+                    "refill_period_seconds": 60,
+                    "rolling_hour_limit": 1000,
+                    "cooldown_initial_seconds": 5,
+                    "cooldown_second_seconds": 15,
+                    "cooldown_max_seconds": 60,
+                    "strike_decay_seconds": 300
+                },
                 "tasks": [
                     {"key":"task-one", "version":"1.2.3", "points":37, "stages":stages},
                     {"key":"task-two", "version":"2.0.0", "points":37, "stages":stages},
@@ -1176,38 +1290,176 @@ kind = { instance = "image-id.txt" }
     }
 
     #[test]
-    fn ingress_requires_exact_integer_fields_within_limits() {
-        for (original, max) in [
-            ("ticket_ttl_seconds = 120", 3600),
-            ("max_concurrent_sessions = 4", 16),
-            ("bucket_capacity = 20", 60),
+    fn ingress_uses_defaults_and_validates_limits() {
+        let defaults = TaskBuildContract::parse(
+            &(RANGE
+                .replace("max_concurrent_sessions = 4\n", "")
+                .replace("bucket_capacity = 20", "")
+                + INSTANCE),
+        )
+        .unwrap()
+        .inventory()
+        .unwrap();
+        assert_eq!(
+            defaults["ingress"],
+            json!({
+                "ticket_ttl_seconds": 120,
+                "rate_limit_enabled": true,
+                "max_concurrent_sessions": 8,
+                "bucket_capacity": 60,
+                "refill_tokens": 60,
+                "refill_period_seconds": 60,
+                "rolling_hour_limit": 1000,
+                "cooldown_initial_seconds": 5,
+                "cooldown_second_seconds": 15,
+                "cooldown_max_seconds": 60,
+                "strike_decay_seconds": 300
+            })
+        );
+        let base = RANGE
+            .replace("ticket_ttl_seconds = 120\n", "")
+            .replace("max_concurrent_sessions = 4\n", "")
+            .replace("bucket_capacity = 20", "");
+        let with_ingress = |fields: &[(&str, &str)]| {
+            let lines = fields
+                .iter()
+                .map(|(field, value)| format!("{field} = {value}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "{}{INSTANCE}",
+                base.replace("[[categories]]", &format!("{lines}\n[[categories]]"))
+            )
+        };
+        for value in ["1", "3600", "0", "3601", "-1", "true", "\"1\"", "1.0"] {
+            let expected = value == "1" || value == "3600";
+            assert_eq!(
+                TaskBuildContract::parse(&with_ingress(&[("ticket_ttl_seconds", value)])).is_ok(),
+                expected,
+                "ticket_ttl_seconds = {value}"
+            );
+        }
+        assert!(TaskBuildContract::parse(&with_ingress(&[])).is_err());
+        for (field, min, max) in [
+            ("max_concurrent_sessions", 1u32, 16u32),
+            ("bucket_capacity", 1u32, 60u32),
+            ("refill_tokens", 1u32, 60u32),
+            ("refill_period_seconds", 1u32, 3600u32),
+            ("rolling_hour_limit", 1u32, 1000u32),
+            ("strike_decay_seconds", 60u32, 86400u32),
         ] {
-            let (field, _) = original.split_once(" = ").unwrap();
             for value in [
-                "1",
-                &max.to_string(),
-                "0",
-                &(max + 1).to_string(),
-                "-1",
-                "true",
-                "\"1\"",
-                "1.0",
+                min.to_string(),
+                max.to_string(),
+                (min.saturating_sub(1)).to_string(),
+                (max + 1).to_string(),
+                "-1".to_owned(),
+                "true".to_owned(),
+                "\"1\"".to_owned(),
+                "1.0".to_owned(),
             ] {
-                let source = RANGE.replace(original, &format!("{field} = {value}")) + INSTANCE;
-                let expected = value == "1" || value == max.to_string();
+                let expected = value == min.to_string() || value == max.to_string();
                 assert_eq!(
-                    TaskBuildContract::parse(&source).is_ok(),
+                    TaskBuildContract::parse(&with_ingress(&[
+                        ("ticket_ttl_seconds", "120"),
+                        (field, &value),
+                    ]))
+                    .is_ok(),
                     expected,
                     "{field} = {value}"
                 );
             }
         }
-        for bad in ["", "bucket_capacity = 20\nextra = true"] {
+        for value in ["true", "false"] {
             assert!(
-                TaskBuildContract::parse(&(RANGE.replace("bucket_capacity = 20", bad) + INSTANCE))
-                    .is_err()
+                TaskBuildContract::parse(&with_ingress(&[
+                    ("ticket_ttl_seconds", "120"),
+                    ("rate_limit_enabled", value),
+                ]))
+                .is_ok()
             );
         }
+        assert!(
+            TaskBuildContract::parse(&with_ingress(&[
+                ("ticket_ttl_seconds", "120"),
+                ("rate_limit_enabled", "1"),
+            ]))
+            .is_err()
+        );
+        assert!(
+            TaskBuildContract::parse(&with_ingress(&[
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_initial_seconds", "1"),
+                ("cooldown_second_seconds", "1"),
+                ("cooldown_max_seconds", "1"),
+            ]))
+            .is_ok()
+        );
+        assert!(
+            TaskBuildContract::parse(&with_ingress(&[
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_initial_seconds", "3600"),
+                ("cooldown_second_seconds", "3600"),
+                ("cooldown_max_seconds", "3600"),
+            ]))
+            .is_ok()
+        );
+        for fields in [
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_initial_seconds", "0"),
+            ],
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_initial_seconds", "3601"),
+                ("cooldown_second_seconds", "3601"),
+                ("cooldown_max_seconds", "3601"),
+            ],
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_initial_seconds", "20"),
+                ("cooldown_second_seconds", "15"),
+            ],
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_second_seconds", "4"),
+            ],
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_initial_seconds", "20"),
+                ("cooldown_second_seconds", "20"),
+                ("cooldown_max_seconds", "19"),
+            ],
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_max_seconds", "14"),
+            ],
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_second_seconds", "7200"),
+                ("cooldown_max_seconds", "7200"),
+            ],
+            vec![
+                ("ticket_ttl_seconds", "120"),
+                ("cooldown_max_seconds", "86400"),
+            ],
+        ] {
+            let expected = fields.iter().any(|(field, value)| {
+                *field == "cooldown_second_seconds" && *value == "7200"
+                    || *field == "cooldown_max_seconds" && *value == "86400"
+            });
+            assert_eq!(
+                TaskBuildContract::parse(&with_ingress(&fields)).is_ok(),
+                expected
+            );
+        }
+        assert!(
+            TaskBuildContract::parse(
+                &(RANGE.replace("bucket_capacity = 20", "bucket_capacity = 20\nextra = true")
+                    + INSTANCE)
+            )
+            .is_err()
+        );
     }
 
     #[test]

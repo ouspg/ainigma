@@ -24,6 +24,7 @@ let
     pkgs.crun
     pkgs.coreutils
     pkgs.findutils
+    pkgs.gitMinimal
     pkgs.gnugrep
     pkgs.gnused
     pkgs.gnutar
@@ -53,7 +54,7 @@ in
     source = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = artifactBuilderSource;
-      description = "Immutable source root for build directories. Directory discovery loads */challenge.toml here.";
+      description = "Source root for build directories. Range mode reads current and published Git revisions from a local checkout, or loads */challenge.toml from an immutable source tree.";
     };
     sopsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -73,7 +74,7 @@ in
       }
       {
         assertion = cfg.package != null && cfg.source != null && cfg.sopsFile != null;
-        message = "ainigma.artifactBuilder requires a package, immutable build source, and SOPS file";
+        message = "ainigma.artifactBuilder requires a package, build source, and SOPS file";
       }
     ];
 
@@ -133,9 +134,8 @@ in
       ];
       wants = [ "network-online.target" ];
       environment = {
-        # The immutable build files stay where Nix put them: podman can
-        # read that store path, while a bind mount under /var/lib would exist
-        # only in this unit's namespace and look like an empty directory to it.
+        # A Nix source path stays in the store, where podman can see it.
+        # Range directory mode can instead read a local Git checkout.
         AINIGMA_CHALLENGE_ROOT = lib.mkIf (cfg.contract == null) "${cfg.source}";
         AINIGMA_PROJECT_ROOT = lib.mkIf (cfg.contract != null) "${cfg.source}";
         AINIGMA_TRACK_CONTRACT = lib.mkIf (cfg.contract != null) "${cfg.contract}";

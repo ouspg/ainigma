@@ -46,6 +46,7 @@ const connection: TaskWorkspaceResponse["connection"] = {
   connectionHost: "challenge.local.test",
   connectionPort: 31_337,
   ingressEnabled: true,
+  rateLimitEnabled: true,
   maxConcurrentSessions: 1,
   remainingAdmissions: 3,
   retryAt: null,

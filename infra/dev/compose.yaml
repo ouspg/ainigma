@@ -1,4 +1,4 @@
-# Ainigma development stack. Disposable suites omit the console profile.
+# Ainigma development stack. The range stack includes the console for browser acceptance.
 name: ${AINIGMA_DEV_PROJECT:-ainigma-dev}
 
 x-runtime: &runtime
@@ -201,19 +201,23 @@ services:
       AINIGMA_CHALLENGE_ROOT: /sources
       AINIGMA_ARTIFACT_IDLE_MS: "250"
       CONTAINERS_CONF: /etc/ainigma/containers.conf
-      NIX_CONFIG: "experimental-features = nix-command flakes\nstore = daemon"
+      NIX_CONFIG: "experimental-features = nix-command flakes\nstore = local?root=/&log=/tmp/nix-log\nbuild-users-group =\nsandbox = false"
       PATH: ${AINIGMA_DEV_BUILD_PATH:-/usr/local/bin}:/usr/bin:/bin
       HOME: /tmp
       WORKDIR: /tmp/builds
     tmpfs:
-      - /tmp:mode=0700,size=512m
+      - /tmp:mode=0700,size=1024m
     volumes:
       - bin:/opt/ainigma/bin:ro
       - ${AINIGMA_DEV_CREDENTIALS_DIR}/builder:/run/ainigma-dev/credential:ro
       - *podman
-      - ${AINIGMA_CHALLENGE_ROOT:-../../tracks/ainigma-challenges}:/sources:ro
-      - /nix/store:/nix/store:ro
-      - /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket:ro
+      - type: bind
+        source: ${AINIGMA_CHALLENGE_ROOT:-../../tracks/ainigma-challenges}
+        target: /sources
+        read_only: true
+        bind: { create_host_path: false }
+      - ${AINIGMA_DEV_BUILDER_NIX}/nix/store:/nix/store:rw
+      - ${AINIGMA_DEV_BUILDER_NIX}/nix/var/nix:/nix/var/nix:rw
 
   range-api:
     <<: *runtime
@@ -229,13 +233,17 @@ services:
       RANGE_LISTEN: ${RANGE_LISTEN:-127.0.0.1:55400}
       RANGE_ORIGIN: ${RANGE_ORIGIN:-http://localhost:55400}
       RANGE_CATALOG_OWNER:
+      RANGE_CATALOG_FILE:
+      RANGE_ACP_HARNESS_AVAILABLE:
       RANGE_CODEX_AVAILABLE:
+      RANGE_RUNNER_TOKEN: ${RANGE_RUNNER_TOKEN:-}
     volumes:
       - bin:/opt/ainigma/bin:ro
       - *libc
       - *cc-lib
       - *libgcc
       - ${AINIGMA_DEV_CREDENTIALS_DIR}/api:/run/ainigma-dev/credential:ro
+      - ${AINIGMA_DEV_CATALOG_DIR:-.}:/catalog:ro
 
   range-gateway:
     <<: *runtime
@@ -245,7 +253,7 @@ services:
     cap_drop: [ALL]
     depends_on: [ingress]
     environment:
-      RANGE_GATEWAY_CERT: /tls/gateway.pem
+      RANGE_GATEWAY_CERT: /tls/gateway-chain.pem
       RANGE_GATEWAY_KEY: /tls/gateway-key.pem
     volumes:
       - bin:/opt/ainigma/bin:ro

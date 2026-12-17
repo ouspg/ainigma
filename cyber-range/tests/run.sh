@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# All suites use the same Compose services and the public test challenge.
+# Range suites share the isolated Supabase project and synthetic challenge.
 set -euo pipefail
 umask 077
 [[ ${AINIGMA_DEV_SUPABASE_DIR:-} =~ ^/tmp/range-test-[0-9a-f]{16}$ ]]
 export AINIGMA_CHALLENGE_ROOT="$AINIGMA_DEV_SUPABASE_DIR/sources"
 sh cyber-range/tests/challenges/prepare.sh "$AINIGMA_CHALLENGE_ROOT"
 export RANGE_ORIGIN=http://localhost:55400 RANGE_LISTEN=127.0.0.1:55400
-export RANGE_GATEWAY_CERT="$AINIGMA_DEV_TLS_DIR/gateway.pem"
+export RANGE_GATEWAY_CERT="$AINIGMA_DEV_TLS_DIR/gateway-ca.pem"
+export RANGE_GATEWAY_LEAF="$AINIGMA_DEV_TLS_DIR/gateway-leaf.pem"
 workers=(bash infra/dev/workers.sh range)
 cleanup() {
   if ! node cyber-range/supabase/tests/fixtures/cleanup.mjs; then
@@ -18,6 +19,19 @@ cleanup() {
 }
 touch "$AINIGMA_DEV_SUPABASE_DIR/.workers"
 trap cleanup EXIT
+if [[ $1 == history ]]; then
+  # Register credentials, then exercise source attestation without starting any targets.
+  timeout 650 "${workers[@]}" register
+  cargo build --locked -p ainigma-range-api -p ainigma-artifact-builder \
+    --bin ainigma-range-api --bin ainigma-artifact-builder
+  RANGE_TEST_GIT=$(command -v git)
+  export RANGE_TEST_GIT
+  RANGE_PUBLISHABLE_KEY=$(timeout 15 supabase --workdir "$AINIGMA_DEV_SUPABASE_DIR" status -o json | jq -er .PUBLISHABLE_KEY)
+  export RANGE_PUBLISHABLE_KEY RANGE_SUPABASE_URL=http://127.0.0.1:58321
+  export RANGE_ORIGIN=http://localhost:59411 RANGE_LISTEN=127.0.0.1:59411
+  timeout 110 node --test cyber-range/tests/release-history.test.mjs
+  exit 0
+fi
 if [[ $1 == vault ]]; then
   # Exercise the real registrar and host without starting the target stack.
   timeout 650 "${workers[@]}" register
@@ -32,6 +46,15 @@ if [[ $1 == vault ]]; then
   timeout 90 vp run --filter @ainigma/range-operator build --outDir "$RANGE_UI_DIR"
   timeout 90 node --test cyber-range/tests/{provider-vault,chat-ui}.test.mjs
   exit 0
+fi
+if [[ $1 == e2e ]]; then
+  # The browser acceptance suite signs in through the operator console.
+  export RANGE_ORIGIN=http://localhost:55410
+  mkdir -m 700 "$AINIGMA_DEV_SUPABASE_DIR/catalog"
+  cp cyber-range/tests/e2e/catalog.json "$AINIGMA_DEV_SUPABASE_DIR/catalog/catalog.json"
+  chmod 600 "$AINIGMA_DEV_SUPABASE_DIR/catalog/catalog.json"
+  export AINIGMA_DEV_CATALOG_DIR="$AINIGMA_DEV_SUPABASE_DIR/catalog"
+  export RANGE_CATALOG_FILE=/catalog/catalog.json
 fi
 timeout 900 "${workers[@]}" up -d
 for attempt in {1..100}; do
@@ -54,12 +77,17 @@ case $1 in
       --cap-drop ALL --proc /proc --dev /dev --tmpfs /dev/shm --size 268435456 --tmpfs /tmp \
       --ro-bind /etc/hosts /etc/hosts "${mounts[@]}" \
       --ro-bind "$PWD/cyber-range/tests/e2e" /cyber-range/tests/e2e \
+      --ro-bind "$PWD/packages/range-evaluation-runner" /repo/packages/range-evaluation-runner \
+      --ro-bind "$PWD/cyber-range/client" /repo/cyber-range/client \
+      --ro-bind "$PWD/node_modules" /repo/node_modules \
       --ro-bind "$PWD/supabase/tests/fixtures/totp.mjs" /supabase/tests/fixtures/totp.mjs \
       --ro-bind "$RANGE_TEST_ACCOUNT_FILE" /operator.json --ro-bind "$RANGE_GATEWAY_CERT" /gateway.pem \
+      --ro-bind "$RANGE_GATEWAY_LEAF" /gateway-leaf.pem \
       --setenv HOME /tmp --setenv RANGE_TEST_ACCOUNT_FILE /operator.json \
       --setenv RANGE_ORIGIN "$RANGE_ORIGIN" --setenv RANGE_GATEWAY_CERT /gateway.pem \
+      --setenv RANGE_GATEWAY_LEAF /gateway-leaf.pem \
       --setenv RANGE_PLAYWRIGHT "$RANGE_PLAYWRIGHT" --setenv RANGE_CHROMIUM "$RANGE_CHROMIUM" \
-      --setenv FONTCONFIG_FILE "$RANGE_BROWSER_FONTS" --chdir / --remount-ro / -- \
+      --setenv FONTCONFIG_FILE "$RANGE_BROWSER_FONTS" --setenv RANGE_BROWSER_FONTS "$RANGE_BROWSER_FONTS" \
       "$RANGE_PARTICIPANT_NODE" --test --test-concurrency=1 '/cyber-range/tests/e2e/*.test.mjs'
     ;;
   *) exit 2 ;;

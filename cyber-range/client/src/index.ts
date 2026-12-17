@@ -76,10 +76,13 @@ export function createRangeClient(origin: string) {
         schemaPath === "/v1/challenges" ||
         schemaPath === "/v1/standings/{release_id}" ||
         schemaPath === "/v1/releases" ||
-        schemaPath === "/v1/runs/{run_id}/evidence";
-      // Up to eight endpoints with 256 models and 16 thinking levels each.
+        schemaPath === "/v1/runs/{run_id}/evidence" ||
+        schemaPath === "/v1/runs/{run_id}/stream" ||
+        schemaPath === "/v1/runs/{run_id}/telemetry";
+      // Eight compatible profiles can each hold 512 KiB of settings. Allow
+      // space for the projected model names and the host catalog as well.
       const catalog = schemaPath === "/v1/catalog" || schemaPath === "/v1/catalog/compatible";
-      const limit = catalog ? 3 * 1024 * 1024 : large ? 2 * 1024 * 1024 : 256 * 1024;
+      const limit = catalog ? 6 * 1024 * 1024 : large ? 2 * 1024 * 1024 : 256 * 1024;
       return checkedBody(response, validate, limit);
     },
   });

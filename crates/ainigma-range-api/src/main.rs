@@ -11,6 +11,7 @@ mod model;
 mod plan;
 mod routes;
 mod subscription;
+mod tool_calling;
 mod ui;
 mod vault;
 
@@ -33,6 +34,7 @@ struct App {
     catalog_file: Option<PathBuf>,
     catalog_access: connection::Access,
     compatible: compatible::Service,
+    runner_token: Option<String>,
     requests: Arc<Semaphore>,
 }
 
@@ -49,15 +51,19 @@ fn origin(name: &str, default: &str) -> Result<String, &'static str> {
 }
 
 // One bounded batch at a time. Rechecking deadlines on every mutation makes
-// this loop responsible only for eventual closure and cleanup of idle runs.
+// this loop responsible only for eventual closure, cleanup of idle runs and
+// revocation of expired runner leases.
 async fn expiry(db: &PgPool) {
     let mut timer = tokio::time::interval(Duration::from_secs(2));
     timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         timer.tick().await;
-        let batch = sqlx::query_scalar::<_, i32>("select private.range_expire()").fetch_one(db);
+        let batch = sqlx::query_scalar::<_, i32>(
+            "select private.range_expire() + private.range_runner_cleanup()",
+        )
+        .fetch_one(db);
         if !matches!(timeout(Duration::from_secs(5), batch).await, Ok(Ok(_))) {
-            tracing::warn!("range expiry batch failed, retrying on next tick");
+            tracing::warn!("range cleanup batch failed, retrying on next tick");
         }
     }
 }
@@ -75,18 +81,14 @@ async fn main() -> Result<(), &'static str> {
         );
         return Ok(());
     }
-    if args.first().is_some_and(|arg| {
-        matches!(
-            arg.as_str(),
-            "plan" | "migrate-chatgpt" | "vault-compatible"
-        )
-    }) {
+    if args
+        .first()
+        .is_some_and(|arg| matches!(arg.as_str(), "plan" | "migrate-chatgpt"))
+    {
         return vault::command(&args).await;
     }
     if !args.is_empty() {
-        return Err(
-            "usage: ainigma-range-api [openapi | plan | migrate-chatgpt | vault-compatible PROFILE [--rotate]]",
-        );
+        return Err("usage: ainigma-range-api [openapi | plan | migrate-chatgpt]");
     }
     tracing_subscriber::fmt()
         .with_env_filter("ainigma_range_api=info")
@@ -103,6 +105,13 @@ async fn main() -> Result<(), &'static str> {
     let ui_origin = origin("RANGE_ORIGIN", "http://localhost:55400")?;
     let catalog_file = env::var_os("RANGE_CATALOG_FILE").map(PathBuf::from);
     let catalog_access = connection::Access::new(&db, &ui_origin, catalog_file.is_some())?;
+    let allow_loopback_providers = ui_origin.starts_with("http://");
+    let runner_token = match env::var("RANGE_RUNNER_TOKEN") {
+        Ok(value) if value.is_empty() => None,
+        Ok(value) if ainigma_range_api::hex_digest(&value) => Some(value),
+        Ok(_) => return Err("invalid RANGE_RUNNER_TOKEN"),
+        Err(_) => None,
+    };
     let app = App {
         auth: auth::Supabase::new(
             origin("RANGE_SUPABASE_URL", "http://127.0.0.1:55321")?,
@@ -110,12 +119,14 @@ async fn main() -> Result<(), &'static str> {
         )?,
         origin: ui_origin,
         catalog_file,
-        compatible: compatible::Service::from_env(
+        compatible: compatible::Service::new(
             catalog_access.owner,
-            vault::Vault::Database(db.clone()),
-        )?,
+            db.clone(),
+            allow_loopback_providers,
+        ),
         catalog_access,
         db,
+        runner_token,
         requests: Arc::new(Semaphore::new(32)),
     };
     let listener = TcpListener::bind(listen)

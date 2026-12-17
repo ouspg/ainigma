@@ -142,6 +142,7 @@ describe("assignment workspace RPC adapter", () => {
           connection_host: "challenge.example.test",
           connection_port: 31_337,
           ingress_enabled: true,
+          rate_limit_enabled: true,
           max_concurrent_sessions: 2,
           remaining_admissions: 5,
           retry_at: null,

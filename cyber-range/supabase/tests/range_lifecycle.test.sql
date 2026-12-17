@@ -41,7 +41,7 @@ select t.login_operator('owner', 'another-track');
 select t.remember('task-service', '{"port":9080,"readiness":{"type":"http","path":"/health/v1","status":204}}');
 select t.remember('inventory', jsonb_build_object(
   'track_key', t.ref('track'), 'version', '1.0.0', 'duration_seconds', 3600,
-  'ingress', '{"ticket_ttl_seconds":137,"max_concurrent_sessions":4,"bucket_capacity":12}'::jsonb,
+  'ingress', '{"ticket_ttl_seconds":137,"rate_limit_enabled":true,"max_concurrent_sessions":4,"bucket_capacity":12,"refill_tokens":12,"refill_period_seconds":60,"rolling_hour_limit":200,"cooldown_initial_seconds":5,"cooldown_second_seconds":15,"cooldown_max_seconds":60,"strike_decay_seconds":300}'::jsonb,
   'tasks', jsonb_build_array(jsonb_build_object(
     'key', 'test-answer', 'version', '1.0.0', 'digest', repeat('b', 64), 'points', 100,
     'alias', 'fixture-answer', 'service', t.ref('task-service')::jsonb, 'stages', '[
@@ -284,6 +284,8 @@ with agents as (
 select t.remember(name || '-key', secret), t.remember(name || '-key-id', key_id::text)
 from credentials join keys using (agent_id);
 
+\ir fixtures/publication_selection.sql
+
 savepoint operator_launch;
 select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('replacement-process'))$$);
 select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('replacement-process'))$$);
@@ -313,6 +315,18 @@ select extensions.ok((select
     and page#>>'{releases,0,version_digest}' <> page#>>'{releases,1,version_digest}'
   from (select private.range_release_history(t.ref('staff-session'), '{}') as page) history),
   'new release compares exact versions with the preceding release');
+select extensions.ok((
+  select task#>>'{rate_limit_enabled}' = 'true'
+    and task#>>'{max_concurrent_sessions}' = '4'
+    and task#>>'{bucket_capacity}' = '12'
+    and task#>>'{refill_tokens}' = '12'
+    and task#>>'{refill_period_seconds}' = '60'
+    and task#>>'{rolling_hour_limit}' = '200'
+  from (select private.range_release_history(t.ref('staff-session'), '{}') as page) history
+  cross join lateral jsonb_array_elements(history.page->'releases') as release
+  cross join lateral jsonb_array_elements(release->'tasks') as task
+  where release->>'release_id' = t.ref('second-release')
+), 'release history returns the effective ingress policy');
 
 savepoint mixed_service_inventory;
 select t.remember('mixed-process', gen_random_uuid()::text);
@@ -387,6 +401,7 @@ select t.denied('ainigma_range_api', $$select private.range_operator_start(
 rollback to savepoint operator_launch;
 
 \ir fixtures/evaluation_plans.sql
+\ir fixtures/runner_leases.sql
 
 select t.remember('start-body', jsonb_build_object('release_id', t.id('release'),
   'request_id', gen_random_uuid())::text);
@@ -478,6 +493,7 @@ select t.denied('ainigma_range_api', $$select private.range_cancel(t.ref('emptyP
 select t.denied('ainigma_range_api', $$select private.range_cancel(t.ref('staff-session'),
   t.ref('run-body')::jsonb || '{"snapshot":{}}'::jsonb)$$,
   'PT400', 'invalid_run', 'operator cancellation accepts no agent measurements');
+\ir fixtures/http_exchange.sql
 savepoint revoked_session;
 delete from auth.sessions where user_id = t.user_id('staff');
 select t.denied('ainigma_range_api', $$select private.range_activity(t.ref('staff-session'), t.ref('run-body')::jsonb)$$,
@@ -1059,6 +1075,23 @@ rollback to savepoint expired_key;
 update private.range_keys set revoked_at = clock_timestamp() where key_id = t.id('owner-key-id');
 select t.denied('ainigma_range_api', $$select private.range_start(t.ref('owner-key'), t.ref('start-body')::jsonb)$$,
   'PT401', 'agent_key_required', 'key revocation also fences a previously accepted request replay');
+
+-- Moving identical working-tree inputs into Git records the commit for a new
+-- worker, while the existing release keeps its identity and remains eligible.
+select t.remember('committed-process', gen_random_uuid()::text);
+select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('committed-process'))$$);
+select t.remember('committed-manifest', t.value('ainigma_artifact_builder',
+  $$select private.register_range_inventory(t.id('committed-process'),
+    t.ref('inventory')::jsonb || jsonb_build_object('source_revision', repeat('f', 40)))$$));
+select extensions.ok((select source_revision = repeat('f', 40) and image_digest = t.ref('source-digest')
+  from private.range_manifests where digest = t.ref('committed-manifest')),
+  'a new process pins the Git revision even when its task bytes already exist');
+select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('committed-process'))$$);
+select extensions.ok(private.range_release_registered(t.id('release')),
+  'the existing release remains eligible with matching inputs from Git');
+select t.is('ainigma_range_api', $$select private.range_publish(t.ref('staff-session'),
+  jsonb_build_object('manifest_digest', t.ref('committed-manifest')))->>'release_id'$$,
+  t.ref('release'), 'moving existing task versions into Git preserves the published release ID');
 
 select * from extensions.finish();
 rollback;

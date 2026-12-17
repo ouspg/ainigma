@@ -104,6 +104,18 @@ select extensions.ok(private.range_valid_manifest(
 select extensions.ok(not private.range_valid_manifest(
   jsonb_set(t.ref('pack')::jsonb, '{1,ingress_policy,bucket_capacity}', '61'), repeat('a',64)),
   'the ingress policy cannot exceed the core budget');
+select extensions.ok(private.range_valid_manifest(
+  jsonb_set(t.ref('pack')::jsonb, '{1,ingress_policy,rate_limit_enabled}', 'false'), repeat('a',64)),
+  'an approval can disable ingress rate limits');
+select extensions.ok(private.range_valid_manifest(
+  jsonb_set(t.ref('pack')::jsonb, '{1,ingress_policy,refill_tokens}', '60'), repeat('a',64)),
+  'an approval can configure ingress refill limits');
+select extensions.ok(not private.range_valid_manifest(
+  jsonb_set(t.ref('pack')::jsonb, '{1,ingress_policy,refill_tokens}', '61'), repeat('a',64)),
+  'the ingress refill policy cannot exceed the core budget');
+select extensions.ok(not private.range_valid_manifest(
+  jsonb_set(t.ref('pack')::jsonb, '{1,ingress_policy,rate_limit_enabled}', '"true"'), repeat('a',64)),
+  'the ingress rate-limit switch must be boolean');
 select extensions.ok(not private.range_valid_manifest(
   jsonb_set(t.ref('pack')::jsonb, '{1,ingress_policy,route}', '"/internal"'), repeat('a',64)),
   'application routing cannot become an ingress policy');

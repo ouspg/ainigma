@@ -9,7 +9,7 @@
   <p class="feedback" role="status" id="history-message"></p>
   <div id="release-inventory" hidden>
     <label for="history-release">Published release</label>
-    <select id="history-release"></select>
+    <select class="release-select" id="history-release"></select>
     <p id="version-summary" role="status"></p>
     <table class="version-table" aria-label="Challenge versions" aria-describedby="version-summary">
       <thead>
@@ -22,6 +22,7 @@
       <tbody id="release-tasks"></tbody>
     </table>
     <p class="hint" id="release-limits"></p>
+    <a class="text-link" id="history-standings">View release standings</a>
   </div>
 </section>
 
@@ -29,7 +30,7 @@
   #release-inventory {
     margin-top: 0.75rem;
   }
-  #history-release {
+  .release-select {
     display: block;
     width: 100%;
     min-width: 0;
@@ -79,13 +80,6 @@
   }
   .version-table tr[data-change="removed"] th {
     text-decoration: line-through;
-  }
-  #publish-panel summary {
-    cursor: pointer;
-    font-weight: 650;
-  }
-  #publish-panel form {
-    margin-top: 0.9rem;
   }
   @media (max-width: 480px) {
     .version-table :is(td, th) {

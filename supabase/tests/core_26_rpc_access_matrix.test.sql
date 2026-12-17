@@ -67,7 +67,7 @@ insert into t.rpc_access values
     array['memberCourseA'], null, null),
   ('public.get_my_task_workspace_status(uuid)', 'task_id,task_key,task_version,has_instance,workspace_state,generation_id,instance_id,requested_at,failure_code,support_reference',
     null, null, null, 'suites 18, 19'),
-  ('public.get_my_ingress_connection_status()', 'task_id,task_key,instance_state,connection_host,connection_port,ingress_enabled,max_concurrent_sessions,remaining_admissions,retry_at,session_duration_seconds,idle_timeout_seconds,max_input_bytes,max_output_bytes,last_outcome,last_outcome_at,bucket_capacity,refill_tokens,refill_period_seconds,rolling_hour_limit',
+  ('public.get_my_ingress_connection_status()', 'task_id,task_key,instance_state,connection_host,connection_port,ingress_enabled,rate_limit_enabled,max_concurrent_sessions,remaining_admissions,retry_at,session_duration_seconds,idle_timeout_seconds,max_input_bytes,max_output_bytes,last_outcome,last_outcome_at,bucket_capacity,refill_tokens,refill_period_seconds,rolling_hour_limit',
     $$select * from public.get_my_ingress_connection_status()$$, array['@people'], null, null),
   ('public.get_my_ingress_ticket()', 'ticket,generation,created_at,rotated_at',
     $$select * from public.get_my_ingress_ticket()$$, array['memberCourseA', 'memberCourseB', 'multiCourseParticipant', 'revokedParticipant', 'suspendedParticipant'], array['empty'], null),

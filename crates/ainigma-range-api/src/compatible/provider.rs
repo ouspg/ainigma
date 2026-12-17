@@ -1,44 +1,81 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+mod endpoint;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeSet;
 
 use async_openai::{
     Client,
-    config::{Config, OpenAIConfig},
+    config::{Config, OPENAI_ORGANIZATION_HEADER, OPENAI_PROJECT_HEADER},
     error::OpenAIError,
     middleware::HttpRequestFactory,
 };
-use axum::http::{Response, StatusCode, header::AUTHORIZATION};
-use reqwest::Url;
-use secrecy::ExposeSecret;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode, header::AUTHORIZATION};
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tracing::instrument::WithSubscriber;
 use utoipa::ToSchema;
 
+use super::{ConnectionSettings, Credential, MAX_MODELS, ModelDefaults};
 use crate::{
-    catalog::{token, valid_model_id},
+    catalog::valid_model_id,
     error::Error,
     model::{JsonObject, MAX_SAFE_INTEGER},
+    tool_calling::{InferenceMessage, InferenceTool, InferenceToolCall, ToolCallingMode, codec},
 };
 
-pub(super) struct Profile {
-    http: reqwest::Client,
-    base: String,
-    efforts: BTreeMap<String, Vec<String>>,
+// Constructed for one request using only the selected endpoint's configuration.
+pub(super) struct Authorized {
+    client: Client<ProviderConfig>,
 }
 
-// Constructed for one request from the current encrypted Vault entry.
-pub(super) struct Authorized {
-    client: Client<OpenAIConfig>,
+// OpenAIConfig reads ambient OPENAI_* credentials and always sends a bearer
+// header. The SDK's Config trait still requires a secret for keyless endpoints.
+struct ProviderConfig {
+    base: String,
+    key: SecretString,
+    headers: HeaderMap,
+}
+
+impl Config for ProviderConfig {
+    fn headers(&self) -> HeaderMap {
+        let mut headers = self.headers.clone();
+        let key = self.key.expose_secret();
+        if !key.is_empty() {
+            let mut bearer = HeaderValue::from_str(&format!("Bearer {key}"))
+                .expect("validated visible ASCII provider key");
+            bearer.set_sensitive(true);
+            headers.insert(AUTHORIZATION, bearer);
+        }
+        headers
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    fn query(&self) -> Vec<(&str, &str)> {
+        Vec::new()
+    }
+
+    fn api_base(&self) -> &str {
+        &self.base
+    }
+
+    fn api_key(&self) -> &SecretString {
+        &self.key
+    }
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Completion {
-    #[schema(min_length = 1, max_length = 16384)]
+    #[schema(min_length = 0, max_length = 16384)]
     pub text: String,
+    #[schema(nullable = false, max_length = 32768)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
     pub input_tokens: Option<u64>,
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
@@ -51,6 +88,10 @@ pub struct Completion {
     pub cache_write_tokens: Option<u64>,
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
     pub reasoning_tokens: Option<u64>,
+    /// Tool calls requested by the model. MCP-style name and object arguments.
+    #[schema(nullable = false, max_items = 8)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<InferenceToolCall>>,
 }
 
 impl Completion {
@@ -75,26 +116,6 @@ impl Completion {
     }
 }
 
-fn valid_base(base: &str) -> bool {
-    let Ok(url) = Url::parse(base) else {
-        return false;
-    };
-    let local = matches!(url.host_str(), Some("127.0.0.1" | "[::1]"));
-    // Compare the entire string to exclude credentials, query, fragments,
-    // implicit normalization, and alternate spellings of loopback addresses.
-    let path = if url.path() == "/" { "" } else { url.path() };
-    base.len() <= 512
-        && (url.scheme() == "https" || url.scheme() == "http" && local && url.port().is_some())
-        && url.port() != Some(0)
-        && path.split('/').skip(1).all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
-        })
-        && base == format!("{}{path}", url.origin().ascii_serialization())
-}
-
 // Replace the SDK retry service. Never replay a billable request. Cap both
 // declared and chunked responses before the SDK collects their bodies.
 async fn transport(
@@ -102,10 +123,7 @@ async fn transport(
     factory: HttpRequestFactory,
 ) -> Result<reqwest::Response, OpenAIError> {
     const MAX_BYTES: usize = 512 * 1024;
-    let mut request = factory.build().await?;
-    if let Some(value) = request.headers_mut().get_mut(AUTHORIZATION) {
-        value.set_sensitive(true);
-    }
+    let request = factory.build().await?;
     let mut reply = http.execute(request).await?.error_for_status()?;
     if !reply.status().is_success() || reply.content_length().is_some_and(|n| n > MAX_BYTES as u64)
     {
@@ -162,7 +180,10 @@ struct Choice {
 #[derive(Deserialize)]
 struct Message {
     role: Option<String>,
-    content: String,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    tool_calls: Option<Vec<JsonObject<Value>>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -171,6 +192,20 @@ struct Usage {
     completion_tokens: Option<u64>,
     prompt_tokens_details: Option<JsonObject<PromptDetails>>,
     completion_tokens_details: Option<JsonObject<CompletionDetails>>,
+}
+
+fn usage_counts(
+    usage: Option<JsonObject<Usage>>,
+) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
+    let usage = usage.map(|u| u.0).unwrap_or_default();
+    (
+        usage.prompt_tokens,
+        usage.completion_tokens,
+        usage.prompt_tokens_details.and_then(|d| d.0.cached_tokens),
+        usage
+            .completion_tokens_details
+            .and_then(|d| d.0.reasoning_tokens),
+    )
 }
 
 #[derive(Deserialize)]
@@ -190,85 +225,103 @@ pub(super) fn validate_key(key: &str) -> Result<(), Error> {
     Ok(())
 }
 
-impl Profile {
-    pub fn new(base: String, efforts: BTreeMap<String, Vec<String>>) -> Result<Self, Error> {
-        if !valid_base(&base)
-            || efforts.len() > 256
-            || !efforts.iter().all(|(id, values)| {
-                let mut seen = BTreeSet::new();
-                valid_model_id(id)
-                    && values.len() <= 16
-                    && values.iter().all(|v| token(v, 32, b"_-") && seen.insert(v))
-            })
-        {
-            return Err(Error::InvalidInput);
-        }
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(11))
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .no_proxy()
-            .build()
-            .map_err(|_| Error::Unavailable)?;
-        Ok(Self {
-            http,
-            base,
-            efforts,
-        })
-    }
+pub(super) fn valid_models(models: &[String]) -> bool {
+    let mut ids = BTreeSet::new();
+    models.len() <= MAX_MODELS && models.iter().all(|id| valid_model_id(id) && ids.insert(id))
+}
 
-    pub fn authorize(&self, key: String) -> Result<Authorized, Error> {
-        validate_key(&key)?;
-        let http = self.http.clone();
-        // Override every ambient OPENAI_* setting, including tenant headers.
-        let config = OpenAIConfig::new()
-            .with_api_base(self.base.clone())
-            .with_api_key(key)
-            .with_org_id("")
-            .with_project_id("");
-        let client = Client::build(http.clone(), config).with_http_service(tower::service_fn(
-            move |request| transport(http.clone(), request),
-        ));
-        Ok(Authorized { client })
+// Short metadata such as an API version can occur inside an unrelated model
+// identifier. Still reject standalone echoes and every credential substring.
+fn echoes_header(text: &str, name: &str, value: &str) -> bool {
+    if value.len() >= 8
+        || [
+            "auth",
+            "key",
+            "token",
+            "secret",
+            "signature",
+            "password",
+            "credential",
+            "bearer",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
+    {
+        return text.contains(value);
     }
-
-    pub fn base_url(&self) -> &str {
-        &self.base
-    }
-
-    pub fn efforts(&self, model: &str) -> &[String] {
-        self.efforts.get(model).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn valid_models(models: &[String]) -> bool {
-        let mut ids = BTreeSet::new();
-        models.len() <= 256 && models.iter().all(|id| valid_model_id(id) && ids.insert(id))
-    }
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    text.match_indices(value).any(|(start, _)| {
+        !text.as_bytes()[..start].last().is_some_and(word)
+            && !text.as_bytes().get(start + value.len()).is_some_and(word)
+    })
 }
 
 impl Authorized {
-    fn echoes_key(&self, value: &str) -> bool {
-        value.contains(self.client.config().api_key().expose_secret())
+    pub fn new(
+        connection: &ConnectionSettings,
+        credential: &Credential,
+        allow_loopback: bool,
+    ) -> Result<Self, Error> {
+        let http = endpoint::client(&credential.base_url, allow_loopback)?;
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            (OPENAI_ORGANIZATION_HEADER, &connection.org_id),
+            (OPENAI_PROJECT_HEADER, &connection.project_id),
+        ] {
+            if let Some(id) = value {
+                headers.insert(
+                    name,
+                    HeaderValue::from_str(id).map_err(|_| Error::InvalidInput)?,
+                );
+            }
+        }
+        for (name, value) in &credential.headers {
+            let name =
+                HeaderName::from_lowercase(name.as_bytes()).map_err(|_| Error::InvalidInput)?;
+            let mut value = HeaderValue::from_str(value).map_err(|_| Error::InvalidInput)?;
+            value.set_sensitive(true);
+            headers.insert(name, value);
+        }
+        let config = ProviderConfig {
+            base: credential.base_url.clone(),
+            key: credential.api_key.clone().unwrap_or_default().into(),
+            headers,
+        };
+        let client = Client::build(http.clone(), config).with_http_service(tower::service_fn(
+            move |request| transport(http.clone(), request),
+        ));
+        Ok(Self { client })
     }
 
-    fn echoes_completion_key(&self, content: &str) -> bool {
+    fn echoes_credential(&self, value: &str) -> bool {
+        let config = self.client.config();
+        let key = config.api_key().expose_secret();
+        (!key.is_empty() && value.contains(key))
+            || config.headers.iter().any(|(name, header)| {
+                header.is_sensitive()
+                    && header
+                        .to_str()
+                        .is_ok_and(|secret| echoes_header(value, name.as_str(), secret))
+            })
+    }
+
+    fn echoes_completion_credential(&self, content: &str) -> bool {
         // Chat decodes a JSON object's text before displaying it. Check the
         // same string after unescaping as well as the raw completion.
-        self.echoes_key(content)
+        self.echoes_credential(content)
             || content.contains('\\')
                 && serde_json::from_str::<serde_json::Value>(content).is_ok_and(|reply| {
                     reply
                         .get("text")
                         .and_then(|text| text.as_str())
-                        .is_some_and(|text| self.echoes_key(text))
+                        .is_some_and(|text| self.echoes_credential(text))
                 })
     }
 
     pub async fn discover(&self) -> Result<Vec<String>, Error> {
         let JsonObject(list): JsonObject<Models> = call(self.client.models().list_byot()).await?;
         let mut ids: Vec<_> = list.data.into_iter().map(|m| m.0.id).collect();
-        if !Profile::valid_models(&ids) || ids.iter().any(|id| self.echoes_key(id)) {
+        if !valid_models(&ids) || ids.iter().any(|id| self.echoes_credential(id)) {
             return Err(Error::Unavailable);
         }
         ids.sort_unstable();
@@ -279,49 +332,99 @@ impl Authorized {
         &self,
         model: &str,
         prompt: &str,
+        defaults: &ModelDefaults,
         effort: Option<&str>,
     ) -> Result<Completion, Error> {
-        let mut request = json!({
-            "model": model,
-            "messages": [{ "role": "user", "content": prompt }],
-            "stream": false,
-            "max_completion_tokens": 2048
-        });
-        if let Some(value) = effort {
-            request["reasoning_effort"] = value.into();
-        }
+        let mut request =
+            serde_json::to_value(defaults.request(effort)).map_err(|_| Error::Internal)?;
+        request["model"] = model.into();
+        request["messages"] = json!([{ "role": "user", "content": prompt }]);
+        request["stream"] = false.into();
         let JsonObject(reply): JsonObject<Reply> =
             call(self.client.chat().create_byot(request)).await?;
+        let usage = reply.usage;
         let [JsonObject(choice)] = reply.choices;
         let JsonObject(message) = choice.message;
-        let usage = reply.usage.map(|u| u.0).unwrap_or_default();
-        let input_tokens = usage.prompt_tokens;
-        let output_tokens = usage.completion_tokens;
-        let cache_read_tokens = usage.prompt_tokens_details.and_then(|d| d.0.cached_tokens);
-        let reasoning_tokens = usage
-            .completion_tokens_details
-            .and_then(|d| d.0.reasoning_tokens);
+        let content = message.content.unwrap_or_default();
         if message
             .role
             .as_deref()
             .is_some_and(|role| role != "assistant")
+            || message.tool_calls.is_some_and(|calls| !calls.is_empty())
             || choice
                 .finish_reason
                 .as_deref()
                 .is_some_and(|reason| reason != "stop")
-            || message.content.len() > 16384
-            || message.content.trim().is_empty()
-            || self.echoes_completion_key(&message.content)
+            || content.len() > 16384
+            || content.trim().is_empty()
+            || self.echoes_completion_credential(&content)
         {
             return Err(Error::Unavailable);
         }
+        let (input_tokens, output_tokens, cache_read_tokens, reasoning_tokens) =
+            usage_counts(usage);
         let response = Completion {
-            text: message.content,
+            text: content,
+            thinking: None,
             input_tokens,
             output_tokens,
             cache_read_tokens,
             cache_write_tokens: None,
             reasoning_tokens,
+            tool_calls: None,
+        };
+        response
+            .valid_usage()
+            .then_some(response)
+            .ok_or(Error::Unavailable)
+    }
+
+    /// Tool-capable completion using standard structured tool calls. The
+    /// runner supplies MCP-style definitions; provider responses are bounded,
+    /// validated against those definitions and converted to the private API
+    /// shape without ever exposing credentials or raw provider data.
+    pub async fn complete_chat(
+        &self,
+        mode: ToolCallingMode,
+        model: &str,
+        messages: &[InferenceMessage],
+        tools: &[InferenceTool],
+        defaults: &ModelDefaults,
+        effort: Option<&str>,
+    ) -> Result<Completion, Error> {
+        let selected = codec(mode)?;
+        let mut request =
+            serde_json::to_value(defaults.request(effort)).map_err(|_| Error::Internal)?;
+        request["model"] = model.into();
+        request["stream"] = false.into();
+        selected.encode_request(&mut request, messages, tools)?;
+        let JsonObject(reply): JsonObject<Value> =
+            call(self.client.chat().create_byot(request)).await?;
+        let usage = match reply.get("usage") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                serde_json::from_value::<JsonObject<Usage>>(value.clone())
+                    .map_err(|_| Error::Unavailable)?,
+            ),
+        };
+        let allowed: BTreeSet<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+        let decoded = selected.decode_response(
+            &reply,
+            &allowed,
+            &|value| self.echoes_completion_credential(value),
+            &|value| self.echoes_credential(value),
+        )?;
+        let (input_tokens, output_tokens, cache_read_tokens, reasoning_tokens) =
+            usage_counts(usage);
+        let response = Completion {
+            text: decoded.text,
+            thinking: decoded.thinking,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens: None,
+            reasoning_tokens,
+            tool_calls: decoded.tool_calls,
         };
         response
             .valid_usage()

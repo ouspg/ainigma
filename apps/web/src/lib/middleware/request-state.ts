@@ -10,6 +10,7 @@ import type { LearningSnapshot } from "../learning/repository";
 import type { RequestTrace } from "../observability/request-tracing";
 import type { AppEndpointRouteMatch, AppPageRouteMatch, AppRouteResolution } from "../routes";
 import type { Database } from "@ainigma/supabase-types/public";
+import type { StaffOffering } from "../teaching-staff/data";
 
 type ServerSupabaseClient = SupabaseClient<Database>;
 
@@ -75,6 +76,11 @@ export type RouteContext =
   | { readonly kind: "public" }
   | HomeRouteContext
   | ParticipantRouteContext
+  | {
+      readonly kind: "teachingStaff";
+      readonly profile: StudentProfile;
+      readonly offerings: readonly StaffOffering[];
+    }
   | CourseRouteContext;
 
 export function requireRouteContext<Kind extends RouteContext["kind"]>(

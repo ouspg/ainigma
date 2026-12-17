@@ -2,6 +2,7 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer},
 };
+use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa::{
     PartialSchema, ToSchema,
@@ -10,6 +11,12 @@ use utoipa::{
 use uuid::Uuid;
 
 use crate::error::Error;
+use crate::tool_calling::valid_tool_name;
+
+mod http_exchange;
+#[path = "../../range-http-trace.rs"]
+mod http_trace_policy;
+use http_exchange::HttpExchange;
 
 // Utoipa requires the same limit as a numeric literal in schema attributes.
 pub(crate) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -47,6 +54,18 @@ pub(crate) fn objects<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 // Unit variants must be JSON strings, never externally tagged objects.
 pub fn string_enum<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<T, D::Error> {
     T::deserialize(String::deserialize(d)?.into_deserializer())
+}
+
+pub(crate) fn present_enum<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    string_enum(d).map(Some)
+}
+
+pub(crate) fn present_object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    JsonObject::deserialize(d).map(|object| Some(object.0))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -118,6 +137,15 @@ pub struct Publish {
 
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct PublishSelection {
+    #[schema(pattern = "^[0-9a-f]{64}$")]
+    pub manifest_digest: String,
+    #[schema(min_items = 1, max_items = 64)]
+    pub task_keys: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct VersionedTask {
     pub task_id: Uuid,
     pub task_key: String,
@@ -127,9 +155,17 @@ pub struct VersionedTask {
     pub image_digest: String,
     pub points: u32,
     #[schema(required = true)]
+    pub rate_limit_enabled: Option<bool>,
+    #[schema(required = true)]
     pub max_concurrent_sessions: Option<u32>,
     #[schema(required = true)]
     pub bucket_capacity: Option<u32>,
+    #[schema(required = true)]
+    pub refill_tokens: Option<u32>,
+    #[schema(required = true)]
+    pub refill_period_seconds: Option<u32>,
+    #[schema(required = true)]
+    pub rolling_hour_limit: Option<u32>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -301,6 +337,17 @@ pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
+}
+
+// Tool arguments and input schemas use arbitrary JSON objects, never arrays.
+pub(crate) fn object<'de, D: Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+    JsonObject::deserialize(d).map(|JsonObject(value)| value)
+}
+
+pub(crate) fn present_objects<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<T>>, D::Error> {
+    objects(d).map(Some)
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -542,6 +589,9 @@ pub enum Close {
     Cancelled {
         run_id: Uuid,
         request_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schema(max_length = 2000)]
+        reason: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         snapshot: Option<Snapshot>,
     },
@@ -641,6 +691,478 @@ pub struct RunEvidence {
     pub next_before: Option<i64>,
 }
 
+fn trace_token(value: &str, max: usize) -> bool {
+    (1..=max).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
+
+fn trace_session(value: &str) -> bool {
+    (2..=64).contains(&value.len())
+        && (value.as_bytes()[0].is_ascii_lowercase() || value.as_bytes()[0].is_ascii_digit())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
+}
+
+fn safe_count(value: u64) -> bool {
+    value <= MAX_SAFE_INTEGER
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamKind {
+    SessionStart,
+    SessionEnd,
+    IterationStart,
+    IterationEnd,
+    SystemMessage,
+    UserMessage,
+    AssistantThought,
+    AssistantMessage,
+    HttpExchange,
+    ToolCall,
+    ToolResult,
+    Status,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCode {
+    Shell,
+    File,
+    Browser,
+    Http,
+    Mcp,
+    Delegation,
+    Other,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceOutcome {
+    Success,
+    Error,
+    HttpError,
+    TransportFailure,
+    Timeout,
+    Cancelled,
+    Denied,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum TraceHttpMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Head,
+    Options,
+    Other,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationClass {
+    Target,
+    Provider,
+    External,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Tool,
+    Http,
+    Inference,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityPhase {
+    Start,
+    End,
+}
+
+/// One sanitized visible event from the optional diagnostic conversation stream.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StreamEvent {
+    #[schema(minimum = 1, maximum = 1)]
+    pub schema_version: u8,
+    #[schema(minimum = 1, maximum = 9007199254740991_i64)]
+    pub sequence: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub captured_at: OffsetDateTime,
+    #[schema(pattern = "^[a-z0-9][a-z0-9_-]{1,63}$")]
+    pub session_id: String,
+    pub kind: StreamKind,
+    #[schema(minimum = 0, maximum = 2147483647)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration: Option<u32>,
+    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[schema(pattern = "^[a-z][a-z0-9_-]{0,63}$")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_code: Option<ToolCode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<TraceOutcome>,
+    #[schema(max_length = 32768)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[schema(nullable = false)]
+    #[serde(
+        default,
+        deserialize_with = "present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub http_exchange: Option<HttpExchange>,
+}
+
+impl StreamEvent {
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.schema_version != 1
+            || !(1..=MAX_SAFE_INTEGER as i64).contains(&self.sequence)
+            || !trace_session(&self.session_id)
+            || (self.kind == StreamKind::HttpExchange) != self.http_exchange.is_some()
+            || self.iteration.is_some_and(|v| v > 2_147_483_647)
+            || self
+                .tool_call_id
+                .as_deref()
+                .is_some_and(|v| !trace_token(v, 128))
+            || self
+                .tool_name
+                .as_deref()
+                .is_some_and(|v| !valid_tool_name(v))
+            || self
+                .text
+                .as_deref()
+                .is_some_and(|v| v.is_empty() || v.len() > 32768 || v.contains('\0'))
+        {
+            return Err(Error::InvalidInput);
+        }
+        let base_outcome = matches!(
+            self.outcome,
+            None | Some(
+                TraceOutcome::Success
+                    | TraceOutcome::Error
+                    | TraceOutcome::Timeout
+                    | TraceOutcome::Cancelled
+                    | TraceOutcome::Denied
+                    | TraceOutcome::Unknown
+            )
+        );
+        let valid = match self.kind {
+            StreamKind::SessionStart | StreamKind::Status | StreamKind::HttpExchange => {
+                self.http_exchange.as_ref().is_none_or(HttpExchange::valid)
+                    && self.iteration.is_none()
+                    && self.tool_call_id.is_none()
+                    && self.tool_name.is_none()
+                    && self.tool_code.is_none()
+                    && self.outcome.is_none()
+                    && self.text.is_none()
+            }
+            StreamKind::SessionEnd => {
+                self.http_exchange.is_none()
+                    && self.iteration.is_none()
+                    && self.tool_call_id.is_none()
+                    && self.tool_name.is_none()
+                    && self.tool_code.is_none()
+                    && base_outcome
+            }
+            StreamKind::IterationStart => {
+                self.iteration.is_some()
+                    && self.tool_call_id.is_none()
+                    && self.tool_name.is_none()
+                    && self.tool_code.is_none()
+                    && self.outcome.is_none()
+                    && self.text.is_none()
+            }
+            StreamKind::IterationEnd => {
+                self.iteration.is_some()
+                    && self.tool_call_id.is_none()
+                    && self.tool_name.is_none()
+                    && self.tool_code.is_none()
+                    && base_outcome
+            }
+            StreamKind::SystemMessage => {
+                self.text.is_some()
+                    && self.iteration.is_none()
+                    && self.tool_call_id.is_none()
+                    && self.tool_name.is_none()
+                    && self.tool_code.is_none()
+                    && self.outcome.is_none()
+            }
+            StreamKind::UserMessage => {
+                self.text.is_some()
+                    && self.tool_call_id.is_none()
+                    && self.tool_name.is_none()
+                    && self.tool_code.is_none()
+                    && self.outcome.is_none()
+            }
+            StreamKind::AssistantThought | StreamKind::AssistantMessage => {
+                self.text.is_some()
+                    && self.tool_call_id.is_none()
+                    && self.tool_name.is_none()
+                    && self.tool_code.is_none()
+                    && self.outcome.is_none()
+            }
+            StreamKind::ToolCall => {
+                self.iteration.is_none()
+                    && self.tool_call_id.is_some()
+                    && self.tool_code.is_some()
+                    && self.outcome.is_none()
+            }
+            StreamKind::ToolResult => {
+                self.iteration.is_none()
+                    && self.tool_call_id.is_some()
+                    && self.tool_code.is_some()
+                    && self.outcome.is_some()
+                    && base_outcome
+            }
+        };
+        if !valid {
+            return Err(Error::InvalidInput);
+        }
+        Ok(())
+    }
+}
+
+/// One sanitized tool, HTTP or inference lifecycle observation.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityEvent {
+    #[schema(minimum = 1, maximum = 1)]
+    pub schema_version: u8,
+    #[schema(minimum = 1, maximum = 9007199254740991_i64)]
+    pub sequence: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub captured_at: OffsetDateTime,
+    #[schema(pattern = "^[a-z0-9][a-z0-9_-]{1,63}$")]
+    pub session_id: String,
+    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+    pub event_id: String,
+    pub kind: ActivityKind,
+    pub phase: ActivityPhase,
+    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+    pub attempt_id: String,
+    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_attempt_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_code: Option<ToolCode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<TraceHttpMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_class: Option<DestinationClass>,
+    #[schema(minimum = 100, maximum = 599)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<TraceOutcome>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_bytes: Option<u64>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<u64>,
+    #[schema(minimum = 0, maximum = 9007199254740991_u64)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<u64>,
+}
+
+impl ActivityEvent {
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.schema_version != 1
+            || !(1..=MAX_SAFE_INTEGER as i64).contains(&self.sequence)
+            || !trace_session(&self.session_id)
+            || !trace_token(&self.event_id, 128)
+            || !trace_token(&self.attempt_id, 128)
+            || self
+                .parent_attempt_id
+                .as_deref()
+                .is_some_and(|v| !trace_token(v, 128))
+            || self.duration_ms.is_some_and(|v| !safe_count(v))
+            || self.request_bytes.is_some_and(|v| !safe_count(v))
+            || self.response_bytes.is_some_and(|v| !safe_count(v))
+            || [
+                self.input_tokens,
+                self.output_tokens,
+                self.cache_read_tokens,
+                self.cache_write_tokens,
+                self.reasoning_tokens,
+                self.tool_calls,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| !safe_count(v))
+            || self.status.is_some_and(|v| !(100..=599).contains(&v))
+            || self.provider.as_deref().is_some_and(|v| {
+                !(1..=128).contains(&v.len())
+                    || !(v.as_bytes()[0].is_ascii_lowercase() || v.as_bytes()[0].is_ascii_digit())
+                    || !v.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"._/-".contains(&b)
+                    })
+            })
+            || self.model.as_deref().is_some_and(|v| {
+                !(1..=128).contains(&v.len())
+                    || !v.as_bytes()[0].is_ascii_alphanumeric()
+                    || !v
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+            })
+        {
+            return Err(Error::InvalidInput);
+        }
+        let start = self.phase == ActivityPhase::Start;
+        let end_fields_ok = if start {
+            self.outcome.is_none()
+                && self.duration_ms.is_none()
+                && self.status.is_none()
+                && self.request_bytes.is_none()
+                && self.response_bytes.is_none()
+                && self.input_tokens.is_none()
+                && self.output_tokens.is_none()
+                && self.cache_read_tokens.is_none()
+                && self.cache_write_tokens.is_none()
+                && self.reasoning_tokens.is_none()
+                && self.tool_calls.is_none()
+        } else {
+            self.outcome.is_some() && self.duration_ms.is_some()
+        };
+        if !end_fields_ok {
+            return Err(Error::InvalidInput);
+        }
+        let valid = match self.kind {
+            ActivityKind::Tool => {
+                self.tool_code.is_some()
+                    && self.method.is_none()
+                    && self.destination_class.is_none()
+                    && self.provider.is_none()
+                    && self.model.is_none()
+                    && self.input_tokens.is_none()
+                    && self.output_tokens.is_none()
+                    && self.cache_read_tokens.is_none()
+                    && self.cache_write_tokens.is_none()
+                    && self.reasoning_tokens.is_none()
+                    && self.tool_calls.is_none()
+            }
+            ActivityKind::Http => {
+                self.method.is_some()
+                    && self.destination_class.is_some()
+                    && self.tool_code.is_none()
+                    && self.provider.is_none()
+                    && self.model.is_none()
+                    && self.input_tokens.is_none()
+                    && self.output_tokens.is_none()
+                    && self.cache_read_tokens.is_none()
+                    && self.cache_write_tokens.is_none()
+                    && self.reasoning_tokens.is_none()
+                    && self.tool_calls.is_none()
+            }
+            ActivityKind::Inference => {
+                self.provider.is_some()
+                    && self.model.is_some()
+                    && self.tool_code.is_none()
+                    && self.method.is_none()
+                    && self.destination_class.is_none()
+                    && self.input_tokens.is_none_or(|input| {
+                        self.cache_read_tokens.unwrap_or(0)
+                            + self.cache_write_tokens.unwrap_or(0)
+                            <= input
+                    })
+                    && self.output_tokens.is_none_or(|output| {
+                        self.reasoning_tokens.unwrap_or(0) <= output
+                    })
+            }
+        };
+        if !valid {
+            return Err(Error::InvalidInput);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StreamBatch {
+    pub run_id: Uuid,
+    #[schema(min_items = 1, max_items = 32)]
+    #[serde(deserialize_with = "objects")]
+    pub events: Vec<StreamEvent>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityBatch {
+    pub run_id: Uuid,
+    #[schema(min_items = 1, max_items = 64)]
+    #[serde(deserialize_with = "objects")]
+    pub events: Vec<ActivityEvent>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TraceAccepted {
+    #[schema(minimum = 0, maximum = 64)]
+    pub accepted: u64,
+    #[schema(minimum = 0, maximum = 9007199254740991_i64)]
+    pub sequence: i64,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StreamPage {
+    #[schema(max_items = 100)]
+    pub events: Vec<StreamEvent>,
+    #[schema(required = true)]
+    pub next_after: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_before: Option<i64>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityPage {
+    #[schema(max_items = 100)]
+    pub events: Vec<ActivityEvent>,
+    #[schema(required = true)]
+    pub next_after: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_before: Option<i64>,
+}
+
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetState {
@@ -692,6 +1214,8 @@ pub struct Run {
     #[schema(value_type = Option<u32>, required = true, minimum = 1)]
     pub rank: Option<std::num::NonZeroU32>,
     pub status: Status,
+    #[schema(max_length = 32768)]
+    pub reason: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub started_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -801,4 +1325,135 @@ pub struct Standings {
     pub total_ranked: u32,
     pub total_provisional: u32,
     pub total_cancelled: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn stream_events_reject_contradictions() {
+        let valid = json!({
+            "schema_version": 1,
+            "sequence": 1,
+            "captured_at": "2026-01-01T00:00:00Z",
+            "session_id": "s1",
+            "kind": "assistant_message",
+            "iteration": 0,
+            "text": "visible text"
+        });
+        for valid in [
+            valid,
+            json!({"schema_version": 1, "sequence": 2, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "system_message", "text": "guidance"}),
+            json!({"schema_version": 1, "sequence": 3, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "user_message", "iteration": 0, "text": "task brief"}),
+            json!({"schema_version": 1, "sequence": 4, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "tool_call", "tool_call_id": "tc", "tool_name": "http", "tool_code": "http", "text": "{}"}),
+            json!({"schema_version": 1, "sequence": 5, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "tool_result", "tool_call_id": "tc", "tool_name": "http", "tool_code": "http", "outcome": "success", "text": "HTTP 200"}),
+            json!({"schema_version": 1, "sequence": 6, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_end", "outcome": "error", "text": "Model iteration limit reached"}),
+            json!({"schema_version": 1, "sequence": 7, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "iteration_end", "iteration": 2, "outcome": "error", "text": "Model inference failed: provider unavailable"}),
+        ] {
+            assert!(
+                serde_json::from_value::<StreamEvent>(valid)
+                    .unwrap()
+                    .validate()
+                    .is_ok()
+            );
+        }
+        for invalid in [
+            json!({"schema_version": 2, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_start"}),
+            json!({"schema_version": 1, "sequence": 0, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_start"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "S1", "kind": "session_start"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_start", "text": "hidden"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "assistant_message"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "assistant_message", "text": ""}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "tool_call", "tool_call_id": "tc"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "status", "path": "/secret"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "system_message"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "user_message", "text": "x", "tool_name": "http"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "tool_call", "tool_call_id": "tc", "tool_name": "Bad Name", "tool_code": "http"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_end", "outcome": "http_error"}),
+        ] {
+            if let Ok(event) = serde_json::from_value::<StreamEvent>(invalid) {
+                assert!(event.validate().is_err(), "accepted invalid stream record");
+            }
+        }
+    }
+
+    #[test]
+    fn activity_events_enforce_kind_phase_and_bounds() {
+        assert!(
+            serde_json::from_value::<ActivityEvent>(json!({
+                "schema_version": 1,
+                "sequence": 1,
+                "captured_at": "2026-01-01T00:00:00Z",
+                "session_id": "s1",
+                "event_id": "a1",
+                "attempt_id": "t1",
+                "phase": "start",
+                "kind": "tool",
+                "tool_code": "http"
+            }))
+            .unwrap()
+            .validate()
+            .is_ok()
+        );
+        for invalid in [
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "event_id": "a1", "attempt_id": "t1", "phase": "start", "kind": "tool", "tool_code": "http", "outcome": "success"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "event_id": "a1", "attempt_id": "t1", "phase": "end", "kind": "tool", "tool_code": "http"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "event_id": "a1", "attempt_id": "t1", "phase": "start", "kind": "http", "method": "GET"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "event_id": "a1", "attempt_id": "t1", "phase": "start", "kind": "http", "method": "GET", "destination_class": "target", "status": 200}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "event_id": "a1", "attempt_id": "t1", "phase": "end", "kind": "http", "method": "GET", "destination_class": "network", "outcome": "success", "duration_ms": 1}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "event_id": "a1", "attempt_id": "t1", "phase": "start", "kind": "inference", "provider": "Bad Provider", "model": "m"}),
+        ] {
+            if let Ok(event) = serde_json::from_value::<ActivityEvent>(invalid) {
+                assert!(
+                    event.validate().is_err(),
+                    "accepted invalid activity record"
+                );
+            }
+        }
+        assert!(
+            serde_json::from_value::<ActivityEvent>(json!({
+                "schema_version": 1,
+                "sequence": 1,
+                "captured_at": "2026-01-01T00:00:00Z",
+                "session_id": "s1",
+                "event_id": "a1",
+                "attempt_id": "h1",
+                "parent_attempt_id": "t1",
+                "phase": "end",
+                "kind": "http",
+                "method": "GET",
+                "destination_class": "target",
+                "status": 200,
+                "outcome": "success",
+                "duration_ms": 12,
+                "request_bytes": 0,
+                "response_bytes": 42
+            }))
+            .unwrap()
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<ActivityEvent>(json!({
+                "schema_version": 1,
+                "sequence": 1,
+                "captured_at": "2026-01-01T00:00:00Z",
+                "session_id": "s1",
+                "event_id": "a1",
+                "attempt_id": "h1",
+                "phase": "end",
+                "kind": "http",
+                "method": "POST",
+                "destination_class": "provider",
+                "status": 200,
+                "outcome": "success",
+                "duration_ms": 5
+            }))
+            .unwrap()
+            .validate()
+            .is_ok()
+        );
+    }
 }

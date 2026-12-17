@@ -1,0 +1,43 @@
+[package]
+name = "ainigma-range-proxy"
+version = "0.1.0"
+edition = "2024"
+description = "Scoped MITM proxy sidecar for range evaluation harnesses"
+
+[dependencies]
+base64.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+hudsucker.workspace = true
+http-body-util = "0.1.5"
+hyper.workspace = true
+hyper-rustls.workspace = true
+hyper-util.workspace = true
+percent-encoding = "2.3.2"
+regex = "1.13.2"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = [
+  "fs",
+  "io-std",
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+rcgen = { version = "0.14.0", features = ["x509-parser"] }
+tempfile.workspace = true
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+x509-parser = "0.18.1"

@@ -184,6 +184,13 @@ export const routes = {
     path: () => asAppPath("/desk/"),
     parseParams: noParams,
   }),
+  staff: defineRoute({
+    kind: "page",
+    pattern: "/staff",
+    ...routePolicy("authenticatedStaff"),
+    path: () => asAppPath("/staff/"),
+    parseParams: noParams,
+  }),
   activity: defineRoute({
     kind: "page",
     pattern: "/activity",

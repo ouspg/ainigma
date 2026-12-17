@@ -64,8 +64,8 @@
     "range:test:vault": "RANGE_TEST_SHORT_JWT=1 vp run range:test:stack vault",
     "range:console:api": "bash infra/dev/range-host.sh console",
     "range:provider:migrate": "bash infra/dev/range-host.sh migrate-chatgpt",
-    "range:provider:key": "bash infra/dev/range-host.sh vault-compatible",
     "range:report": "node packages/range-evaluation-runner/src/report.ts",
+    "range:runner": "node packages/range-evaluation-runner/src/runner-cli.ts",
     "range:check-runner": "vp run --filter @ainigma/range-evaluation-runner check && vp run --filter @ainigma/range-evaluation-runner test",
     "range:supabase:start": "vp exec supabase --workdir cyber-range start",
     "range:supabase:operator": "bash infra/dev/podman.sh flock -n \"$XDG_RUNTIME_DIR/ainigma-range-operator.lock\" node cyber-range/supabase/tests/fixtures/project.mjs --local",
@@ -86,10 +86,10 @@
     "astryx": "node node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.120.0"
+    "@supabase/supabase-js": "^2.120.1"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "^0.7.25",
+    "@astryxdesign/cli": "^0.7.26",
     "@types/node": "^26.6.12",
     "supabase": "^3.6.0",
     "typescript": "^6.0.3",

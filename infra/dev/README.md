@@ -15,6 +15,7 @@ directly to enter the flake. Other `ainigma` commands still use the publisher.
 ainigma dev build all
 ainigma dev check
 ainigma dev test
+ainigma dev generate all
 ainigma dev start teaching
 ainigma dev status
 ainigma dev logs teaching ingress
@@ -37,13 +38,26 @@ the managed services and keeps Supabase and volumes. Each checkout owns its
 units. Only one checkout at a time can use a product's ports. The foreground
 commands below are an alternative to the managed launcher.
 
-Build, check and test default to the Rust workspace and all three web apps.
-Use `rust`, `web`, `teaching`, `range` or `docs` to narrow them. Run
-`ainigma dev test e2e` separately with the range ports free.
-`doctor` reports tool versions, cache paths and disk use. `gc` runs the
-[Cargo collector](#rust-build-cache) and expires CLI-built Astro outputs
-older than seven days under `~/.cache/ainigma/web/<checkout>/`. It leaves
-legacy caches, the Nix store, container images and database volumes alone.
+Build, check and test default to the Rust workspace, all three web apps, the
+range evaluation runner and the generated range client. Use `rust`, `web`,
+`teaching`, `range`, `docs`, `runner` or `client` to narrow them. `range`
+includes the range web app, runner and generated client checks; `web` covers
+the three Astro apps. Run `ainigma dev test e2e` separately with the range ports
+free. `doctor` reports tool versions, cache paths and disk use. `gc` runs the
+[Cargo collector](#rust-build-cache), expires CLI-built Astro outputs older
+than seven days under `~/.cache/ainigma/web/<checkout>/`, and reports the
+private range builder Nix store. It leaves legacy caches, the Nix store, the
+active builder cache, container images and database volumes alone.
+
+Regenerate committed contract and generator outputs with `ainigma dev
+generate [openapi|client|permissions|all]`. `openapi` builds the range API
+binary in the managed Cargo cache and writes `cyber-range/openapi.json`;
+`client` regenerates the TypeScript client and validators; `permissions`
+regenerates `98_permission_defaults.sql`. `ainigma dev check client` verifies
+the OpenAPI document and generated client files against the built API without
+leaving build outputs in the checkout. Generated web builds stay under
+`~/.cache/ainigma/web/<checkout>/` and Rust outputs stay in the managed Cargo
+cache. Use `ainigma dev generate` rather than raw generator or Cargo commands.
 
 ## Teaching
 
@@ -57,10 +71,11 @@ AINIGMA_DEV_OFFERING=test-course-a-test-course-a-local ainigma dev start teachin
 
 ## Range
 
-Start the range Supabase project. On a new database, create the development
-operator once in a private terminal and save the password and authenticator key.
-The account comes from [Supabase's personas](../../supabase/dev-personas.json).
-Set `RANGE_CATALOG_OWNER` to the local operator UUID before starting the range.
+Start the range Supabase project. Provision the development operator with the
+setup command; the account comes from
+[Supabase's personas](../../supabase/dev-personas.json), and its credentials are
+cached locally and printed on every run. Set `RANGE_CATALOG_OWNER` to the local
+operator UUID before starting the range.
 
 ```sh
 bash infra/dev/podman.sh vp run range:supabase:start
@@ -68,6 +83,11 @@ bash infra/dev/podman.sh vp run range:supabase:vault:local
 vp run range:supabase:operator
 ainigma dev start range
 ```
+
+The development operator's credentials are cached in `.ainigma/range-operator.json`
+(git-ignored, mode 600). Running the setup command again prints the existing
+credentials unchanged; if the cache is missing while the operator exists, it
+reissues and caches new credentials automatically.
 
 Open [the console](http://localhost:55410) and sign in with the operator's
 password and authenticator. Astro serves live edits and forwards `/v1/` to
@@ -78,10 +98,16 @@ The builder reads
 `tracks/ainigma-challenges/*/challenge.toml` at startup. Each direct child
 directory can hold one track with its own unique `track_key`. Build paths
 are relative to the root and must stay inside that track's directory.
-Run `ainigma dev restart range artifact-builder` to pick up additions, removals or changed inputs.
-Directories without a contract are ignored. Invalid contracts and duplicate
-keys fail the whole registration. To use only the test tracks, materialize
-their declared build inputs before starting the stack:
+When the track repository has a commit, the builder reads contracts and all
+declared inputs from its committed `HEAD`. Use a standalone clone with its own
+`.git` directory. Compose mounts the source root read-only. A repository with
+no commits or a plain source directory uses the files on disk. Run
+`ainigma dev restart range artifact-builder` to refresh the current catalog
+after advancing `HEAD` or updating directory inputs. Directories without a
+contract are ignored. Invalid contracts or duplicate keys fail registration.
+
+To use the test tracks, materialize their declared inputs before starting the
+stack.
 
 ```sh
 fixture_dir=$(mktemp -d)
@@ -98,9 +124,24 @@ operator keeps its original permissions. Provision a catalog identity explicitly
 before switching a previously scoped deployment.
 
 The HTTPS gateway accepts `*.targets.test` on
-loopback port 55401 and uses ingress on 31338. Pin the temporary public
-certificate printed at startup. Each target declares its guest port and
+loopback port 55401 and uses ingress on 31338. Trust the temporary development CA
+printed at startup (`gateway-ca.pem`); the gateway serves a leaf certificate with
+`serverAuth` EKU signed by that CA. Each target declares its guest port and
 readiness in TOML. Legacy range tasks use HTTP 200 on `/ready` at port 8080.
+
+### Run an older release
+
+The `source_revision` in `GET /v1/releases` records the commit of a Git-backed
+release. Select the published release in **Evaluations**. The running builder
+reads the release commit from the configured clone and verifies its inputs.
+Current and historical releases can use the same builder, with no checkout
+change or restart.
+
+Retain published commits under durable branches or tags in the track
+repository. If a release's source is missing locally, fetch its retained ref
+into the configured clone. The running builder can serve the release once it
+verifies the local inputs. Use
+`ainigma dev logs range artifact-builder` to inspect verification failures.
 
 ## Startup and shutdown
 
@@ -138,6 +179,15 @@ Enter the development shell from the checkout. Both shells put the managed
 | `target` | One Cargo target directory for every development build, including both Compose stacks |
 | `cargo`  | Cargo home and registry for the managed development shell                             |
 | `locks`  | Build and cleanup coordination                                                        |
+
+The range artifact builder uses a private writable Nix store seeded from the
+host closures at `~/.cache/ainigma/range-builder-nix` (override with
+`AINIGMA_DEV_BUILDER_NIX`). It must stay under `~/.cache/ainigma`; `doctor`
+and `gc` report its path and size. Each stack start re-seeds the private store
+when the launcher's Nix, jq or Rust C library paths change, and fails startup
+if a required tool path is absent. Do not prune it while a range stack is
+running; stop the range workers before removing it so the next start can seed
+a fresh store.
 
 Use the exported `CARGO_TARGET_DIR` to locate native binaries. The wrapper
 rejects conflicting environment, command-line and Cargo config overrides.
@@ -214,13 +264,9 @@ permissions and removes the old file only after Vault confirms the same
 contents. A conflicting registration stops the migration. The running API
 does not mount or read the operator's home directory.
 
-For [approved provider profiles](../../crates/ainigma-range-api/compatible.md),
-set `RANGE_COMPATIBLE_FILE` to the absolute path of the profile metadata.
-Use a dedicated directory owned by your account with mode `0700` and a regular
-file with mode `0600`. Only the API mounts this directory. It writes the
-endpoint list there and uses private database functions for the owner's keys.
-`vp run range:provider:key` retrieves the restricted API login from the local
-range Vault. The API login cannot read Vault directly.
+Manage [OpenAI-compatible connections](../../crates/ainigma-range-api/compatible.md)
+in **Models & harnesses**. The Rust API saves endpoint metadata in Supabase
+and encrypts credentials in Vault.
 
 ## Tests
 
@@ -231,7 +277,7 @@ upgrade, restart, missing secrets and revoked access without building workers.
 `vp run range:test:vault` checks provider credential storage against a
 disposable range database without contacting an external provider.
 
-`ainigma dev test e2e` exercises the HTTP API and gateway with a disposable Supabase
+`ainigma dev test e2e` exercises the HTTP API, gateway, runner sidecar and browser console with a disposable Supabase
 project and two public tracks. `vp run range:supabase:test:workers` also exercises
 database permissions, image layers, recovery and expiry. `vp run range:test:registration`
 is the separate catalog registration check. The range tests reserve the same

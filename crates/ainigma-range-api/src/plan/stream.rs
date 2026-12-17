@@ -305,6 +305,7 @@ impl<'a> Stream<'a> {
         let input = usage.input_tokens_details.map(|d| d.0).unwrap_or_default();
         let result = Completion {
             text,
+            thinking: None,
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
             cache_read_tokens: input.cached_tokens,
@@ -312,6 +313,7 @@ impl<'a> Stream<'a> {
             reasoning_tokens: usage
                 .output_tokens_details
                 .and_then(|d| d.0.reasoning_tokens),
+            tool_calls: None,
         };
         if !result.valid_usage() {
             return Err(Error::InferenceFailed);

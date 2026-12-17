@@ -1,47 +1,17 @@
 # OpenAI-compatible endpoints
 
-An administrator approves API bases on the host and provisions OpenAI and compatible API keys in the range project's Supabase Vault. The owner selects a profile and display name in **Models & harnesses**. Each profile can have one saved endpoint, identified by `compatible-` followed by the profile ID. The browser receives the approved addresses and model IDs. Only the trusted provider client receives a key for a request.
+Open **Models & harnesses** and add an endpoint using its display name, API base URL and optional key. The URL starts at `https://api.openai.com/v1` and can be changed when creating a connection. Include any API prefix required by your provider. The catalog owner can edit the connection name, OpenAI organization and project IDs, and custom headers, as well as rotate the key and refresh model discovery.
 
-## Set up the host
+Rust discovers models before saving a connection or a connection edit. PostgreSQL stores the endpoint, model settings and public catalog metadata. Supabase Vault encrypts the key and custom header values. The console displays saved header names and accepts new values when editing them. A failed discovery or rotation keeps the existing connection. An endpoint ID stays bound to its original URL, so changing destinations requires a new endpoint. Disconnecting clears the saved credentials and ends access for new requests using that endpoint.
 
-1. Set `RANGE_CATALOG_OWNER` to the operator's user UUID. Use a separate private, persistent directory for that owner. Give the API service account ownership, with mode `0700` on the directory and `0600` on its files. Use local storage that supports file locking and atomic renames. Only one API process can manage a directory at a time.
-2. Set `RANGE_COMPATIBLE_FILE` to the absolute path of the profile JSON in that directory. Use the same UUID as `RANGE_CATALOG_OWNER`. For example, a host with one approved service can use the following configuration.
+Use a public HTTPS destination. For a service on the development API host, use a literal loopback address and explicit port, such as `http://127.0.0.1:11434/v1`. Rust validates both the URL and the resolved addresses for outbound requests. It uses direct connections and rejects redirects.
 
-```json
-{
-  "owner": "944cadd6-2b0a-45e8-90d5-052d7481a61f",
-  "profiles": [
-    {
-      "id": "research",
-      "base_url": "https://models.example.org/v1",
-      "efforts": {
-        "org/Model-V1": ["low", "high"]
-      }
-    }
-  ]
-}
-```
+Discovery uses `GET {base_url}/models` and accepts up to 256 unique model IDs. Inference uses `POST {base_url}/chat/completions`. The server limits concurrent provider requests and bounds response sizes and execution time.
 
-The API reads the profile configuration at startup. Leave `RANGE_COMPATIBLE_FILE` unset to disable this integration. The JSON file can contain up to eight profiles and 256 KiB. IDs allow up to 32 lowercase letters, digits, dots, underscores or hyphens, starting with a letter or digit.
+Evaluation trials use the same Vault-backed endpoint. The assigned agent receives up to 64 backend-mediated completions through `POST /v1/evaluations/inference` while the trial is live. Each request atomically reserves a grant before dispatch; cancelled, closed, expired or over-cap trials receive no trial assignment. The custom harness sends bounded structured conversations and MCP-style tool definitions over its private runner pipe (fd 4). The API translates them to provider-native Chat Completions function calling and returns text plus validated `tool_calls`. The harness never receives the provider credential, address, header values or model selection controls.
 
-Keep each profile ID bound to one provider and base URL for its lifetime. Give a replacement service a new ID so that pending evaluations cannot send requests to a different destination. Disconnecting a provider stops access for its pending trials.
+Each evaluation configuration selects its `tool_calling` mode. The current mode, `openai_chat`, uses OpenAI Chat Completions function tools for compatible models. The API resolves the frozen mode from the trial configuration and dispatches through a provider-neutral tool-calling codec, so additional protocols can be added without changing the runner/harness conversation contract. The catalog advertises the tool-calling modes supported by each model.
 
-Choose a canonical HTTPS base that includes any API prefix, up to 512 characters. Omit a trailing slash, user information, query and fragment. For an authenticated local service, use a literal loopback address and explicit non-default port such as `http://127.0.0.1:8080/v1` or `http://[::1]:8080/v1`. Every profile requires a key. The HTTP client bypasses environment proxies, rejects redirects and never retries a billable request.
+Open **Model settings** for a connection to edit the supported thinking levels and defaults for a model. An explicit thinking level on an inference request takes precedence over the model default. Optional generation settings include output token limits, sampling, frequency and presence penalties, verbosity, service tier, seed, stop sequences, logit bias, log probabilities and the prompt cache key. Leaving a field blank uses the provider default. For output length, Ainigma uses 2,048 completion tokens when both token limit fields are blank. Use settings that your chosen provider and model support. Missing usage remains unknown.
 
-## Provision and rotate keys
-
-Complete [local registration](../../infra/dev/README.md#range) and enable the catalog operator first. From the repository root in `nix develop .#range`, set `RANGE_CATALOG_OWNER` and `RANGE_COMPATIBLE_FILE`. Run `vp run range:provider:key research` with the key supplied on standard input by a private pipe. Use `vp run range:provider:key research --rotate` for a replacement. The command accepts 1–4096 printable, non-space ASCII bytes with an optional final newline. Never type the key into a command argument or put it in the profile.
-
-The local launcher retrieves the restricted database login from Vault. A separately managed host can supply that login through the [API environment](README.md#running-locally) and run `ainigma-range-api vault-compatible research` directly. Use the same login and operator for provisioning and serving. The first successful write binds the login to the operator. Each key is bound to the exact approved URL. A repeated installation of the same key is safe. A conflicting key requires explicit rotation.
-
-To upgrade an old profile, stop the old API, verify the owner and destination and remove the `api_key_file` property from the metadata. Feed the original private file to the provisioning command on standard input. For example, use `vp run range:provider:key research < /private/path/research.key`. A successful command confirms a matching value in Vault. Only then retire the matching plaintext copy and rotate any key that was exposed. On failure, keep the original safe and resolve the conflict before retrying. The API rejects old key-file configuration.
-
-## Manage and recover
-
-Save or refresh to discover models through `GET {base_url}/models`. Each successful response replaces that endpoint's previous list. A failed discovery keeps the last successful list. The service accepts up to 256 unique IDs per profile matching `^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`. An unsupported ID or duplicate invalidates the response. The optional `efforts` map declares reasoning settings for exact model IDs. Each list may contain up to 16 distinct values matching `^[a-z0-9][a-z0-9_-]{0,31}$`. The API sends `reasoning_effort` only when explicitly selected.
-
-Inference uses a single non-streaming `POST {base_url}/chat/completions` for a discovered model. The API allows four concurrent provider requests, a three-second connection timeout and an eleven-second total request timeout. Each response is capped at 512 KiB. The provider client caps prompts at 32 KiB. The evaluation API accepts up to 15,000 prompt bytes within its 16 KiB JSON body limit. The request asks for at most 2,048 completion tokens and accepts up to 16 KiB of text. Missing token measurements remain unknown. A provider rate limit returns HTTP 429. A malformed response or upstream failure returns HTTP 503 without the upstream body.
-
-The API owns `endpoints.json` and reserves `.endpoints.json.tmp` for atomic replacement. Keep those names free. The saved state binds each selection to its owner, profile ID and exact base. Remove an endpoint before changing its approved base or deleting its profile. Removal disables new inference through that selection and preserves its encrypted key in Vault. Discovery and inference retrieve the current key for each request. Rotation takes effect without a restart.
-
-An interrupted save may already have taken effect. Reload the catalog before retrying. If another change won a race, reload and reapply the intended change. If startup reports an invalid profile or state, check ownership, permissions and the configured UUID. If discovery fails, verify the login, operator entitlement, Vault access and key provisioning. Restore the matching profile or a known-good state backup if necessary. The API refuses to silently rebind an existing selection to another address or owner.
+For an earlier file-backed installation, recreate the connections through **Models & harnesses** using the original URLs and credentials. Existing Vault records and evaluation history are preserved. New connections receive their own identities.

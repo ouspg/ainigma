@@ -8,6 +8,7 @@ export type PageRouteProfile =
   | "accountAwareHome"
   | "guestOnly"
   | "authenticatedParticipant"
+  | "authenticatedStaff"
   | "publicCourse"
   | "errorPage";
 export type EndpointRouteProfile =
@@ -28,6 +29,7 @@ const profilePolicies = {
   authProtocol: { cache: "privateNoStore", shell: "none", authPolicy: "public" },
   authenticated: { cache: "privateNoStore", shell: "none", authPolicy: "authenticated" },
   authenticatedParticipant: { cache: "privateNoStore", shell: "participant" },
+  authenticatedStaff: { cache: "privateNoStore", shell: "none" },
   publicCourse: { cache: "privateNoStore", shell: "participant" },
   courseMember: { cache: "privateNoStore", shell: "none", authPolicy: "courseMember" },
   publicCourseAsset: { cache: "public", shell: "none", authPolicy: "public" },

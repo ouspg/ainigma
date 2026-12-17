@@ -231,7 +231,7 @@ label {
   font-weight: 600;
 }
 input:not([type="checkbox"], [type="radio"]),
-:is(.comparison-selects, .catalog-fields, .evaluation-field) select {
+:is(.comparison-selects, .catalog-fields, .evaluation-field, .operator-dialog) select {
   display: block;
   width: 100%;
   min-width: 0;
@@ -593,6 +593,18 @@ td:nth-child(n + 4) {
 }
 .record-heading :is(a, strong) {
   overflow-wrap: anywhere;
+}
+.trace-text {
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border-left: 2px solid var(--accent);
+  background: var(--field);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.97rem;
+}
+.trace-list dl {
+  margin-top: 0.15rem;
 }
 .record-list dl {
   grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));

@@ -13,7 +13,9 @@ import {
 
 async function openBrowser() {
   const { chromium } = await import(process.env.RANGE_PLAYWRIGHT);
-  const certificate = new X509Certificate(await readFile(process.env.RANGE_GATEWAY_CERT));
+  const certificate = new X509Certificate(
+    await readFile(process.env.RANGE_GATEWAY_LEAF ?? process.env.RANGE_GATEWAY_CERT),
+  );
   const pin = createHash("sha256")
     .update(certificate.publicKey.export({ type: "spki", format: "der" }))
     .digest("base64");

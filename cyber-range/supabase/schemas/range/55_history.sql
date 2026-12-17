@@ -44,11 +44,23 @@ begin
         'version', i.contract->>'task_version', 'image_digest', i.image_digest,
         'previous_version', h.previous_versions->>t.task_key,
         'points', i.contract#>'{points,numerator}',
-        'max_concurrent_sessions', i.contract#>'{ingress_policy,max_concurrent_sessions}',
-        'bucket_capacity', i.contract#>'{ingress_policy,bucket_capacity}') order by i.item_no)
+        'rate_limit_enabled', coalesce(p.rate_limit_enabled,
+          (i.contract#>>'{ingress_policy,rate_limit_enabled}')::boolean, true),
+        'max_concurrent_sessions', coalesce(p.max_concurrent_sessions::integer,
+          (i.contract#>>'{ingress_policy,max_concurrent_sessions}')::integer, 8),
+        'bucket_capacity', coalesce(p.bucket_capacity::integer,
+          (i.contract#>>'{ingress_policy,bucket_capacity}')::integer, 60),
+        'refill_tokens', coalesce(p.refill_tokens::integer,
+          (i.contract#>>'{ingress_policy,refill_tokens}')::integer, 60),
+        'refill_period_seconds', coalesce(p.refill_period_seconds::integer,
+          (i.contract#>>'{ingress_policy,refill_period_seconds}')::integer, 60),
+        'rolling_hour_limit', coalesce(p.rolling_hour_limit::integer,
+          (i.contract#>>'{ingress_policy,rolling_hour_limit}')::integer, 1000)) order by i.item_no)
       from private.range_manifest_items(h.task, h.image_digest) i
       join private.tasks t on t.track_release_id = h.release_id and t.offering_id = h.offering_id
         and t.task_key = i.contract->>'task_key'
+      left join private.task_ingress_policies p on p.task_id = t.id
+        and p.revision = t.ingress_policy_revision
     ),
     'removed', array(select key from jsonb_object_keys(h.previous_versions) as k(key)
        where not h.versions ? key order by key)

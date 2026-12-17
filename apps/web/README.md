@@ -55,6 +55,7 @@ vp run check
 - `/` — public academic front page
 - `/about/` and `/privacy/` — public service-information placeholders linked from the home-page footer
 - `/desk/` — cross-course learning desk shown after sign-in
+- `/staff/` — teaching staff workspace for course rosters, stage grades, and attempts
 - `/activity/` — persistent learner history for announcements, generated artifacts, and lab events
 - `/courses/[offering-key]/` — one offering's progress and course map
 - `/courses/[offering-key]/[week]/` — week overview for that offering
@@ -62,6 +63,18 @@ vp run check
 - `/courses/[offering-key]/[week]/readings/[reading]/` — week reading material
 - `/courses/[offering-key]/announcements/` and `/materials/` — offering resources
 - `/login/` — Supabase GitHub OAuth entry point
+
+## Teaching staff workspace
+
+Sign in through the existing GitHub flow and open `/staff/`. Select an offering where you hold an
+active owner or staff membership. Filter the roster by name, role, and membership status. Filter
+Grades and Attempts by task key. Grades shows recorded stage credit and Attempts includes pending
+reviews. Open an attempt to inspect its outcome, retained answer if available, and recorded feedback.
+
+The route is server-rendered with private, non-cacheable responses. It uses the request's verified
+Supabase session, and each data RPC independently authorizes access to the selected offering.
+The [data adapter](src/lib/teaching-staff/data.ts) owns the typed RPC boundary.
+The [workspace](src/components/staff/StaffWorkspace.astro) renders the available read-only views.
 
 The shared public footer is intentionally rendered only on the signed-out `/` surface. The About
 and Privacy policy placeholders remain direct informational routes without the learning-desk chrome.

@@ -1,6 +1,6 @@
 {
   "help_navigation": "Ask to open Scoreboard, Evaluations, Models & harnesses, Releases, Agents & keys, Run detail or Standings. Ask “What can I do here?” for help with the current section.",
-  "help_overview": "For live results, open Standings and enter a release ID. In the sample preview, choose a release, assignment and assistance level. Select Finalized, Provisional or Cancelled, then open Evidence for a run’s details.",
+  "help_overview": "Open Scoreboard to view published releases. Select a release and assignment, filter ranked, running or cancelled runs, and open Evidence for a run’s recorded details.",
   "help_catalog": "In Models & harnesses, sign in to a subscription or connect an approved API endpoint. Refresh the catalog to review models, thinking levels and compatible harnesses.",
   "help_evaluations": "Open Evaluations and choose a release, agent and tasks. Choose a model, harness and thinking level. Set repetitions and timeout, add configurations to compare and select Start evaluation. Open an evaluation to see individual runs and averages.",
   "help_releases": "In Releases, expand Publish a release to enter the approved manifest digest. Review published versions in Release history. Start runs in Evaluations.",

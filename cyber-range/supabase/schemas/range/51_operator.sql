@@ -167,11 +167,14 @@ begin
 end
 $function$;
 
-create function private.range_publish(p_credential text, p_body jsonb)
-returns jsonb language plpgsql security definer set search_path = ''
+-- Only the two authenticated publication entry points may supply an operator.
+-- A null key list denotes the original whole-inventory publication operation.
+create function private.range_publish_manifest(
+  p_operator private.range_operators, p_source_digest text, p_task_keys jsonb
+)
+returns jsonb language plpgsql set search_path = ''
 as $function$
 declare
-  v_operator private.range_operators := private.range_operator(p_credential);
   v_manifest private.range_manifests;
   v_existing private.range_manifests;
   v_versions bytea;
@@ -181,11 +184,29 @@ declare
   v_tasks jsonb;
 begin
   select * into v_manifest from private.range_manifests
-  where digest = p_body->>'manifest_digest' and private.managed_track_allowed(v_operator.track_key, track_key);
+  where digest = p_source_digest and private.managed_track_allowed(p_operator.track_key, track_key);
   if not found then raise sqlstate 'PT404' using message = 'manifest_not_found'; end if;
   -- Serialize publications, including approvals made at two different Git
   -- revisions. A replay always returns the original offering and task IDs.
   perform private.lock_offering_key(v_manifest.track_key, 'range-publication');
+  if p_task_keys is not null then
+    -- Inventory keys are unique. Matching every requested entry exactly once
+    -- rejects duplicates, non-string keys, aliases and foreign tasks together.
+    select jsonb_agg(value order by (value->>'task_key') collate "C") into v_tasks
+    from jsonb_array_elements(case when jsonb_typeof(v_manifest.task) = 'array'
+      then v_manifest.task else jsonb_build_array(v_manifest.task) end)
+    where p_task_keys ? (value->>'task_key');
+    if jsonb_array_length(v_tasks) is distinct from jsonb_array_length(p_task_keys) then
+      raise sqlstate 'PT400' using message = 'invalid_task_selection';
+    end if;
+    -- Full selections retain the original digest, task order and legacy policy.
+    if jsonb_typeof(v_manifest.task) = 'array' then
+      if jsonb_array_length(v_tasks) < jsonb_array_length(v_manifest.task) then
+        v_manifest := private.range_record_manifest(v_manifest.track_key, v_manifest.source_revision,
+          v_manifest.duration_seconds, v_tasks, (v_manifest.policy->>'ticket_ttl_seconds')::integer);
+      end if;
+    end if;
+  end if;
   v_versions := private.range_hash(private.range_versions(v_manifest.task, v_manifest.image_digest)::text);
   select m.* into v_existing from private.range_manifests m
   join private.range_releases r using (digest)
@@ -207,14 +228,18 @@ begin
   v_key := 'r' || v_manifest.digest;
   select * into v_release from private.range_releases where digest = v_manifest.digest;
   if not found then
-    if not private.range_manifest_registered(v_manifest.digest, v_manifest.track_key) then
+    if not private.range_manifest_registered(p_source_digest, v_manifest.track_key) then
       raise sqlstate 'PT409' using message = 'builder_registration_required';
     end if;
     perform private.register_track(v_manifest.track_key);
     v_release.release_id := private.register_track_release(v_manifest.track_key,
       v_manifest.source_revision, v_manifest.digest, v_manifest.image_ref);
+    perform private.range_link_release_sources(v_release.release_id, null);
+    if not private.range_release_registered(v_release.release_id) then
+      raise sqlstate 'PT409' using message = 'builder_registration_required';
+    end if;
     v_release.offering_id := private.provision_live_offering(v_key, v_manifest.track_key,
-      'Range ' || left(v_manifest.digest, 12), v_operator.user_id);
+      'Range ' || left(v_manifest.digest, 12), p_operator.user_id);
     perform private.pin_managed_offering(v_release.offering_id);
     select route_key into strict v_route from public.offerings where id = v_release.offering_id;
     -- Release policy can change without rebuilding the image. Keep the
@@ -234,9 +259,9 @@ begin
     insert into private.range_releases (release_id, digest, offering_id, task_id)
     values (v_release.release_id, v_manifest.digest, v_release.offering_id, v_release.task_id);
     insert into private.range_audit (action, actor_id, resource_id)
-    values ('publish', v_operator.user_id, v_release.release_id);
+    values ('publish', p_operator.user_id, v_release.release_id);
   end if;
-  perform private.range_require_staff(v_operator.user_id, v_release.offering_id);
+  perform private.range_require_staff(p_operator.user_id, v_release.offering_id);
   select route_key into strict v_route from public.offerings where id = v_release.offering_id;
   select jsonb_agg(jsonb_build_object('task_id', t.id, 'task_key', t.task_key) order by item_no)
   into v_tasks from private.range_manifest_items(v_manifest.task, v_manifest.image_digest) m
@@ -244,6 +269,37 @@ begin
     and t.offering_id = v_release.offering_id and t.track_release_id = v_release.release_id;
   return jsonb_build_object('release_id', v_release.release_id, 'offering_id', v_release.offering_id,
     'route_key', v_route, 'task_id', v_release.task_id, 'tasks', v_tasks);
+end
+$function$;
+
+create function private.range_publish(p_credential text, p_body jsonb)
+returns jsonb language plpgsql security definer set search_path = ''
+as $function$
+declare
+  v_operator private.range_operators := private.range_operator(p_credential);
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"manifest_digest":"string"}')
+    or not private.valid_sha256_hex(p_body->>'manifest_digest') then
+    raise sqlstate 'PT400' using message = 'invalid_manifest';
+  end if;
+  return private.range_publish_manifest(v_operator, p_body->>'manifest_digest', null);
+end
+$function$;
+
+create function private.range_publish_selection(p_credential text, p_body jsonb)
+returns jsonb language plpgsql security definer set search_path = ''
+as $function$
+declare
+  v_operator private.range_operators := private.range_operator(p_credential);
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"manifest_digest":"string","task_keys":"array"}')
+    or not private.valid_sha256_hex(p_body->>'manifest_digest') then
+    raise sqlstate 'PT400' using message = 'invalid_task_selection';
+  end if;
+  if jsonb_array_length(p_body->'task_keys') not between 1 and 64 then
+    raise sqlstate 'PT400' using message = 'invalid_task_selection';
+  end if;
+  return private.range_publish_manifest(v_operator, p_body->>'manifest_digest', p_body->'task_keys');
 end
 $function$;
 

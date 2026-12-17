@@ -27,7 +27,7 @@ fi
 
 packages="ainigma-sandbox-worker ainigma-ingress-worker"
 if [ "${AINIGMA_DEV_MODE:-teaching}" = range ]; then
-  packages="$packages ainigma-artifact-builder ainigma-range-api"
+  packages="$packages ainigma-artifact-builder ainigma-range-api ainigma-range-proxy"
 fi
 bin_dir=/opt/ainigma/bin
 

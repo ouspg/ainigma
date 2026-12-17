@@ -170,6 +170,7 @@ pub async fn authenticate(
 // validates the credential and live permissions in the operation's transaction.
 pub struct Operator(pub String);
 pub struct Agent(pub String);
+pub struct Runner;
 pub enum OperatorOrAgent {
     Operator(Operator),
     Agent(Agent),
@@ -207,6 +208,24 @@ impl OperatorOrAgent {
 
 pub fn requires_csrf(method: &Method) -> bool {
     !matches!(*method, Method::GET | Method::HEAD)
+}
+
+impl FromRequestParts<App> for Runner {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Error> {
+        let headers = &parts.headers;
+        if cookie(headers, COOKIE)?.is_some() || cookie(headers, REFRESH_COOKIE)?.is_some() {
+            return Err(Error::Forbidden);
+        }
+        let bearer = single(headers, "authorization")?.ok_or(Error::Unauthorized)?;
+        let token = bearer.strip_prefix("Bearer ").ok_or(Error::Unauthorized)?;
+        let expected = app.runner_token.as_deref().ok_or(Error::Forbidden)?;
+        if !hex_digest(token) || !bool::from(token.as_bytes().ct_eq(expected.as_bytes())) {
+            return Err(Error::Forbidden);
+        }
+        Ok(Self)
+    }
 }
 
 impl FromRequestParts<App> for OperatorOrAgent {

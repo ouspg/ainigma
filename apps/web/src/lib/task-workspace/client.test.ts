@@ -18,6 +18,7 @@ const status = {
   connectionHost: "challenge.example.test",
   connectionPort: 31_337,
   ingressEnabled: true,
+  rateLimitEnabled: true,
   maxConcurrentSessions: 2,
   remainingAdmissions: 5,
   retryAt: null,

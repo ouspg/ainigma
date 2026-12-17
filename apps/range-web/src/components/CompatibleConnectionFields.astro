@@ -1,0 +1,28 @@
+---
+interface Props {
+  id: string;
+  editing?: boolean;
+}
+
+const { id, editing = false } = Astro.props;
+---
+
+<details class="catalog-settings" id={id} open={editing}>
+  <summary>Connection options</summary>
+  <div class="catalog-fields">
+    <label>Organization ID (optional)
+      <input id={`${id}-organization`} maxlength="128" autocomplete="off" spellcheck="false" />
+    </label>
+    <label>Project ID (optional)
+      <input id={`${id}-project`} maxlength="128" autocomplete="off" spellcheck="false" />
+    </label>
+  </div>
+  <h3>Custom headers</h3>
+  <p class="hint">
+    {editing
+      ? "Header values are stored in Vault. Leave a saved value blank to keep it."
+      : "Custom header values are stored in Vault."}
+  </p>
+  <div id={`${id}-headers`}></div>
+  <button class="button secondary compact catalog-add-header" id={`${id}-add-header`} type="button">Add custom header</button>
+</details>

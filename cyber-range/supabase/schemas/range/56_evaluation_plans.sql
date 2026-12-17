@@ -28,12 +28,14 @@ create table private.range_evaluation_trials (
   claim_key_id uuid references private.range_keys (key_id),
   run_id uuid unique references private.range_runs (run_id),
   inference_requested_at timestamptz,
+  inference_requests integer not null default 0 check (inference_requests >= 0),
   foreign key (evaluation_id, agent_id) references private.range_evaluations (evaluation_id, agent_id),
   unique (evaluation_id, configuration_index, task_id, repetition),
   unique (agent_id, claim_id),
   check ((run_id is null) = (claim_id is null)),
   check (claim_key_id is null or run_id is not null),
-  check (inference_requested_at is null or run_id is not null)
+  check (inference_requested_at is null or run_id is not null),
+  check (inference_requests = 0 or run_id is not null)
 );
 create index range_evaluation_queue_idx on private.range_evaluation_trials (agent_id, trial_id)
   where run_id is null;
@@ -132,11 +134,17 @@ begin
       select from jsonb_array_elements(v_configs)
       where not private.jsonb_matches_object_shape(value,
         '{"provider":"string","model":"string","harness":"string","repetitions":"number","timeout_seconds":"number"}',
-        '{"effort":"string"}')
+        '{"effort":"string","tool_calling":"string","iteration_limit":"number","show_time_remaining":"boolean","show_stage_count":"boolean"}')
         or value->>'provider' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
         or value->>'harness' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
         or value->>'model' !~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
         or (value ? 'effort' and coalesce(value->>'effort', '') !~ '^[a-z0-9][a-z0-9_-]{0,31}$')
+        or (value ? 'tool_calling' and coalesce(value->>'tool_calling', '') not in ('openai_chat'))
+        or (value ? 'iteration_limit' and (
+          not private.jsonb_is_nonnegative_integer(value->'iteration_limit')
+          or value->'iteration_limit' not between '1'::jsonb and '1000000'::jsonb))
+        or (value ? 'show_time_remaining' and value->'show_time_remaining' not in ('true'::jsonb, 'false'::jsonb))
+        or (value ? 'show_stage_count' and value->'show_stage_count' not in ('true'::jsonb, 'false'::jsonb))
         or not private.jsonb_is_nonnegative_integer(value->'repetitions')
         or value->'repetitions' not between '1'::jsonb and '20'::jsonb
         or not private.jsonb_is_nonnegative_integer(value->'timeout_seconds')
@@ -260,6 +268,9 @@ begin
         'task_id', t.task_id, 'task_key', a.task_key, 'run_id', t.run_id,
         'status', coalesce(private.range_run_status(r),
           case when e.cancelled_at is null then 'queued' else 'cancelled' end),
+        'reason', case when r.run_id is null then
+          case when e.cancelled_at is not null then 'Evaluation cancelled' else null end
+          else private.range_run_reason(r) end,
         'points', case when t.run_id is not null then private.range_awarded_points(r.profile_id, t.task_id) end,
         'max_points', v.points_numerator,
         'elapsed_ms', private.range_duration_ms(r.started_at,
@@ -302,6 +313,38 @@ begin
 end
 $function$;
 
+-- Delete an evaluation and every run-scoped record and diagnostic trace.
+-- Live runs must be cancelled first so runner ownership and cleanup stay intact.
+create function private.range_evaluation_delete(p_credential text, p_body jsonb)
+returns jsonb language plpgsql security definer set search_path = ''
+as $function$
+declare
+  v_operator private.range_operators := private.range_operator(p_credential);
+  v_id uuid := private.range_owned_evaluation(v_operator, p_body);
+  v_runs uuid[];
+begin
+  perform 1 from private.range_evaluations where evaluation_id = v_id for update;
+  if not found then raise sqlstate 'PT404' using message = 'evaluation_not_found'; end if;
+  select coalesce(array_agg(t.run_id), array[]::uuid[]) into v_runs
+  from private.range_evaluation_trials t
+  where t.evaluation_id = v_id and t.run_id is not null;
+  if exists (
+    select from private.range_runs r where r.run_id = any(v_runs) and r.status = 'running'
+  ) then raise sqlstate 'PT409' using message = 'evaluation_active'; end if;
+  delete from private.range_requests q where q.run_id = any(v_runs);
+  delete from private.range_snapshots s where s.run_id = any(v_runs);
+  delete from private.range_activity_events a where a.run_id = any(v_runs);
+  delete from private.range_stream_events e where e.run_id = any(v_runs);
+  delete from private.range_operator_starts o where o.run_id = any(v_runs);
+  delete from private.range_evaluation_trials t where t.evaluation_id = v_id;
+  delete from private.range_runs r where r.run_id = any(v_runs);
+  delete from private.range_evaluations e where e.evaluation_id = v_id;
+  insert into private.range_audit (action, actor_id, resource_id)
+  values ('evaluation_delete', v_operator.user_id, v_id);
+  return jsonb_build_object('evaluation_id', v_id);
+end
+$function$;
+
 -- An agent never sees another agent's queue or the other configurations.
 create function private.range_live_trial(p_agent_id uuid, p_run_id uuid)
 returns jsonb language sql stable set search_path = ''
@@ -318,8 +361,9 @@ begin atomic
     and r.status = 'running' and r.deadline_at > clock_timestamp();
 end;
 
--- The configured host owner must have created this plan. Reserve at most one
--- paid inference before releasing the transaction, even if delivery fails.
+-- The configured host owner must have created this plan. Reserve one paid
+-- inference before releasing the transaction, even if delivery fails. A live
+-- trial may make backend-mediated provider calls without a fixed request cap.
 create function private.range_evaluation_inference(p_credential text, p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
@@ -343,15 +387,21 @@ begin
     and private.range_key_can_access_run(r.run_id, v_key.key_id)
     and e.user_id = (p_body->>'owner_id')::uuid and e.cancelled_at is null
     and o.enabled and l.auth_user_id = e.user_id and s.status = 'active' and s.role in ('owner', 'staff')
-    and t.inference_requested_at is null
     and e.configurations->t.configuration_index->>'provider' like 'compatible-_%'
   for update of r for share of s;
   if found then
     v_trial := private.range_live_trial(v_key.agent_id, v_run);
     if v_trial is not null then
-      update private.range_evaluation_trials set inference_requested_at = clock_timestamp() where run_id = v_run;
-      insert into private.range_audit (action, actor_id, resource_id)
-      values ('evaluation_inference', v_key.key_id, v_run);
+      update private.range_evaluation_trials
+      set inference_requests = inference_requests + 1,
+        inference_requested_at = coalesce(inference_requested_at, clock_timestamp())
+      where run_id = v_run;
+      if not found then
+        v_trial := null;
+      else
+        insert into private.range_audit (action, actor_id, resource_id)
+        values ('evaluation_inference', v_key.key_id, v_run);
+      end if;
     end if;
   end if;
   return jsonb_build_object('trial', v_trial);

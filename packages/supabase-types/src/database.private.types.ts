@@ -763,14 +763,14 @@ isOneToOne: false
                   ]
                 },"task_ingress_policies": {
                   Row: {
-                    "bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at": string,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number,"task_id": string
+                    "bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at": string,"rate_limit_enabled": boolean,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number,"task_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at"?: string,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number,"task_id": string
+                    "bucket_capacity": number,"cooldown_initial_seconds": number,"cooldown_max_seconds": number,"cooldown_second_seconds": number,"enabled": boolean,"idle_timeout_seconds": number,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"published_at"?: string,"rate_limit_enabled"?: boolean,"refill_period_seconds": number,"refill_tokens": number,"revision": number,"rolling_hour_limit": number,"session_duration_seconds": number,"strike_decay_seconds": number,"task_id": string
                   }
                   Update: {
-                    "bucket_capacity"?: number,"cooldown_initial_seconds"?: number,"cooldown_max_seconds"?: number,"cooldown_second_seconds"?: number,"enabled"?: boolean,"idle_timeout_seconds"?: number,"max_concurrent_sessions"?: number,"max_input_bytes"?: number,"max_output_bytes"?: number,"published_at"?: string,"refill_period_seconds"?: number,"refill_tokens"?: number,"revision"?: number,"rolling_hour_limit"?: number,"session_duration_seconds"?: number,"strike_decay_seconds"?: number,"task_id"?: string
+                    "bucket_capacity"?: number,"cooldown_initial_seconds"?: number,"cooldown_max_seconds"?: number,"cooldown_second_seconds"?: number,"enabled"?: boolean,"idle_timeout_seconds"?: number,"max_concurrent_sessions"?: number,"max_input_bytes"?: number,"max_output_bytes"?: number,"published_at"?: string,"rate_limit_enabled"?: boolean,"refill_period_seconds"?: number,"refill_tokens"?: number,"revision"?: number,"rolling_hour_limit"?: number,"session_duration_seconds"?: number,"strike_decay_seconds"?: number,"task_id"?: string
                   }
                   Relationships: [
                     {
@@ -1243,6 +1243,26 @@ isOneToOne: false
 isOneToOne: true
       referencedRelation: "tracks"
       referencedColumns: ["track_key"]
+    }
+                  ]
+                },"track_release_sources": {
+                  Row: {
+                    "inventory_digest": string,"track_release_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "inventory_digest": string,"track_release_id": string
+                  }
+                  Update: {
+                    "inventory_digest"?: string,"track_release_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "track_release_sources_track_release_id_fkey"
+      columns: ["track_release_id"]
+isOneToOne: false
+      referencedRelation: "track_releases"
+      referencedColumns: ["id"]
     }
                   ]
                 },"track_release_tasks": {
@@ -2141,6 +2161,9 @@ isOneToOne: false
                            },
 "worker_recent":
 { Args: { "p_last_seen": string }; Returns: boolean
+                           },
+"worker_release_source":
+{ Args: { "p_host_id": string,"p_release_id": string }; Returns: string
                            },
 "worker_route_ready":
 { Args: { "p_worker_host_id": string }; Returns: boolean

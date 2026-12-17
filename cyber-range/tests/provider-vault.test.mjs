@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { sql } from "../supabase/tests/fixtures/project.mjs";
 import { once } from "node:events";
@@ -76,7 +77,7 @@ await test("Ainigma migration verifies owner and durable Vault contents before r
   assert(result.status === 0 && result.stdout === '{"error":"sign_in_required"}');
 });
 
-await test("one Rust API enforces operator login and CSRF, validates imports and issues single-use browser continuations", async (t) => {
+async function withApi(run) {
   const server = spawn(binary, [], {
     stdio: "ignore",
     env: Object.fromEntries(
@@ -106,6 +107,15 @@ await test("one Rust API enforces operator login and CSRF, validates imports and
       await sleep(100);
     }
     assert(ready && server.exitCode === null);
+    await run();
+  } finally {
+    server.kill("SIGTERM");
+    await exit;
+  }
+}
+
+await test("one Rust API enforces operator login and CSRF, validates imports and issues single-use browser continuations", (t) =>
+  withApi(async () => {
     await apiWith()("catalog", undefined, 401);
     const { call, headers, session, sessionId } = await loginOperator();
     if (process.env.RANGE_TEST_SHORT_JWT === "1") {
@@ -203,11 +213,307 @@ await test("one Rust API enforces operator login and CSRF, validates imports and
       "the built operator console exposes both sign-in choices and clears pasted material",
       checkConsole,
     );
+  }));
+
+await test("the operator can edit, use, rotate and remove a compatible endpoint", () =>
+  withApi(async () => {
+    const { call, headers } = await loginOperator();
+    try {
+      await compatibleEndpoints(call, headers);
+    } finally {
+      await call("logout", {});
+    }
+  }));
+
+async function compatibleEndpoints(call, headers) {
+  const first = randomUUID();
+  const replacement = randomUUID();
+  const initialHeaders = {
+    "x-provider-access": randomUUID(),
+    "x-provider-tenant": randomUUID(),
+    "x-provider-version": randomUUID(),
+  };
+  const editedHeaders = {
+    "x-provider-access": randomUUID(),
+    "x-provider-route": randomUUID(),
+    "x-provider-version": initialHeaders["x-provider-version"],
+  };
+  const secretValues = [
+    first,
+    replacement,
+    ...Object.values(initialHeaders),
+    ...Object.values(editedHeaders),
+  ];
+  const headerNames = new Set([...Object.keys(initialHeaders), ...Object.keys(editedHeaders)]);
+  const reply = "The fixture connection is available.";
+  const model = "fixture-model";
+  const initialConnection = { org_id: "org-fixture", project_id: "project-fixture" };
+  const editedConnection = { org_id: "org-updated" };
+  let connection = initialConnection;
+  let providerHeaders = initialHeaders;
+  let key = first;
+  let discoveries = 0;
+  const completions = [];
+  const provider = createServer(async (request, response) => {
+    const discovering = request.method === "GET" && request.url === "/v1/models";
+    if (discovering) discoveries++;
+    if (
+      request.headers.authorization !== (key === undefined ? undefined : `Bearer ${key}`) ||
+      request.headers["openai-organization"] !== connection.org_id ||
+      request.headers["openai-project"] !== connection.project_id ||
+      [...headerNames].some((name) => request.headers[name] !== providerHeaders[name])
+    ) {
+      response.writeHead(401);
+      response.end();
+      return;
+    }
+    response.setHeader("content-type", "application/json");
+    if (discovering) {
+      response.end(JSON.stringify({ data: [{ id: model }] }));
+    } else if (request.method === "POST" && request.url === "/v1/chat/completions") {
+      try {
+        const chunks = [];
+        let bytes = 0;
+        for await (const chunk of request) {
+          bytes += chunk.length;
+          if (bytes > 64 * 1024) throw new Error("Oversized fixture completion request");
+          chunks.push(chunk);
+        }
+        completions.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        response.end(
+          JSON.stringify({ choices: [{ message: { role: "assistant", content: reply } }] }),
+        );
+      } catch {
+        response.writeHead(400);
+        response.end();
+      }
+    } else {
+      response.writeHead(404);
+      response.end();
+    }
+  });
+  const ready = once(provider, "listening");
+  provider.listen(0, "127.0.0.1");
+  await ready;
+  try {
+    const route = "catalog/compatible";
+    const profile = randomUUID().replaceAll("-", "");
+    const providerId = `compatible-${profile}`;
+    const base_url = `http://127.0.0.1:${provider.address().port}/v1`;
+    function assertRedacted(result) {
+      assertPublic(result);
+      const body = JSON.stringify(result);
+      assert.ok(
+        secretValues.every((value) => !body.includes(value)),
+        "Provider credential leaked",
+      );
+    }
+    function assertSameSettings(actual, expected) {
+      assert.deepEqual(actual.endpoints, expected.endpoints);
+      assert.deepEqual(
+        actual.profiles.map(({ revision: _revision, ...settings }) => settings),
+        expected.profiles.map(({ revision: _revision, ...settings }) => settings),
+      );
+    }
+    async function checkCompletion(options) {
+      const previous = completions.length;
+      const result = await call("catalog/chat", {
+        request_id: randomUUID(),
+        provider: providerId,
+        model,
+        message: "Is the fixture connection available?",
+      });
+      assertRedacted(result);
+      assert.equal(result.text, reply);
+      assert.equal(completions.length, previous + 1);
+      const { messages, ...request } = completions.at(-1);
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].role, "user");
+      assert.match(messages[0].content, /Is the fixture connection available\?/);
+      assert.deepEqual(request, { model, stream: false, ...options });
+    }
+
+    const create = {
+      action: "create",
+      profile,
+      name: "Fixture provider",
+      base_url,
+      api_key: first,
+      connection: initialConnection,
+      headers: initialHeaders,
+    };
+    await apiWith({ cookie: headers.cookie, origin: headers.origin })(route, create, 403);
+    assert.equal(discoveries, 0);
+    const connected = await call(route, create);
+    assertRedacted(connected);
+    assert.deepEqual(connected.profiles, [
+      {
+        id: profile,
+        base_url,
+        revision: connected.profiles[0].revision,
+        connection: initialConnection,
+        header_names: Object.keys(initialHeaders),
+      },
+    ]);
+    assert.match(connected.profiles[0].revision, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(
+      connected.endpoints[0].models.map(({ id }) => id),
+      [model],
+    );
+    assert.deepEqual(await call(route, create), connected);
+    assert.equal(discoveries, 1, "an exact create retry uses the saved endpoint");
+    await call(route, { ...create, base_url: base_url + "/other" }, 409);
+    await call(route, { ...create, headers: editedHeaders }, 409);
+    assert.equal(discoveries, 1, "create cannot rebind or edit a saved provider");
+
+    const edit = {
+      action: "configure_endpoint",
+      profile,
+      name: "Edited fixture provider",
+      connection: editedConnection,
+      headers: {
+        "x-provider-access": editedHeaders["x-provider-access"],
+        "x-provider-route": editedHeaders["x-provider-route"],
+        "x-provider-tenant": null,
+      },
+    };
+    await call(route, { ...edit, headers: { authorization: "fixture" } }, 400);
+    await call(route, { ...edit, base_url: base_url + "/other" }, 400);
+    assert.equal(discoveries, 1, "invalid edits fail before contacting the provider");
+    await rejectApi(call, route, edit, 503, "unavailable");
+    const refreshed = await call(route, { action: "refresh", profile });
+    assertSameSettings(refreshed, connected);
+    await call(route, { ...edit, expected_revision: connected.profiles[0].revision }, 409);
+    assert.equal(discoveries, 3, "a stale edit does not contact the provider");
+    connection = editedConnection;
+    providerHeaders = editedHeaders;
+    const edited = await call(route, {
+      ...edit,
+      expected_revision: refreshed.profiles[0].revision,
+    });
+    assertRedacted(edited);
+    assert.deepEqual(edited.profiles, [
+      {
+        id: profile,
+        base_url,
+        revision: edited.profiles[0].revision,
+        connection: editedConnection,
+        header_names: Object.keys(editedHeaders),
+      },
+    ]);
+    assert.equal(edited.endpoints[0].name, edit.name);
+    assert.equal(discoveries, 4, "connection edits validate the proposed settings by discovery");
+
+    const configureModel = {
+      action: "configure_model",
+      profile,
+      model,
+      efforts: ["low", "high"],
+    };
+    const defaults = {
+      reasoning_effort: "low",
+      max_tokens: 96,
+      temperature: 0.75,
+      top_p: 0.5,
+      frequency_penalty: -0.5,
+      presence_penalty: 0.5,
+      verbosity: "low",
+      service_tier: "default",
+      seed: 42,
+      stop: ["Fixture stop"],
+      logit_bias: { 42: -10 },
+      logprobs: true,
+      top_logprobs: 2,
+      prompt_cache_key: "fixture-chat",
+    };
+    const configured = await call(route, {
+      ...configureModel,
+      defaults,
+      expected_revision: edited.profiles[0].revision,
+    });
+    assert.deepEqual(configured.endpoints[0].models[0].efforts, ["low", "high"]);
+    assert.deepEqual(configured.endpoints[0].models[0].defaults, defaults);
+    await call(route, { ...configureModel, expected_revision: edited.profiles[0].revision }, 409);
+    await call(route, { ...configureModel, defaults: { temperature: 2.5 } }, 400);
+    assertSameSettings(await call(route, configureModel), configured);
+    assert.equal(discoveries, 4, "editing model defaults does not rediscover models");
+
+    await rejectApi(
+      call,
+      route,
+      { action: "rotate", profile, api_key: replacement },
+      503,
+      "unavailable",
+    );
+    assertSameSettings(await call(route, { action: "refresh", profile }), configured);
+    key = replacement;
+    assertSameSettings(
+      await call(route, { action: "rotate", profile, api_key: replacement }),
+      configured,
+    );
+    const rotated = await call(route, { action: "refresh", profile });
+    assertSameSettings(rotated, configured);
+    const catalog = await call("catalog");
+    assertRedacted(catalog);
+    assert.deepEqual(catalog.profiles, rotated.profiles);
+    const modelFromCatalog = catalog.providers.find(({ id }) => id === providerId).models[0];
+    assert.equal(modelFromCatalog.default_effort, defaults.reasoning_effort);
+    assert.deepEqual(modelFromCatalog.defaults, defaults);
+    assert.equal(
+      sql(
+        `
+      select count(*) from private.range_provider_secrets p
+      join vault.decrypted_secrets v on v.id = p.vault_secret_id
+      join private.range_compatible_endpoints e
+        on e.database_login_role = p.database_login_role and p.provider = ('compatible-' || e.profile)
+      where p.provider = :'provider'
+        and (v.decrypted_secret::jsonb)->>'base_url' = :'base_url'
+        and (v.decrypted_secret::jsonb)->>'api_key' = :'replacement'
+        and (v.decrypted_secret::jsonb)->'headers' = :'headers'::jsonb
+        and not exists (
+          select from jsonb_array_elements_text(:'secret_values'::jsonb) as s(value)
+          where strpos(v.secret, s.value) > 0 or strpos(to_jsonb(e)::text, s.value) > 0
+        )
+    `,
+        {
+          provider: providerId,
+          base_url,
+          replacement,
+          headers: JSON.stringify(editedHeaders),
+          secret_values: JSON.stringify(secretValues),
+        },
+      ),
+      "1",
+    );
+
+    await checkCompletion(defaults);
+    const cleared = await call(route, { ...configureModel, defaults: {} });
+    assert.deepEqual(cleared.endpoints[0].models[0].defaults, {});
+    await checkCompletion({ max_completion_tokens: 2048 });
+
+    key = undefined;
+    await call(route, { action: "rotate", profile });
+    await call(route, { action: "refresh", profile });
+    assert.deepEqual((await call(route, { action: "remove", profile })).endpoints, []);
+    assert.deepEqual((await call(route, { action: "remove", profile })).profiles, []);
+    await call(route, { action: "refresh", profile }, 404);
+    assert.equal(
+      sql(
+        `
+      select count(*) from private.range_provider_secrets p
+      join vault.decrypted_secrets v on v.id = p.vault_secret_id
+      where p.provider = :'provider' and v.decrypted_secret = '{"removed":true}'
+    `,
+        { provider: providerId },
+      ),
+      "1",
+    );
   } finally {
-    server.kill("SIGTERM");
-    await exit;
+    const closed = once(provider, "close");
+    provider.close();
+    await closed;
   }
-});
+}
 
 async function checkConsole() {
   const { chromium } = await import(process.env.RANGE_PLAYWRIGHT);
@@ -264,80 +570,6 @@ async function checkConsole() {
     await browser.close();
   }
 }
-
-await test("compatible keys require private logging, explicit rotation and an unchanged destination", async () => {
-  const file = join(home, "profiles.json");
-  const configure = (base_url) =>
-    writeFileSync(file, JSON.stringify({ owner, profiles: [{ id: "research", base_url }] }), {
-      mode: 0o600,
-    });
-  const first = randomUUID();
-  const replacement = randomUUID();
-  function provision(key, rotate = false) {
-    const result = spawnSync(
-      "bash",
-      ["infra/dev/range-host.sh", "vault-compatible", "research", ...(rotate ? ["--rotate"] : [])],
-      {
-        encoding: "utf8",
-        timeout: 10_000,
-        maxBuffer: 16_384,
-        input: key + "\n",
-        env: {
-          PATH: process.env.PATH,
-          RANGE_DATABASE_URL: process.env.RANGE_DATABASE_URL,
-          RANGE_CATALOG_OWNER: owner,
-          RANGE_COMPATIBLE_FILE: file,
-          RANGE_API_BIN: binary,
-        },
-      },
-    );
-    assert(!result.error && result.status !== null && !result.stdout);
-    assert(!result.stderr.includes(first) && !result.stderr.includes(replacement));
-    return result.status === 0;
-  }
-  configure("https://models.example.org/v1");
-  // Only the registrar may configure this superuser-only logging setting.
-  function parameterLimit(value) {
-    const result = spawnSync(
-      "psql",
-      [
-        "-XqwAt",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-h",
-        "127.0.0.1",
-        "-p",
-        "58322",
-        "-U",
-        "supabase_admin",
-        "-d",
-        "postgres",
-      ],
-      {
-        input: `alter role ainigma_range_api_dev set log_parameter_max_length = ${value};`,
-        env: { PATH: process.env.PATH, PGPASSWORD: "postgres" },
-        timeout: 5000,
-      },
-    );
-    assert.equal(result.status, 0);
-  }
-  parameterLimit(-1);
-  try {
-    assert(!migrate(owner));
-    assert(!provision(first));
-  } finally {
-    parameterLimit(0);
-  }
-  assert(!provision(first, true));
-  assert(provision(first));
-  assert(provision(first));
-  assert(!provision(replacement));
-  assert(provision(replacement, true));
-  assert(provision(replacement));
-  configure("https://other.example.org/v1");
-  assert(!provision(replacement));
-  assert(!provision(first, true));
-});
 
 await test("the provider records point to encrypted values in Vault", () => {
   assert.equal(

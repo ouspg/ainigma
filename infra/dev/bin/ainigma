@@ -12,8 +12,9 @@ usage() {
   cat <<'HELP'
 ainigma dev start|stop|restart|status|logs|watch [teaching|range|docs|all]
 ainigma dev restart|logs [teaching|range] SERVICE
-ainigma dev build|check|test [rust|web|teaching|range|docs|all]
+ainigma dev build|check|test [rust|web|range|teaching|docs|runner|client|all]
 ainigma dev test e2e
+ainigma dev generate [openapi|client|permissions|all]
 ainigma dev doctor|gc
 HELP
   exit "${1:-2}"
@@ -26,6 +27,8 @@ if [[ $# == 4 && $action != logs && $action != restart ]]; then usage; fi
 key=$(printf %s "$root" | sha256sum | cut -c1-16)
 cache="$HOME/.cache/ainigma"
 web="$cache/web"
+generated="$cache/generated"
+builder="${AINIGMA_DEV_BUILDER_NIX:-$cache/range-builder-nix}"
 case "$action" in
   help|-h|--help) usage 0 ;;
   gc|doctor)
@@ -46,7 +49,8 @@ case "$action" in
     fi
     echo "Cargo target $CARGO_TARGET_DIR"
     echo "Astro output $web/$key"
-    for dir in "$cache"/{rust,web,cargo-target}; do
+    echo "Builder Nix store $builder"
+    for dir in "$cache"/{rust,web,cargo-target} "$builder"; do
       if [[ -d $dir ]]; then du -sh "$dir"; fi
     done
     df -h "$HOME"
@@ -54,13 +58,96 @@ case "$action" in
   test) if [[ $target == e2e ]]; then exec vp run range:e2e; fi ;;
 esac
 
+api_binary() {
+  cargo build --locked -p ainigma-range-api --bin ainigma-range-api
+  local binary="${CARGO_TARGET_DIR:?use nix develop}/debug/ainigma-range-api"
+  [[ -x $binary ]] || { echo "Missing built range API binary at $binary" >&2; return 1; }
+  printf '%s\n' "$binary"
+}
+
+check_contract() {
+  local binary stage="$generated/$key"
+  binary=$(api_binary) || return 1
+  if ! diff -u cyber-range/openapi.json <("$binary" openapi | vp fmt --stdin-filepath cyber-range/openapi.json); then
+    echo "OpenAPI drift: run 'ainigma dev generate openapi'." >&2
+    return 1
+  fi
+  [[ $(realpath -m "$stage") == "$stage" ]] || return 1
+  mkdir -p "$stage/client/src"
+  ln -sfnT "$root/node_modules" "$stage/node_modules"
+  cp cyber-range/client/generate-validators.mjs "$stage/client/generate-validators.mjs"
+  cp cyber-range/openapi.json "$stage/openapi.json"
+  vp -C cyber-range/client exec openapi-typescript "$stage/openapi.json" \
+    -o "$stage/client/src/api.generated.ts"
+  node "$stage/client/generate-validators.mjs"
+  local file
+  for file in api.generated.ts validators.generated.js; do
+    if ! cmp -s "$stage/client/src/$file" "cyber-range/client/src/$file"; then
+      echo "Generated range client drift in cyber-range/client/src/$file: run 'ainigma dev generate client'." >&2
+      return 1
+    fi
+  done
+}
+
+generate() {
+  case $1 in
+    all) generate openapi; generate client; generate permissions ;;
+    openapi)
+      local binary tmp="$generated/openapi-$key.json"
+      mkdir -p "$generated"
+      binary=$(api_binary) || exit 1
+      "$binary" openapi | vp fmt --stdin-filepath cyber-range/openapi.json >"$tmp"
+      mv -f "$tmp" cyber-range/openapi.json
+      ;;
+    client) vp -C cyber-range/client run generate ;;
+    permissions) vp run supabase:permissions ;;
+    *) usage ;;
+  esac
+}
+
 artifacts() {
   local args=()
   case $1 in
-    all) artifacts rust; artifacts web; return ;;
+    all)
+      artifacts rust
+      artifacts web
+      artifacts runner
+      artifacts client
+      return
+      ;;
     rust) cargo "$action" --workspace --locked --features ainigma-sandbox-worker/dev-podman; return ;;
-    web) artifacts teaching; artifacts range; artifacts docs; return ;;
-    teaching|range|docs) ;;
+    web)
+      artifacts teaching
+      artifacts range-web
+      artifacts docs
+      return
+      ;;
+    range)
+      artifacts range-web
+      artifacts runner
+      artifacts client
+      return
+      ;;
+    runner)
+      case $action in
+        build) ;;
+        check) vp run --filter @ainigma/range-evaluation-runner check ;;
+        test) vp run --filter @ainigma/range-evaluation-runner test ;;
+      esac
+      return
+      ;;
+    client)
+      case $action in
+        build) ;;
+        check)
+          check_contract || exit 1
+          vp -C cyber-range/client run check
+          ;;
+        test) vp -C cyber-range/client test ;;
+      esac
+      return
+      ;;
+    teaching|range-web|docs) ;;
     *) usage ;;
   esac
   if [[ $action == build ]]; then
@@ -74,13 +161,17 @@ artifacts() {
     args=(--outDir "$AINIGMA_DEV_DIST")
   fi
   case $1 in
-    teaching) vp run "$action:web" -- "${args[@]}" ;;
-    range) vp -C apps/range-web run "$action" "${args[@]}" ;;
-    docs) vp run "$action:docs" -- "${args[@]}" ;;
+    teaching) vp -C apps/web run "$action" "${args[@]}" ;;
+    range-web) vp -C apps/range-web run "$action" "${args[@]}" ;;
+    docs) vp -C docs run "$action" "${args[@]}" ;;
   esac
 }
 
 case $action in
+  generate)
+    (( $# <= 3 )) || usage
+    generate "$target"
+    exit ;;
   build|check|test) artifacts "$target"; exit ;;
   start|stop|restart|logs|status|watch) ;;
   *) usage ;;
@@ -136,7 +227,6 @@ for stack in "${stacks[@]}"; do
       if [[ $stack == docs ]]; then command=(vp run dev:docs); ready=(--service-type=exec); fi
       if [[ $stack == range ]]; then
         : "${RANGE_CATALOG_OWNER:?set the local operator UUID}"
-        if [[ -v RANGE_COMPATIBLE_FILE ]]; then ready+=(--setenv=RANGE_COMPATIBLE_FILE); fi
       fi
       systemd-run --user --collect --unit="$unit" --working-directory="$root" "${ready[@]}" \
         -p TimeoutStopSec=100 --setenv=PATH --setenv="RANGE_CATALOG_OWNER=${RANGE_CATALOG_OWNER:-}" \

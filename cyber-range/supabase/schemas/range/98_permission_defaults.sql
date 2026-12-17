@@ -22,10 +22,16 @@ alter table private.range_operator_starts enable row level security, force row l
 create policy range_operator_starts_function_access on private.range_operator_starts for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_snapshots enable row level security, force row level security;
 create policy range_snapshots_function_access on private.range_snapshots for all to ainigma_function_owner using (true) with check (true);
+alter table private.range_activity_events enable row level security, force row level security;
+create policy range_activity_events_function_access on private.range_activity_events for all to ainigma_function_owner using (true) with check (true);
+alter table private.range_stream_events enable row level security, force row level security;
+create policy range_stream_events_function_access on private.range_stream_events for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_requests enable row level security, force row level security;
 create policy range_requests_function_access on private.range_requests for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_audit enable row level security, force row level security;
 create policy range_audit_function_access on private.range_audit for all to ainigma_function_owner using (true) with check (true);
+alter table private.range_historical_registrations enable row level security, force row level security;
+create policy range_historical_registrations_function_access on private.range_historical_registrations for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_evaluations enable row level security, force row level security;
 create policy range_evaluations_function_access on private.range_evaluations for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_evaluation_trials enable row level security, force row level security;
@@ -34,6 +40,10 @@ alter table private.range_provider_owners enable row level security, force row l
 create policy range_provider_owners_function_access on private.range_provider_owners for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_provider_secrets enable row level security, force row level security;
 create policy range_provider_secrets_function_access on private.range_provider_secrets for all to ainigma_function_owner using (true) with check (true);
+alter table private.range_compatible_endpoints enable row level security, force row level security;
+create policy range_compatible_endpoints_function_access on private.range_compatible_endpoints for all to ainigma_function_owner using (true) with check (true);
+alter table private.range_runner_leases enable row level security, force row level security;
+create policy range_runner_leases_function_access on private.range_runner_leases for all to ainigma_function_owner using (true) with check (true);
 
 revoke all on
   private.range_operators,
@@ -44,13 +54,20 @@ revoke all on
   private.range_runs,
   private.range_operator_starts,
   private.range_snapshots,
+  private.range_activity_events,
+  private.range_stream_events,
   private.range_requests,
   private.range_audit,
+  private.range_historical_registrations,
   private.range_evaluations,
   private.range_evaluation_trials,
   private.range_provider_owners,
   private.range_provider_secrets,
-  private.range_verified_sessions
+  private.range_compatible_endpoints,
+  private.range_runner_leases,
+  private.range_verified_sessions,
+  private.range_current_inventories,
+  private.range_builder_git_sources
 from public, anon, authenticated, service_role;
 
 -- Function ownership. The installer keeps only the functions marked `@owner postgres`.
@@ -59,14 +76,20 @@ alter function private.range_runtime_policy(integer) owner to ainigma_function_o
 alter function private.range_layer_policy(integer) owner to ainigma_function_owner;
 alter function private.range_inventory_policy(integer, jsonb) owner to ainigma_function_owner;
 alter function private.range_http_stage(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_valid_ingress_policy(jsonb) owner to ainigma_function_owner;
 alter function private.range_valid_http_task(jsonb) owner to ainigma_function_owner;
 alter function private.range_http_task(jsonb, text, jsonb) owner to ainigma_function_owner;
 alter function private.range_manifest_items(jsonb, text) owner to ainigma_function_owner;
 alter function private.range_source_digest(jsonb) owner to ainigma_function_owner;
 alter function private.range_valid_manifest(jsonb, text) owner to ainigma_function_owner;
 alter function private.range_versions(jsonb, text) owner to ainigma_function_owner;
+alter function private.range_record_manifest(text, text, integer, jsonb, integer) owner to ainigma_function_owner;
+alter function private.range_link_release_sources(uuid, text) owner to ainigma_function_owner;
 alter function private.register_range_inventory(uuid, jsonb) owner to ainigma_function_owner;
 alter function private.range_manifest_registered(text, text) owner to ainigma_function_owner;
+alter function private.range_builder_history(uuid, uuid) owner to ainigma_function_owner;
+alter function private.register_range_historical_release(uuid, uuid, text, jsonb) owner to ainigma_function_owner;
+alter function private.range_release_registered(uuid) owner to ainigma_function_owner;
 alter function private.register_range_operator(uuid, text) owner to ainigma_function_owner;
 alter function private.range_hash(text) owner to ainigma_function_owner;
 alter function private.range_live_session(text) owner to ainigma_function_owner;
@@ -77,7 +100,9 @@ alter function private.range_require_staff(uuid, uuid) owner to ainigma_function
 alter function private.range_run_release(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_logout(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_challenges(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_publish_manifest(private.range_operators, text, jsonb) owner to ainigma_function_owner;
 alter function private.range_publish(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_publish_selection(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_agent(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_new_key(private.range_operators, uuid, jsonb, text) owner to ainigma_function_owner;
 alter function private.range_issue_key(text, jsonb) owner to ainigma_function_owner;
@@ -101,6 +126,7 @@ alter function private.range_submit(text, jsonb) owner to ainigma_function_owner
 alter function private.range_snapshot(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_close(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_run_status(private.range_runs) owner to ainigma_function_owner;
+alter function private.range_run_reason(private.range_runs) owner to ainigma_function_owner;
 alter function private.range_awarded_points(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_duration_ms(timestamptz, timestamptz) owner to ainigma_function_owner;
 alter function private.range_report(private.range_runs) owner to ainigma_function_owner;
@@ -120,11 +146,31 @@ alter function private.range_evaluation_summary(private.range_evaluations) owner
 alter function private.range_evaluation_list(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_get(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_cancel(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_evaluation_delete(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_live_trial(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_evaluation_inference(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_claim(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_require_provider_owner(uuid) owner to ainigma_function_owner;
 alter function private.range_provider_id(uuid, text) owner to ainigma_function_owner;
 alter function private.range_provider_read(uuid, text) owner to ainigma_function_owner;
+alter function private.range_provider_write(uuid, text, text, text) owner to ainigma_function_owner;
+alter function private.range_trace_count(jsonb) owner to ainigma_function_owner;
+alter function private.range_valid_http_exchange(jsonb) owner to ainigma_function_owner;
+alter function private.range_valid_stream_event(jsonb) owner to ainigma_function_owner;
+alter function private.range_valid_activity_event(jsonb) owner to ainigma_function_owner;
+alter function private.range_record_activity(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_record_stream(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_stream(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_activity_events(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_compatible_list(uuid) owner to ainigma_function_owner;
+alter function private.range_compatible_tokens(jsonb, integer, text) owner to ainigma_function_owner;
+alter function private.range_compatible_save(uuid, jsonb, text, uuid) owner to ainigma_function_owner;
+alter function private.range_compatible_remove(uuid, text, uuid) owner to ainigma_function_owner;
+alter function private.range_runner_revoke_pending(timestamptz) owner to ainigma_function_owner;
+alter function private.range_runner_cleanup() owner to ainigma_function_owner;
+alter function private.range_runner_lease(jsonb) owner to ainigma_function_owner;
+alter function private.range_runner_heartbeat(jsonb) owner to ainigma_function_owner;
+alter function private.range_runner_release(jsonb) owner to ainigma_function_owner;
 
 revoke all on function
   private.range_change_entitlement(),
@@ -132,14 +178,20 @@ revoke all on function
   private.range_layer_policy(integer),
   private.range_inventory_policy(integer, jsonb),
   private.range_http_stage(text, jsonb),
+  private.range_valid_ingress_policy(jsonb),
   private.range_valid_http_task(jsonb),
   private.range_http_task(jsonb, text, jsonb),
   private.range_manifest_items(jsonb, text),
   private.range_source_digest(jsonb),
   private.range_valid_manifest(jsonb, text),
   private.range_versions(jsonb, text),
+  private.range_record_manifest(text, text, integer, jsonb, integer),
+  private.range_link_release_sources(uuid, text),
   private.register_range_inventory(uuid, jsonb),
   private.range_manifest_registered(text, text),
+  private.range_builder_history(uuid, uuid),
+  private.register_range_historical_release(uuid, uuid, text, jsonb),
+  private.range_release_registered(uuid),
   private.register_range_operator(uuid, text),
   private.range_hash(text),
   private.range_live_session(text),
@@ -150,7 +202,9 @@ revoke all on function
   private.range_run_release(private.range_operators, jsonb),
   private.range_logout(text, jsonb),
   private.range_challenges(text, jsonb),
+  private.range_publish_manifest(private.range_operators, text, jsonb),
   private.range_publish(text, jsonb),
+  private.range_publish_selection(text, jsonb),
   private.range_agent(text, jsonb),
   private.range_new_key(private.range_operators, uuid, jsonb, text),
   private.range_issue_key(text, jsonb),
@@ -174,6 +228,7 @@ revoke all on function
   private.range_snapshot(text, jsonb),
   private.range_close(text, jsonb),
   private.range_run_status(private.range_runs),
+  private.range_run_reason(private.range_runs),
   private.range_awarded_points(uuid, uuid),
   private.range_duration_ms(timestamptz, timestamptz),
   private.range_report(private.range_runs),
@@ -193,10 +248,30 @@ revoke all on function
   private.range_evaluation_list(text, jsonb),
   private.range_evaluation_get(text, jsonb),
   private.range_evaluation_cancel(text, jsonb),
+  private.range_evaluation_delete(text, jsonb),
   private.range_live_trial(uuid, uuid),
   private.range_evaluation_inference(text, jsonb),
   private.range_evaluation_claim(text, jsonb),
+  private.range_require_provider_owner(uuid),
   private.range_provider_id(uuid, text),
   private.range_provider_read(uuid, text),
-  private.range_provider_write(uuid, text, text, text)
+  private.range_provider_store(uuid, text, text, text),
+  private.range_provider_write(uuid, text, text, text),
+  private.range_trace_count(jsonb),
+  private.range_valid_http_exchange(jsonb),
+  private.range_valid_stream_event(jsonb),
+  private.range_valid_activity_event(jsonb),
+  private.range_record_activity(text, jsonb),
+  private.range_record_stream(text, jsonb),
+  private.range_stream(text, jsonb),
+  private.range_activity_events(text, jsonb),
+  private.range_compatible_list(uuid),
+  private.range_compatible_tokens(jsonb, integer, text),
+  private.range_compatible_save(uuid, jsonb, text, uuid),
+  private.range_compatible_remove(uuid, text, uuid),
+  private.range_runner_revoke_pending(timestamptz),
+  private.range_runner_cleanup(),
+  private.range_runner_lease(jsonb),
+  private.range_runner_heartbeat(jsonb),
+  private.range_runner_release(jsonb)
 from public, anon, authenticated, service_role;

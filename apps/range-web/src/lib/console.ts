@@ -8,6 +8,7 @@ import { setupComparison } from "./comparison.ts";
 import { setupEvidence, setupHistory } from "./history.ts";
 import {
   controls,
+  details,
   element,
   form,
   input,
@@ -19,9 +20,22 @@ import {
 } from "./dom.ts";
 import { count, parseRoute, runStatus, timestamp, uuid, type View } from "./format.ts";
 import { apiError, type Binding, type Mutation, type Reply, type Request } from "./operations.ts";
+import { setupReleaseBuilder } from "./release-builder.ts";
 import { runSummary, runTiming, runUsage, standingColumns } from "./run-evidence.ts";
-import { scoreboardPreview } from "./scoreboard.ts";
-import { createSampleReleases } from "./scoreboard-samples.ts";
+import { followingMessage, followRun, retryingMessage } from "./run-follow.ts";
+import {
+  activityEventLimit,
+  activityRows,
+  emptyTraceState,
+  mergeTracePage,
+  streamEventLimit,
+  streamEventView,
+  tracePageLoopLimit,
+  tracePageSize,
+  type ActivityEvent,
+  type StreamEvent,
+  type TraceState,
+} from "./run-trace.ts";
 import { setupScoreboard } from "./scoreboard-view.ts";
 
 type Session = components["schemas"]["Session"];
@@ -45,6 +59,9 @@ const channel = new BroadcastChannel("ainigma-operator-session");
 let session: ActiveSession | undefined;
 let auth: AbortController | undefined;
 let report: AbortController | undefined;
+let liveRun: AbortController | undefined;
+let streamTrace: TraceState<StreamEvent> = emptyTraceState<StreamEvent>();
+let telemetryTrace: TraceState<ActivityEvent> = emptyTraceState<ActivityEvent>();
 let expiryTimer: number | undefined;
 let view: View | undefined;
 let navigationVersion = 0;
@@ -53,11 +70,14 @@ let cancellableRun: string | undefined;
 let checkingExpiry = false;
 const signedIn = () => session !== undefined && validSession(session);
 const agents = setupAgents(api, readAuthorized, mutate, signedIn);
-const scoreboard = setupScoreboard();
+const scoreboard = setupScoreboard(api, readAuthorized);
 const standingGroups = ["standings", "provisional", "cancelled"] as const;
 const benchmark = setupBenchmark(api, readAuthorized);
 const catalog = setupCatalog(api, readAuthorized, mutate, signedIn);
 const historyView = setupHistory(api, readAuthorized);
+const releaseBuilder = setupReleaseBuilder(api, readAuthorized, mutate, (selectedRelease) => {
+  void historyView.load({ selectedRelease });
+});
 const evaluations = setupEvaluations(api, readAuthorized, mutate, catalog.getDraft);
 catalog.onSelection(evaluations.selectionChanged);
 const evidence = setupEvidence(api, readAuthorized);
@@ -78,6 +98,10 @@ function syncRunControls() {
 }
 
 function clearRun() {
+  liveRun?.abort();
+  liveRun = undefined;
+  streamTrace = emptyTraceState<StreamEvent>();
+  telemetryTrace = emptyTraceState<ActivityEvent>();
   evidence.clear();
   cancellableRun = undefined;
   cancelRunDialog.close();
@@ -91,10 +115,16 @@ function clearRun() {
     "run-timing",
     "run-usage",
     "run-activity-events",
+    "run-stream-events",
+    "run-telemetry-events",
   ])
     element(id).replaceChildren();
-  element("run-activity-events").hidden = true;
+  for (const id of ["run-activity-events", "run-stream-events", "run-telemetry-events"])
+    element(id).hidden = true;
   message("run-activity-message", "");
+  message("run-live-message", "");
+  message("run-stream-message", "");
+  message("run-telemetry-message", "");
   element("run-standings").removeAttribute("href");
   element("run-agent").removeAttribute("href");
 }
@@ -113,11 +143,6 @@ function clearReports() {
   message("standings-message", "");
 }
 
-function clearPublication() {
-  element("publish-result").hidden = true;
-  element("published-standings").removeAttribute("href");
-}
-
 function lock(messageText = "", showSignin = true) {
   session?.controller.abort();
   session = undefined;
@@ -133,11 +158,9 @@ function lock(messageText = "", showSignin = true) {
   topbar.hidden = true;
   signin.hidden = !showSignin;
   loginControls.disabled = false;
-  for (const id of ["publish", "login", "find-run", "find-standings"]) form(id).reset();
-  message("publish-message", "");
-  clearPublication();
-  required("publish-panel", HTMLDetailsElement).open = false;
-  controls("publish").disabled = false;
+  for (const id of ["login", "find-run", "find-standings"]) form(id).reset();
+  releaseBuilder.clear();
+  releaseBuilder.setBusy(false);
   agents.reset();
   scoreboard.clear();
   historyView.clear();
@@ -181,7 +204,6 @@ function unlock(identity: Session) {
   signin.hidden = true;
   workspace.hidden = false;
   topbar.hidden = false;
-  if (scoreboardPreview) scoreboard.replace(createSampleReleases());
   navigate(true);
 }
 
@@ -374,7 +396,7 @@ async function mutate<T>(
   const startedHash = window.location.hash;
   const stillOnView = () => startedOn === navigationVersion && startedHash === window.location.hash;
   pendingMutation = id;
-  controls("publish").disabled = true;
+  releaseBuilder.setBusy(true);
   agents.setBusy(true);
   evaluations.setBusy(true);
   catalog.setBusy(true);
@@ -390,12 +412,6 @@ async function mutate<T>(
     else if (uncertain && result.response.status >= 500) {
       message(`${id}-message`, "");
       uncertain();
-    } else if (id === "publish" && result.response.status === 409) {
-      message(
-        "publish-message",
-        "These versions conflict with a published release. Review its pinned limits above. Select that release explicitly or cancel. Changed content needs a new task version.",
-        "error",
-      );
     } else message(`${id}-message`, apiError(result, missing), "error");
   } catch {
     if (!validSession(current)) return;
@@ -403,12 +419,6 @@ async function mutate<T>(
     else if (uncertain) {
       message(`${id}-message`, "");
       uncertain();
-    } else if (id === "publish") {
-      message(
-        "publish-message",
-        "Publication could not be confirmed. Retry with the same digest to recover the release.",
-        "error",
-      );
     } else
       message(
         `${id}-message`,
@@ -418,7 +428,7 @@ async function mutate<T>(
   } finally {
     if (session === current) {
       pendingMutation = undefined;
-      controls("publish").disabled = false;
+      releaseBuilder.setBusy(false);
       agents.setBusy(false);
       evaluations.setBusy(false);
       catalog.setBusy(false);
@@ -426,26 +436,6 @@ async function mutate<T>(
     }
   }
 }
-
-form("publish").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const digest = input("manifest-digest").value;
-  if (!/^[0-9a-f]{64}$/.test(digest)) return;
-  clearPublication();
-  void mutate(
-    "publish",
-    (proof) => api.POST("/v1/publish", { ...proof, body: { manifest_digest: digest } }),
-    (data, current) => {
-      if (!current) return;
-      form("publish").reset();
-      required("published-standings", HTMLAnchorElement).href = `#standings/${data.release_id}`;
-      element("publish-result").hidden = false;
-      message("publish-message", "Release available.", "success");
-      void historyView.load();
-    },
-    "This manifest has not been approved for your range.",
-  );
-});
 
 const targetStatus: Record<Run["target_state"], string> = {
   not_requested: "Not requested",
@@ -488,7 +478,7 @@ function showRun(run: Run) {
       return row;
     }),
   );
-  setDetails("run-identities", [
+  const identities: [string, string][] = [
     ["Run ID", run.run_id],
     ["Release ID", run.release_id],
     ["Agent", run.agent_name],
@@ -500,7 +490,9 @@ function showRun(run: Run) {
     ["Target requested", timestamp(run.requested_at)],
     ["Target ready", timestamp(run.ready_at)],
     ["Solved", timestamp(run.solved_at)],
-  ]);
+  ];
+  if (run.reason) identities.push(["Reason", run.reason]);
+  setDetails("run-identities", identities);
   setDetails(
     "run-timing",
     runTiming.map(([label, value]) => [label, value(run)]),
@@ -512,6 +504,7 @@ function showRun(run: Run) {
   required("run-standings", HTMLAnchorElement).href = `#standings/${run.release_id}`;
   required("run-agent", HTMLAnchorElement).href = `#agents/${run.agent_id}`;
   element("run-result").hidden = false;
+  if (run.status !== "running" && cancelRunDialog.open) cancelRunDialog.close();
   cancellableRun = run.status === "running" ? run.run_id : undefined;
   syncRunControls();
 }
@@ -557,6 +550,91 @@ function showRunActivity(events: readonly RunEvent[]) {
   const countLabel =
     events.length === 1 ? "1 event" : `${count(events.length)} events · Newest first`;
   message("run-activity-message", events.length ? countLabel : "No activity recorded.");
+}
+
+function setTraceMessage(
+  id: string,
+  value: string,
+  tone: "error" | "success" | "neutral" = "neutral",
+) {
+  const node = element(id);
+  if (node.textContent !== value || node.dataset["tone"] !== tone) message(id, value, tone);
+}
+
+function showStream() {
+  const list = element("run-stream-events");
+  list.replaceChildren(
+    ...streamTrace.events.map((event) => {
+      const view = streamEventView(event);
+      const item = document.createElement("li");
+      const heading = document.createElement("div");
+      heading.className = "record-heading";
+      const title = document.createElement("strong");
+      const meta = document.createElement("span");
+      title.textContent = view.heading;
+      meta.className = "hint";
+      meta.textContent = view.meta;
+      heading.append(title, meta);
+      item.append(heading);
+      if (view.text !== null) {
+        const text = document.createElement("p");
+        text.className = "trace-text";
+        text.textContent = view.text;
+        item.append(text);
+      }
+      return item;
+    }),
+  );
+  list.hidden = streamTrace.events.length === 0;
+  if (streamTrace.total === 0) {
+    setTraceMessage("run-stream-message", "No stream events recorded.");
+    return;
+  }
+  const retained = streamTrace.events.length;
+  const suffix =
+    streamTrace.total > retained
+      ? ` · Showing latest ${count(retained)} of ${count(streamTrace.total)}`
+      : "";
+  setTraceMessage(
+    "run-stream-message",
+    `${count(streamTrace.total)} stream ${streamTrace.total === 1 ? "event" : "events"} · Oldest first${suffix}`,
+  );
+}
+
+function showTelemetry() {
+  const list = element("run-telemetry-events");
+  const rows = activityRows(telemetryTrace.events);
+  list.replaceChildren(
+    ...rows.map((row) => {
+      const item = document.createElement("li");
+      const heading = document.createElement("div");
+      heading.className = "record-heading";
+      const title = document.createElement("strong");
+      const phase = document.createElement("span");
+      title.textContent = row.heading;
+      phase.className = "hint";
+      phase.textContent = row.phase;
+      heading.append(title, phase);
+      const values = document.createElement("dl");
+      values.append(...details(row.details));
+      item.append(heading, values);
+      return item;
+    }),
+  );
+  list.hidden = rows.length === 0;
+  if (telemetryTrace.total === 0) {
+    setTraceMessage("run-telemetry-message", "No telemetry activity recorded.");
+    return;
+  }
+  const retained = telemetryTrace.events.length;
+  const suffix =
+    telemetryTrace.total > retained
+      ? ` · Showing latest ${count(retained)} of ${count(telemetryTrace.total)}`
+      : "";
+  setTraceMessage(
+    "run-telemetry-message",
+    `${count(telemetryTrace.total)} telemetry ${telemetryTrace.total === 1 ? "event" : "events"} · Oldest first${suffix}`,
+  );
 }
 
 function showStandingGroup(
@@ -618,29 +696,195 @@ async function loadRunActivity(
   proof: Binding,
   current: (response?: Response) => boolean,
 ) {
-  message("run-activity-message", "Loading run activity…");
   try {
     const result = await api.GET("/v1/runs/{run_id}/activity", {
       ...proof,
       params: { path: { run_id: id } },
     });
-    if (!current(result.response)) return;
-    if (result.data) showRunActivity(result.data.events);
-    else {
-      const detail = apiError(result, "No run with this ID is available.");
-      if (result.response.status === 403 || result.response.status === 404) {
-        clearRun();
-        message("run-message", detail, "error");
-      } else message("run-activity-message", detail, "error");
+    if (!current(result.response)) return "stop";
+    if (result.data) {
+      showRunActivity(result.data.events);
+      return "continue";
     }
+    const detail = apiError(result, "No run with this ID is available.");
+    if (result.response.status === 403 || result.response.status === 404) {
+      clearRun();
+      message("run-message", detail, "error");
+      return "stop";
+    }
+    message("run-activity-message", detail, "error");
+    return "retry";
   } catch {
-    if (current())
-      message(
-        "run-activity-message",
-        "Run activity is unavailable. Refresh to try again.",
-        "error",
-      );
+    if (!current()) return "stop";
+    message("run-activity-message", "Run activity is temporarily unavailable.", "error");
+    return "retry";
   }
+}
+
+async function loadRunStream(
+  id: string,
+  proof: Binding,
+  current: (response?: Response) => boolean,
+): Promise<"continue" | "retry" | "stop"> {
+  if (!current()) return "stop";
+  try {
+    for (let page = 0; page < tracePageLoopLimit; page += 1) {
+      if (!current()) return "stop";
+      const before = streamTrace;
+      const result = await api.GET("/v1/runs/{run_id}/stream", {
+        ...proof,
+        params: {
+          path: { run_id: id },
+          query: before.cursor === undefined ? {} : { after: before.cursor },
+        },
+      });
+      if (!current(result.response)) return "stop";
+      if (!result.data) {
+        if (result.response.status === 403 || result.response.status === 404) {
+          clearRun();
+          message("run-message", apiError(result, "No run with this ID is available."), "error");
+          return "stop";
+        }
+        setTraceMessage(
+          "run-stream-message",
+          apiError(result, "Live stream is unavailable."),
+          "error",
+        );
+        return "retry";
+      }
+      streamTrace = mergeTracePage(before, result.data, streamEventLimit);
+      showStream();
+      if (result.data.next_after === null) return "continue";
+      if (streamTrace.cursor === before.cursor) return "continue";
+    }
+    return "continue";
+  } catch {
+    if (!current()) return "stop";
+    setTraceMessage("run-stream-message", "Live stream is temporarily unavailable.", "error");
+    return "retry";
+  }
+}
+
+async function loadRunTelemetry(
+  id: string,
+  proof: Binding,
+  current: (response?: Response) => boolean,
+  drain: boolean,
+): Promise<"continue" | "retry" | "stop"> {
+  if (!current()) return "stop";
+  try {
+    for (let page = 0; page < tracePageLoopLimit; page += 1) {
+      if (!current()) return "stop";
+      const before = telemetryTrace;
+      const result = await api.GET("/v1/runs/{run_id}/telemetry", {
+        ...proof,
+        params: {
+          path: { run_id: id },
+          query: before.cursor === undefined ? {} : { after: before.cursor },
+        },
+      });
+      if (!current(result.response)) return "stop";
+      if (!result.data) {
+        if (result.response.status === 403 || result.response.status === 404) {
+          clearRun();
+          message("run-message", apiError(result, "No run with this ID is available."), "error");
+          return "stop";
+        }
+        setTraceMessage(
+          "run-telemetry-message",
+          apiError(result, "Telemetry activity is unavailable."),
+          "error",
+        );
+        return "retry";
+      }
+      telemetryTrace = mergeTracePage(before, result.data, activityEventLimit);
+      showTelemetry();
+      if (result.data.next_after === null) return "continue";
+      if (telemetryTrace.cursor === before.cursor) return "continue";
+      if (!drain && result.data.events.length < tracePageSize) return "continue";
+    }
+    return "continue";
+  } catch {
+    if (!current()) return "stop";
+    setTraceMessage(
+      "run-telemetry-message",
+      "Telemetry activity is temporarily unavailable.",
+      "error",
+    );
+    return "retry";
+  }
+}
+
+function showRunStatus(run: Run) {
+  const status = `${runStatus[run.status]} · Target ${targetStatus[run.target_state].toLowerCase()}`;
+  if (element("run-message").textContent !== status) message("run-message", status);
+}
+
+function followRunDetails(
+  id: string,
+  operator: ActiveSession,
+  hash: string,
+  initial: "continue" | "retry",
+) {
+  const controller = new AbortController();
+  liveRun = controller;
+  const signal = AbortSignal.any([operator.controller.signal, controller.signal]);
+  const current = (response?: Response) =>
+    !signal.aborted && window.location.hash === hash && validSession(operator, response);
+  message(
+    "run-live-message",
+    initial === "retry" ? retryingMessage : followingMessage,
+    initial === "retry" ? "error" : "neutral",
+  );
+  followRun(
+    signal,
+    () => !document.hidden,
+    async () => {
+      if (!current()) return "stop";
+      const proof = binding(operator, signal);
+      try {
+        const result = await api.GET("/v1/runs/{run_id}", {
+          ...proof,
+          params: { path: { run_id: id } },
+        });
+        if (!current(result.response)) return "stop";
+        if (result.response.status === 403 || result.response.status === 404) {
+          clearRun();
+          message("run-message", apiError(result, "No run with this ID is available."), "error");
+          return "stop";
+        }
+        if (!result.data || result.data.run_id !== id) throw new Error("Run unavailable");
+        showRun(result.data);
+        showRunStatus(result.data);
+        const activity = await loadRunActivity(id, proof, current);
+        if (activity === "stop") return "stop";
+        const closed = result.data.status !== "running";
+        const stream = await loadRunStream(id, proof, current);
+        if (stream === "stop") return "stop";
+        const telemetry = await loadRunTelemetry(id, proof, current, closed);
+        if (telemetry === "stop") return "stop";
+        const incomplete = activity === "retry" || stream === "retry" || telemetry === "retry";
+        if (closed) {
+          message(
+            "run-live-message",
+            incomplete
+              ? "Run ended. Refresh the run to reload final activity and check target cleanup."
+              : "Run ended. Refresh the run to check target cleanup.",
+          );
+          return "stop";
+        }
+        if (incomplete) throw new Error("Run details unavailable");
+        if (element("run-live-message").textContent !== followingMessage)
+          message("run-live-message", followingMessage);
+        return "continue";
+      } catch {
+        if (!current()) return "stop";
+        message("run-live-message", retryingMessage, "error");
+        return "retry";
+      }
+    },
+    initial,
+  );
 }
 
 async function loadReport(kind: "run" | "standings", id: string) {
@@ -671,12 +915,27 @@ async function loadReport(kind: "run" | "standings", id: string) {
         const run = result.data;
         showRun(run);
         void evidence.load(id);
-        message(
-          status,
-          `${runStatus[run.status]} · Target ${targetStatus[run.target_state].toLowerCase()}`,
-        );
+        showRunStatus(run);
         void updateExpiry(current);
-        await loadRunActivity(id, proof, isCurrent);
+        message("run-activity-message", "Loading run activity…");
+        message("run-stream-message", "Loading live stream…");
+        message("run-telemetry-message", "Loading telemetry activity…");
+        const activity = await loadRunActivity(id, proof, isCurrent);
+        if (activity === "stop") return;
+        const closed = run.status !== "running";
+        const stream = await loadRunStream(id, proof, isCurrent);
+        if (stream === "stop") return;
+        const telemetry = await loadRunTelemetry(id, proof, isCurrent, closed);
+        if (telemetry === "stop") return;
+        if (!closed && isCurrent())
+          followRunDetails(
+            id,
+            current,
+            hash,
+            activity === "retry" || stream === "retry" || telemetry === "retry"
+              ? "retry"
+              : "continue",
+          );
       } else message(status, apiError(result, "No run with this ID is available."), "error");
     } else {
       const result = await api.GET("/v1/standings/{release_id}", {
@@ -785,6 +1044,7 @@ function navigate(focus = false) {
   report = undefined;
   agents.clear();
   historyView.clear();
+  releaseBuilder.clear();
   evaluations.clear();
   catalog.visit(route.view);
   clearReports();
@@ -800,7 +1060,10 @@ function navigate(focus = false) {
   if (route.view === "agents") agents.open(route.id);
   if (route.view === "scoreboard") scoreboard.open(route.id);
   if (route.view === "evaluations") evaluations.open(route.id);
-  if (route.view === "publish") void historyView.load();
+  if (route.view === "publish") {
+    void releaseBuilder.load();
+    void historyView.load();
+  }
 }
 
 for (const kind of ["run", "standings"] as const) {

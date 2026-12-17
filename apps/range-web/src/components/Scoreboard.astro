@@ -2,61 +2,23 @@
 import "../styles/scoreboard.css";
 ---
 
-<p class="feedback" id="board-message" role="status"></p>
+<div class="board-toolbar">
+  <button class="button secondary compact" id="board-refresh" type="button">Refresh scoreboard</button>
+  <button class="button secondary compact" id="board-older" type="button" hidden>Load older releases</button>
+</div>
+<p class="feedback" id="board-message" role="status" aria-live="polite"></p>
 <div id="board-browse" hidden>
   <div class="board-filters">
-    <label>Release published
+    <label>Published release
       <select id="board-release"></select>
     </label>
     <label>Assignment
       <select id="board-task"></select>
     </label>
-    <label>Assistance
-      <select id="board-assistance">
-        <option value="unassisted">Unassisted</option>
-        <option value="assisted">Assisted</option>
-      </select>
-    </label>
   </div>
   <div class="board-toolbar">
-    <div id="board-states" role="group" aria-label="Run results"></div>
-    <p class="hint" id="board-ranking"></p>
-  </div>
-  <div class="board-price-summary">
-    <strong id="board-price-total" role="status"></strong>
-    <p class="hint">Estimated token prices in USD. Subscriptions use equivalent API rates.</p>
+    <div id="board-states" role="group" aria-label="Run status"></div>
+    <p class="hint" id="board-summary"></p>
   </div>
   <div id="board-results"></div>
 </div>
-
-<section id="board-evidence" aria-labelledby="board-run-title" hidden>
-  <a class="text-link back-link" href="#scoreboard">← Back to scoreboard</a>
-  <h2 tabindex="-1" id="board-run-title"></h2>
-  <p class="lede" id="board-run-context"></p>
-  <div class="board-evidence-grid">
-    <section>
-      <h3>Evaluation settings</h3>
-      <dl id="board-run-settings"></dl>
-    </section>
-    <section>
-      <h3>Estimated token price</h3>
-      <div id="board-run-price"></div>
-    </section>
-    <section>
-      <h3>Run summary</h3>
-      <dl id="board-run-summary"></dl>
-    </section>
-    <section>
-      <h3>Reported usage</h3>
-      <dl id="board-run-usage"></dl>
-    </section>
-    <section>
-      <h3>Timing</h3>
-      <dl id="board-run-timing"></dl>
-    </section>
-    <section>
-      <h3>Stage progress</h3>
-      <dl id="board-run-stages"></dl>
-    </section>
-  </div>
-</section>

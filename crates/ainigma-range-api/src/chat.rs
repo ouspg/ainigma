@@ -17,7 +17,7 @@ use crate::{
     compatible,
     connection::Manager,
     error::Error,
-    model::JsonObject,
+    model::{JsonObject, present_enum},
     plan,
     subscription::AccessError,
 };
@@ -160,12 +160,6 @@ enum ChatView {
     Agents,
     Run,
     Standings,
-}
-
-fn present_enum<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    crate::model::string_enum(d).map(Some)
 }
 
 fn present_history<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<ChatExchange>>, D::Error> {

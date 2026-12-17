@@ -81,7 +81,7 @@ isOneToOne: false
                            },
 "get_my_ingress_connection_status":
 { Args: Record<PropertyKey, never>; Returns: {
-              "bucket_capacity": number,"connection_host": string,"connection_port": number,"idle_timeout_seconds": number,"ingress_enabled": boolean,"instance_state": "provisioning"|"ready"|"cleanup_pending"|"stopped","last_outcome": string,"last_outcome_at": string,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"refill_period_seconds": number,"refill_tokens": number,"remaining_admissions": number,"retry_at": string,"rolling_hour_limit": number,"session_duration_seconds": number,"task_id": string,"task_key": string
+              "bucket_capacity": number,"connection_host": string,"connection_port": number,"idle_timeout_seconds": number,"ingress_enabled": boolean,"instance_state": "provisioning"|"ready"|"cleanup_pending"|"stopped","last_outcome": string,"last_outcome_at": string,"max_concurrent_sessions": number,"max_input_bytes": number,"max_output_bytes": number,"rate_limit_enabled": boolean,"refill_period_seconds": number,"refill_tokens": number,"remaining_admissions": number,"retry_at": string,"rolling_hour_limit": number,"session_duration_seconds": number,"task_id": string,"task_key": string
             }[]
                            },
 "get_my_ingress_ticket":

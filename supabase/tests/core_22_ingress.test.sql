@@ -75,6 +75,69 @@ select t.denied('ainigma_publisher',
     '{"typo":1}'
   ),
   'PT400', 'invalid_ingress_policy', 'policy publication rejects unknown fields');
+select extensions.is(
+  (
+    select jsonb_build_object(
+      'rate_limit_enabled', p.rate_limit_enabled,
+      'max_concurrent_sessions', p.max_concurrent_sessions,
+      'bucket_capacity', p.bucket_capacity,
+      'refill_tokens', p.refill_tokens,
+      'refill_period_seconds', p.refill_period_seconds,
+      'rolling_hour_limit', p.rolling_hour_limit,
+      'cooldown_initial_seconds', p.cooldown_initial_seconds,
+      'cooldown_second_seconds', p.cooldown_second_seconds,
+      'cooldown_max_seconds', p.cooldown_max_seconds,
+      'strike_decay_seconds', p.strike_decay_seconds
+    )
+    from private.tasks as task
+    join private.task_ingress_policies as p
+      on p.task_id = task.id and p.revision = task.ingress_policy_revision
+    where task.id = t.id('task_id')
+  ),
+  '{"rate_limit_enabled":true,"max_concurrent_sessions":8,"bucket_capacity":60,"refill_tokens":60,"refill_period_seconds":60,"rolling_hour_limit":1000,"cooldown_initial_seconds":5,"cooldown_second_seconds":15,"cooldown_max_seconds":60,"strike_decay_seconds":300}'::jsonb,
+  'default ingress policy uses model-friendly limits');
+select t.act('ainigma_publisher', $$
+  select private.publish_task_ingress_policy(t.id('task_id'), '{
+    "rate_limit_enabled":false,
+    "max_concurrent_sessions":16,
+    "bucket_capacity":30,
+    "refill_tokens":12,
+    "refill_period_seconds":20,
+    "rolling_hour_limit":500,
+    "cooldown_initial_seconds":10,
+    "cooldown_second_seconds":30,
+    "cooldown_max_seconds":120,
+    "strike_decay_seconds":600
+  }'::jsonb)
+$$);
+select extensions.is(
+  (
+    select jsonb_build_object(
+      'rate_limit_enabled', p.rate_limit_enabled,
+      'max_concurrent_sessions', p.max_concurrent_sessions,
+      'bucket_capacity', p.bucket_capacity,
+      'refill_tokens', p.refill_tokens,
+      'refill_period_seconds', p.refill_period_seconds,
+      'rolling_hour_limit', p.rolling_hour_limit,
+      'cooldown_initial_seconds', p.cooldown_initial_seconds,
+      'cooldown_second_seconds', p.cooldown_second_seconds,
+      'cooldown_max_seconds', p.cooldown_max_seconds,
+      'strike_decay_seconds', p.strike_decay_seconds
+    )
+    from private.tasks as task
+    join private.task_ingress_policies as p
+      on p.task_id = task.id and p.revision = task.ingress_policy_revision
+    where task.id = t.id('task_id')
+  ),
+  '{"rate_limit_enabled":false,"max_concurrent_sessions":16,"bucket_capacity":30,"refill_tokens":12,"refill_period_seconds":20,"rolling_hour_limit":500,"cooldown_initial_seconds":10,"cooldown_second_seconds":30,"cooldown_max_seconds":120,"strike_decay_seconds":600}'::jsonb,
+  'a challenge can override and disable every admission rate limit');
+select t.denied('ainigma_publisher',
+  format(
+    'select private.publish_task_ingress_policy(%L::uuid, %L::jsonb)',
+    t.ref('task_id'),
+    '{"refill_tokens":61}'
+  ),
+  'PT400', 'invalid_ingress_policy', 'policy publication enforces refill limits');
 
 create role ainigma_instance_ingress_pgtap login;
 grant ainigma_instance_worker to ainigma_instance_ingress_pgtap;

@@ -11,8 +11,12 @@ function task(key: string, previous: string | null, version: string): Release["t
     previous_version: previous,
     image_digest: "a".repeat(64),
     points: 100,
+    rate_limit_enabled: true,
     max_concurrent_sessions: 1,
     bucket_capacity: 8,
+    refill_tokens: 6,
+    refill_period_seconds: 60,
+    rolling_hour_limit: 60,
   };
 }
 

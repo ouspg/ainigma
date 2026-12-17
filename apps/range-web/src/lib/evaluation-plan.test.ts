@@ -1,17 +1,27 @@
 import { describe, expect, it } from "vite-plus/test";
 import { evaluationGroups } from "./evaluation-history.ts";
 import {
+  configurationDescription,
   plannedConfigurations,
   sameConfiguration,
   snapshotConfiguration,
   trialCount,
 } from "./evaluation-plan.ts";
 
-const settings = { provider: "chatgpt", model: "model", harness: "codex", effort: undefined };
+const settings = {
+  provider: "chatgpt",
+  model: "model",
+  harness: "codex",
+  effort: undefined,
+  tool_calling: "openai_chat" as const,
+};
 const first = {
   provider: "chatgpt",
   model: "model",
   harness: "codex",
+  tool_calling: "openai_chat" as const,
+  show_time_remaining: true,
+  show_stage_count: true,
   repetitions: 2,
   timeout_seconds: 300,
 };
@@ -35,13 +45,30 @@ describe("evaluation plan", () => {
 
   it("requires complete settings and integral limits within the pinned release", () => {
     expect(snapshotConfiguration({ ...settings, harness: undefined }, 1, 60, 300)).toBeUndefined();
+    expect(
+      snapshotConfiguration({ ...settings, tool_calling: undefined }, 1, 60, 300),
+    ).toBeUndefined();
     expect(snapshotConfiguration(settings, 0, 60, 300)).toBeUndefined();
     expect(snapshotConfiguration(settings, 21, 60, 300)).toBeUndefined();
     expect(snapshotConfiguration(settings, 1, 60.5, 300)).toBeUndefined();
     expect(snapshotConfiguration(settings, 1, 301, 300)).toBeUndefined();
+    expect(snapshotConfiguration(settings, 1, 60, 300, 0)).toBeUndefined();
+    expect(snapshotConfiguration(settings, 1, 60, 300, 1000001)).toBeUndefined();
+    expect(snapshotConfiguration(settings, 1, 60, 300, 1.5)).toBeUndefined();
     expect(snapshotConfiguration(settings, 20, 1, 300)).toMatchObject({
       repetitions: 20,
       timeout_seconds: 1,
+    });
+    expect(snapshotConfiguration(settings, 20, 1, 300, 50)).toMatchObject({
+      repetitions: 20,
+      timeout_seconds: 1,
+      iteration_limit: 50,
+      show_time_remaining: true,
+      show_stage_count: true,
+    });
+    expect(snapshotConfiguration(settings, 1, 60, 300, undefined, false, false)).toMatchObject({
+      show_time_remaining: false,
+      show_stage_count: false,
     });
   });
 
@@ -49,7 +76,22 @@ describe("evaluation plan", () => {
     expect(sameConfiguration(first, { ...first })).toBe(true);
     expect(sameConfiguration(first, { ...first, repetitions: 3 })).toBe(false);
     expect(sameConfiguration(first, { ...first, timeout_seconds: 301 })).toBe(false);
+    expect(sameConfiguration(first, { ...first, iteration_limit: 50 })).toBe(false);
     expect(sameConfiguration(first, { ...first, effort: "high" })).toBe(false);
+    expect(sameConfiguration(first, { ...first, show_time_remaining: false })).toBe(false);
+    expect(sameConfiguration(first, { ...first, show_stage_count: false })).toBe(false);
+    const { tool_calling: _toolCalling, ...withoutToolCalling } = first;
+    expect(sameConfiguration(first, withoutToolCalling)).toBe(false);
+  });
+
+  it("describes the frozen tool-calling mode and optional iteration limit", () => {
+    expect(configurationDescription(first)).toContain("OpenAI Chat Completions tools");
+    expect(configurationDescription({ ...first, iteration_limit: 50 })).toContain(
+      "50 iteration limit",
+    );
+    expect(
+      configurationDescription({ ...first, show_time_remaining: false, show_stage_count: false }),
+    ).toContain("time remaining hidden · stage count hidden");
   });
 });
 

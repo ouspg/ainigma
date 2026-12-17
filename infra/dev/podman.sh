@@ -12,7 +12,7 @@ export DOCKER_HOST="unix://$AINIGMA_DEV_PODMAN_SOCKET" DOCKER_CONFIG="$run"
 # The mapped sandbox UID must traverse the engine's temporary mount parent.
 # Nix sets TMPDIR to a directory accessible only to the shell owner.
 export TMPDIR=/tmp
-env -u AINIGMA_DEV_ADMIN_PASSWORD podman system service --time=0 "$DOCKER_HOST" >"$run/service.log" 2>&1 &
+env -u NOTIFY_SOCKET -u AINIGMA_DEV_ADMIN_PASSWORD podman system service --time=0 "$DOCKER_HOST" >"$run/service.log" 2>&1 &
 engine=$!
 close_socket() {
   kill "$engine" 2>/dev/null || true

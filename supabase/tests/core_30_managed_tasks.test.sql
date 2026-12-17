@@ -29,6 +29,9 @@ select t.remember('task', id::text), t.remember('task-version', task_version_id:
 from private.tasks where offering_id = t.id('offering') and task_key = 'managed-task';
 select t.remember('parts', id::text), t.remember('parts-version', task_version_id::text)
 from private.tasks where offering_id = t.id('offering') and task_key = 'managed-parts';
+select t.act('ainigma_publisher', $$
+  select private.publish_task_ingress_policy(t.id('task'), '{"max_concurrent_sessions":1}'::jsonb)
+$$);
 select private.advance_open_offerings_to_release(t.release_id('a'));
 select extensions.is((select track_release_id from public.offerings where id = t.id('offering')),
   t.id('release'), 'bulk release advancement skips dedicated offerings');
@@ -291,6 +294,15 @@ select t.is('ainigma_ingress', $$select admitted from private.admit_managed_ingr
 select t.is('ainigma_ingress', $$select result_code from private.admit_managed_ingress_connection(
   decode(t.ref('digest'),'hex'), gen_random_uuid(), t.id('relay'), t.id('instance'))$$,
   'session_limit', 'a second request shares the task concurrency policy');
+
+savepoint disabled_rate_limit;
+select t.act('ainigma_publisher', $$
+  select private.publish_task_ingress_policy(t.id('task'), '{"rate_limit_enabled":false}'::jsonb)
+$$);
+select t.is('ainigma_ingress', $$select admitted from private.admit_managed_ingress_connection(
+  decode(t.ref('digest'),'hex'), gen_random_uuid(), t.id('relay'), t.id('instance'))$$,
+  true, 'disabling rate limits bypasses concurrency and admission throttling');
+rollback to savepoint disabled_rate_limit;
 
 savepoint replace_ingress_process;
 select t.is('ainigma_ingress', $$select private.start_ingress_process(gen_random_uuid())$$,

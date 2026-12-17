@@ -5,9 +5,9 @@ import Agents from "../components/Agents.astro";
 import Chat from "../components/Chat.astro";
 import Catalog from "../components/Catalog.astro";
 import Evaluations from "../components/Evaluations.astro";
+import ReleaseBuilder from "../components/ReleaseBuilder.astro";
 import ReleaseHistory from "../components/ReleaseHistory.astro";
 import Scoreboard from "../components/Scoreboard.astro";
-import { scoreboardPreview } from "../lib/scoreboard.ts";
 import StandingsTables from "../components/StandingsTables.astro";
 import "../styles/console.css";
 import "../styles/arcade.css";
@@ -86,7 +86,7 @@ const sections = [
             <section id="view-scoreboard" data-view="scoreboard" aria-labelledby="heading-scoreboard">
               <div class="overview-banner">
                 <RangeMaze scene="overview" />
-                <h1 id="heading-scoreboard" tabindex="-1">Scoreboard <span>{scoreboardPreview ? "Sample data" : "(TBA)"}</span></h1>
+                <h1 id="heading-scoreboard" tabindex="-1">Scoreboard</h1>
                 <p class="lede"><a href="#evaluations">Start an evaluation</a> · <a href="#standings">Live standings</a></p>
               </div>
               <Scoreboard />
@@ -97,22 +97,8 @@ const sections = [
 
             <section id="view-publish" data-view="publish" aria-labelledby="heading-publish" hidden>
               <h1 id="heading-publish" tabindex="-1">Releases</h1>
+              <ReleaseBuilder />
               <ReleaseHistory />
-              <details class="card section-card" id="publish-panel">
-                <summary>Publish a release</summary>
-                <form id="publish" method="post" action="/">
-                  <fieldset>
-                    <label for="manifest-digest">Manifest digest</label>
-                    <input class="mono" id="manifest-digest" name="manifest" required minlength="64" maxlength="64" pattern="[0-9a-f]{64}" autocomplete="off" spellcheck="false" aria-describedby="manifest-hint" />
-                    <p class="hint" id="manifest-hint">Use the 64-character lowercase SHA-256 digest provided by your administrator.</p>
-                    <button class="button primary" type="submit">Publish release</button>
-                  </fieldset>
-                </form>
-                <p class="feedback" id="publish-message" role="status"></p>
-                <div class="result" id="publish-result" hidden>
-                  <a class="text-link" id="published-standings">View release standings</a>
-                </div>
-              </details>
             </section>
 
             <Agents />
@@ -165,8 +151,21 @@ const sections = [
                 </section>
                 <section class="card section-card" aria-labelledby="run-activity-heading">
                   <h2 id="run-activity-heading">Run activity</h2>
+                  <p class="hint" id="run-live-message" role="status"></p>
                   <p class="feedback" id="run-activity-message" role="status"></p>
                   <ol class="record-list" id="run-activity-events" aria-labelledby="run-activity-heading" role="list" hidden></ol>
+                </section>
+                <section class="card section-card" aria-labelledby="run-stream-heading">
+                  <h2 id="run-stream-heading">Live stream</h2>
+                  <p class="hint">Sanitized visible model messages and tool progress, kept separate from measurement history and scoring.</p>
+                  <p class="feedback" id="run-stream-message" role="status"></p>
+                  <ol class="record-list trace-list" id="run-stream-events" aria-labelledby="run-stream-heading" role="list" hidden></ol>
+                </section>
+                <section class="card section-card" aria-labelledby="run-telemetry-heading">
+                  <h2 id="run-telemetry-heading">Telemetry activity</h2>
+                  <p class="hint">Sanitized tool calls and HTTP requests. Start and end phases are grouped by session and attempt.</p>
+                  <p class="feedback" id="run-telemetry-message" role="status"></p>
+                  <ol class="record-list trace-list" id="run-telemetry-events" aria-labelledby="run-telemetry-heading" role="list" hidden></ol>
                 </section>
                 <section class="card section-card" aria-labelledby="observations-heading">
                   <h2 id="observations-heading">Measurement history and attempts</h2>

@@ -6,6 +6,39 @@ as $function$
     then 'expired' else p_run.status end;
 $function$;
 
+-- Explain a terminal trial without exposing implementation details. Prefer the
+-- runner's own terminal reason, then the last visible session or iteration
+-- message, then a failed target generation, and finally the lifecycle audit
+-- action.
+create function private.range_run_reason(p_run private.range_runs)
+returns text language sql stable set search_path = ''
+as $function$
+  select case when p_run.run_id is null then null else coalesce(
+    p_run.close_reason,
+    (select s.text from private.range_stream_events s
+     where s.run_id = p_run.run_id and s.kind in ('session_end', 'iteration_end')
+       and s.text is not null
+     order by s.sequence desc limit 1),
+    (select coalesce(g.terminal_reason, i.failure_reason)
+     from private.task_generations g
+     left join private.task_instances i on i.generation_id = g.generation_id
+     where g.profile_id = p_run.profile_id
+       and g.task_id = coalesce(p_run.task_id,
+         (select task_id from private.range_releases where release_id = p_run.release_id))
+       and (g.terminal_reason is not null or i.failure_reason is not null)
+     order by g.requested_at desc, g.created_at desc limit 1),
+    (select case a.action
+       when 'operator_cancelled' then 'Cancelled by operator'
+       when 'expired' then 'Deadline expired'
+       when 'cancelled' then 'Cancelled by the evaluation runner'
+       else null end
+     from private.range_audit a
+     where a.resource_id = p_run.run_id
+       and a.action in ('operator_cancelled', 'expired', 'cancelled')
+     order by a.occurred_at desc, a.event_id desc limit 1)
+  ) end;
+$function$;
+
 -- Sum core's exact awards before division. Within one task all scores have
 -- a common denominator of at most 64 million, so numeric preserves rank.
 create function private.range_awarded_points(p_profile_id uuid, p_task_id uuid)
@@ -60,6 +93,7 @@ as $function$
     'run_id', p_run.run_id, 'release_id', r.release_id, 'agent_id', p_run.agent_id,
     'task_id', r.task_id,
     'agent_name', a.name, 'status', private.range_run_status(p_run), 'rank', null,
+    'reason', private.range_run_reason(p_run),
     'elapsed_ms', private.range_duration_ms(p_run.started_at, events.cutoff),
     'requested_at', events.requested_at, 'ready_at', events.ready_at, 'solved_at', events.solved_at,
     'provisioning_ms', private.range_duration_ms(events.requested_at, events.ready_at),

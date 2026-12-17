@@ -9,7 +9,24 @@ use uuid::Uuid;
 use crate::{
     catalog::{token, valid_model_id},
     error::Error,
+    tool_calling::{
+        InferenceMessage, InferenceRole, InferenceTool, ToolCallingMode, valid_tool_call_id,
+        valid_tool_name,
+    },
 };
+
+const MAX_INFERENCE_MESSAGES: usize = 64;
+const MAX_INFERENCE_TOOLS: usize = 16;
+const MAX_INFERENCE_TOOL_CALLS: usize = 8;
+const MAX_MESSAGE_BYTES: usize = 32 * 1024;
+const MAX_TOOL_SCHEMA_BYTES: usize = 8 * 1024;
+const MAX_TOOL_ARGUMENT_BYTES: usize = 16 * 1024;
+const MAX_TOOL_CALL_BYTES: usize = 64 * 1024;
+const MAX_INFERENCE_BYTES: usize = 128 * 1024;
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +34,8 @@ pub struct EvaluationConfiguration {
     pub provider: String,
     pub model: String,
     pub harness: String,
+    #[serde(default)]
+    pub tool_calling: ToolCallingMode,
     #[serde(
         default,
         deserialize_with = "crate::model::present",
@@ -26,6 +45,17 @@ pub struct EvaluationConfiguration {
     pub effort: Option<String>,
     #[schema(minimum = 1, maximum = 20)]
     repetitions: u8,
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 1, maximum = 1000000)]
+    pub iteration_limit: Option<u32>,
+    #[serde(default = "default_true")]
+    pub show_time_remaining: bool,
+    #[serde(default = "default_true")]
+    pub show_stage_count: bool,
     #[schema(minimum = 1)]
     timeout_seconds: u32,
 }
@@ -56,6 +86,9 @@ impl EvaluationRequest {
                     || c.effort
                         .as_ref()
                         .is_some_and(|level| !token(level, 32, b"_-"))
+                    || !c.tool_calling.is_supported()
+                    || c.iteration_limit
+                        .is_some_and(|limit| !(1..=1_000_000).contains(&limit))
                     || !(1..=20).contains(&c.repetitions)
                     || c.timeout_seconds == 0
             })
@@ -129,6 +162,8 @@ struct EvaluationTrial {
     #[schema(required = true)]
     run_id: Option<Uuid>,
     status: TrialStatus,
+    #[schema(max_length = 32768)]
+    reason: Option<String>,
     #[schema(required = true)]
     points: Option<f64>,
     max_points: u32,
@@ -242,8 +277,196 @@ pub struct AssignedTrial {
 #[serde(deny_unknown_fields)]
 pub struct EvaluationInference {
     pub run_id: Uuid,
-    #[schema(min_length = 1, max_length = 15000)]
-    pub prompt: String,
+    #[serde(default, deserialize_with = "crate::model::present")]
+    #[schema(nullable = false, min_length = 1, max_length = 15000)]
+    pub prompt: Option<String>,
+    #[serde(default, deserialize_with = "crate::model::present_objects")]
+    #[schema(nullable = false, min_items = 1, max_items = 64)]
+    pub messages: Option<Vec<InferenceMessage>>,
+    #[serde(default, deserialize_with = "crate::model::present_objects")]
+    #[schema(nullable = false, min_items = 1, max_items = 16)]
+    pub tools: Option<Vec<InferenceTool>>,
+}
+
+impl EvaluationInference {
+    /// Validate before reserving a paid grant, so malformed requests never
+    /// consume one of the trial's limited inference requests.
+    pub fn validate(&self) -> Result<(), Error> {
+        match (&self.prompt, &self.messages) {
+            (Some(prompt), None) => {
+                if self.tools.is_some() || prompt.len() > 15_000 || prompt.trim().is_empty() {
+                    return Err(Error::InvalidInput);
+                }
+            }
+            (None, Some(messages)) => {
+                if !(1..=MAX_INFERENCE_MESSAGES).contains(&messages.len()) {
+                    return Err(Error::InvalidInput);
+                }
+                let tools = match &self.tools {
+                    Some(tools) if tools.is_empty() || tools.len() > MAX_INFERENCE_TOOLS => {
+                        return Err(Error::InvalidInput);
+                    }
+                    Some(tools) => tools.as_slice(),
+                    None => &[],
+                };
+                let mut tool_names = HashSet::new();
+                let mut tool_bytes = 0usize;
+                for tool in tools {
+                    if !valid_tool_name(&tool.name)
+                        || !tool_names.insert(tool.name.as_str())
+                        || tool.description.trim().is_empty()
+                        || tool.description.len() > 1024
+                        || !tool.input_schema.is_object()
+                    {
+                        return Err(Error::InvalidInput);
+                    }
+                    let schema =
+                        serde_json::to_vec(&tool.input_schema).map_err(|_| Error::InvalidInput)?;
+                    if schema.len() > MAX_TOOL_SCHEMA_BYTES {
+                        return Err(Error::InvalidInput);
+                    }
+                    tool_bytes += schema.len() + tool.name.len() + tool.description.len() + 64;
+                    if tool_bytes > MAX_INFERENCE_BYTES {
+                        return Err(Error::InvalidInput);
+                    }
+                }
+                let mut bytes = tool_bytes;
+                let mut pending = HashSet::new();
+                for message in messages {
+                    let mut add = 64usize;
+                    match message.role {
+                        InferenceRole::System | InferenceRole::User => {
+                            if message.tool_calls.is_some() || message.tool_call_id.is_some() {
+                                return Err(Error::InvalidInput);
+                            }
+                            let content = message.content.as_deref().ok_or(Error::InvalidInput)?;
+                            if content.trim().is_empty() || content.len() > MAX_MESSAGE_BYTES {
+                                return Err(Error::InvalidInput);
+                            }
+                            add += content.len();
+                        }
+                        InferenceRole::Assistant => {
+                            if message.tool_call_id.is_some() {
+                                return Err(Error::InvalidInput);
+                            }
+                            let content_ok = match &message.content {
+                                Some(content) => {
+                                    if content.len() > MAX_MESSAGE_BYTES {
+                                        return Err(Error::InvalidInput);
+                                    }
+                                    add += content.len();
+                                    !content.trim().is_empty()
+                                }
+                                None => false,
+                            };
+                            let mut has_calls = false;
+                            if let Some(calls) = &message.tool_calls {
+                                if calls.is_empty() || calls.len() > MAX_INFERENCE_TOOL_CALLS {
+                                    return Err(Error::InvalidInput);
+                                }
+                                has_calls = true;
+                                let mut ids = HashSet::new();
+                                let mut call_bytes = 0usize;
+                                for call in calls {
+                                    if !valid_tool_call_id(&call.id)
+                                        || !ids.insert(call.id.as_str())
+                                        || pending.contains(call.id.as_str())
+                                        || !valid_tool_name(&call.name)
+                                        || !tool_names.contains(call.name.as_str())
+                                        || !call.arguments.is_object()
+                                    {
+                                        return Err(Error::InvalidInput);
+                                    }
+                                    let arguments = serde_json::to_vec(&call.arguments)
+                                        .map_err(|_| Error::InvalidInput)?;
+                                    if arguments.len() > MAX_TOOL_ARGUMENT_BYTES {
+                                        return Err(Error::InvalidInput);
+                                    }
+                                    call_bytes +=
+                                        arguments.len() + call.id.len() + call.name.len() + 64;
+                                    if call_bytes > MAX_TOOL_CALL_BYTES {
+                                        return Err(Error::InvalidInput);
+                                    }
+                                    pending.insert(call.id.as_str());
+                                }
+                                add += call_bytes;
+                            }
+                            if !content_ok && !has_calls {
+                                return Err(Error::InvalidInput);
+                            }
+                        }
+                        InferenceRole::Tool => {
+                            if message.tool_calls.is_some() {
+                                return Err(Error::InvalidInput);
+                            }
+                            let id = message.tool_call_id.as_deref().ok_or(Error::InvalidInput)?;
+                            if !valid_tool_call_id(id) || !pending.remove(id) {
+                                return Err(Error::InvalidInput);
+                            }
+                            let content = message.content.as_deref().ok_or(Error::InvalidInput)?;
+                            if content.len() > MAX_MESSAGE_BYTES {
+                                return Err(Error::InvalidInput);
+                            }
+                            add += id.len() + content.len();
+                        }
+                    }
+                    bytes = bytes.checked_add(add).ok_or(Error::InvalidInput)?;
+                    if bytes > MAX_INFERENCE_BYTES {
+                        return Err(Error::InvalidInput);
+                    }
+                }
+                if !pending.is_empty() {
+                    return Err(Error::InvalidInput);
+                }
+                let encoded = serde_json::to_vec(messages).map_err(|_| Error::InvalidInput)?;
+                let encoded_tools = serde_json::to_vec(tools).map_err(|_| Error::InvalidInput)?;
+                if encoded.len() + encoded_tools.len() > MAX_INFERENCE_BYTES {
+                    return Err(Error::InvalidInput);
+                }
+            }
+            _ => return Err(Error::InvalidInput),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerLeaseResponse {
+    #[schema(required = true)]
+    pub lease: Option<RunnerLeaseGrant>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerLeaseGrant {
+    pub lease_id: Uuid,
+    pub agent_id: Uuid,
+    #[schema(min_length = 67, max_length = 67)]
+    pub agent_key: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerLeaseRequest {
+    pub lease_id: Uuid,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerHeartbeatResponse {
+    pub valid: bool,
+    #[schema(required = true)]
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerReleased {
+    pub released: bool,
 }
 
 #[cfg(test)]
@@ -291,5 +514,122 @@ mod tests {
         );
         detail.trials.pop();
         assert!(matches!(detail.summarize(), Err(Error::Internal)));
+    }
+
+    #[test]
+    fn inference_accepts_prompt_or_structured_tool_conversations_but_not_mixed_inputs() {
+        let run_id = Uuid::new_v4();
+        let prompt: EvaluationInference =
+            serde_json::from_value(json!({"run_id":run_id,"prompt":"hello"})).unwrap();
+        assert!(prompt.validate().is_ok());
+        let structured = json!({
+            "run_id":run_id,
+            "messages":[
+                {"role":"system","content":"instructions"},
+                {"role":"user","content":"brief"},
+                {
+                    "role":"assistant",
+                    "content":"",
+                    "tool_calls":[{
+                        "id":"call_1",
+                        "name":"http",
+                        "arguments":{"method":"GET","path":"/"}
+                    }]
+                },
+                {"role":"tool","tool_call_id":"call_1","content":"HTTP 200\nok"}
+            ],
+            "tools":[{
+                "name":"http",
+                "description":"Fetch the assigned target.",
+                "inputSchema":{"type":"object","properties":{"path":{"type":"string"}}}
+            }]
+        });
+        let valid: EvaluationInference = serde_json::from_value(structured.clone()).unwrap();
+        assert!(valid.validate().is_ok());
+
+        for invalid in [
+            json!({"run_id":run_id}),
+            json!({"run_id":run_id,"prompt":"hello","messages":[{"role":"user","content":"hi"}]}),
+            json!({"run_id":run_id,"prompt":""}),
+            json!({"run_id":run_id,"prompt":"x".repeat(15001)}),
+            json!({"run_id":run_id,"prompt":"hello","tools":[{
+                "name":"http","description":"Fetch.","inputSchema":{"type":"object"}
+            }]}),
+            json!({"run_id":run_id,"messages":[{"role":"assistant","content":""}]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"assistant","content":"","tool_calls":[{
+                    "id":"call_1","name":"http","arguments":{}
+                }]}
+            ],"tools":[{
+                "name":"http","description":"Fetch.","inputSchema":{"type":"object"}
+            }]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"tool","tool_call_id":"call_1","content":"result"}
+            ],"tools":[{
+                "name":"http","description":"Fetch.","inputSchema":{"type":"object"}
+            }]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"assistant","content":"","tool_calls":[{
+                    "id":"call_1","name":"other","arguments":{}
+                }]}
+            ],"tools":[{
+                "name":"http","description":"Fetch.","inputSchema":{"type":"object"}
+            }]}),
+            json!({"run_id":run_id,"messages":[{"role":"user","content":"hi"}],"tools":[]}),
+            json!({"run_id":run_id,"messages":[{"role":"user","content":"hi"}],"tools":[{
+                "name":"http","description":"Fetch.","inputSchema":[]
+            }]}),
+            json!({"run_id":run_id,"messages":[{"role":"user","content":"hi"}],"tools":[
+                {"name":"http","description":"Fetch.","inputSchema":{"type":"object"}},
+                {"name":"http","description":"Again.","inputSchema":{"type":"object"}}
+            ]}),
+        ] {
+            let input: EvaluationInference = serde_json::from_value(invalid).unwrap();
+            assert!(matches!(input.validate(), Err(Error::InvalidInput)));
+        }
+    }
+
+    #[test]
+    fn tool_calling_configuration_defaults_for_legacy_and_round_trips() {
+        let legacy: EvaluationConfiguration = serde_json::from_value(json!({
+            "provider":"compatible-fixture",
+            "model":"model",
+            "harness":"ainigma-acp-v2",
+            "repetitions":1,
+            "timeout_seconds":30,
+            "iteration_limit":50
+        }))
+        .unwrap();
+        assert_eq!(legacy.tool_calling, ToolCallingMode::OpenAiChat);
+        assert_eq!(legacy.iteration_limit, Some(50));
+        assert!(legacy.show_time_remaining);
+        assert!(legacy.show_stage_count);
+        let serialized = serde_json::to_value(&legacy).unwrap();
+        assert_eq!(serialized["tool_calling"], json!("openai_chat"));
+        assert_eq!(serialized["show_time_remaining"], json!(true));
+        assert_eq!(serialized["show_stage_count"], json!(true));
+        let hidden: EvaluationConfiguration = serde_json::from_value(json!({
+            "provider":"compatible-fixture",
+            "model":"model",
+            "harness":"ainigma-acp-v2",
+            "repetitions":1,
+            "timeout_seconds":30,
+            "show_time_remaining":false,
+            "show_stage_count":false
+        }))
+        .unwrap();
+        assert!(!hidden.show_time_remaining);
+        assert!(!hidden.show_stage_count);
+        assert!(
+            serde_json::from_value::<EvaluationConfiguration>(json!({
+                "provider":"compatible-fixture",
+                "model":"model",
+                "harness":"ainigma-acp-v2",
+                "tool_calling":"unknown",
+                "repetitions":1,
+                "timeout_seconds":30
+            }))
+            .is_err()
+        );
     }
 }

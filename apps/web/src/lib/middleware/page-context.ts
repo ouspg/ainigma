@@ -12,6 +12,7 @@ import { isSessionInvalidatingError } from "../auth/session-errors";
 import { logEvent, logOperationError } from "../observability/log";
 import { routes, type AppPageRouteMatch } from "../routes";
 import { getServerSupabaseClient } from "../supabase/server";
+import { loadStaffOfferings } from "../teaching-staff/data";
 import { requestPipelineState, type ViewerLoadState } from "./request-state";
 
 type LoadedViewer = Extract<ViewerLoadState, { kind: "loaded" }>;
@@ -26,11 +27,19 @@ type RouteContextController =
       ) => Promise<Response | null> | Response | null;
     };
 
-function rewriteToStatus(context: APIContext, status: 404 | 503): Promise<Response> {
+function rewriteToStatus(
+  context: Pick<APIContext, "rewrite" | "url">,
+  status: 404 | 503,
+): Promise<Response> {
   return context.rewrite(new URL(routes.status.path({ status }), context.url));
 }
 
-async function invalidateSessionAndRedirect(context: APIContext): Promise<Response> {
+export async function invalidateSessionAndRedirect(
+  context: Pick<
+    APIContext,
+    "cookies" | "currentLocale" | "locals" | "redirect" | "request" | "rewrite" | "url"
+  >,
+): Promise<Response> {
   logEvent(context, "warn", "supabase.session.invalidated");
   const { error } = await getServerSupabaseClient(context).auth.signOut({ scope: "local" });
   if (error) {
@@ -104,6 +113,20 @@ async function loadParticipantContext(
   return null;
 }
 
+async function loadTeachingStaffContext(
+  context: APIContext,
+  _route: AppPageRouteMatch,
+  viewer: LoadedViewer,
+): Promise<Response | null> {
+  if (viewer.viewer.kind === "anonymous")
+    return context.redirect(signInPath(getLocale(context.currentLocale), context.url));
+  const offerings = await loadStaffOfferings(viewer.supabase);
+  if (!offerings.length) return rewriteToStatus(context, 404);
+  const profile = await loadStudentProfile(viewer.supabase);
+  context.locals.routeContext = { kind: "teachingStaff", profile, offerings };
+  return null;
+}
+
 async function loadPublicCourseContext(
   context: APIContext,
   route: AppPageRouteMatch,
@@ -156,6 +179,7 @@ const routeContextControllers = {
   accountAwareHome: { needsViewer: true, load: loadHomeContext },
   guestOnly: { needsViewer: true, load: loadGuestContext },
   authenticatedParticipant: { needsViewer: true, load: loadParticipantContext },
+  authenticatedStaff: { needsViewer: true, load: loadTeachingStaffContext },
   publicCourse: { needsViewer: true, load: loadPublicCourseContext },
   errorPage: { needsViewer: false, load: loadPublicContext },
 } as const satisfies Record<AppPageRouteMatch["profile"], RouteContextController>;

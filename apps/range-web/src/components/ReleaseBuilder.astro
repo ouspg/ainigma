@@ -1,0 +1,96 @@
+<section class="card section-card release-builder" aria-labelledby="publish-heading">
+  <div class="section-header">
+    <h2 id="publish-heading">Create a release</h2>
+    <button class="button secondary compact" id="more-release-catalog" type="button" hidden>Load more catalog revisions</button>
+  </div>
+  <p class="hint">Choose challenges from one catalog revision. A release pins the selected versions.</p>
+  <p class="feedback" id="release-catalog-message" role="status"></p>
+  <form id="publish" method="post" action="/" hidden>
+    <fieldset disabled>
+      <div class="release-fields">
+        <div>
+          <label for="release-catalog-track">Track</label>
+          <select class="release-select" id="release-catalog-track"></select>
+        </div>
+        <div>
+          <label for="release-catalog-revision">Catalog revision</label>
+          <select class="release-select" id="release-catalog-revision"></select>
+        </div>
+      </div>
+      <div class="release-challenges" id="release-challenges" hidden>
+        <div class="section-header">
+          <p class="hint" id="release-catalog-limits"></p>
+          <button class="button secondary compact" type="button" id="release-toggle-challenges">Select all</button>
+        </div>
+        <table class="version-table release-options" aria-label="Available challenges">
+          <thead>
+            <tr>
+              <th scope="col">Challenge</th>
+              <th scope="col">Version</th>
+              <th scope="col">Points</th>
+            </tr>
+          </thead>
+          <tbody id="release-catalog-tasks"></tbody>
+        </table>
+        <div class="button-row release-submit">
+          <button class="button primary" type="submit" id="publish-release" disabled>Publish release</button>
+          <p class="hint" id="release-selection-summary" role="status"></p>
+        </div>
+      </div>
+    </fieldset>
+  </form>
+  <p class="feedback" id="publish-message" role="status"></p>
+  <div id="publish-result" hidden>
+    <a class="text-link" id="published-standings">View release standings</a>
+  </div>
+</section>
+
+<style is:global>
+  .release-builder > .hint {
+    margin-top: 0.35rem;
+  }
+  .release-builder form {
+    margin-top: 0.85rem;
+  }
+  .release-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 0.75rem;
+  }
+  .release-challenges {
+    margin-top: 0.45rem;
+  }
+  .release-challenges > .section-header {
+    align-items: center;
+    margin-bottom: 0.5rem;
+  }
+  .release-options th:first-child {
+    width: 58%;
+  }
+  .release-options .checkbox {
+    width: 100%;
+    cursor: pointer;
+  }
+  .release-options .checkbox input {
+    flex-shrink: 0;
+  }
+  .release-options .checkbox .hint {
+    display: block;
+    font-weight: 400;
+  }
+  .release-options tr:has(input:checked) {
+    background: var(--accent-surface);
+  }
+  .release-submit {
+    margin-top: 0.85rem;
+    gap: 0.65rem 1rem;
+  }
+  @media (max-width: 550px) {
+    .release-fields {
+      grid-template-columns: 1fr;
+    }
+    .release-options .checkbox {
+      gap: 0.4rem;
+    }
+  }
+</style>

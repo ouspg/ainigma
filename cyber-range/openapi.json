@@ -947,7 +947,7 @@
     },
     "/v1/catalog/compatible": {
       "post": {
-        "summary": "Discover models and manage a host-provisioned connection as its owner.",
+        "summary": "Discover models and manage an OpenAI-compatible connection as its owner.",
         "operationId": "compatible_endpoint",
         "requestBody": {
           "content": {
@@ -2011,6 +2011,140 @@
         "security": [
           {
             "agent": []
+          }
+        ]
+      }
+    },
+    "/v1/evaluations/delete": {
+      "post": {
+        "operationId": "delete_evaluation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationId"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "refresh": [],
+            "session": []
           }
         ]
       }
@@ -3082,6 +3216,141 @@
         ]
       }
     },
+    "/v1/publish-selection": {
+      "post": {
+        "summary": "Publish selected task versions from a registered inventory. The database pins the content and computes its release digest.",
+        "operationId": "publish_selection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Published"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "refresh": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/releases": {
       "get": {
         "summary": "Browse the track's published task versions and their authorized predecessors.",
@@ -3347,6 +3616,395 @@
             "csrf": [],
             "refresh": [],
             "session": []
+          }
+        ]
+      }
+    },
+    "/v1/runner/heartbeat": {
+      "post": {
+        "summary": "Extend a live runner lease while its trial runs.",
+        "operationId": "runner_heartbeat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerLeaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerHeartbeatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "runner": []
+          }
+        ]
+      }
+    },
+    "/v1/runner/lease": {
+      "post": {
+        "summary": "Lease one queued evaluation agent to the authenticated trusted runner.",
+        "operationId": "runner_lease",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerLeaseResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "runner": []
+          }
+        ]
+      }
+    },
+    "/v1/runner/release": {
+      "post": {
+        "summary": "Release a runner lease and revoke its ephemeral agent key.",
+        "operationId": "runner_release",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerLeaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerReleased"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "runner": []
           }
         ]
       }
@@ -4170,6 +4828,312 @@
         ]
       }
     },
+    "/v1/runs/{run_id}/stream": {
+      "get": {
+        "summary": "Poll operator diagnostics after a forward cursor or before a backward cursor.\nA byte-limited page can have fewer than 100 events. Continue until the cursor is null.",
+        "operationId": "run_stream",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "refresh": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/runs/{run_id}/telemetry": {
+      "get": {
+        "summary": "Poll sanitized tool, HTTP and inference activity evidence after or before a cursor.",
+        "operationId": "run_telemetry",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "refresh": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/session": {
       "get": {
         "summary": "Revalidate the live operator session before restoring in-memory controls.",
@@ -4561,6 +5525,139 @@
         ]
       }
     },
+    "/v1/stream": {
+      "post": {
+        "summary": "Record sanitized conversation, progress and HTTP diagnostics for the operator stream.",
+        "operationId": "record_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "agent": []
+          }
+        ]
+      }
+    },
     "/v1/submissions": {
       "post": {
         "operationId": "submit",
@@ -4824,6 +5921,139 @@
           }
         ]
       }
+    },
+    "/v1/telemetry": {
+      "post": {
+        "summary": "Record sanitized tool and HTTP activity evidence.",
+        "operationId": "record_activity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "agent": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -4844,6 +6074,216 @@
       "ActivityActor": {
         "type": "string",
         "enum": ["agent", "operator", "system"]
+      },
+      "ActivityBatch": {
+        "type": "object",
+        "required": ["run_id", "events"],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEvent"
+            },
+            "maxItems": 64,
+            "minItems": 1
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ActivityEvent": {
+        "type": "object",
+        "description": "One sanitized tool, HTTP or inference lifecycle observation.",
+        "required": [
+          "schema_version",
+          "sequence",
+          "captured_at",
+          "session_id",
+          "event_id",
+          "kind",
+          "phase",
+          "attempt_id"
+        ],
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "cache_read_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "cache_write_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "destination_class": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DestinationClass"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_ms": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "event_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "input_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActivityKind"
+          },
+          "method": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceHttpMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": ["string", "null"]
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "parent_attempt_id": {
+            "type": ["string", "null"],
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ActivityPhase"
+          },
+          "provider": {
+            "type": ["string", "null"]
+          },
+          "reasoning_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "request_bytes": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "response_bytes": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 1,
+            "minimum": 1
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$"
+          },
+          "status": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "maximum": 599,
+            "minimum": 100
+          },
+          "tool_calls": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "tool_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ActivityKind": {
+        "type": "string",
+        "enum": ["tool", "http", "inference"]
+      },
+      "ActivityPage": {
+        "type": "object",
+        "required": ["events", "next_after"],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEvent"
+            },
+            "maxItems": 100
+          },
+          "next_after": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          },
+          "next_before": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ActivityPhase": {
+        "type": "string",
+        "enum": ["start", "end"]
       },
       "AgentDetail": {
         "type": "object",
@@ -5113,6 +6553,10 @@
           }
         }
       },
+      "BodyUnavailable": {
+        "type": "string",
+        "enum": ["binary", "encoded", "incomplete", "filtered"]
+      },
       "CancellationStatus": {
         "type": "string",
         "enum": ["cancelled"]
@@ -5218,6 +6662,11 @@
               }
             ]
           },
+          "defaults": {
+            "$ref": "#/components/schemas/ModelDefaults",
+            "description": "Operator-configured generation settings for compatible models.",
+            "readOnly": true
+          },
           "efforts": {
             "type": "array",
             "items": {
@@ -5234,6 +6683,14 @@
           },
           "name": {
             "$ref": "#/components/schemas/CatalogName"
+          },
+          "tool_calling": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolCallingMode"
+            },
+            "description": "Tool-calling protocols this model can use with an evaluation harness.",
+            "maxItems": 8
           }
         },
         "additionalProperties": false
@@ -5425,6 +6882,10 @@
                 "type": "string",
                 "enum": ["cancelled"]
               },
+              "reason": {
+                "type": ["string", "null"],
+                "maxLength": 2000
+              },
               "request_id": {
                 "type": "string",
                 "format": "uuid"
@@ -5544,15 +7005,92 @@
             "properties": {
               "action": {
                 "type": "string",
-                "enum": ["save"]
+                "enum": ["create"]
+              },
+              "api_key": {
+                "type": "string",
+                "writeOnly": true,
+                "maxLength": 4096
+              },
+              "base_url": {
+                "type": "string",
+                "description": "Defaults to the OpenAI SDK base URL, https://api.openai.com/v1.",
+                "maxLength": 512
+              },
+              "connection": {
+                "$ref": "#/components/schemas/ConnectionSettings"
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "writeOnly": true
+                },
+                "propertyNames": {
+                  "type": "string",
+                  "writeOnly": true
+                }
               },
               "name": {
-                "type": "string",
-                "pattern": "^[a-zA-Z0-9+._()-](?:[a-zA-Z0-9 +._()-]{0,126}[a-zA-Z0-9+._()-])?$"
+                "type": "string"
               },
               "profile": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["profile", "name", "action"],
+            "properties": {
+              "action": {
                 "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+                "enum": ["configure_endpoint"]
+              },
+              "connection": {
+                "$ref": "#/components/schemas/ConnectionSettings",
+                "description": "Omit to keep existing connection settings. An empty object resets them."
+              },
+              "expected_revision": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Revision seen when the editor opened. Stale edits return a conflict."
+              },
+              "headers": {
+                "type": "object",
+                "description": "Preserve omitted headers, set strings and remove null entries.",
+                "additionalProperties": {
+                  "type": ["string", "null"],
+                  "writeOnly": true
+                },
+                "propertyNames": {
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "name": {
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["profile", "action"],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": ["rotate"]
+              },
+              "api_key": {
+                "type": "string",
+                "writeOnly": true,
+                "maxLength": 4096
+              },
+              "profile": {
+                "type": "string"
               }
             }
           },
@@ -5565,8 +7103,39 @@
                 "enum": ["refresh"]
               },
               "profile": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["profile", "model", "efforts", "action"],
+            "properties": {
+              "action": {
                 "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+                "enum": ["configure_model"]
+              },
+              "defaults": {
+                "$ref": "#/components/schemas/ModelDefaults",
+                "description": "Omit to keep existing defaults. An empty object resets them."
+              },
+              "efforts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 16
+              },
+              "expected_revision": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Revision seen when the editor opened. Stale edits return a conflict."
+              },
+              "model": {
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
               }
             }
           },
@@ -5579,8 +7148,7 @@
                 "enum": ["remove"]
               },
               "profile": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+                "type": "string"
               }
             }
           }
@@ -5616,6 +7184,9 @@
         "type": "object",
         "required": ["id", "name", "efforts"],
         "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/ModelDefaults"
+          },
           "efforts": {
             "type": "array",
             "items": {
@@ -5642,9 +7213,24 @@
             "type": "string",
             "maxLength": 512
           },
+          "connection": {
+            "$ref": "#/components/schemas/ConnectionSettings"
+          },
+          "header_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+          },
+          "revision": {
+            "type": "string",
+            "format": "uuid",
+            "readOnly": true
           }
         },
         "additionalProperties": false
@@ -5686,7 +7272,19 @@
           "text": {
             "type": "string",
             "maxLength": 16384,
-            "minLength": 1
+            "minLength": 0
+          },
+          "thinking": {
+            "type": "string",
+            "maxLength": 32768
+          },
+          "tool_calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InferenceToolCall"
+            },
+            "description": "Tool calls requested by the model. MCP-style name and object arguments.",
+            "maxItems": 8
           }
         },
         "additionalProperties": false
@@ -5751,6 +7349,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "ConnectionSettings": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationClass": {
+        "type": "string",
+        "enum": ["target", "provider", "external", "unknown"]
       },
       "Disabled": {
         "type": "object",
@@ -5856,6 +7472,12 @@
           "harness": {
             "type": "string"
           },
+          "iteration_limit": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 1000000,
+            "minimum": 1
+          },
           "model": {
             "type": "string"
           },
@@ -5868,10 +7490,19 @@
             "maximum": 20,
             "minimum": 1
           },
+          "show_stage_count": {
+            "type": "boolean"
+          },
+          "show_time_remaining": {
+            "type": "boolean"
+          },
           "timeout_seconds": {
             "type": "integer",
             "format": "int32",
             "minimum": 1
+          },
+          "tool_calling": {
+            "$ref": "#/components/schemas/ToolCallingMode"
           }
         },
         "additionalProperties": false
@@ -5943,8 +7574,16 @@
       },
       "EvaluationInference": {
         "type": "object",
-        "required": ["run_id", "prompt"],
+        "required": ["run_id"],
         "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InferenceMessage"
+            },
+            "maxItems": 64,
+            "minItems": 1
+          },
           "prompt": {
             "type": "string",
             "maxLength": 15000,
@@ -5953,6 +7592,14 @@
           "run_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InferenceTool"
+            },
+            "maxItems": 16,
+            "minItems": 1
           }
         },
         "additionalProperties": false
@@ -6091,6 +7738,10 @@
             "type": ["number", "null"],
             "format": "double"
           },
+          "reason": {
+            "type": ["string", "null"],
+            "maxLength": 32768
+          },
           "repetition": {
             "type": "integer",
             "format": "int32",
@@ -6119,6 +7770,184 @@
         "properties": {
           "error": {
             "$ref": "#/components/schemas/Error"
+          }
+        },
+        "additionalProperties": false
+      },
+      "HttpExchange": {
+        "type": "object",
+        "description": "Sanitized, bounded HTTP previews, joined to an activity by session and attempt.",
+        "required": [
+          "attempt_id",
+          "url",
+          "request_headers",
+          "response_headers",
+          "request_body_truncated",
+          "response_body_truncated"
+        ],
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "dns_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "DNS lookup time for a new upstream connection, in milliseconds.",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "request_body": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "request_body_truncated": {
+            "type": "boolean"
+          },
+          "request_body_unavailable": {
+            "$ref": "#/components/schemas/BodyUnavailable"
+          },
+          "request_headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceHeader"
+            },
+            "maxItems": 32
+          },
+          "request_headers_truncated": {
+            "type": "boolean"
+          },
+          "request_http_version": {
+            "$ref": "#/components/schemas/TraceHttpVersion",
+            "description": "Version observed on the incoming request."
+          },
+          "response_body": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "response_body_truncated": {
+            "type": "boolean"
+          },
+          "response_body_unavailable": {
+            "$ref": "#/components/schemas/BodyUnavailable"
+          },
+          "response_headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceHeader"
+            },
+            "maxItems": 32
+          },
+          "response_headers_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds from request start until the upstream response headers arrived.",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "response_headers_truncated": {
+            "type": "boolean"
+          },
+          "response_http_version": {
+            "$ref": "#/components/schemas/TraceHttpVersion",
+            "description": "Version observed on the upstream response."
+          },
+          "tcp_connect_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "TCP connection time for a new upstream connection, in milliseconds.",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "tls_handshake_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "TLS handshake time for a new upstream connection, in milliseconds.",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "upstream_connection_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Opaque connection number, scoped to this proxy session.",
+            "maximum": 9007199254740991,
+            "minimum": 1
+          },
+          "upstream_connection_reused": {
+            "type": "boolean"
+          },
+          "upstream_tls_version": {
+            "$ref": "#/components/schemas/TraceTlsVersion"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "InferenceMessage": {
+        "type": "object",
+        "required": ["role"],
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 32768
+          },
+          "role": {
+            "$ref": "#/components/schemas/InferenceRole"
+          },
+          "tool_call_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "tool_calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InferenceToolCall"
+            },
+            "maxItems": 8
+          }
+        },
+        "additionalProperties": false
+      },
+      "InferenceRole": {
+        "type": "string",
+        "enum": ["system", "user", "assistant", "tool"]
+      },
+      "InferenceTool": {
+        "type": "object",
+        "description": "MCP-style tool definitions exchanged with the runner over the private\ninference endpoint. Codecs translate them to provider function tools.",
+        "required": ["name", "description", "inputSchema"],
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "inputSchema": {},
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "InferenceToolCall": {
+        "type": "object",
+        "description": "One tool invocation: MCP-style name and object arguments plus a bounded\nopaque call ID used to correlate the tool result.",
+        "required": ["id", "name", "arguments"],
+        "properties": {
+          "arguments": {},
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
           }
         },
         "additionalProperties": false
@@ -6268,6 +8097,98 @@
         "type": "object",
         "additionalProperties": false
       },
+      "ModelDefaults": {
+        "type": "object",
+        "properties": {
+          "frequency_penalty": {
+            "type": "number",
+            "format": "double",
+            "maximum": 2,
+            "minimum": -2
+          },
+          "logit_bias": {
+            "type": "object",
+            "description": "Map of decimal token IDs to biases from -100 to 100.",
+            "additionalProperties": {
+              "type": "number",
+              "format": "double"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "logprobs": {
+            "type": "boolean"
+          },
+          "max_completion_tokens": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 131072,
+            "minimum": 1
+          },
+          "max_tokens": {
+            "type": "integer",
+            "format": "int32",
+            "description": "For legacy endpoints. Mutually exclusive with max_completion_tokens.",
+            "maximum": 131072,
+            "minimum": 1
+          },
+          "presence_penalty": {
+            "type": "number",
+            "format": "double",
+            "maximum": 2,
+            "minimum": -2
+          },
+          "prompt_cache_key": {
+            "type": "string",
+            "pattern": "^[!-~]{1,64}$"
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991
+          },
+          "service_tier": {
+            "$ref": "#/components/schemas/ServiceTier"
+          },
+          "stop": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1
+          },
+          "temperature": {
+            "type": "number",
+            "format": "double",
+            "maximum": 2,
+            "minimum": 0
+          },
+          "top_logprobs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Requires logprobs to be true.",
+            "maximum": 20,
+            "minimum": 0
+          },
+          "top_p": {
+            "type": "number",
+            "format": "double",
+            "maximum": 1,
+            "minimum": 0
+          },
+          "verbosity": {
+            "$ref": "#/components/schemas/Verbosity"
+          }
+        },
+        "additionalProperties": false
+      },
       "Observation": {
         "type": "object",
         "required": ["snapshot", "received_at", "attempts"],
@@ -6310,6 +8231,25 @@
           "manifest_digest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublishSelection": {
+        "type": "object",
+        "required": ["manifest_digest", "task_keys"],
+        "properties": {
+          "manifest_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "task_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1
           }
         },
         "additionalProperties": false
@@ -6775,6 +8715,10 @@
             "type": ["string", "null"],
             "format": "date-time"
           },
+          "reason": {
+            "type": ["string", "null"],
+            "maxLength": 32768
+          },
           "reasoning_tokens": {
             "type": ["integer", "null"],
             "format": "int64",
@@ -6909,6 +8853,82 @@
         },
         "additionalProperties": false
       },
+      "RunnerHeartbeatResponse": {
+        "type": "object",
+        "required": ["valid", "expires_at"],
+        "properties": {
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RunnerLeaseGrant": {
+        "type": "object",
+        "required": ["lease_id", "agent_id", "agent_key", "expires_at"],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_key": {
+            "type": "string",
+            "maxLength": 67,
+            "minLength": 67
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RunnerLeaseRequest": {
+        "type": "object",
+        "required": ["lease_id"],
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RunnerLeaseResponse": {
+        "type": "object",
+        "required": ["lease"],
+        "properties": {
+          "lease": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunnerLeaseGrant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RunnerReleased": {
+        "type": "object",
+        "required": ["released"],
+        "properties": {
+          "released": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "Scored": {
         "type": "object",
         "required": ["submission_id", "verdict", "points"],
@@ -6944,6 +8964,10 @@
           }
         },
         "additionalProperties": false
+      },
+      "ServiceTier": {
+        "type": "string",
+        "enum": ["auto", "default", "flex", "scale", "priority", "fast"]
       },
       "Session": {
         "type": "object",
@@ -7170,6 +9194,10 @@
             "type": ["string", "null"],
             "format": "date-time"
           },
+          "reason": {
+            "type": ["string", "null"],
+            "maxLength": 32768
+          },
           "reasoning_tokens": {
             "type": ["integer", "null"],
             "format": "int64",
@@ -7341,6 +9369,136 @@
         "type": "string",
         "enum": ["running", "completed", "cancelled", "expired"]
       },
+      "StreamBatch": {
+        "type": "object",
+        "required": ["run_id", "events"],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamEvent"
+            },
+            "maxItems": 32,
+            "minItems": 1
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StreamEvent": {
+        "type": "object",
+        "description": "One sanitized visible event from the optional diagnostic conversation stream.",
+        "required": ["schema_version", "sequence", "captured_at", "session_id", "kind"],
+        "properties": {
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "http_exchange": {
+            "$ref": "#/components/schemas/HttpExchange"
+          },
+          "iteration": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StreamKind"
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 1,
+            "minimum": 1
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$"
+          },
+          "text": {
+            "type": ["string", "null"],
+            "maxLength": 32768
+          },
+          "tool_call_id": {
+            "type": ["string", "null"],
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "tool_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tool_name": {
+            "type": ["string", "null"],
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StreamKind": {
+        "type": "string",
+        "enum": [
+          "session_start",
+          "session_end",
+          "iteration_start",
+          "iteration_end",
+          "system_message",
+          "user_message",
+          "assistant_thought",
+          "assistant_message",
+          "http_exchange",
+          "tool_call",
+          "tool_result",
+          "status"
+        ]
+      },
+      "StreamPage": {
+        "type": "object",
+        "required": ["events", "next_after"],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamEvent"
+            },
+            "maxItems": 100
+          },
+          "next_after": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          },
+          "next_before": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "Submission": {
         "type": "object",
         "required": ["run_id", "request_id", "answer", "snapshot"],
@@ -7399,9 +9557,81 @@
           "failed"
         ]
       },
+      "ToolCallingMode": {
+        "type": "string",
+        "enum": ["openai_chat"]
+      },
+      "ToolCode": {
+        "type": "string",
+        "enum": ["shell", "file", "browser", "http", "mcp", "delegation", "other"]
+      },
+      "TraceAccepted": {
+        "type": "object",
+        "required": ["accepted", "sequence"],
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 64,
+            "minimum": 0
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "TraceHeader": {
+        "type": "object",
+        "required": ["name", "value"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "additionalProperties": false
+      },
+      "TraceHttpMethod": {
+        "type": "string",
+        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "OTHER"]
+      },
+      "TraceHttpVersion": {
+        "type": "string",
+        "enum": ["HTTP/0.9", "HTTP/1.0", "HTTP/1.1", "HTTP/2", "HTTP/3"]
+      },
+      "TraceOutcome": {
+        "type": "string",
+        "enum": [
+          "success",
+          "error",
+          "http_error",
+          "transport_failure",
+          "timeout",
+          "cancelled",
+          "denied",
+          "unknown"
+        ]
+      },
+      "TraceTlsVersion": {
+        "type": "string",
+        "enum": ["TLS 1.2", "TLS 1.3"]
+      },
       "TrialStatus": {
         "type": "string",
         "enum": ["queued", "running", "completed", "expired", "cancelled"]
+      },
+      "Verbosity": {
+        "type": "string",
+        "enum": ["low", "medium", "high"]
       },
       "Verdict": {
         "type": "string",
@@ -7416,8 +9646,12 @@
           "previous_version",
           "image_digest",
           "points",
+          "rate_limit_enabled",
           "max_concurrent_sessions",
-          "bucket_capacity"
+          "bucket_capacity",
+          "refill_tokens",
+          "refill_period_seconds",
+          "rolling_hour_limit"
         ],
         "properties": {
           "bucket_capacity": {
@@ -7440,6 +9674,24 @@
           },
           "previous_version": {
             "type": ["string", "null"]
+          },
+          "rate_limit_enabled": {
+            "type": ["boolean", "null"]
+          },
+          "refill_period_seconds": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
+          },
+          "refill_tokens": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
+          },
+          "rolling_hour_limit": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
           },
           "task_id": {
             "type": "string",
@@ -7470,6 +9722,10 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "__Host-range_refresh"
+      },
+      "runner": {
+        "type": "http",
+        "scheme": "bearer"
       },
       "session": {
         "type": "apiKey",

@@ -89,6 +89,11 @@ type Result = Readonly<
 // Only locally authored diagnostics and generated, validated API error codes can escape.
 class EvaluationError extends Error {}
 
+export function cancellationReason(message: string) {
+  const reason = message.replaceAll("\0", " ").trim().slice(0, 2000).trim();
+  return reason ? { reason } : {};
+}
+
 function checkActive(signal: AbortSignal) {
   if (signal.aborted) throw new EvaluationError("Evaluation cancelled or timed out");
 }
@@ -340,7 +345,12 @@ export async function evaluate(
         : new EvaluationError("Evaluation interrupted");
     try {
       await close(
-        { run_id, request_id: randomUUID(), outcome: "cancelled" },
+        {
+          run_id,
+          request_id: randomUUID(),
+          outcome: "cancelled",
+          ...cancellationReason(failure.message),
+        },
         AbortSignal.timeout(5_000),
       );
     } catch (cleanup) {

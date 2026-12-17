@@ -117,7 +117,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Discover models and manage a host-provisioned connection as its owner. */
+        /** Discover models and manage an OpenAI-compatible connection as its owner. */
         post: operations["compatible_endpoint"];
         delete?: never;
         options?: never;
@@ -219,6 +219,22 @@ export interface paths {
         put?: never;
         /** Claim at most one assignment with the agent's own credentials. Retry with the same request ID. */
         post: operations["claim_evaluation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/evaluations/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["delete_evaluation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -362,6 +378,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/publish-selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish selected task versions from a registered inventory. The database pins the content and computes its release digest. */
+        post: operations["publish_selection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/releases": {
         parameters: {
             query?: never;
@@ -389,6 +422,57 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["revoke_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runner/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Extend a live runner lease while its trial runs. */
+        post: operations["runner_heartbeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runner/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lease one queued evaluation agent to the authenticated trusted runner. */
+        post: operations["runner_lease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runner/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release a runner lease and revoke its ephemeral agent key. */
+        post: operations["runner_release"];
         delete?: never;
         options?: never;
         head?: never;
@@ -496,6 +580,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Poll operator diagnostics after a forward cursor or before a backward cursor.
+         *     A byte-limited page can have fewer than 100 events. Continue until the cursor is null.
+         */
+        get: operations["run_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poll sanitized tool, HTTP and inference activity evidence after or before a cursor. */
+        get: operations["run_telemetry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/session": {
         parameters: {
             query?: never;
@@ -546,6 +667,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record sanitized conversation, progress and HTTP diagnostics for the operator stream. */
+        post: operations["record_stream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/submissions": {
         parameters: {
             query?: never;
@@ -578,6 +716,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record sanitized tool and HTTP activity evidence. */
+        post: operations["record_activity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -586,6 +741,63 @@ export interface components {
         ActivityAction: "start" | "target" | "issue_ingress_ticket" | "submit" | "snapshot" | "completed" | "cancelled" | "expired";
         /** @enum {string} */
         ActivityActor: "agent" | "operator" | "system";
+        ActivityBatch: {
+            events: components["schemas"]["ActivityEvent"][];
+            /** Format: uuid */
+            run_id: string;
+        };
+        /** @description One sanitized tool, HTTP or inference lifecycle observation. */
+        ActivityEvent: {
+            attempt_id: string;
+            /** Format: int64 */
+            cache_read_tokens?: number | null;
+            /** Format: int64 */
+            cache_write_tokens?: number | null;
+            /** Format: date-time */
+            captured_at: string;
+            destination_class?: components["schemas"]["DestinationClass"] | null;
+            /** Format: int64 */
+            duration_ms?: number | null;
+            event_id: string;
+            /** Format: int64 */
+            input_tokens?: number | null;
+            kind: components["schemas"]["ActivityKind"];
+            method?: components["schemas"]["TraceHttpMethod"] | null;
+            model?: string | null;
+            outcome?: components["schemas"]["TraceOutcome"] | null;
+            /** Format: int64 */
+            output_tokens?: number | null;
+            parent_attempt_id?: string | null;
+            phase: components["schemas"]["ActivityPhase"];
+            provider?: string | null;
+            /** Format: int64 */
+            reasoning_tokens?: number | null;
+            /** Format: int64 */
+            request_bytes?: number | null;
+            /** Format: int64 */
+            response_bytes?: number | null;
+            /** Format: int32 */
+            schema_version: number;
+            /** Format: int64 */
+            sequence: number;
+            session_id: string;
+            /** Format: int32 */
+            status?: number | null;
+            /** Format: int64 */
+            tool_calls?: number | null;
+            tool_code?: components["schemas"]["ToolCode"] | null;
+        };
+        /** @enum {string} */
+        ActivityKind: "tool" | "http" | "inference";
+        ActivityPage: {
+            events: components["schemas"]["ActivityEvent"][];
+            /** Format: int64 */
+            next_after: number | null;
+            /** Format: int64 */
+            next_before?: number | null;
+        };
+        /** @enum {string} */
+        ActivityPhase: "start" | "end";
         AgentDetail: {
             agent: components["schemas"]["AgentSummary"];
             keys: components["schemas"]["KeyMetadata"][];
@@ -680,6 +892,8 @@ export interface components {
             uncached_input_tokens: components["schemas"]["Resource"];
         };
         /** @enum {string} */
+        BodyUnavailable: "binary" | "encoded" | "incomplete" | "filtered";
+        /** @enum {string} */
         CancellationStatus: "cancelled";
         CancelledRun: {
             /** Format: uuid */
@@ -710,10 +924,14 @@ export interface components {
         CatalogId: string;
         CatalogModel: {
             default_effort: components["schemas"]["CatalogEffort"] | null;
+            /** @description Operator-configured generation settings for compatible models. */
+            readonly defaults?: components["schemas"]["ModelDefaults"];
             efforts: components["schemas"]["CatalogEffort"][];
             id: string;
             is_default: boolean;
             name: components["schemas"]["CatalogName"];
+            /** @description Tool-calling protocols this model can use with an evaluation harness. */
+            tool_calling?: components["schemas"]["ToolCallingMode"][];
         };
         CatalogName: string;
         CatalogProvider: {
@@ -765,6 +983,7 @@ export interface components {
         } | {
             /** @enum {string} */
             outcome: "cancelled";
+            reason?: string | null;
             /** Format: uuid */
             request_id: string;
             /** Format: uuid */
@@ -798,12 +1017,53 @@ export interface components {
         };
         CompatibleCommand: {
             /** @enum {string} */
-            action: "save";
+            action: "create";
+            api_key?: string;
+            /** @description Defaults to the OpenAI SDK base URL, https://api.openai.com/v1. */
+            base_url?: string;
+            connection?: components["schemas"]["ConnectionSettings"];
+            headers?: {
+                [key: string]: string;
+            };
             name: string;
             profile: string;
         } | {
             /** @enum {string} */
+            action: "configure_endpoint";
+            /** @description Omit to keep existing connection settings. An empty object resets them. */
+            connection?: components["schemas"]["ConnectionSettings"];
+            /**
+             * Format: uuid
+             * @description Revision seen when the editor opened. Stale edits return a conflict.
+             */
+            expected_revision?: string;
+            /** @description Preserve omitted headers, set strings and remove null entries. */
+            headers?: {
+                [key: string]: string | null;
+            };
+            name: string;
+            profile: string;
+        } | {
+            /** @enum {string} */
+            action: "rotate";
+            api_key?: string;
+            profile: string;
+        } | {
+            /** @enum {string} */
             action: "refresh";
+            profile: string;
+        } | {
+            /** @enum {string} */
+            action: "configure_model";
+            /** @description Omit to keep existing defaults. An empty object resets them. */
+            defaults?: components["schemas"]["ModelDefaults"];
+            efforts: string[];
+            /**
+             * Format: uuid
+             * @description Revision seen when the editor opened. Stale edits return a conflict.
+             */
+            expected_revision?: string;
+            model: string;
             profile: string;
         } | {
             /** @enum {string} */
@@ -817,13 +1077,18 @@ export interface components {
             profile: string;
         };
         CompatibleModel: {
+            defaults?: components["schemas"]["ModelDefaults"];
             efforts: string[];
             id: string;
             name: string;
         };
         CompatibleProfile: {
             base_url: string;
+            connection?: components["schemas"]["ConnectionSettings"];
+            header_names?: string[];
             id: string;
+            /** Format: uuid */
+            readonly revision?: string;
         };
         Completion: {
             /** Format: int64 */
@@ -835,6 +1100,9 @@ export interface components {
             /** Format: int64 */
             reasoning_tokens: number | null;
             text: string;
+            thinking?: string;
+            /** @description Tool calls requested by the model. MCP-style name and object arguments. */
+            tool_calls?: components["schemas"]["InferenceToolCall"][];
         };
         ConnectionCommand: {
             /** @enum {string} */
@@ -854,6 +1122,12 @@ export interface components {
             continue_url: string | null;
             revocation_unconfirmed: boolean;
         };
+        ConnectionSettings: {
+            org_id?: string;
+            project_id?: string;
+        };
+        /** @enum {string} */
+        DestinationClass: "target" | "provider" | "external" | "unknown";
         Disabled: {
             disabled: boolean;
         };
@@ -883,12 +1157,17 @@ export interface components {
         EvaluationConfiguration: {
             effort?: string;
             harness: string;
+            /** Format: int32 */
+            iteration_limit?: number;
             model: string;
             provider: string;
             /** Format: int32 */
             repetitions: number;
+            show_stage_count?: boolean;
+            show_time_remaining?: boolean;
             /** Format: int32 */
             timeout_seconds: number;
+            tool_calling?: components["schemas"]["ToolCallingMode"];
         };
         EvaluationDetail: {
             /** Format: uuid */
@@ -909,9 +1188,11 @@ export interface components {
             evaluation_id: string;
         };
         EvaluationInference: {
-            prompt: string;
+            messages?: components["schemas"]["InferenceMessage"][];
+            prompt?: string;
             /** Format: uuid */
             run_id: string;
+            tools?: components["schemas"]["InferenceTool"][];
         };
         EvaluationList: {
             evaluations: components["schemas"]["EvaluationSummary"][];
@@ -954,6 +1235,7 @@ export interface components {
             max_points: number;
             /** Format: double */
             points: number | null;
+            reason?: string | null;
             /** Format: int32 */
             repetition: number;
             /** Format: uuid */
@@ -965,6 +1247,78 @@ export interface components {
         };
         Failure: {
             error: components["schemas"]["Error"];
+        };
+        /** @description Sanitized, bounded HTTP previews, joined to an activity by session and attempt. */
+        HttpExchange: {
+            attempt_id: string;
+            /**
+             * Format: int64
+             * @description DNS lookup time for a new upstream connection, in milliseconds.
+             */
+            dns_ms?: number;
+            request_body?: string;
+            request_body_truncated: boolean;
+            request_body_unavailable?: components["schemas"]["BodyUnavailable"];
+            request_headers: components["schemas"]["TraceHeader"][];
+            request_headers_truncated?: boolean;
+            /** @description Version observed on the incoming request. */
+            request_http_version?: components["schemas"]["TraceHttpVersion"];
+            response_body?: string;
+            response_body_truncated: boolean;
+            response_body_unavailable?: components["schemas"]["BodyUnavailable"];
+            response_headers: components["schemas"]["TraceHeader"][];
+            /**
+             * Format: int64
+             * @description Milliseconds from request start until the upstream response headers arrived.
+             */
+            response_headers_ms?: number;
+            response_headers_truncated?: boolean;
+            /** @description Version observed on the upstream response. */
+            response_http_version?: components["schemas"]["TraceHttpVersion"];
+            /**
+             * Format: int64
+             * @description TCP connection time for a new upstream connection, in milliseconds.
+             */
+            tcp_connect_ms?: number;
+            /**
+             * Format: int64
+             * @description TLS handshake time for a new upstream connection, in milliseconds.
+             */
+            tls_handshake_ms?: number;
+            /**
+             * Format: int64
+             * @description Opaque connection number, scoped to this proxy session.
+             */
+            upstream_connection_id?: number;
+            upstream_connection_reused?: boolean;
+            upstream_tls_version?: components["schemas"]["TraceTlsVersion"];
+            url: string;
+        };
+        InferenceMessage: {
+            content?: string;
+            role: components["schemas"]["InferenceRole"];
+            tool_call_id?: string;
+            tool_calls?: components["schemas"]["InferenceToolCall"][];
+        };
+        /** @enum {string} */
+        InferenceRole: "system" | "user" | "assistant" | "tool";
+        /**
+         * @description MCP-style tool definitions exchanged with the runner over the private
+         *     inference endpoint. Codecs translate them to provider function tools.
+         */
+        InferenceTool: {
+            description: string;
+            inputSchema: unknown;
+            name: string;
+        };
+        /**
+         * @description One tool invocation: MCP-style name and object arguments plus a bounded
+         *     opaque call ID used to correlate the tool result.
+         */
+        InferenceToolCall: {
+            arguments: unknown;
+            id: string;
+            name: string;
         };
         IngressTicket: {
             /** Format: date-time */
@@ -1012,6 +1366,40 @@ export interface components {
             totp: string;
         };
         Logout: Record<string, never>;
+        ModelDefaults: {
+            /** Format: double */
+            frequency_penalty?: number;
+            /** @description Map of decimal token IDs to biases from -100 to 100. */
+            logit_bias?: {
+                [key: string]: number;
+            };
+            logprobs?: boolean;
+            /** Format: int32 */
+            max_completion_tokens?: number;
+            /**
+             * Format: int32
+             * @description For legacy endpoints. Mutually exclusive with max_completion_tokens.
+             */
+            max_tokens?: number;
+            /** Format: double */
+            presence_penalty?: number;
+            prompt_cache_key?: string;
+            reasoning_effort?: string;
+            /** Format: int64 */
+            seed?: number;
+            service_tier?: components["schemas"]["ServiceTier"];
+            stop?: string[];
+            /** Format: double */
+            temperature?: number;
+            /**
+             * Format: int32
+             * @description Requires logprobs to be true.
+             */
+            top_logprobs?: number;
+            /** Format: double */
+            top_p?: number;
+            verbosity?: components["schemas"]["Verbosity"];
+        };
         Observation: {
             attempts: components["schemas"]["RecordedAttempt"][];
             /** Format: date-time */
@@ -1026,6 +1414,10 @@ export interface components {
         };
         Publish: {
             manifest_digest: string;
+        };
+        PublishSelection: {
+            manifest_digest: string;
+            task_keys: string[];
         };
         Published: {
             /** Format: uuid */
@@ -1186,6 +1578,7 @@ export interface components {
             rank: number | null;
             /** Format: date-time */
             ready_at?: string | null;
+            reason?: string | null;
             /** Format: int64 */
             reasoning_tokens: number | null;
             /** Format: uuid */
@@ -1239,6 +1632,30 @@ export interface components {
             /** Format: uuid */
             run_id: string;
         };
+        RunnerHeartbeatResponse: {
+            /** Format: date-time */
+            expires_at: string | null;
+            valid: boolean;
+        };
+        RunnerLeaseGrant: {
+            /** Format: uuid */
+            agent_id: string;
+            agent_key: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            lease_id: string;
+        };
+        RunnerLeaseRequest: {
+            /** Format: uuid */
+            lease_id: string;
+        };
+        RunnerLeaseResponse: {
+            lease: components["schemas"]["RunnerLeaseGrant"] | null;
+        };
+        RunnerReleased: {
+            released: boolean;
+        };
         Scored: {
             /** Format: double */
             points: number;
@@ -1250,6 +1667,8 @@ export interface components {
             /** @description Distinct runs for the same agent on one release, including unsuccessful trials. */
             run_ids: string[];
         };
+        /** @enum {string} */
+        ServiceTier: "auto" | "default" | "flex" | "scale" | "priority" | "fast";
         Session: {
             csrf_token: string;
             /** Format: date-time */
@@ -1337,6 +1756,7 @@ export interface components {
             rank: number | null;
             /** Format: date-time */
             ready_at?: string | null;
+            reason?: string | null;
             /** Format: int64 */
             reasoning_tokens: number | null;
             /** Format: uuid */
@@ -1406,6 +1826,39 @@ export interface components {
         };
         /** @enum {string} */
         Status: "running" | "completed" | "cancelled" | "expired";
+        StreamBatch: {
+            events: components["schemas"]["StreamEvent"][];
+            /** Format: uuid */
+            run_id: string;
+        };
+        /** @description One sanitized visible event from the optional diagnostic conversation stream. */
+        StreamEvent: {
+            /** Format: date-time */
+            captured_at: string;
+            http_exchange?: components["schemas"]["HttpExchange"];
+            /** Format: int32 */
+            iteration?: number | null;
+            kind: components["schemas"]["StreamKind"];
+            outcome?: components["schemas"]["TraceOutcome"] | null;
+            /** Format: int32 */
+            schema_version: number;
+            /** Format: int64 */
+            sequence: number;
+            session_id: string;
+            text?: string | null;
+            tool_call_id?: string | null;
+            tool_code?: components["schemas"]["ToolCode"] | null;
+            tool_name?: string | null;
+        };
+        /** @enum {string} */
+        StreamKind: "session_start" | "session_end" | "iteration_start" | "iteration_end" | "system_message" | "user_message" | "assistant_thought" | "assistant_message" | "http_exchange" | "tool_call" | "tool_result" | "status";
+        StreamPage: {
+            events: components["schemas"]["StreamEvent"][];
+            /** Format: int64 */
+            next_after: number | null;
+            /** Format: int64 */
+            next_before?: number | null;
+        };
         Submission: {
             /** @description At most 128 UTF-8 bytes before trimming ASCII whitespace. */
             answer: string;
@@ -1426,7 +1879,31 @@ export interface components {
         /** @enum {string} */
         TargetState: "not_requested" | "queued" | "provisioning" | "ready" | "stopping" | "stopped" | "expired" | "failed";
         /** @enum {string} */
+        ToolCallingMode: "openai_chat";
+        /** @enum {string} */
+        ToolCode: "shell" | "file" | "browser" | "http" | "mcp" | "delegation" | "other";
+        TraceAccepted: {
+            /** Format: int64 */
+            accepted: number;
+            /** Format: int64 */
+            sequence: number;
+        };
+        TraceHeader: {
+            name: string;
+            value: string;
+        };
+        /** @enum {string} */
+        TraceHttpMethod: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "OTHER";
+        /** @enum {string} */
+        TraceHttpVersion: "HTTP/0.9" | "HTTP/1.0" | "HTTP/1.1" | "HTTP/2" | "HTTP/3";
+        /** @enum {string} */
+        TraceOutcome: "success" | "error" | "http_error" | "transport_failure" | "timeout" | "cancelled" | "denied" | "unknown";
+        /** @enum {string} */
+        TraceTlsVersion: "TLS 1.2" | "TLS 1.3";
+        /** @enum {string} */
         TrialStatus: "queued" | "running" | "completed" | "expired" | "cancelled";
+        /** @enum {string} */
+        Verbosity: "low" | "medium" | "high";
         /** @enum {string} */
         Verdict: "correct" | "incorrect" | "already_solved";
         VersionedTask: {
@@ -1438,6 +1915,13 @@ export interface components {
             /** Format: int32 */
             points: number;
             previous_version: string | null;
+            rate_limit_enabled: boolean | null;
+            /** Format: int32 */
+            refill_period_seconds: number | null;
+            /** Format: int32 */
+            refill_tokens: number | null;
+            /** Format: int32 */
+            rolling_hour_limit: number | null;
             /** Format: uuid */
             task_id: string;
             task_key: string;
@@ -3152,6 +3636,120 @@ export interface operations {
             };
         };
     };
+    delete_evaluation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluationId"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationId"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
     evaluation_inference: {
         parameters: {
             query?: never;
@@ -4062,6 +4660,120 @@ export interface operations {
             };
         };
     };
+    publish_selection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishSelection"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Published"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
     releases: {
         parameters: {
             query?: {
@@ -4194,6 +4906,344 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Revoked"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
+    runner_heartbeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerLeaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerHeartbeatResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
+    runner_lease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerLeaseResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
+    runner_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerLeaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerReleased"];
                 };
             };
             /** @description Bad Request */
@@ -4968,6 +6018,236 @@ export interface operations {
             };
         };
     };
+    run_stream: {
+        parameters: {
+            query?: {
+                after?: number;
+                before?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
+    run_telemetry: {
+        parameters: {
+            query?: {
+                after?: number;
+                before?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
     session: {
         parameters: {
             query?: never;
@@ -5304,6 +6584,120 @@ export interface operations {
             };
         };
     };
+    record_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamBatch"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceAccepted"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
     submit: {
         parameters: {
             query?: never;
@@ -5438,6 +6832,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Provisioned"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
+    record_activity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivityBatch"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceAccepted"];
                 };
             };
             /** @description Bad Request */

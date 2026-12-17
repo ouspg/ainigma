@@ -18,6 +18,8 @@ alter table private.tracks enable row level security, force row level security;
 create policy tracks_function_access on private.tracks for all to ainigma_function_owner using (true) with check (true);
 alter table private.track_releases enable row level security, force row level security;
 create policy track_releases_function_access on private.track_releases for all to ainigma_function_owner using (true) with check (true);
+alter table private.track_release_sources enable row level security, force row level security;
+create policy track_release_sources_function_access on private.track_release_sources for all to ainigma_function_owner using (true) with check (true);
 alter table private.task_definitions enable row level security, force row level security;
 create policy task_definitions_function_access on private.task_definitions for all to ainigma_function_owner using (true) with check (true);
 alter table private.task_versions enable row level security, force row level security;
@@ -112,6 +114,7 @@ revoke all on
   private.profile_identifiers,
   private.tracks,
   private.track_releases,
+  private.track_release_sources,
   private.task_definitions,
   private.task_versions,
   private.task_version_stages,
@@ -216,6 +219,7 @@ alter function private.start_worker_process(uuid) owner to ainigma_function_owne
 alter function private.worker_recent(timestamptz) owner to ainigma_function_owner;
 alter function private.heartbeat_worker_process(uuid) owner to ainigma_function_owner;
 alter function private.builder_supports_track(jsonb, text) owner to ainigma_function_owner;
+alter function private.worker_release_source(uuid, uuid) owner to ainigma_function_owner;
 alter function private.worker_builds_release(uuid, uuid) owner to ainigma_function_owner;
 alter function private.pin_managed_offering(uuid) owner to ainigma_function_owner;
 alter function private.effective_category_deadline(uuid, uuid, uuid) owner to ainigma_function_owner;
@@ -418,6 +422,7 @@ revoke all on function
   private.worker_recent(timestamptz),
   private.heartbeat_worker_process(uuid),
   private.builder_supports_track(jsonb, text),
+  private.worker_release_source(uuid, uuid),
   private.worker_builds_release(uuid, uuid),
   private.pin_managed_offering(uuid),
   private.effective_category_deadline(uuid, uuid, uuid),

@@ -1,11 +1,31 @@
 import type { components } from "@ainigma/range-client";
 
 import { details, routeLink } from "./dom.ts";
+import { configurationDescription } from "./evaluation-plan.ts";
 import { runStatus, timestamp } from "./format.ts";
 
 type Agent = components["schemas"]["AgentSummary"];
 type Key = components["schemas"]["KeyMetadata"];
 type Run = components["schemas"]["AgentRun"];
+
+export function validName(name: string) {
+  return (
+    name.length > 0 &&
+    Array.from(name).length <= 64 &&
+    name.trim() === name &&
+    !/\p{Cc}/u.test(name)
+  );
+}
+
+export function runnerDescription({ runner }: Agent) {
+  if (!runner) return "No saved configuration";
+  const { configuration, max_parallel_challenges, max_parallel_repetitions } = runner;
+  return [
+    configuration.model,
+    configurationDescription(configuration),
+    `Parallelism ${max_parallel_challenges} × ${max_parallel_repetitions}`,
+  ].join(" · ");
+}
 
 const keyStatus: Record<Key["status"], string> = {
   active: "Active",
@@ -39,6 +59,13 @@ export function agentRow(agent: Agent) {
     ),
     id,
   );
+  if (agent.runner) {
+    const summary = document.createElement("p");
+    summary.className = "hint evaluation-engine";
+    const { model, harness } = agent.runner.configuration;
+    summary.textContent = model + " · " + harness;
+    row.append(summary);
+  }
   return row;
 }
 

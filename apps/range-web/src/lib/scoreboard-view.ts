@@ -28,6 +28,16 @@ const columns = [
   ...standingColumns,
   ["HTTP requests", (run: ScoreboardRun) => count(run.http_requests)],
   ["Tool calls", (run: ScoreboardRun) => count(run.tool_calls)],
+  [
+    "Started",
+    (run: ScoreboardRun) => {
+      const time = document.createElement("time");
+      time.dateTime = new Date(run.started_at).toISOString();
+      // Keep date and time together in the narrow benchmark table.
+      time.textContent = time.dateTime.slice(0, 10) + "\n" + time.dateTime.slice(11, 19) + " UTC";
+      return time;
+    },
+  ],
 ] as const;
 
 function assignment(task: ScoreboardTask) {
@@ -95,7 +105,7 @@ function taskTable(task: ScoreboardTask, runs: readonly ScoreboardRun[], group: 
       const cell = row.insertCell();
       cell.setAttribute("role", "cell");
       cell.dataset["label"] = label;
-      cell.textContent = value(run);
+      cell.append(value(run));
     }
     const evidence = routeLink(`#run/${run.run_id}`, "Evidence");
     evidence.setAttribute("aria-label", `Evidence for run ${run.run_id}`);

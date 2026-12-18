@@ -11,6 +11,7 @@ export type Reply<T> = {
 export const mutationForms = [
   "publish",
   "evaluation-start",
+  "evaluation-save",
   "evaluation-cancel",
   "evaluation-delete",
   "compatible",

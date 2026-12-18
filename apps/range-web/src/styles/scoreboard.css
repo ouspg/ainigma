@@ -83,10 +83,14 @@
 .board-group td[data-label="Cache hit"] {
   white-space: normal;
 }
+.board-group td time {
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
 .board-group :is(th, td).board-configuration {
   white-space: normal;
   overflow-wrap: anywhere;
-  min-width: 6rem;
+  min-width: 6.75rem;
   text-align: left;
 }
 .board-group tbody th {
@@ -125,7 +129,7 @@
     font-size: clamp(0.87rem, 4vw, 1.04rem);
   }
 }
-@media (max-width: 1250px) {
+@media (max-width: 1350px) {
   .board-group table :is(th, td) {
     padding-inline: 0.25rem;
     font-size: 0.95rem;
@@ -187,6 +191,12 @@
   .board-group td[data-label]:not(.board-configuration) {
     order: 2;
     flex-basis: 25%;
+  }
+  .board-group td[data-label="Started"] {
+    min-width: 100%;
+  }
+  .board-group td time {
+    white-space: normal;
   }
   .board-group td[data-label]:not(.board-configuration)::before {
     display: block;

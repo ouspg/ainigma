@@ -1,0 +1,174 @@
+#evaluation-start {
+  margin-top: 0.75rem;
+}
+
+#evaluation-start > fieldset,
+.evaluation-builder {
+  gap: 1rem;
+}
+
+.evaluation-builder {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
+}
+
+.evaluation-panel {
+  display: grid;
+  gap: 0.9rem;
+  padding: clamp(0.75rem, 1.6vw, 1.3rem);
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.evaluation-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.65rem 1rem;
+}
+
+.evaluation-limits {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.evaluation-field {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+}
+
+.evaluation-picker,
+.evaluation-flags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+}
+
+.evaluation-picker select {
+  flex: 1 1 15rem;
+}
+
+.evaluation-panel legend {
+  padding: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.evaluation-panel .feedback {
+  margin-top: 0;
+}
+
+.evaluation-divider {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+#evaluation-parallel-limit {
+  color: var(--accent);
+}
+
+#evaluation-parallel-fields {
+  align-items: end;
+}
+
+.evaluation-tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+  max-height: 20rem;
+  overflow: auto;
+}
+
+.evaluation-tasks label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  padding: 0.6rem;
+  background: var(--field);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-tasks label:has(:checked) {
+  background: var(--accent-surface);
+}
+
+.evaluation-tasks label:focus-within {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+
+.evaluation-task-meta {
+  display: block;
+  font-size: 0.87rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.evaluation-submit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  padding: 1rem;
+  background: var(--accent-surface);
+}
+
+.evaluation-submit > div {
+  min-width: 0;
+  flex: 1 1 24rem;
+}
+
+.evaluation-total {
+  font-size: 1.16rem;
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#evaluation-plan-preview {
+  margin-top: 1rem;
+}
+
+.evaluation-configurations {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evaluation-configurations li {
+  display: flex;
+  gap: 0.35rem 0.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 0.45rem;
+}
+
+.evaluation-configurations li > :first-child {
+  min-width: 0;
+  flex: 1 1 28rem;
+}
+
+.evaluation-configurations li + li {
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 65rem) {
+  .evaluation-builder {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 42rem) {
+  .evaluation-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

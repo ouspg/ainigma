@@ -1,7 +1,10 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
-import type { Draft } from "./chat-draft.ts";
 import { element, form, message, required, routeLink } from "./dom.ts";
-import { setupEvaluationDraft } from "./evaluation-draft.ts";
+import {
+  setupEvaluationDraft,
+  type DraftSource,
+  type EvaluationPicker,
+} from "./evaluation-draft.ts";
 import {
   evaluationRecord,
   evaluationResults,
@@ -117,9 +120,11 @@ export function setupEvaluations(
   api: Client,
   read: Read,
   mutate: Mutate,
-  getDraft: () => Draft | undefined,
+  picker: EvaluationPicker,
 ) {
-  const draft = setupEvaluationDraft(api, read, getDraft);
+  const draft = setupEvaluationDraft(api, read, mutate, picker);
+  const rerun = required("evaluation-rerun", HTMLButtonElement);
+  let source: DraftSource | undefined;
   const index = element("evaluation-index");
   const detail = element("evaluation-detail");
   const result = element("evaluation-detail-result");
@@ -160,6 +165,7 @@ export function setupEvaluations(
     retry.disabled = busy;
     older.hidden = !cursor;
     older.disabled = historyRefresh.disabled = detailRefresh.disabled = !!loading;
+    rerun.disabled = busy || !!loading || !!pending || !detailData;
     cancel.hidden = !cancellable;
     cancel.disabled = busy || !!loading;
     deleteButton.hidden = !deletable;
@@ -357,6 +363,7 @@ export function setupEvaluations(
     deleteDialog.close();
     if (reset) {
       pending = undefined;
+      source = undefined;
       busy = false;
     }
     draft.clear(reset);
@@ -386,7 +393,8 @@ export function setupEvaluations(
       deletable = false;
       clearInspection();
       setLiveMessage("");
-      draft.open();
+      draft.open(source);
+      source = undefined;
       if (pending)
         message(
           "evaluation-start-message",
@@ -565,6 +573,14 @@ export function setupEvaluations(
     }
   }
 
+  function prepare(next: DraftSource) {
+    if (!busy && !pending) source = next;
+    window.location.hash = "#evaluations";
+  }
+  rerun.addEventListener("click", () => {
+    if (detailData && !rerun.disabled) prepare({ evaluation: detailData });
+  });
+
   function start(body: Request) {
     pending = body;
     sync();
@@ -691,5 +707,11 @@ export function setupEvaluations(
   });
 
   sync();
-  return { open, clear, setBusy, selectionChanged: draft.selectionChanged };
+  return {
+    open,
+    clear,
+    setBusy,
+    selectionChanged: draft.selectionChanged,
+    useAgent: (agentId: string) => prepare({ agentId }),
+  };
 }

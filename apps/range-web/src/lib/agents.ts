@@ -1,6 +1,6 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
 
-import { agentRow, agentRunRow, keyRow } from "./agent-records.ts";
+import { agentRow, agentRunRow, keyRow, validName, runnerDescription } from "./agent-records.ts";
 import { controls, element, form, input, message, required, setDetails } from "./dom.ts";
 import { count } from "./format.ts";
 import { apiError, type Mutate, type Read } from "./operations.ts";
@@ -13,15 +13,6 @@ type AgentPage = { agent: Agent; next: string | null; keys: Map<string, Key> };
 type CredentialReview = "pending" | "refreshed";
 
 const operations = ["issue", "rotate", "revoke", "disable"] as const;
-
-function validName(name: string) {
-  return (
-    name.length > 0 &&
-    Array.from(name).length <= 64 &&
-    name.trim() === name &&
-    !/\p{Cc}/u.test(name)
-  );
-}
 
 function keyOptions(operation: "issue" | "rotate") {
   const name = input(`${operation}-name`);
@@ -49,6 +40,7 @@ export function setupAgents(
   read: Read,
   mutate: Mutate,
   authorized: () => boolean,
+  configure: (id: string) => void,
 ) {
   let activeAgent: string | undefined;
   let page: AgentPage | undefined;
@@ -59,6 +51,10 @@ export function setupAgents(
   const reviewing = new Map<string, CredentialReview>();
   const agentIds = new Set<string>();
 
+  const configureAgent = required("agent-configure", HTMLButtonElement);
+  configureAgent.addEventListener("click", () => {
+    if (!busy && !reading && page?.agent.enabled) configure(page.agent.agent_id);
+  });
   const directoryMore = required("more-agents", HTMLButtonElement);
   const keysMore = required("more-keys", HTMLButtonElement);
   const acknowledge = required("acknowledge-issue", HTMLButtonElement);
@@ -88,6 +84,7 @@ export function setupAgents(
     const review = activeAgent ? reviewing.get(activeAgent) : undefined;
     element("issue-uncertain").hidden = !review;
     acknowledge.disabled = review !== "refreshed" || reading !== undefined;
+    configureAgent.disabled = busy || !!reading || !page?.agent.enabled;
     controls("register").disabled = busy;
     for (const operation of operations) {
       controls(operation).disabled =
@@ -274,7 +271,12 @@ export function setupAgents(
       const state = element("agent-state");
       state.textContent = agent.enabled ? "Enabled" : "Disabled";
       state.dataset["state"] = agent.enabled ? "active" : "inactive";
-      setDetails("agent-identities", [["Agent ID", agent.agent_id]]);
+      setDetails("agent-identities", [
+        ["Agent ID", agent.agent_id],
+        ["Your runner settings", runnerDescription(agent)],
+      ]);
+      configureAgent.hidden = !agent.enabled;
+      configureAgent.textContent = agent.runner ? "Use in evaluation" : "Configure runner";
       element("agent-run-rows").replaceChildren(...runs.map(agentRunRow));
       message("agent-runs-message", runs.length ? "" : "No recent runs for this agent.");
       element("agent-record-content").hidden = false;

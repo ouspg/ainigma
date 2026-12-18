@@ -2,10 +2,12 @@ import { chatTool, type components } from "@ainigma/range-client";
 import type { View } from "./format.ts";
 import type { ChatChoices, ChatOption, Resolved } from "./chat-intents.ts";
 import {
+  configurationTools,
   defaultHarnessTools,
   harnessTools,
   toolCallingLabel,
   validHarnessTools,
+  type Configuration,
   type HarnessTool,
 } from "./evaluation-plan.ts";
 
@@ -13,6 +15,12 @@ type Catalog = components["schemas"]["Catalog"];
 type Field = keyof ChatChoices;
 type DraftField = Field | "tool_calling";
 type Selected = Readonly<Record<DraftField, string>>;
+type RunnerSelection = {
+  [Field in "provider" | "model" | "harness" | "effort" | "tool_calling"]:
+    | Configuration[Field]
+    | undefined;
+};
+type DraftSettings = RunnerSelection & { tools: readonly HarnessTool[] };
 const empty: Selected = { model: "", harness: "", effort: "", tool_calling: "" };
 export const chatgptProviderId = "chatgpt";
 
@@ -22,7 +30,10 @@ function option(label: string, ...aliases: string[]): ChatOption {
 
 // This is the entire set of data from which choices may be built. References
 // have meaning only inside this signed-in tab and are never sent to a provider.
-export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
+export function createDraft(
+  catalog: Pick<Catalog, "providers" | "harnesses">,
+  priorSettings?: DraftSettings,
+) {
   const models = catalog.providers.flatMap((provider) =>
     provider.status === "discovered"
       ? provider.models.map((model) => ({
@@ -41,7 +52,7 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
               : "Provider default (" + model.default_effort + ")",
             "Provider default",
           ),
-          efforts: model.efforts.map((value) => option(value)),
+          efforts: model.efforts.map((value) => ({ ...option(value), value })),
           toolCalling: (model.tool_calling ?? []).map((mode) => ({
             ...option(toolCallingLabel(mode), mode),
             mode,
@@ -61,10 +72,58 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
       id: item.id,
       providers: item.provider_ids,
     }));
-  let selected = empty;
-  let selectedTools: readonly HarnessTool[] = [...defaultHarnessTools];
+  const refreshed = priorSettings && resolveSelection(priorSettings);
+  let selected = refreshed ?? empty;
+  let selectedTools: readonly HarnessTool[] =
+    refreshed && priorSettings ? [...priorSettings.tools] : defaultHarnessTools;
   let previous: { selected: Selected; tools: readonly HarnessTool[] } | undefined;
   const model = () => models.find((item) => item.ref === selected.model);
+
+  function resolveSelection({
+    provider,
+    model: modelId,
+    harness: harnessId,
+    effort: effortLevel,
+    tool_calling,
+  }: Partial<RunnerSelection>): Selected | undefined {
+    const current = models.find((item) => item.provider === provider && item.model === modelId);
+    const harness = harnesses.find(
+      (item) => item.id === harnessId && (!current || item.providers.includes(current.provider)),
+    );
+    const effort =
+      effortLevel === undefined
+        ? current?.defaultEffort
+        : current?.efforts.find((item) => item.value === effortLevel);
+    const mode = current?.toolCalling.find((item) => item.mode === tool_calling);
+    if (
+      ((provider !== undefined || modelId !== undefined) && !current) ||
+      (harnessId !== undefined && !harness) ||
+      (effortLevel !== undefined && !effort) ||
+      (tool_calling !== undefined && !mode)
+    )
+      return undefined;
+    return {
+      model: current?.ref ?? "",
+      harness: harness?.ref ?? "",
+      effort: effort?.ref ?? "",
+      tool_calling: mode?.ref ?? "",
+    };
+  }
+
+  function resolveConfiguration(configuration: Configuration) {
+    const { provider, model, harness, tool_calling, tools = defaultHarnessTools } = configuration;
+    if (!provider || !model || !harness || !tool_calling || !validHarnessTools(tools)) return;
+    return resolveSelection(configuration);
+  }
+
+  function restore(configuration: Configuration | undefined) {
+    const restored = configuration && resolveConfiguration(configuration);
+    selected = restored ?? empty;
+    selectedTools = restored ? configurationTools(configuration) : defaultHarnessTools;
+    previous = undefined;
+    return configuration === undefined || restored !== undefined;
+  }
+
   function choices(): ChatChoices & { tool_calling: readonly ChatOption[] } {
     const current = model();
     return {
@@ -122,6 +181,7 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
     choose,
     setTool,
     undo,
+    restore,
     get tools() {
       return selectedTools;
     },
@@ -131,37 +191,19 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
     get canUndo() {
       return previous !== undefined;
     },
-    get settings() {
+    get settings(): DraftSettings {
       const current = model();
       return {
         provider: current?.provider,
         model: current?.model,
         harness: harnesses.find((item) => item.ref === selected.harness)?.id,
-        effort: current?.efforts.find((item) => item.ref === selected.effort)?.label,
+        effort: current?.efforts.find((item) => item.ref === selected.effort)?.value,
         tool_calling: current?.toolCalling.find((item) => item.ref === selected.tool_calling)?.mode,
         tools: [...selectedTools],
       };
     },
-    supports({
-      provider,
-      model,
-      harness,
-      effort,
-      tool_calling,
-      tools,
-    }: components["schemas"]["EvaluationConfiguration"]) {
-      return (
-        validHarnessTools(tools ?? defaultHarnessTools) &&
-        harnesses.some((item) => item.id === harness && item.providers.includes(provider)) &&
-        models.some(
-          (item) =>
-            item.provider === provider &&
-            item.model === model &&
-            (effort === undefined || item.efforts.some((level) => level.label === effort)) &&
-            tool_calling !== undefined &&
-            item.toolCalling.some((choice) => choice.mode === tool_calling),
-        )
-      );
+    supports(configuration: Configuration) {
+      return resolveConfiguration(configuration) !== undefined;
     },
     engine(ref: string) {
       const choice = models.find((model) => model.ref === ref);

@@ -6,49 +6,37 @@ import { setupEvaluations } from "./evaluations.ts";
 import { setupCatalog } from "./catalog.ts";
 import { setupComparison } from "./comparison.ts";
 import { setupEvidence, setupHistory } from "./history.ts";
-import {
-  controls,
-  details,
-  element,
-  form,
-  input,
-  markCurrentRoute,
-  message,
-  required,
-  routeLink,
-  setDetails,
-} from "./dom.ts";
-import { count, parseRoute, runStatus, timestamp, uuid, type View } from "./format.ts";
+import { controls, element, form, input, markCurrentRoute, message, required } from "./dom.ts";
+import { parseRoute, uuid, type View } from "./format.ts";
 import { apiError, type Binding, type Mutation, type Reply, type Request } from "./operations.ts";
 import { setupReleaseBuilder } from "./release-builder.ts";
-import {
-  runSummary,
-  runTiming,
-  runUsage,
-  standingColumns,
-  standingConfigurationColumns,
-} from "./run-evidence.ts";
 import { followingMessage, followRun, retryingMessage } from "./run-follow.ts";
 import {
   activityEventLimit,
-  activityRows,
   emptyTraceState,
   mergeTracePage,
   streamEventLimit,
-  streamEventView,
   tracePageLoopLimit,
   tracePageSize,
   type ActivityEvent,
   type StreamEvent,
   type TraceState,
 } from "./run-trace.ts";
+import {
+  clearRunView,
+  renderRun,
+  renderStream,
+  renderTelemetry,
+  setTraceMessage,
+  showRunActivity,
+  showRunStatus,
+  showTraceCount,
+} from "./run-view.ts";
 import { setupScoreboard } from "./scoreboard-view.ts";
+import { clearStandingsView, renderStandings } from "./standings-view.ts";
 
 type Session = components["schemas"]["Session"];
 type Run = components["schemas"]["Run"];
-type RunEvent = components["schemas"]["RunEvent"];
-type Standing = components["schemas"]["Standing"];
-type Standings = components["schemas"]["Standings"];
 type ActiveSession = { identity: Session; controller: AbortController };
 const api = createRangeClient(window.location.origin);
 const signin = element("signin");
@@ -78,16 +66,15 @@ let pendingMutation: Mutation | undefined;
 let cancellableRun: string | undefined;
 let checkingExpiry = false;
 const signedIn = () => session !== undefined && validSession(session);
-const agents = setupAgents(api, readAuthorized, mutate, signedIn);
 const scoreboard = setupScoreboard(api, readAuthorized);
-const standingGroups = ["standings", "provisional", "cancelled"] as const;
 const benchmark = setupBenchmark(api, readAuthorized);
 const catalog = setupCatalog(api, readAuthorized, mutate, signedIn);
 const historyView = setupHistory(api, readAuthorized);
 const releaseBuilder = setupReleaseBuilder(api, readAuthorized, mutate, (selectedRelease) => {
   void historyView.load({ selectedRelease });
 });
-const evaluations = setupEvaluations(api, readAuthorized, mutate, catalog.getDraft);
+const evaluations = setupEvaluations(api, readAuthorized, mutate, catalog);
+const agents = setupAgents(api, readAuthorized, mutate, signedIn, evaluations.useAgent);
 catalog.onSelection(evaluations.selectionChanged);
 const evidence = setupEvidence(api, readAuthorized);
 const comparison = setupComparison((release) => {
@@ -106,6 +93,13 @@ function syncRunControls() {
   cancelRun.disabled = pendingMutation !== undefined;
 }
 
+function showRun(run: Run) {
+  renderRun(run);
+  if (run.status !== "running" && cancelRunDialog.open) cancelRunDialog.close();
+  cancellableRun = run.status === "running" ? run.run_id : undefined;
+  syncRunControls();
+}
+
 function clearRun() {
   liveRun?.abort();
   liveRun = undefined;
@@ -116,26 +110,7 @@ function clearRun() {
   cancelRunDialog.close();
   element("cancel-run-id").textContent = "";
   syncRunControls();
-  element("run-result").hidden = true;
-  for (const id of [
-    "run-metrics",
-    "run-stage-rows",
-    "run-identities",
-    "run-timing",
-    "run-usage",
-    "run-activity-events",
-    "run-stream-events",
-    "run-telemetry-events",
-  ])
-    element(id).replaceChildren();
-  for (const id of ["run-activity-events", "run-stream-events", "run-telemetry-events"])
-    element(id).hidden = true;
-  message("run-activity-message", "");
-  message("run-live-message", "");
-  message("run-stream-message", "");
-  message("run-telemetry-message", "");
-  element("run-standings").removeAttribute("href");
-  element("run-agent").removeAttribute("href");
+  clearRunView();
 }
 
 function clearReports() {
@@ -147,11 +122,7 @@ function clearReports() {
   message("run-message", "");
   comparison.clear();
   benchmark.clear();
-  for (const group of standingGroups) {
-    element(`${group}-result`).hidden = true;
-    for (const part of ["rows", "count", "empty"]) element(`${group}-${part}`).replaceChildren();
-  }
-  message("standings-message", "");
+  clearStandingsView();
 }
 
 function lock(messageText = "", showSignin = true) {
@@ -448,257 +419,13 @@ async function mutate<T>(
   }
 }
 
-const targetStatus: Record<Run["target_state"], string> = {
-  not_requested: "Not requested",
-  queued: "Queued",
-  provisioning: "Provisioning",
-  ready: "Ready",
-  stopping: "Cleanup pending",
-  stopped: "Stopped",
-  expired: "Expired",
-  failed: "Failed",
-};
-
-function showRun(run: Run) {
-  const metrics: [string, string][] = [
-    ["Target", targetStatus[run.target_state]],
-    ...runSummary.map(([label, value]): [string, string] => [label, value(run)]),
-  ];
-  element("run-metrics").replaceChildren(
-    ...metrics.map(([label, value]) => {
-      const card = document.createElement("div");
-      card.className = "card metric";
-      const title = document.createElement("span");
-      const amount = document.createElement("strong");
-      title.textContent = label;
-      amount.textContent = value;
-      card.append(title, amount);
-      return card;
-    }),
-  );
-  element("run-stage-rows").replaceChildren(
-    ...run.stages.map((stage) => {
-      const row = document.createElement("tr");
-      const name = document.createElement("th");
-      name.scope = "row";
-      name.className = "mono";
-      name.textContent = stage.stage_key;
-      row.append(name);
-      row.insertCell().textContent = count(stage.weight);
-      row.insertCell().textContent = stage.solved ? "Solved" : "Unsolved";
-      return row;
-    }),
-  );
-  const identities: [string, string][] = [
-    ["Run ID", run.run_id],
-    ["Release ID", run.release_id],
-    ["Agent", run.agent_name],
-    ["Agent ID", run.agent_id],
-    ["Task ID", run.task_id],
-    ["Instance ID", run.instance_id ?? "Unavailable"],
-    ["Started", timestamp(run.started_at)],
-    ["Deadline", timestamp(run.deadline_at)],
-    ["Target requested", timestamp(run.requested_at)],
-    ["Target ready", timestamp(run.ready_at)],
-    ["Solved", timestamp(run.solved_at)],
-  ];
-  if (run.reason) identities.push(["Reason", run.reason]);
-  setDetails("run-identities", identities);
-  setDetails(
-    "run-timing",
-    runTiming.map(([label, value]) => [label, value(run)]),
-  );
-  setDetails(
-    "run-usage",
-    runUsage.map(([label, value]) => [label, value(run)]),
-  );
-  required("run-standings", HTMLAnchorElement).href = `#standings/${run.release_id}`;
-  required("run-agent", HTMLAnchorElement).href = `#agents/${run.agent_id}`;
-  element("run-result").hidden = false;
-  if (run.status !== "running" && cancelRunDialog.open) cancelRunDialog.close();
-  cancellableRun = run.status === "running" ? run.run_id : undefined;
-  syncRunControls();
-}
-
-const activityActions: Record<RunEvent["action"], string> = {
-  start: "Run started",
-  target: "Target requested",
-  issue_ingress_ticket: "Ingress ticket issued",
-  submit: "Answer attempt recorded",
-  snapshot: "Measurement snapshot recorded",
-  completed: "Run completed",
-  cancelled: "Run cancelled",
-  expired: "Run expired",
-};
-
-const activityActors: Record<RunEvent["actor"], string> = {
-  agent: "Agent",
-  operator: "Operator",
-  system: "System",
-};
-
-function showRunActivity(events: readonly RunEvent[]) {
-  const list = element("run-activity-events");
-  list.replaceChildren(
-    ...events.map((event) => {
-      const row = document.createElement("li");
-      const summary = document.createElement("div");
-      summary.className = "record-heading";
-      const action = document.createElement("strong");
-      action.textContent = activityActions[event.action];
-      const details = document.createElement("span");
-      details.className = "hint";
-      const time = document.createElement("time");
-      time.dateTime = event.occurred_at;
-      time.textContent = timestamp(event.occurred_at);
-      details.append(activityActors[event.actor], " · ", time);
-      summary.append(action, details);
-      row.append(summary);
-      return row;
-    }),
-  );
-  list.hidden = events.length === 0;
-  const countLabel =
-    events.length === 1 ? "1 event" : `${count(events.length)} events · Newest first`;
-  message("run-activity-message", events.length ? countLabel : "No activity recorded.");
-}
-
-function setTraceMessage(
-  id: string,
-  value: string,
-  tone: "error" | "success" | "neutral" = "neutral",
-) {
-  const node = element(id);
-  if (node.textContent !== value || node.dataset["tone"] !== tone) message(id, value, tone);
-}
-
-function showTraceCount(
-  kind: "stream" | "telemetry",
-  { total, events }: TraceState<StreamEvent | ActivityEvent>,
-) {
-  const suffix =
-    total > events.length ? ` · Showing latest ${count(events.length)} of ${count(total)}` : "";
-  setTraceMessage(
-    `run-${kind}-message`,
-    total
-      ? `${count(total)} ${total === 1 ? "event" : "events"} · Oldest first${suffix}`
-      : "No events recorded.",
-  );
-}
-
-function renderStream() {
-  const list = element("run-stream-events");
-  const items = document.createDocumentFragment();
-  for (const event of streamTrace.events.slice(list.childElementCount)) {
-    const view = streamEventView(event);
-    const item = document.createElement("li");
-    const heading = document.createElement("div");
-    heading.className = "record-heading";
-    const title = document.createElement("strong");
-    const meta = document.createElement("span");
-    title.textContent = view.heading;
-    meta.className = "hint";
-    meta.textContent = view.meta;
-    heading.append(title, meta);
-    item.append(heading);
-    if (view.text !== null) {
-      const text = document.createElement("p");
-      text.className = "trace-text";
-      text.textContent = view.text;
-      item.append(text);
-    }
-    items.append(item);
-  }
-  list.append(items);
-  list.hidden = streamTrace.events.length === 0;
-}
-
-function renderTelemetry() {
-  const list = element("run-telemetry-events");
-  const rows = activityRows(telemetryTrace.events);
-  const items = document.createDocumentFragment();
-  for (const row of rows) {
-    const item = document.createElement("li");
-    const heading = document.createElement("div");
-    heading.className = "record-heading";
-    const title = document.createElement("strong");
-    const phase = document.createElement("span");
-    title.textContent = row.heading;
-    phase.className = "hint";
-    phase.textContent = row.phase;
-    heading.append(title, phase);
-    const values = document.createElement("dl");
-    values.append(...details(row.details));
-    item.append(heading, values);
-    items.append(item);
-  }
-  list.replaceChildren(items);
-  list.hidden = rows.length === 0;
-}
-
 // Keep polling the trace cursors, but only build the long lists when inspected.
 streamDetails.addEventListener("toggle", () => {
-  if (streamDetails.open) renderStream();
+  if (streamDetails.open) renderStream(streamTrace.events);
 });
 telemetryDetails.addEventListener("toggle", () => {
-  if (telemetryDetails.open) renderTelemetry();
+  if (telemetryDetails.open) renderTelemetry(telemetryTrace.events);
 });
-
-function showStandingGroup(
-  group: (typeof standingGroups)[number],
-  runs: readonly Standing[],
-  total: number,
-) {
-  const rows = runs.map((run) => {
-    const row = document.createElement("tr");
-    if (group === "standings") row.insertCell().textContent = count(run.rank);
-    row.insertCell().append(benchmark.choice(run));
-    for (const [, value] of standingConfigurationColumns) {
-      const cell = row.insertCell();
-      cell.className = "standing-configuration";
-      cell.textContent = value(run);
-    }
-    for (const [, value] of standingColumns) row.insertCell().textContent = value(run);
-    const task = row.insertCell();
-    task.className = "task-id mono";
-    task.textContent = run.task_id;
-    row.insertCell().append(routeLink(`#run/${run.run_id}`, run.run_id));
-    return row;
-  });
-  element(`${group}-rows`).replaceChildren(...rows);
-  element(`${group}-table`).hidden = rows.length === 0;
-  element(`${group}-result`).hidden = false;
-  const empty = element(`${group}-empty`);
-  empty.hidden = rows.length > 0;
-  empty.textContent = "No runs in this group.";
-  element(`${group}-count`).textContent =
-    total > rows.length
-      ? `${count(rows.length)} of ${count(total)} shown`
-      : `${count(total)} ${total === 1 ? "run" : "runs"}`;
-}
-
-function showStandings(standings: Standings, release: string) {
-  const groups = [
-    ["standings", standings.runs, standings.total_ranked],
-    ["provisional", standings.provisional, standings.total_provisional],
-    ["cancelled", standings.cancelled, standings.total_cancelled],
-  ] as const;
-  if (
-    groups.some(
-      ([group, runs, total]) =>
-        total < runs.length ||
-        runs.some(
-          (run) =>
-            run.release_id !== release ||
-            (group === "standings" ? run.rank == null : run.rank != null),
-        ),
-    )
-  )
-    throw new Error("Standing groups do not match the release");
-  for (const [group, runs, total] of groups) showStandingGroup(group, runs, total);
-  comparison.show(standings.runs, release);
-  message("standings-message", "Release standings loaded.");
-}
 
 async function loadRunActivity(
   id: string,
@@ -754,23 +481,20 @@ async function loadRunStream(
           message("run-message", apiError(result, "No run with this ID is available."), "error");
           return "stop";
         }
-        setTraceMessage(
-          "run-stream-message",
-          apiError(result, "Live stream is unavailable."),
-          "error",
-        );
+        setTraceMessage("stream", apiError(result, "Live stream is unavailable."), "error");
         return "retry";
       }
       streamTrace = mergeTracePage(before, result.data, streamEventLimit);
       showTraceCount("stream", streamTrace);
-      if (streamDetails.open && before.total !== streamTrace.total) renderStream();
+      if (streamDetails.open && before.total !== streamTrace.total)
+        renderStream(streamTrace.events);
       if (result.data.next_after === null) return "continue";
       if (streamTrace.cursor === before.cursor) return "continue";
     }
     return "continue";
   } catch {
     if (!current()) return "stop";
-    setTraceMessage("run-stream-message", "Live stream is temporarily unavailable.", "error");
+    setTraceMessage("stream", "Live stream is temporarily unavailable.", "error");
     return "retry";
   }
 }
@@ -801,7 +525,7 @@ async function loadRunTelemetry(
           return "stop";
         }
         setTraceMessage(
-          "run-telemetry-message",
+          "telemetry",
           apiError(result, "Telemetry activity is unavailable."),
           "error",
         );
@@ -809,7 +533,8 @@ async function loadRunTelemetry(
       }
       telemetryTrace = mergeTracePage(before, result.data, activityEventLimit);
       showTraceCount("telemetry", telemetryTrace);
-      if (telemetryDetails.open && before.total !== telemetryTrace.total) renderTelemetry();
+      if (telemetryDetails.open && before.total !== telemetryTrace.total)
+        renderTelemetry(telemetryTrace.events);
       if (result.data.next_after === null) return "continue";
       if (telemetryTrace.cursor === before.cursor) return "continue";
       if (!drain && result.data.events.length < tracePageSize) return "continue";
@@ -817,18 +542,9 @@ async function loadRunTelemetry(
     return "continue";
   } catch {
     if (!current()) return "stop";
-    setTraceMessage(
-      "run-telemetry-message",
-      "Telemetry activity is temporarily unavailable.",
-      "error",
-    );
+    setTraceMessage("telemetry", "Telemetry activity is temporarily unavailable.", "error");
     return "retry";
   }
-}
-
-function showRunStatus(run: Run) {
-  const status = `${runStatus[run.status]} · Target ${targetStatus[run.target_state].toLowerCase()}`;
-  if (element("run-message").textContent !== status) message("run-message", status);
 }
 
 function followRunDetails(
@@ -955,7 +671,9 @@ async function loadReport(kind: "run" | "standings", id: string) {
       });
       if (!isCurrent(result.response)) return;
       if (result.data) {
-        showStandings(result.data, id);
+        renderStandings(result.data, id, benchmark.choice);
+        comparison.show(result.data.runs, id);
+        message("standings-message", "Release standings loaded.");
         void updateExpiry(current);
       } else message(status, apiError(result, "No release with this ID is available."), "error");
     }

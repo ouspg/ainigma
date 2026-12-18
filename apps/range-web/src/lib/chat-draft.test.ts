@@ -2,9 +2,18 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createDraft, dispatch } from "./chat-draft.ts";
 import { resolveChat } from "./chat-intents.ts";
-import type { HarnessTool } from "./evaluation-plan.ts";
+import type { Configuration, HarnessTool } from "./evaluation-plan.ts";
 
-function setup() {
+const alphaConfiguration: Configuration = {
+  provider: "alpha",
+  model: "shared",
+  harness: "one",
+  tool_calling: "openai_chat",
+  repetitions: 1,
+  timeout_seconds: 10,
+};
+
+function availableCatalog(): Parameters<typeof createDraft>[0] {
   const model = {
     id: "shared",
     name: "Shared",
@@ -12,7 +21,7 @@ function setup() {
     is_default: true,
     tool_calling: ["openai_chat" as const],
   };
-  return createDraft({
+  return {
     providers: [
       {
         id: "alpha",
@@ -20,7 +29,12 @@ function setup() {
         status: "discovered",
         models: [{ ...model, efforts: ["high"] }],
       },
-      { id: "beta", name: "Beta", status: "discovered", models: [{ ...model, efforts: ["low"] }] },
+      {
+        id: "beta",
+        name: "Beta",
+        status: "discovered",
+        models: [{ ...model, default_effort: "low", efforts: ["low"] }],
+      },
       { id: "offline", name: "Offline", status: "sign_in_required", models: [] },
     ],
     harnesses: [
@@ -28,7 +42,11 @@ function setup() {
       { id: "missing", name: "Missing", provider_ids: ["alpha"], available: false },
       { id: "both", name: "Both", provider_ids: ["alpha", "beta"] },
     ],
-  });
+  };
+}
+
+function setup() {
+  return createDraft(availableCatalog());
 }
 
 function ref(draft: ReturnType<typeof setup>, label: string) {
@@ -49,14 +67,7 @@ describe("operator setup draft", () => {
   });
   it("rechecks saved configurations against the available models, harnesses and efforts", () => {
     const draft = setup();
-    const base = {
-      provider: "alpha",
-      model: "shared",
-      harness: "one",
-      tool_calling: "openai_chat" as const,
-      repetitions: 1,
-      timeout_seconds: 10,
-    };
+    const base = alphaConfiguration;
     expect(draft.supports(base)).toBe(true);
     expect(draft.supports({ ...base, effort: "high" })).toBe(true);
     expect(draft.supports({ ...base, effort: "low" })).toBe(false);
@@ -65,6 +76,109 @@ describe("operator setup draft", () => {
     expect(draft.supports({ ...base, model: "removed" })).toBe(false);
     const { tool_calling: _toolCalling, ...withoutToolCalling } = base;
     expect(draft.supports(withoutToolCalling)).toBe(false);
+  });
+
+  it("restores a saved configuration to current picker references", () => {
+    const draft = setup();
+    draft.choose("harness", ref(draft, "One"));
+    expect(draft.canUndo).toBe(true);
+
+    expect(
+      draft.restore({
+        ...alphaConfiguration,
+        provider: "beta",
+        harness: "both",
+        effort: "low",
+        tools: ["shell", "http"],
+      }),
+    ).toBe(true);
+    expect(draft.selected).toEqual({
+      model: ref(draft, "Shared (Beta)"),
+      harness: ref(draft, "Both"),
+      effort: ref(draft, "low"),
+      tool_calling: ref(draft, "OpenAI Chat Completions tools"),
+    });
+    expect(draft.tools).toEqual(["http", "shell"]);
+    expect(draft.canUndo).toBe(false);
+    expect(draft.settings.effort).toBe("low");
+
+    expect(draft.restore(alphaConfiguration)).toBe(true);
+    expect(draft.selected.effort).toBe(ref(draft, "Provider default"));
+    expect(draft.settings.effort).toBeUndefined();
+    expect(draft.tools).toEqual(["http"]);
+
+    draft.choose("effort", ref(draft, "high"));
+    expect(draft.restore(undefined)).toBe(true);
+    expect(draft.selected).toEqual(setup().selected);
+    expect(draft.tools).toEqual(["http"]);
+    expect(draft.canUndo).toBe(false);
+  });
+
+  it("clears the picker when any saved option is unavailable", () => {
+    const draft = setup();
+    const { tool_calling: _toolCalling, ...legacyConfiguration } = alphaConfiguration;
+    for (const configuration of [
+      { ...alphaConfiguration, provider: "beta" },
+      { ...alphaConfiguration, effort: "low" },
+      { ...alphaConfiguration, harness: "missing" },
+      { ...alphaConfiguration, tools: [] },
+      legacyConfiguration,
+    ]) {
+      expect(draft.restore(alphaConfiguration)).toBe(true);
+      draft.setTool("shell", true);
+      expect(draft.supports(configuration)).toBe(false);
+      expect(draft.canUndo).toBe(true);
+      expect(draft.restore(configuration)).toBe(false);
+      expect(draft.selected).toEqual(setup().selected);
+      expect(draft.tools).toEqual(["http"]);
+      expect(draft.canUndo).toBe(false);
+    }
+  });
+
+  it("retains a partial selection on refresh with new tab-local references", () => {
+    const draft = setup();
+    const oldHarness = ref(draft, "Both");
+    draft.choose("harness", oldHarness);
+    draft.setTool("shell", true);
+
+    const refreshed = createDraft(availableCatalog(), draft.settings);
+    expect(refreshed.settings).toEqual(draft.settings);
+    expect(refreshed.selected.harness).not.toBe(oldHarness);
+    expect(refreshed.selected.harness).toBe(ref(refreshed, "Both"));
+    expect(refreshed.choose("harness", oldHarness)).toBeUndefined();
+    expect(refreshed.canUndo).toBe(false);
+  });
+
+  it("refreshes a complete selection even after the displayed names change", () => {
+    const draft = setup();
+    expect(draft.restore({ ...alphaConfiguration, effort: "high", tools: ["shell"] })).toBe(true);
+
+    const catalog = availableCatalog();
+    for (const provider of catalog.providers) {
+      provider.name += " renamed";
+      for (const model of provider.models) model.name += " renamed";
+    }
+    for (const harness of catalog.harnesses) harness.name += " renamed";
+    const refreshed = createDraft(catalog, draft.settings);
+    expect(refreshed.settings).toEqual(draft.settings);
+    expect(refreshed.selected).toEqual({
+      model: ref(refreshed, "Shared renamed (Alpha renamed)"),
+      harness: ref(refreshed, "One renamed"),
+      effort: ref(refreshed, "high"),
+      tool_calling: ref(refreshed, "OpenAI Chat Completions tools"),
+    });
+  });
+
+  it("clears a refreshed selection when a previously chosen option has disappeared", () => {
+    const draft = setup();
+    expect(draft.restore({ ...alphaConfiguration, effort: "high" })).toBe(true);
+
+    const catalog = availableCatalog();
+    for (const provider of catalog.providers)
+      for (const model of provider.models) model.efforts = [];
+    const refreshed = createDraft(catalog, draft.settings);
+    expect(refreshed.selected).toEqual(setup().selected);
+    expect(refreshed.canUndo).toBe(false);
   });
   it("makes the billed model identifiable when provider display names collide", () => {
     const models = ["one", "two"].map((id) => ({
@@ -122,7 +236,7 @@ describe("operator setup draft", () => {
     draft.choose("model", beta);
     expect(draft.selected).toEqual({
       model: beta,
-      effort: ref(draft, "Provider default"),
+      effort: ref(draft, "Provider default (low)"),
       harness: "",
       tool_calling: ref(draft, "OpenAI Chat Completions tools"),
     });

@@ -1,7 +1,7 @@
 <section id="view-agents" data-view="agents" aria-labelledby="heading-agents" hidden>
   <h1 id="heading-agents" tabindex="-1">Agents &amp; keys</h1>
   <div id="agent-directory">
-    <p class="lede">Find agents, review their recent runs, and manage credential access.</p>
+    <p class="lede">Open an agent to use its saved runner settings, review recent runs or manage keys.</p>
     <div class="card section-card">
       <div class="section-header">
         <h2 id="agent-directory-heading" tabindex="-1">Agent directory</h2>
@@ -14,6 +14,7 @@
 
     <div class="card form-card">
       <h2>Register an agent</h2>
+      <p class="hint">For a model and harness, <a class="text-link" href="#evaluations">save an agent in Evaluations</a>. Register here for key access only.</p>
       <form id="register" method="post" action="/">
         <fieldset>
           <label for="agent-name">Agent name</label>
@@ -54,6 +55,7 @@
           <span class="state-label" id="agent-state"></span>
         </div>
         <dl id="agent-identities"></dl>
+        <button class="button secondary pagination" id="agent-configure" type="button" hidden>Configure runner</button>
       </div>
       <div class="card section-card">
         <div class="section-header">

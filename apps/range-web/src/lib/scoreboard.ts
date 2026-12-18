@@ -9,6 +9,8 @@ export type ScoreboardTask = ScoreboardRelease["tasks"][number];
 
 export type ResultGroup = "ranked" | "provisional" | "cancelled";
 
+const zonedDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
+
 export function scoreboardResults(standings: ScoreboardStandings, taskId: string) {
   function group(rows: readonly ScoreboardRun[], releaseTotal: number) {
     return {
@@ -39,6 +41,9 @@ function validateRows(
       runIds.has(run.run_id) ||
       run.release_id !== releaseId ||
       task === undefined ||
+      typeof run.started_at !== "string" ||
+      !zonedDateTime.test(run.started_at) ||
+      !Number.isFinite(Date.parse(run.started_at)) ||
       run.max_points !== task.points ||
       !Number.isFinite(run.points) ||
       run.points < 0 ||

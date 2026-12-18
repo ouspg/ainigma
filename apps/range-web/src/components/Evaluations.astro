@@ -1,119 +1,13 @@
 ---
-import EvaluationSelection from "./EvaluationSelection.astro";
+import EvaluationBuilder from "./EvaluationBuilder.astro";
 import "../styles/evaluations.css";
 ---
 
 <section id="view-evaluations" data-view="evaluations" aria-labelledby="heading-evaluations" hidden>
   <h1 id="heading-evaluations" tabindex="-1">Evaluations</h1>
   <div id="evaluation-index">
-    <p class="lede">Choose challenges and compare configurations. Starting an evaluation queues work that the trusted runner executes automatically; each trial’s timer starts when it is claimed.</p>
-
-    <section class="section-card" aria-labelledby="evaluation-plan-heading">
-      <div class="section-header">
-        <h2 id="evaluation-plan-heading">New evaluation</h2>
-        <button class="button secondary compact" id="evaluation-options-refresh" type="button">Refresh options</button>
-      </div>
-      <p class="feedback" role="status" id="evaluation-policy-message"></p>
-      <form id="evaluation-start" method="post" action="/" novalidate>
-        <fieldset disabled>
-          <div class="evaluation-options">
-            <div class="evaluation-field">
-              <label for="evaluation-release">Published release</label>
-              <select id="evaluation-release" required></select>
-              <div class="button-row">
-                <button class="button secondary compact" id="evaluation-more-releases" type="button" hidden>Older releases</button>
-              </div>
-              <p class="feedback" role="status" id="evaluation-release-message"></p>
-            </div>
-            <div class="evaluation-field">
-              <label for="evaluation-agent">Enabled agent</label>
-              <select id="evaluation-agent" required></select>
-              <div class="button-row">
-                <button class="button secondary compact" id="evaluation-more-agents" type="button" hidden>More agents</button>
-              </div>
-              <p class="feedback" role="status" id="evaluation-agent-message"></p>
-            </div>
-          </div>
-          <fieldset aria-label="Trial parallelism">
-            <p role="status" id="evaluation-parallel-limit"></p>
-            <div class="evaluation-options">
-              <div class="evaluation-field">
-                <label for="evaluation-parallel-challenges">Maximum parallel challenges</label>
-                <input type="number" id="evaluation-parallel-challenges" min="1" step="1" value="1" aria-describedby="evaluation-parallel-limit evaluation-parallel-message evaluation-parallel-hint" required disabled />
-              </div>
-              <div class="evaluation-field">
-                <label for="evaluation-parallel-repetitions">Maximum parallel repetitions per challenge</label>
-                <input type="number" id="evaluation-parallel-repetitions" min="1" step="1" value="1" aria-describedby="evaluation-parallel-limit evaluation-parallel-message evaluation-parallel-hint" required disabled />
-              </div>
-            </div>
-            <p class="feedback" role="status" data-tone="error" id="evaluation-parallel-message"></p>
-            <p class="hint" id="evaluation-parallel-hint"></p>
-          </fieldset>
-
-          <fieldset id="evaluation-challenges" class="evaluation-challenges" hidden>
-            <legend>Challenges</legend>
-            <div class="section-header">
-              <p class="hint" id="evaluation-release-limits"></p>
-              <button class="button secondary compact" id="evaluation-toggle-tasks" type="button">Select all</button>
-            </div>
-            <ul id="evaluation-tasks" class="evaluation-tasks" role="list"></ul>
-          </fieldset>
-
-          <section class="evaluation-configuration" aria-labelledby="evaluation-configuration-heading">
-            <h3 id="evaluation-configuration-heading">Configuration</h3>
-            <EvaluationSelection />
-            <div class="evaluation-options">
-              <div class="evaluation-field">
-                <label for="evaluation-timeout">Timeout per trial (seconds)</label>
-                <input type="number" id="evaluation-timeout" min="1" step="1" aria-describedby="evaluation-timeout-limit" required />
-                <p class="hint" id="evaluation-timeout-limit"></p>
-              </div>
-              <div class="evaluation-field">
-                <label for="evaluation-repetitions">Repetitions per challenge</label>
-                <input type="number" id="evaluation-repetitions" min="1" step="1" value="1" required />
-              </div>
-              <div class="evaluation-field">
-                <label for="evaluation-iteration-limit">Iteration limit (optional)</label>
-                <input type="number" id="evaluation-iteration-limit" min="1" step="1" placeholder="No limit" aria-describedby="evaluation-iteration-limit-hint" />
-                <p class="hint" id="evaluation-iteration-limit-hint">Leave empty to run until the time limit.</p>
-              </div>
-              <div class="evaluation-field">
-                <span class="evaluation-field-label">Model prompt visibility</span>
-                <label class="checkbox">
-                  <input type="checkbox" id="evaluation-show-time-remaining" checked />
-                  <span>Show time remaining</span>
-                </label>
-                <label class="checkbox">
-                  <input type="checkbox" id="evaluation-show-stage-count" checked />
-                  <span>Show stage count</span>
-                </label>
-                <p class="hint">The target URL is always included in the model prompt.</p>
-              </div>
-            </div>
-            <div class="evaluation-actions">
-              <button class="button secondary" id="evaluation-add" type="button">Add configuration</button>
-              <p class="hint" id="evaluation-configuration-hint"></p>
-            </div>
-            <p class="hint evaluation-engine" id="evaluation-current-preview"></p>
-
-            <div id="evaluation-plan-preview" class="evaluation-plan-preview" hidden>
-              <h3>Configurations in this plan</h3>
-              <ol id="evaluation-configurations" class="evaluation-configurations" role="list"></ol>
-            </div>
-          </section>
-
-          <div class="evaluation-submit">
-            <div>
-              <p class="evaluation-total" id="evaluation-total" role="status"></p>
-              <p class="hint" id="evaluation-plan-message"></p>
-            </div>
-            <button class="button primary" id="evaluation-submit" type="submit">Start evaluation</button>
-          </div>
-        </fieldset>
-      </form>
-      <p class="feedback" role="status" id="evaluation-start-message"></p>
-      <button class="button secondary" id="evaluation-retry" type="button" hidden>Retry the same start request</button>
-    </section>
+    <p class="lede">Load an agent or create one, then choose the challenges to run. The timer starts when a runner claims each trial.</p>
+    <EvaluationBuilder />
 
     <section class="section-card" aria-labelledby="evaluation-history-heading">
       <div class="section-header">
@@ -138,6 +32,7 @@ import "../styles/evaluations.css";
         <h2 id="evaluation-record-heading">Evaluation record</h2>
         <dl id="evaluation-record"></dl>
         <div class="button-row evaluation-record-actions">
+          <button class="button primary" id="evaluation-rerun" type="button">Review and rerun</button>
           <button class="button danger" id="evaluation-cancel-button" type="button" hidden>Cancel evaluation</button>
           <button class="button danger" id="evaluation-delete-button" type="button" hidden>Delete evaluation</button>
         </div>

@@ -5,6 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { totp } from "../../../supabase/tests/fixtures/totp.mjs";
+import { verifyEvaluationPresets } from "./evaluation-presets.mjs";
 import {
   loginOperator,
   publishFixture,
@@ -384,6 +385,7 @@ await test(
         ),
         cells: [...row.cells].map((cell) => cell.textContent?.trim() ?? ""),
         evidence: row.querySelector('a[href^="#run/"]')?.getAttribute("href"),
+        startedAt: row.querySelector('td[data-label="Started"] time')?.dateTime,
       })),
     }));
     for (const result of results) {
@@ -399,6 +401,10 @@ await test(
         "100 / 100",
       ]);
       assert.equal(row.cells[row.headers.indexOf("Status")], "Completed");
+      assert.equal(row.startedAt, new Date(standing.started_at).toISOString());
+      const started = row.cells[row.headers.indexOf("Started")];
+      assert.match(started, /\d{4}/);
+      assert.match(started, /\d{1,2}:\d{2}:\d{2}.* UTC$/);
       assert.ok(!scoreboard.text.includes(standing.agent_name));
       assert.equal(row.evidence, `#run/${result.run_id}`);
     }
@@ -407,6 +413,11 @@ await test(
     const launcher = page.locator("#topbar #chat-open");
     assert.ok(await launcher.isVisible(), "Chat launcher must be in the console header");
     await page.setViewportSize({ width: 390, height: 700 });
+    const mobileTime = page.locator(`#board-results tr[data-run="${results[0].run_id}"] time`);
+    assert.ok(await mobileTime.isVisible());
+    assert.ok(
+      await mobileTime.evaluate((time) => time.getBoundingClientRect().right <= innerWidth),
+    );
     await page.locator(`#board-results a[href="#run/${results[0].run_id}"]`).click({ trial: true });
     await page.setViewportSize(viewport);
 
@@ -704,6 +715,14 @@ await test(
     await page.locator("#evaluation-model").selectOption({ index: 1 });
     await page.locator("#evaluation-harness").selectOption({ index: 1 });
     await page.locator("#evaluation-repetitions").fill("3");
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `Evaluation form overflowed the ${width}px viewport`,
+      );
+    }
+    await page.setViewportSize(viewport);
     assert.equal(await start.isEnabled(), true);
 
     // Refresh replaces the catalog picker. Pin the configuration in the plan
@@ -735,6 +754,8 @@ await test(
     assert.equal(await parallelChallenges.inputValue(), "1");
     assert.equal(await parallelRepetitions.inputValue(), "1");
     assert.equal(await page.locator("#evaluation-repetitions").inputValue(), "3");
+
+    await verifyEvaluationPresets(page, operator, detail, task_id);
     await context.close();
   },
 );

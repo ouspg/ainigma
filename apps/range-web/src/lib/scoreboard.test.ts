@@ -35,6 +35,7 @@ function run(
     task_id: task,
     rank,
     status,
+    started_at: "2026-12-16T13:15:00.123456+01:00",
     max_points: task === taskId ? 100 : 50,
     points: rank === 1 ? 100 : 0,
   } as ScoreboardRun;
@@ -105,6 +106,9 @@ describe("live scoreboard data", () => {
   it.each([
     ["a different release", { release_id: "00000000-0000-4000-8000-000000000099" }],
     ["an unknown assignment", { task_id: "00000000-0000-4000-8000-000000000099" }],
+    ["a missing start time", { started_at: undefined }],
+    ["an invalid start time", { started_at: "2026-13-16T12:15:00Z" }],
+    ["a start time without a timezone", { started_at: "2026-12-16T12:15:00" }],
     ["the wrong point ceiling", { max_points: 999 }],
     ["a running row in ranked results", { status: "running" }],
     ["a cancelled row in ranked results", { status: "cancelled" }],

@@ -1,6 +1,6 @@
 import type { components } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
-import { ingressLimitSummary } from "./evaluation-draft.ts";
+import { ingressLimitSummary, orderedTasks } from "./evaluation-targets.ts";
 
 type Task = components["schemas"]["VersionedTask"];
 
@@ -21,6 +21,20 @@ function task(overrides: Partial<Task> = {}): Task {
     ...overrides,
   };
 }
+
+describe("copied benchmarks", () => {
+  const tasks = ["a", "b", "c"].map((task_id) => task({ task_id }));
+
+  it("keeps historical trial order across variants and repeated attempts", () => {
+    const selection = new Set(["c", "c", "a", "a", "c", "a"]);
+    expect(orderedTasks(tasks, selection)?.map((item) => item.task_id)).toEqual(["c", "a", "b"]);
+    expect(orderedTasks(tasks)).toEqual(tasks);
+  });
+
+  it("does not substitute a different challenge when a target is missing", () => {
+    expect(orderedTasks(tasks, new Set(["a", "missing"]))).toBeUndefined();
+  });
+});
 
 describe("ingress limit summary", () => {
   it("renders every effective rate limit", () => {

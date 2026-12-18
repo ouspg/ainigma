@@ -80,6 +80,11 @@ export function historyRow(item: Summary) {
     routeLink("#evaluations/" + item.evaluation_id, timestamp(item.created_at)),
     stateLabel(item.status),
   );
+  const models = document.createElement("p");
+  models.className = "evaluation-engine";
+  models.textContent = item.configurations
+    .map(({ model, harness }) => model + " · " + harness)
+    .join("  /  ");
   const summary = document.createElement("p");
   summary.className = "hint";
   const challenges = item.max_parallel_challenges;
@@ -88,7 +93,7 @@ export function historyRow(item: Summary) {
     `${count(item.finished_count)} / ${count(item.trial_count)} trials finished · ` +
     `Up to ${count(challenges)} ${challenges === 1 ? "challenge" : "challenges"} and ` +
     `${count(repetitions)} ${repetitions === 1 ? "repetition" : "repetitions"} per challenge at a time`;
-  row.append(header, summary);
+  row.append(header, models, summary);
   return row;
 }
 

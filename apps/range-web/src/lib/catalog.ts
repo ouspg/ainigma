@@ -1,13 +1,14 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
 
-import { chatgptProviderId, createDraft, type Draft } from "./chat-draft.ts";
-import type { ChatOption } from "./chat-intents.ts";
+import { chatgptProviderId } from "./chat-draft.ts";
 import { setupChat } from "./chat.ts";
 import { isCatalogContinueUrl } from "./catalog-connection.ts";
 import { setupConnectionFields } from "./catalog-connection-fields.ts";
 import { setupModelSettings } from "./catalog-model-settings.ts";
+import { setupCatalogPicker } from "./catalog-picker.ts";
 import { parseCodexAuthInput } from "./codex-auth.ts";
 import { controls as formControls, element, form, input, message, required } from "./dom.ts";
+import type { Configuration } from "./evaluation-plan.ts";
 import { timestamp, type View } from "./format.ts";
 import { apiError, type Mutate, type Read } from "./operations.ts";
 
@@ -190,47 +191,24 @@ function providerCard(provider: Provider, connection?: HTMLElement) {
   return card;
 }
 
-function updateSelect(
-  control: HTMLSelectElement,
-  choices: readonly ChatOption[],
-  placeholder: string,
-  selected = "",
-) {
-  if (
-    control.options[0]?.text !== placeholder ||
-    control.length !== choices.length + 1 ||
-    choices.some(({ ref }, index) => control.options[index + 1]?.value !== ref)
-  ) {
-    const prompt = new Option(placeholder, "");
-    prompt.disabled = true;
-    control.replaceChildren(prompt, ...choices.map(({ label, ref }) => new Option(label, ref)));
-  }
-  control.value = selected;
-  control.disabled = choices.length === 0;
-}
-
 export function setupCatalog(
   api: ReturnType<typeof createRangeClient>,
   read: Read,
   mutate: Mutate,
   signedIn: () => boolean,
 ) {
+  const isOpen = () => window.location.hash === "#catalog";
+  const choosing = () => location.hash === "#evaluations";
+  const picker = setupCatalogPicker(
+    () => choosing() && signedIn(),
+    () => chat.cancel(),
+  );
   const chat = setupChat(
     (body, signal) => read((proof) => api.POST("/v1/catalog/chat", { ...proof, body }), signal),
     signedIn,
     () => void load(),
-    showSelection,
+    picker.showSelection,
   );
-  const undo = required("evaluation-undo", HTMLButtonElement);
-  const modelSelect = required("evaluation-model", HTMLSelectElement);
-  const harnessSelect = required("evaluation-harness", HTMLSelectElement);
-  const effortSelect = required("evaluation-effort", HTMLSelectElement);
-  const toolCallingSelect = required("evaluation-tool-calling", HTMLSelectElement);
-  const toolControls = [
-    ["http", required("evaluation-tool-http", HTMLInputElement)],
-    ["shell", required("evaluation-tool-shell", HTMLInputElement)],
-  ] as const;
-  const selectionStatus = element("evaluation-model-status");
   const endpointSection = element("compatible-section");
   const endpointProviders = element("compatible-providers");
   const endpointForm = form("compatible-form");
@@ -259,7 +237,6 @@ export function setupCatalog(
   let endpointCreationId: string | undefined;
   let keyProfile: EndpointProfile | undefined;
   let connectionProfile: { id: string; revision: EndpointProfile["revision"] } | undefined;
-  let onSelection: () => void = () => {};
   const refresh = required("refresh-catalog", HTMLButtonElement);
   const content = element("catalog-content");
   const observed = required("catalog-observed-at", HTMLTimeElement);
@@ -281,80 +258,7 @@ export function setupCatalog(
   let mutationBusy = false;
   let changingConnection = false;
 
-  let draft: Draft | undefined;
-  const isOpen = () => window.location.hash === "#catalog";
-  const choosing = () => location.hash === "#evaluations";
   const busy = () => mutationBusy || pending !== undefined;
-
-  // Evaluations and chat both operate on this one tab-local selection.
-  const controls = [
-    ["model", modelSelect],
-    ["harness", harnessSelect],
-    ["effort", effortSelect],
-    ["tool_calling", toolCallingSelect],
-  ] as const;
-  for (const [field, control] of controls) {
-    control.addEventListener("change", () => {
-      if (!draft || !choosing() || !signedIn()) return;
-      chat.cancel();
-      draft.choose(field, control.value);
-      showSelection();
-    });
-  }
-  for (const [tool, control] of toolControls) {
-    control.addEventListener("change", () => {
-      if (!draft || !choosing() || !signedIn()) return;
-      chat.cancel();
-      draft.setTool(tool, control.checked);
-      showSelection();
-    });
-  }
-
-  function showSelection() {
-    if (!draft) return;
-    undo.disabled = !draft.canUndo;
-    const choices = draft.choices();
-    updateSelect(
-      modelSelect,
-      choices.model,
-      choices.model.length ? "Choose a model" : "No models available",
-      draft.selected.model,
-    );
-    updateSelect(
-      harnessSelect,
-      choices.harness,
-      choices.harness.length ? "Choose a harness" : "No compatible harnesses",
-      draft.selected.harness,
-    );
-    updateSelect(
-      effortSelect,
-      choices.effort,
-      choices.effort.length ? "Choose a thinking level" : "Choose a model first",
-      draft.selected.effort,
-    );
-    updateSelect(
-      toolCallingSelect,
-      choices.tool_calling,
-      choices.tool_calling.length
-        ? "Choose a tool calling mode"
-        : draft.selected.model
-          ? "No tool calling modes"
-          : "Choose a model first",
-      draft.selected.tool_calling,
-    );
-    for (const [tool, control] of toolControls) control.checked = draft.tools.includes(tool);
-    selectionStatus.textContent = choices.model.length
-      ? ""
-      : "Connect a model provider to start an evaluation.";
-    onSelection();
-  }
-
-  undo.addEventListener("click", () => {
-    if (!draft || !choosing() || !signedIn()) return;
-    chat.cancel();
-    draft.undo();
-    showSelection();
-  });
 
   function syncControls() {
     const disabled = busy();
@@ -382,21 +286,14 @@ export function setupCatalog(
     syncControls();
   }
 
-  function clearContent() {
-    draft = undefined;
+  function clearContent(preserveSelection: boolean) {
     chat.setOptions("loading");
-    undo.disabled = true;
     content.hidden = true;
-    for (const [, control] of controls) {
-      control.replaceChildren();
-      control.disabled = true;
-    }
     endpointSection.hidden = true;
     endpointProviders.replaceChildren();
     endpointKey.value = "";
     createConnectionFields.clearValues();
-    selectionStatus.textContent = "";
-    onSelection();
+    picker.clear(preserveSelection);
     observed.removeAttribute("datetime");
     observed.textContent = "";
     harnesses.replaceChildren();
@@ -437,7 +334,7 @@ export function setupCatalog(
     message("catalog-connection-message", "");
     message("compatible-message", "");
     message("catalog-message", "");
-    clearContent();
+    clearContent(false);
     chat.reset();
   }
 
@@ -453,7 +350,7 @@ export function setupCatalog(
       pending = undefined;
       syncControls();
     }
-    if (!draft && (section === "catalog" || section === "evaluations" || chat.isOpen()))
+    if (!picker.getDraft() && (section === "catalog" || section === "evaluations" || chat.isOpen()))
       void load();
   }
 
@@ -464,9 +361,9 @@ export function setupCatalog(
     const controller = new AbortController();
     const isCurrent = () => pending === controller && signedIn();
     pending = controller;
-    clearContent();
+    clearContent(true);
     message("catalog-message", "Loading catalog…");
-    selectionStatus.textContent = "Loading models…";
+    picker.setStatus("Loading models…");
     try {
       const result = await read((proof) => api.GET("/v1/catalog", proof), controller.signal);
       if (!isCurrent() || !result) return;
@@ -479,7 +376,7 @@ export function setupCatalog(
       const providerById = new Map(catalog.providers.map((provider) => [provider.id, provider]));
       const chatgpt = ownerManaged ? providerById.get(chatgptProviderId) : undefined;
       managed = ownerManaged ? { status: chatgpt?.status } : undefined;
-      draft = createDraft(catalog);
+      const draft = picker.setCatalog(catalog);
       chat.setOptions({ draft, managed: ownerManaged });
       const profiles = new Map(
         catalog.profiles?.map((profile) => [`compatible-${profile.id}`, profile]),
@@ -512,7 +409,7 @@ export function setupCatalog(
       empty.textContent = endpointCards.length
         ? "No other providers are configured."
         : "No providers are configured.";
-      showSelection();
+      picker.showSelection();
       content.hidden = false;
       message("catalog-message", "");
     } catch {
@@ -521,8 +418,8 @@ export function setupCatalog(
     } finally {
       if (pending === controller) {
         pending = undefined;
-        if (!draft) {
-          selectionStatus.textContent = "Models unavailable. Refresh options to try again.";
+        if (!picker.getDraft()) {
+          picker.setStatus("Models unavailable. Refresh options to try again.");
           chat.setOptions("unavailable");
         }
         syncControls();
@@ -614,7 +511,7 @@ export function setupCatalog(
           message("compatible-message", confirmation, "success");
           element("compatible-message").focus();
         }
-        clearContent();
+        clearContent(body.action === "refresh");
         void load();
       },
       "Endpoint not found.",
@@ -761,6 +658,7 @@ export function setupCatalog(
       (proof) => api.POST("/v1/catalog/connection", { ...proof, body: { action: "import", auth } }),
       (_result, stillOnView) => {
         changingConnection = false;
+        clearContent(false);
         if (!stillOnView) return void load();
         clearImport();
         message(
@@ -790,7 +688,7 @@ export function setupCatalog(
   function changeConnection(action: Action) {
     if (!managed || busy() || !isOpen() || !signedIn()) return;
     changingConnection = true;
-    clearContent();
+    clearContent(action === "refresh");
     void mutate(
       "catalog-connection",
       (proof) => api.POST("/v1/catalog/connection", { ...proof, body: { action } }),
@@ -882,9 +780,11 @@ export function setupCatalog(
     visit,
     reset,
     setBusy,
-    getDraft: () => draft,
-    onSelection(callback: () => void) {
-      onSelection = callback;
+    getDraft: picker.getDraft,
+    onSelection: picker.onSelection,
+    restoreSelection(configuration: Configuration | undefined) {
+      if (configuration && !signedIn()) return false;
+      return picker.restoreSelection(configuration);
     },
   };
 }

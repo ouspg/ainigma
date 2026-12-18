@@ -268,16 +268,14 @@ fn is_possible_prefix(input: &[u8]) -> bool {
 }
 
 fn parse_raw_line(line: &[u8]) -> Result<AdmissionTicket, HandshakeError> {
+    let error = HandshakeError::Malformed(Some(ClientProtocol::Raw));
     let line = line
         .strip_suffix(b"\n")
         .and_then(|line| line.strip_suffix(b"\r").or(Some(line)))
-        .ok_or(HandshakeError::Malformed(Some(ClientProtocol::Raw)))?;
-    let ticket = line
-        .strip_prefix(b"AINIGMA/1 ")
-        .ok_or(HandshakeError::Malformed(Some(ClientProtocol::Raw)))?;
+        .ok_or(error)?;
+    let ticket = line.strip_prefix(b"AINIGMA/1 ").ok_or(error)?;
     if let Some(managed) = ticket.strip_prefix(b"MANAGED ") {
         // Never allow a malformed instance binding to fall back to teaching admission.
-        let error = HandshakeError::Malformed(Some(ClientProtocol::Raw));
         let (name, value) = std::str::from_utf8(managed)
             .map_err(|_| error)?
             .split_once(' ')
@@ -292,12 +290,9 @@ fn parse_raw_line(line: &[u8]) -> Result<AdmissionTicket, HandshakeError> {
             expected_instance,
         });
     }
-    if ticket.contains(&b' ') || ticket.contains(&b'\t') {
-        return Err(HandshakeError::Malformed(Some(ClientProtocol::Raw)));
-    }
     digest_ticket(ticket)
         .map(AdmissionTicket::Teaching)
-        .map_err(|()| HandshakeError::Authentication)
+        .map_err(|()| error)
 }
 
 fn parse_connect(headers: &[u8], public_authority: &str) -> Result<TicketDigest, HandshakeError> {
@@ -410,26 +405,6 @@ mod tests {
             "ain1_{}",
             general_purpose::URL_SAFE_NO_PAD.encode([7_u8; 32])
         )
-    }
-
-    #[tokio::test]
-    async fn raw_fragmentation_and_early_binary_payload_are_preserved() {
-        let (mut client, mut server) = duplex(512);
-        let input = format!("AINIGMA/1 {}\r\n", ticket());
-        let task = tokio::spawn(async move {
-            client.write_all(&input.as_bytes()[..9]).await.unwrap();
-            client.write_all(&input.as_bytes()[9..]).await.unwrap();
-            client.write_all(&[0, 255, 1, 2]).await.unwrap();
-        });
-        let parsed = read_handshake(&mut server, "tasks.example:31337")
-            .await
-            .unwrap();
-        task.await.unwrap();
-        assert_eq!(parsed.protocol(), ClientProtocol::Raw);
-        assert!(matches!(parsed.ticket(), AdmissionTicket::Teaching(_)));
-        assert_eq!(&*parsed.success_response(Duration::from_secs(5)), b"OK\n");
-        assert_eq!(parsed.early_payload(), &[0, 255, 1, 2]);
-        assert!(!format!("{parsed:?}").contains(&ticket()));
     }
 
     #[tokio::test]

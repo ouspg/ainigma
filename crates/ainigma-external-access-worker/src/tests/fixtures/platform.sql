@@ -40,7 +40,7 @@
 --   owner_auth_user_id the owner auth user ID (the approver of the requests)
 --
 -- Examples:
---   'fake-durability-test'    the main offering with the scenarios 1 to 22
+--   'fake-durability-test'    the main offering with the scenarios 1 to 23
 --   'fake-durability-orch-N'  one offering for each webhook orchestration test
 --   'fake-durability-multi-N' two offerings for one student (one group)
 --

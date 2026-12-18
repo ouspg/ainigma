@@ -5,7 +5,7 @@
 use super::{ListedSandbox, SandboxBackend, SandboxInstance, spec_label};
 use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec, WorkerError};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 #[derive(Clone, Default)]
@@ -22,7 +22,9 @@ struct Engine {
     fail_releases: bool,
     fail_deletes: bool,
     provision_delay: Duration,
+    provision_gate: Option<mpsc::Receiver<()>>,
     stop_delay: Duration,
+    stop_gate: Option<mpsc::Receiver<()>>,
     list_fails: bool,
     calls: Vec<String>,
 }
@@ -114,8 +116,20 @@ impl FakeEngine {
         self.lock().provision_delay = delay;
     }
 
+    pub(crate) fn pause_next_provision(&self) -> mpsc::Sender<()> {
+        let (resume, gate) = mpsc::channel();
+        self.lock().provision_gate = Some(gate);
+        resume
+    }
+
     pub(crate) fn delay_stops(&self, delay: Duration) {
         self.lock().stop_delay = delay;
+    }
+
+    pub(crate) fn pause_next_stop(&self) -> mpsc::Sender<()> {
+        let (resume, gate) = mpsc::channel();
+        self.lock().stop_gate = Some(gate);
+        resume
     }
 
     pub(crate) fn fail_lists(&self, fail: bool) {
@@ -215,6 +229,11 @@ impl SandboxInstance for FakeSandbox {
 
     fn provision(&self, spec: &SandboxSpec) -> Result<()> {
         self.record("provision");
+        let gate = self.engine.lock().provision_gate.take();
+        if let Some(gate) = gate {
+            gate.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| simulated("test did not resume the provision"))?;
+        }
         let delay = self.engine.lock().provision_delay;
         std::thread::sleep(delay);
         let mut engine = self.engine.lock();
@@ -244,6 +263,11 @@ impl SandboxInstance for FakeSandbox {
 
     fn stop(&self) -> Result<()> {
         self.record("stop");
+        let gate = self.engine.lock().stop_gate.take();
+        if let Some(gate) = gate {
+            gate.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| simulated("test did not resume the stop"))?;
+        }
         let delay = self.engine.lock().stop_delay;
         std::thread::sleep(delay);
         let mut engine = self.engine.lock();

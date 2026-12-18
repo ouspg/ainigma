@@ -138,6 +138,7 @@ struct State {
     invitations: Vec<Invitation>,
     members: HashMap<String, String>,
     repositories: Vec<FakeRepository>,
+    next_repository_redirect: Option<String>,
     template: Option<Template>,
     failures: HashMap<&'static str, Failure>,
     calls: Vec<String>,
@@ -166,6 +167,7 @@ impl Default for State {
             invitations: Vec::new(),
             members: HashMap::new(),
             repositories: Vec::new(),
+            next_repository_redirect: None,
             template: Some(Template {
                 owner: "fake-templates".to_owned(),
                 name: "fake-submission-template".to_owned(),
@@ -430,6 +432,11 @@ impl FakePlatform {
     }
 
     // --- failure injection ---
+
+    /// Resolve the next requested name to a different provider repository.
+    pub(super) fn redirect_next_repository(&self, name: &str) {
+        self.state().next_repository_redirect = Some(name.to_owned());
+    }
 
     /// Fail the next call of the operation once, then clear.
     pub(super) fn fail_next(&self, operation: &'static str, error: ProviderError) {
@@ -854,6 +861,8 @@ impl ExternalPlatform for FakePlatform {
             return Err(error);
         }
 
+        let redirect = state.next_repository_redirect.take();
+        let repository_name = redirect.as_deref().unwrap_or(repository_name);
         let repository = if let Some(existing) = state
             .repositories
             .iter()

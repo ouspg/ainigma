@@ -117,3 +117,60 @@ await test(
     await call("revoke", { key_id });
   },
 );
+
+await test(
+  "operators can follow evaluation history across a full page without skipping or repeating plans",
+  { timeout: 60_000 },
+  async (t) => {
+    const { call } = await loginOperator();
+    const release = await publishFixture(call);
+    const { agent_id } = await call("agents", { name: "history-" + randomUUID() });
+    const created = [];
+    t.after(async () => {
+      for (const evaluation_id of created) await call("evaluations/delete", { evaluation_id });
+      await call("agents/disable", { agent_id });
+      await call("logout", {});
+    });
+
+    const plan = {
+      agent_id,
+      release_id: release.release_id,
+      task_ids: [taskId(release, "fixture-answer")],
+      configurations: [
+        {
+          provider: "chatgpt",
+          model: "test-model",
+          harness: "ainigma-acp-v2",
+          tool_calling: "openai_chat",
+          repetitions: 1,
+          timeout_seconds: 60,
+        },
+      ],
+    };
+    for (let n = 0; n < 31; n++) {
+      const request = { ...plan, request_id: randomUUID() };
+      const queued = await call("evaluations", request);
+      created.push(queued.evaluation_id);
+      if (n === 0) {
+        assert.deepEqual(await call("evaluations", request), queued);
+        await call("evaluations/cancel", queued);
+      }
+    }
+
+    const first = await call("evaluations");
+    assertPublic(first);
+    assert.equal(first.evaluations.length, 30);
+    assert.equal(first.next_after, first.evaluations.at(-1).evaluation_id);
+    const second = await call("evaluations?after=" + first.next_after);
+    assertPublic(second);
+    const rows = [...first.evaluations, ...second.evaluations].filter(
+      (row) => row.agent_id === agent_id,
+    );
+    assert.deepEqual(
+      rows.map((row) => row.evaluation_id),
+      created.toReversed(),
+    );
+    assert.equal(rows.at(-1).status, "cancelled");
+    await rejectApi(call, "evaluations?after=" + randomUUID(), undefined, 404, "not_found");
+  },
+);

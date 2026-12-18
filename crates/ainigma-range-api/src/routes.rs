@@ -200,15 +200,17 @@ fn allows_query(request: &Request) -> bool {
     let path = request.uri().path();
     path == "/"
         || (request.method() == Method::GET
-            && (matches!(path, "/v1/agents" | "/v1/releases" | "/v1/challenges")
-                || path
-                    .strip_prefix("/v1/runs/")
-                    .and_then(|path| {
-                        path.strip_suffix("/evidence")
-                            .or_else(|| path.strip_suffix("/stream"))
-                            .or_else(|| path.strip_suffix("/telemetry"))
-                    })
-                    .is_some_and(|id| canonical_uuid(id).is_ok())
+            && (matches!(
+                path,
+                "/v1/agents" | "/v1/releases" | "/v1/evaluations" | "/v1/challenges"
+            ) || path
+                .strip_prefix("/v1/runs/")
+                .and_then(|path| {
+                    path.strip_suffix("/evidence")
+                        .or_else(|| path.strip_suffix("/stream"))
+                        .or_else(|| path.strip_suffix("/telemetry"))
+                })
+                .is_some_and(|id| canonical_uuid(id).is_ok())
                 || path
                     .strip_prefix("/v1/agents/")
                     .is_some_and(|id| canonical_uuid(id).is_ok())))

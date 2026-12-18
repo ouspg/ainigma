@@ -5,7 +5,7 @@
 //! memory and rebuilds everything else from the engine when it starts: a
 //! running sandbox is adopted, one that does not run is `Died`. Nothing is
 //! written to disk, and a start or stop that a crash interrupted is never
-//! resumed: the database hands that work out again, and [`crate::launch`]/[`stop`]
+//! resumed: the database hands that work out again, and [`crate::launch`]/[`crate::stop`]
 //! redo it from what the engine shows.
 //!
 //! Every engine call runs on a background thread: one per operation, plus
@@ -17,11 +17,12 @@
 use crate::config::{InstanceId, LabId, SandboxRuntime, SandboxSpec};
 use crate::error::{Result, WorkerError};
 use crate::fleet::{SandboxEvent, SandboxInfo, SandboxState};
-use crate::lifecycle::{StopPolicy, launch, stop};
+use crate::lifecycle::{StopPolicy, launch, stop_with_cleanup};
 use crate::port_allocator::PortAllocator;
 use crate::sandbox::{ListedSandbox, SandboxBackend, backend_for};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -193,8 +194,7 @@ enum Completion {
     Stopped {
         name: InstanceId,
         op: u64,
-        remove: bool,
-        result: Result<()>,
+        result: Result<bool>,
     },
     Observed {
         seq: u64,
@@ -216,6 +216,10 @@ pub struct SandboxSupervisor {
     sandboxes: BTreeMap<InstanceId, Entry>,
     unadopted: HashMap<InstanceId, UnadoptedLab>,
     abandoned: HashMap<u64, Abandoned>,
+    /// Also revokes pending storage deletions on background threads.
+    fenced: Arc<AtomicBool>,
+    /// Fence stops that cannot run until the last launch of that name returns.
+    fence_stops: BTreeSet<InstanceId>,
     observing: bool,
     seq: u64,
     ops_tx: Sender<Completion>,
@@ -270,6 +274,8 @@ impl SandboxSupervisor {
                 })
                 .collect(),
             abandoned: HashMap::new(),
+            fenced: Arc::default(),
+            fence_stops: BTreeSet::new(),
             observing: false,
             seq: 0,
             ops_tx,
@@ -433,11 +439,37 @@ impl SandboxSupervisor {
         Ok(infos)
     }
 
-    /// Whether a stop is still in flight.
+    /// Whether a stop is in flight or waiting for a launch to finish.
     pub fn stopping(&self) -> bool {
-        self.sandboxes
-            .values()
-            .any(|entry| matches!(entry, Entry::Stopping { .. }))
+        !self.fence_stops.is_empty()
+            || self
+                .sandboxes
+                .values()
+                .any(|entry| matches!(entry, Entry::Stopping { .. }))
+    }
+
+    /// A managed sandbox with an unreadable label cannot be adopted. Check
+    /// the engine too, without letting a hung list call block shutdown.
+    pub(crate) fn confirm_stopped(&self, deadline: Instant) -> std::result::Result<(), String> {
+        if let Some(name) = self.sandboxes.keys().next() {
+            return Err(format!("no stop confirmation for {name}"));
+        }
+        let backend = Arc::clone(&self.backend);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(backend.list());
+        });
+        let inventory = rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| format!("could not confirm final sandbox inventory: {error}"))?
+            .map_err(|error| error.to_string())?;
+        if let Some(sandbox) = inventory
+            .iter()
+            .find(|sandbox| sandbox.running != Some(false))
+        {
+            return Err(format!("engine could not confirm stop of {}", sandbox.name));
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------------
@@ -507,39 +539,50 @@ impl SandboxSupervisor {
     /// never depends on this process having seen the sandbox.
     pub fn remove(&mut self, name: &InstanceId) -> Result<()> {
         self.ensure_idle(name)?;
+        if !self.stop_if_settled(name, true) {
+            return Err(busy_error(name));
+        }
         self.unadopted.remove(name);
+        Ok(())
+    }
+
+    fn stop_if_settled(&mut self, name: &InstanceId, remove: bool) -> bool {
         let known = match self.sandboxes.remove(name) {
             None => None,
             Some(Entry::Running { spec, ready, .. }) => Some((spec, Settled::Running { ready })),
             Some(Entry::Died { spec }) => Some((spec, Settled::Died)),
             Some(busy) => {
                 self.sandboxes.insert(name.clone(), busy);
-                return Err(busy_error(name));
+                return false;
             }
         };
-        self.spawn_stop(name.clone(), known, true);
-        Ok(())
+        self.spawn_stop(name.clone(), known, remove);
+        true
     }
 
     /// Stop every sandbox but keep its disk, for a process that lost its
     /// fence: the stopped sandboxes stay listed, so the next worker reports
-    /// them as dead labs.
+    /// them as dead labs. A launch can still create a sandbox after its
+    /// provisioning timeout. Only a stop after that launch returns counts.
     pub fn stop_all(&mut self) {
-        let settled: Vec<InstanceId> = self
-            .sandboxes
-            .iter()
-            .filter(|(_, entry)| matches!(entry, Entry::Running { .. } | Entry::Died { .. }))
-            .map(|(name, _)| name.clone())
-            .collect();
-        for name in settled {
-            let known = match self.sandboxes.remove(&name) {
-                Some(Entry::Running { spec, ready, .. }) => {
-                    Some((spec, Settled::Running { ready }))
-                }
-                Some(Entry::Died { spec }) => Some((spec, Settled::Died)),
-                _ => None,
-            };
-            self.spawn_stop(name, known, false);
+        self.fenced.store(true, Ordering::Release);
+        for (name, entry) in &self.sandboxes {
+            if !matches!(entry, Entry::Stopping { .. }) {
+                self.fence_stops.insert(name.clone());
+            }
+        }
+        self.fence_stops
+            .extend(self.abandoned.values().map(|op| op.name.clone()));
+        self.dispatch_fence_stops();
+    }
+
+    fn dispatch_fence_stops(&mut self) {
+        for name in std::mem::take(&mut self.fence_stops) {
+            if self.abandoned.values().any(|op| op.name == name)
+                || !self.stop_if_settled(&name, false)
+            {
+                self.fence_stops.insert(name);
+            }
         }
     }
 
@@ -578,12 +621,9 @@ impl SandboxSupervisor {
                 Completion::Launched { name, op, result } => {
                     self.apply_launch(name, op, result, &mut events)
                 }
-                Completion::Stopped {
-                    name,
-                    op,
-                    remove,
-                    result,
-                } => self.apply_stop(name, op, remove, result, &mut events),
+                Completion::Stopped { name, op, result } => {
+                    self.apply_stop(name, op, result, &mut events)
+                }
                 Completion::Observed { seq, result } => {
                     self.apply_observation(seq, result);
                     for lab in self.dead_labs() {
@@ -593,6 +633,7 @@ impl SandboxSupervisor {
             }
         }
         self.resolve_overdue(&mut events);
+        self.dispatch_fence_stops();
         events
     }
 
@@ -610,6 +651,10 @@ impl SandboxSupervisor {
         if let Some(abandoned) = self.abandoned.remove(&op) {
             if let Some(port) = abandoned.port {
                 self.ports.free(port);
+            }
+            if self.fence_stops.contains(&name) {
+                // The fence stop handles the late boot and keeps its disk.
+                return;
             }
             // A start that finished after its deadline may have booted a
             // sandbox nothing tracks as running: remove it.
@@ -685,8 +730,7 @@ impl SandboxSupervisor {
         &mut self,
         name: InstanceId,
         op: u64,
-        remove: bool,
-        result: Result<()>,
+        result: Result<bool>,
         events: &mut Vec<SandboxEvent>,
     ) {
         // A stop resolved by its deadline was already reverted; the engine
@@ -698,13 +742,13 @@ impl SandboxSupervisor {
             return;
         };
         match result {
-            Ok(()) => {
+            Ok(removed) => {
                 if let Some((spec, Settled::Running { .. })) = &known
                     && let Some(port) = spec.host_port()
                 {
                     self.ports.free(port);
                 }
-                events.push(if remove {
+                events.push(if removed {
                     SandboxEvent::Removed { instance_id: name }
                 } else {
                     SandboxEvent::Stopped { instance_id: name }
@@ -823,10 +867,12 @@ impl SandboxSupervisor {
         known: Option<(SandboxSpec, Settled)>,
         remove: bool,
     ) {
-        // Only a running sandbox still holds its port; a dead one released it
-        // and another sandbox may use it now.
+        // Normal removal must not check a port since reassigned to another
+        // sandbox. During fencing all ports must close, even for a late boot
+        // whose original reservation expired before we lost the fence.
         let host_port = match &known {
             Some((spec, Settled::Running { .. })) => spec.host_port(),
+            Some((spec, Settled::Died)) if !remove => spec.host_port(),
             _ => None,
         };
         let op = self.new_op(2 * self.config.stop_policy.confirm_timeout);
@@ -836,12 +882,15 @@ impl SandboxSupervisor {
             self.config.stop_policy,
         );
         let thread_name = name.clone();
+        let fenced = Arc::clone(&self.fenced);
         std::thread::spawn(move || {
-            let result = stop(backend.as_ref(), &thread_name, host_port, policy, remove);
+            let result =
+                stop_with_cleanup(backend.as_ref(), &thread_name, host_port, policy, || {
+                    remove && !fenced.load(Ordering::Acquire)
+                });
             let _ = tx.send(Completion::Stopped {
                 name: thread_name,
                 op: op.id,
-                remove,
                 result,
             });
         });
@@ -850,13 +899,15 @@ impl SandboxSupervisor {
 
     /// Refuse a second operation on a sandbox whose last one is still out.
     fn ensure_idle(&self, name: &InstanceId) -> Result<()> {
-        let busy = matches!(
-            self.sandboxes.get(name),
-            Some(Entry::Starting { .. } | Entry::Stopping { .. })
-        ) || self
-            .abandoned
-            .values()
-            .any(|abandoned| &abandoned.name == name && abandoned.holds());
+        let busy = self.fenced.load(Ordering::Acquire)
+            || matches!(
+                self.sandboxes.get(name),
+                Some(Entry::Starting { .. } | Entry::Stopping { .. })
+            )
+            || self
+                .abandoned
+                .values()
+                .any(|abandoned| &abandoned.name == name && abandoned.holds());
         if busy {
             return Err(busy_error(name));
         }
@@ -1468,6 +1519,45 @@ mod tests {
             [SandboxEvent::Removed { .. }]
         ));
         assert!(!engine.exists(&name));
+    }
+
+    #[test]
+    fn fence_loss_revokes_an_in_flight_removal_before_disk_deletion() {
+        let engine = FakeEngine::default();
+        let spec = lab_spec(1);
+        let name = spec.instance_id();
+        engine.insert(&spec, true);
+        let mut supervisor = supervisor(&engine);
+        let resume = engine.pause_next_stop();
+        supervisor.remove(&name).unwrap();
+        supervisor.stop_all();
+        resume.send(()).unwrap();
+        assert!(matches!(
+            settle(&mut supervisor).as_slice(),
+            [SandboxEvent::Stopped { .. }]
+        ));
+        assert!(engine.exists(&name) && !engine.running(&name));
+        assert_eq!(engine.count("delete", &name), 0);
+    }
+
+    #[test]
+    fn a_fence_stop_checks_the_port_even_after_releasing_its_reservation() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let engine = FakeEngine::default();
+        let spec = with_service(lab_spec(1), Some(port));
+        engine.insert(&spec, false);
+        let mut supervisor = supervisor(&engine);
+        assert_eq!(
+            supervisor.state(&spec.instance_id()),
+            Some(SandboxState::Died)
+        );
+        supervisor.stop_all();
+        assert!(matches!(
+            settle(&mut supervisor).as_slice(),
+            [SandboxEvent::StopFailed { .. }]
+        ));
+        assert!(engine.exists(&spec.instance_id()));
     }
 
     #[test]

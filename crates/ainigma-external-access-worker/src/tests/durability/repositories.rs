@@ -298,16 +298,14 @@ async fn rate_limited_platform_stops_claiming_work() {
         "the platform is paused until the deadline"
     );
 
-    // While the pause is active: no claims, no provider calls.
+    // The failed job is already in backoff. A different job is eligible now.
+    let (_, queued_profile_id) = profile(&h.admin, OFFERING_KEY, 23).await;
+    refresh_check(&h.admin, offering_id, queued_profile_id).await;
     let provider_calls_before = fake.calls().len();
-    let summary = provision_repositories(
-        &h.worker,
-        &fake.restart(),
-        Some(offering_id),
-        Some(profile_id),
-    )
-    .await
-    .expect("paused provisioning pass");
+    let summary =
+        provision_repositories(&h.worker, &fake, Some(offering_id), Some(queued_profile_id))
+            .await
+            .expect("paused provisioning pass");
     assert_eq!(
         summary.ready + summary.failed,
         0,
@@ -318,6 +316,23 @@ async fn rate_limited_platform_stops_claiming_work() {
         provider_calls_before,
         "no provider call happens while paused"
     );
+    let queued = job_state(&h.admin, offering_id, queued_profile_id).await;
+    assert_eq!(queued.state, "queued");
+    assert_eq!(queued.attempt_count, 0);
+
+    // An unpaused worker can provision that job immediately.
+    let recovered = fixture_platform(OFFERING_KEY);
+    let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 23);
+    recovered.add_member(&external_user_id, &user_handle);
+    let summary = provision_repositories(
+        &h.worker,
+        &recovered,
+        Some(offering_id),
+        Some(queued_profile_id),
+    )
+    .await
+    .expect("unpaused provisioning pass");
+    assert_eq!(summary.ready, 1);
 }
 
 /// Completing a repository job is idempotent for the same binding,
@@ -334,30 +349,36 @@ async fn repository_completion_is_idempotent_and_lease_bound() {
     let expected_repository_name = repository_name(&user_handle);
     let provider_repository_id = fake_repository_id(&expected_repository_name);
     let (_group_id, group_handle) = fixture_group(OFFERING_KEY);
-    let (template_owner, template_name) = fixture_template(OFFERING_KEY);
     let provider_repository_url = fake_repository_url(&group_handle, &expected_repository_name);
 
-    // Provision to ready.
-    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
-        .await
-        .expect("provisioning pass");
-    assert_eq!(summary.ready, 1);
+    // The database independently rejects a wrong name under a valid lease.
+    let completion = database::claim_repository_job(
+        &h.worker,
+        &fixture_provider_kind(OFFERING_KEY),
+        Some(offering_id),
+        Some(profile_id),
+    )
+    .await
+    .expect("claim")
+    .expect("the fixture job is claimable");
+    let error = database::complete_repository_job(
+        &h.worker,
+        &completion,
+        &provider_repository_id,
+        &format!("{expected_repository_name}-renamed"),
+        &provider_repository_url,
+    )
+    .await
+    .expect_err("a different name is rejected");
+    assert!(error.to_string().contains("repository_name_mismatch"));
+
+    assert!(
+        provision_repository(&h.worker, &fake, &completion)
+            .await
+            .expect("the correct binding completes under the same lease")
+    );
 
     // A duplicate completion with the same binding is a no-op.
-    let completion = database::RepositoryJob {
-        offering_id,
-        profile_id,
-        offering_key: OFFERING_KEY.to_owned(),
-        provider_kind: fixture_provider_kind(OFFERING_KEY),
-        provider_issuer: fixture_issuer(OFFERING_KEY),
-        external_group_handle: group_handle.clone(),
-        repository_template_owner: template_owner,
-        repository_template_name: template_name,
-        repository_name: Some(expected_repository_name.clone()),
-        external_user_handle: Some(user_handle.clone()),
-        external_user_id: external_user_id.clone(),
-        lease_token: Uuid::new_v4(),
-    };
     database::complete_repository_job(
         &h.worker,
         &completion,
@@ -652,21 +673,17 @@ async fn collaborator_grant_failure_after_repository_creation_is_retried() {
     assert_eq!(fake.repository_count(), 1);
 }
 
-/// The provider returned a repository, but it does not match the durable
-/// repository name bound to the job (for example after a concurrent rename).
-/// The completion is rejected as retryable instead of recording a wrong
-/// binding.
+/// A provider redirect to a different repository must block the job before
+/// the worker grants access or records a binding.
 #[tokio::test]
 #[ignore = "requires a disposable local Supabase database"]
-async fn completion_name_mismatch_after_provider_success_is_retryable() {
+async fn provider_name_mismatch_blocks_the_job_before_grant_or_binding() {
     let h = harness().await;
     let (offering_id, profile_id) = profile(&h.admin, OFFERING_KEY, 20).await;
     refresh_check(&h.admin, offering_id, profile_id).await;
     let fake = fixture_platform(OFFERING_KEY);
     let (external_user_id, user_handle) = fixture_external_identity(OFFERING_KEY, 20);
     fake.add_member(&external_user_id, &user_handle);
-    let expected_repository_name = repository_name(&user_handle);
-
     let claimed_job = database::claim_repository_job(
         &h.worker,
         &fixture_provider_kind(OFFERING_KEY),
@@ -676,36 +693,25 @@ async fn completion_name_mismatch_after_provider_success_is_retryable() {
     .await
     .expect("claim")
     .expect("the fixture job is claimable");
-    let mismatched_repository_name = format!("{expected_repository_name}-mismatched");
-    let mut mismatched_job = claimed_job.clone();
-    mismatched_job.repository_name = Some(mismatched_repository_name.clone());
+    let requested = claimed_job
+        .repository_name
+        .as_deref()
+        .expect("claimed name");
+    let redirected = format!("{requested}-renamed");
+    fake.redirect_next_repository(&redirected);
 
-    let recorded = provision_repository(&h.worker, &fake, &mismatched_job)
+    let recorded = provision_repository(&h.worker, &fake, &claimed_job)
         .await
-        .expect("the completion failure must be recorded");
-    assert!(!recorded, "the completion is recorded as failed");
-    assert!(fake.has_repository(&mismatched_repository_name));
+        .expect("the name mismatch must be recorded");
+    assert!(!recorded);
+    assert!(fake.has_repository(&redirected));
+    assert_eq!(fake.call_count(op::GRANT_MAINTAIN), 0);
     let job = job_state(&h.admin, offering_id, profile_id).await;
-    assert_eq!(job.state, "retry_wait");
-    assert_eq!(
-        job.last_error.as_deref(),
-        Some("repository_completion_failed")
-    );
-    assert!(
-        job.next_attempt_in.expect("backoff deadline") >= 0,
-        "the job remains retryable"
-    );
-
-    // The retry uses the durable name and completes.
-    expire_repository_lease(&h.admin, offering_id, profile_id).await;
-    let summary = provision_repositories(&h.worker, &fake, Some(offering_id), Some(profile_id))
-        .await
-        .expect("retry provisioning pass");
-    assert_eq!(summary.ready, 1);
-    let job = job_state(&h.admin, offering_id, profile_id).await;
-    assert_eq!(job.state, "ready");
-    assert_eq!(job.attempt_count, 2);
-    assert!(fake.has_repository(&expected_repository_name));
+    assert_eq!(job.state, "blocked");
+    assert_eq!(job.last_error.as_deref(), Some("repository_name_mismatch"));
+    assert_eq!(job.external_repository_id, None);
+    assert_eq!(job.external_repository_url, None);
+    assert_eq!(job.next_attempt_in, None);
 }
 
 /// A repository job for a provider instance the worker does not support is

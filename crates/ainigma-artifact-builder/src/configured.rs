@@ -617,7 +617,10 @@ fn verify_generation_image(digest: &str, job: &Job, abort: &AtomicBool) -> Resul
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let (status, captured) = run_build_command(command, abort, Duration::from_secs(15))?;
-    if !status.success() || !generation_image_matches(&captured, digest, job) {
+    if !status.success()
+        || captured.len() > ENTRYPOINT_OUTPUT_LIMIT
+        || !generation_image_matches(&captured, digest, job)
+    {
         return Err("instance image does not match the leased generation".into());
     }
     Ok(())
@@ -727,8 +730,10 @@ fn supervise_command(
                 };
                 busy = true;
                 captured.extend_from_slice(&buffer[..read]);
-                if captured.len() > ENTRYPOINT_OUTPUT_LIMIT {
-                    captured.drain(..captured.len() - ENTRYPOINT_OUTPUT_LIMIT);
+                // Keep one byte of context to distinguish a complete first line
+                // from a truncated line, including an exact-size capture.
+                if captured.len() > ENTRYPOINT_OUTPUT_LIMIT + 1 {
+                    captured.drain(..captured.len() - (ENTRYPOINT_OUTPUT_LIMIT + 1));
                 }
             }
         }
@@ -743,6 +748,16 @@ fn supervise_command(
 
 /// Redact every derived flag before output reaches the journal or database.
 fn captured_output(captured: &[u8], redactions: &[String]) -> String {
+    // A clipped flag can no longer match the exact redaction. Only emit
+    // complete lines from the start of the retained tail.
+    let captured = if captured.len() > ENTRYPOINT_OUTPUT_LIMIT {
+        captured
+            .splitn(2, |&byte| byte == b'\n')
+            .nth(1)
+            .unwrap_or_default()
+    } else {
+        captured
+    };
     let mut text = String::from_utf8_lossy(captured).into_owned();
     for flag in redactions {
         if !flag.is_empty() {
@@ -1516,21 +1531,50 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
     }
 
     #[test]
-    fn failed_entrypoint_output_is_captured_and_flags_are_redacted() {
-        let (_root, builder, cfg, job) =
-            fixture(ARTIFACT, "cat \"$AINIGMA_FLAGS_DIR/first\" >&2\nexit 3\n");
-        let error = builder
-            .build(&cfg, &job, &AtomicBool::new(false))
-            .err()
-            .unwrap();
-        assert!(error.contains("task entrypoint exited with"));
-        assert!(error.contains("flag{redacted}"), "{error}");
-        assert_eq!(
-            error.matches("flag{").count(),
-            error.matches("flag{redacted}").count(),
-            "a captured flag reached the terminal reason: {error}"
-        );
-        assert!(error.len() <= ENTRYPOINT_REASON_LINES * ENTRYPOINT_REASON_LINE_CHARS + 64);
+    fn failed_entrypoint_redacts_intact_and_clipped_flags_in_logs_and_failure_reason() {
+        // Register the error callsite before installing the test subscriber.
+        // Other tests can reach it concurrently with no subscriber.
+        let (_root, builder, cfg, job) = fixture(ARTIFACT, "echo warmup >&2\nexit 3\n");
+        assert!(builder.build(&cfg, &job, &AtomicBool::new(false)).is_err());
+
+        // Move the capture boundary through the flag prefix and into the answer.
+        for clipped in [0, 1, 5, 6] {
+            let suffix = "\nbuild failed\n";
+            let script = format!(
+                r#"flag=$(cat "$AINIGMA_FLAGS_DIR/first")
+printf '%s%*s{suffix}' "$flag" "$(({width} - ${{#flag}}))" '' >&2
+exit 3
+"#,
+                width = ENTRYPOINT_OUTPUT_LIMIT + clipped - suffix.len(),
+            );
+            let (root, builder, cfg, job) = fixture(ARTIFACT, &script);
+            let log = root.path().join("journal");
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(File::create(&log).unwrap())
+                .finish();
+            let error = tracing::subscriber::with_default(subscriber, || {
+                tracing::callsite::rebuild_interest_cache();
+                builder
+                    .build(&cfg, &job, &AtomicBool::new(false))
+                    .err()
+                    .unwrap()
+            });
+            let flag = fs::read_to_string(builder.scratch(&cfg.workdir, &job).join("flags/first"))
+                .unwrap();
+            let journal = fs::read_to_string(log).unwrap();
+            assert!(error.contains("task entrypoint exited with"));
+            assert!(error.len() <= ENTRYPOINT_REASON_LINES * ENTRYPOINT_REASON_LINE_CHARS + 64);
+            for (sink, output) in [("failure reason", &error), ("journal", &journal)] {
+                assert!(
+                    output.contains("build failed"),
+                    "lost diagnostic in {sink} with {clipped} bytes clipped ({} bytes)",
+                    output.len()
+                );
+                assert!(!output.contains(&flag[clipped..]));
+                assert_eq!(output.contains("flag{redacted}"), clipped == 0);
+            }
+        }
     }
 
     #[test]

@@ -438,8 +438,7 @@ pub async fn run_database_worker(
         return Ok(());
     };
     let mut listener = listener_with_retry(&config.database_url, &shutdown).await?;
-    let (supervisor, mut supervisor_events) =
-        SupervisorThread::spawn(supervisor, Arc::clone(&shutdown))?;
+    let (supervisor, mut supervisor_events) = SupervisorThread::spawn(supervisor)?;
     let (ingress_failure_tx, mut ingress_failure_rx) = mpsc::channel(1);
     let ingress_task = if let (Some(socket_path), Some(expected_uid)) = (
         config.ingress_socket_path.clone(),
@@ -559,16 +558,17 @@ pub async fn run_database_worker(
         }
     };
 
+    if let Some(task) = ingress_task {
+        task.abort();
+        let _ = task.await;
+    }
     if matches!(result, Err(DatabaseWorkerError::Fenced)) {
         tracing::error!("database fence lost; stopping local sandboxes before this process exits");
         if let Err(error) = supervisor.stop_all().await {
             tracing::error!(%error, "supervisor could not confirm the fenced sandbox stop");
         }
-    }
-    let _ = supervisor.shutdown().await;
-    if let Some(task) = ingress_task {
-        task.abort();
-        let _ = task.await;
+    } else {
+        let _ = supervisor.shutdown().await;
     }
     result
 }
@@ -2074,13 +2074,12 @@ impl SupervisorThread {
     /// Run the recovered supervisor on its own thread.
     fn spawn(
         supervisor: SandboxSupervisor,
-        shutdown: Arc<AtomicBool>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<SupervisorSignal>), DatabaseWorkerError> {
         let (commands, command_rx) = std_mpsc::channel();
         let (events, event_rx) = mpsc::unbounded_channel();
         thread::Builder::new()
             .name("ainigma-sandbox-supervisor".to_string())
-            .spawn(move || supervisor_thread_loop(supervisor, command_rx, events, shutdown))
+            .spawn(move || supervisor_thread_loop(supervisor, command_rx, events))
             .map_err(|error| DatabaseWorkerError::Supervisor(error.to_string()))?;
         Ok((Self { commands }, event_rx))
     }
@@ -2271,15 +2270,10 @@ fn supervisor_thread_loop(
     mut supervisor: SandboxSupervisor,
     commands: std_mpsc::Receiver<SupervisorCommand>,
     events: mpsc::UnboundedSender<SupervisorSignal>,
-    shutdown: Arc<AtomicBool>,
 ) {
     let mut pins = IngressPins::default();
     let mut observe_at = Instant::now();
     while pump_supervisor_thread(&mut supervisor, &mut pins, &commands, &events) {
-        if shutdown.load(Ordering::SeqCst) {
-            // A normal restart leaves running sandboxes for the next process.
-            break;
-        }
         if Instant::now() >= observe_at {
             observe_at = Instant::now() + LIVENESS_INTERVAL;
             supervisor.observe();
@@ -2289,17 +2283,19 @@ fn supervisor_thread_loop(
 
 /// One supervisor iteration: apply at most one command, remove the closing
 /// sandboxes that are free to go, and publish finished background work.
-/// Returns `false` when the loop must stop (`Shutdown`, or a disconnected
-/// channel).
+/// Both shutdown commands end the loop before any queued cleanup can run.
 fn pump_supervisor_thread(
     supervisor: &mut SandboxSupervisor,
     pins: &mut IngressPins,
     commands: &std_mpsc::Receiver<SupervisorCommand>,
     events: &mpsc::UnboundedSender<SupervisorSignal>,
 ) -> bool {
-    let mut running = true;
     match commands.recv_timeout(Duration::from_millis(100)) {
-        Ok(command) => running = handle_supervisor_command(supervisor, pins, command),
+        Ok(command) => {
+            if !handle_supervisor_command(supervisor, pins, command) {
+                return false;
+            }
+        }
         Err(std_mpsc::RecvTimeoutError::Timeout) => {}
         Err(std_mpsc::RecvTimeoutError::Disconnected) => return false,
     }
@@ -2315,7 +2311,7 @@ fn pump_supervisor_thread(
         }
         let _ = events.send(SupervisorSignal::Event(event));
     }
-    running
+    true
 }
 
 /// Remove every closing sandbox whose relays have drained and that is not
@@ -2363,13 +2359,8 @@ fn handle_supervisor_command(
         }
         SupervisorCommand::StopAll { reply } => {
             pins.cancel_all();
-            supervisor.stop_all();
-            let deadline = Instant::now() + Duration::from_secs(30);
-            while supervisor.stopping() && Instant::now() < deadline {
-                supervisor.poll();
-                thread::sleep(Duration::from_millis(100));
-            }
-            let _ = reply.send(SupervisorReply::Ack);
+            let _ = reply.send(stop_for_fence(supervisor, Duration::from_secs(30)));
+            return false;
         }
         SupervisorCommand::Shutdown { reply } => {
             pins.cancel_all();
@@ -2378,6 +2369,38 @@ fn handle_supervisor_command(
         }
     }
     true
+}
+
+fn stop_for_fence(supervisor: &mut SandboxSupervisor, timeout: Duration) -> SupervisorReply {
+    let deadline = Instant::now() + timeout;
+    supervisor.stop_all();
+    let mut failure = None;
+    while supervisor.stopping() && Instant::now() < deadline {
+        for event in supervisor.poll() {
+            if let SandboxEvent::StopFailed { instance_id, error } = event {
+                // Continue draining unrelated sandboxes even after a failure.
+                tracing::warn!(%instance_id, %error, "unconfirmed sandbox stop after fence loss");
+                failure.get_or_insert_with(|| format!("could not stop {instance_id}: {error}"));
+            }
+        }
+        if supervisor.stopping() {
+            thread::sleep(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(100)),
+            );
+        }
+    }
+    if Instant::now() >= deadline {
+        return SupervisorReply::Transient("fenced sandbox shutdown timed out".into());
+    }
+    if let Some(error) = failure {
+        return SupervisorReply::Transient(error);
+    }
+    match supervisor.confirm_stopped(deadline) {
+        Ok(()) => SupervisorReply::Ack,
+        Err(error) => SupervisorReply::Transient(error),
+    }
 }
 
 fn provision_on_supervisor(
@@ -2880,6 +2903,18 @@ mod tests {
 
         fn cleanup(&mut self, name: InstanceId) -> SupervisorReply {
             self.request(|reply| SupervisorCommand::Cleanup { name, reply })
+        }
+
+        fn stop_all(&mut self) -> SupervisorReply {
+            let (reply, mut response) = oneshot::channel();
+            self.commands_tx
+                .send(SupervisorCommand::StopAll { reply })
+                .unwrap();
+            assert!(
+                !self.pump(),
+                "a fenced supervisor must stop accepting commands"
+            );
+            response.try_recv().unwrap()
         }
 
         fn pin(&mut self, lab: LabId) -> SupervisorReply {
@@ -3438,14 +3473,17 @@ mod tests {
         let spec = spec_for(lab(1));
         engine.insert(&spec, true);
         let mut thread = Thread::new(&engine);
-        let (reply, mut response) = oneshot::channel();
-        assert!(handle_supervisor_command(
-            &mut thread.supervisor,
-            &mut thread.pins,
-            SupervisorCommand::StopAll { reply }
+        assert!(matches!(
+            thread.cleanup(spec.instance_id()),
+            SupervisorReply::Pending
         ));
-        assert!(matches!(response.try_recv(), Ok(SupervisorReply::Ack)));
+        assert!(matches!(thread.stop_all(), SupervisorReply::Ack));
         let name = spec.instance_id();
+        assert_eq!(
+            thread.supervisor.state(&name),
+            None,
+            "no queued removal started after the fence"
+        );
         assert!(
             engine.exists(&name) && !engine.running(&name),
             "stopped before the reply, with its disk kept"
@@ -3467,6 +3505,138 @@ mod tests {
             engine.running(&kept.instance_id()),
             "and leaves the lab running"
         );
+    }
+
+    #[test]
+    fn fencing_needs_a_complete_inventory_with_no_unadopted_running_sandbox() {
+        let engine = FakeEngine::default();
+        let name = spec_for(lab(1)).instance_id();
+        engine.insert_labelled(name.as_str(), None, true);
+        let mut thread = Thread::new(&engine);
+        let error = thread.stop_all().into_ack().unwrap_err().to_string();
+        assert!(error.contains(name.as_str()), "{error}");
+        assert_eq!(engine.count("stop", &name), 0, "identity is unverified");
+
+        let engine = FakeEngine::default();
+        let mut thread = Thread::new(&engine);
+        engine.fail_lists(true);
+        assert!(thread.stop_all().into_ack().is_err());
+    }
+
+    #[test]
+    fn a_fenced_worker_cannot_confirm_a_failed_stop() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        let name = spec.instance_id();
+        engine.insert(&spec, true);
+        let mut thread = Thread::new(&engine);
+        engine.fail_stops(true);
+
+        let error = thread.stop_all().into_ack().unwrap_err().to_string();
+        assert!(error.contains(name.as_str()), "{error}");
+        assert!(error.contains("simulated stop failure"), "{error}");
+        assert!(engine.running(&name));
+        assert_eq!(engine.count("delete", &name), 0);
+    }
+
+    #[test]
+    fn a_stop_that_leaves_the_sandbox_reachable_cannot_confirm_fencing() {
+        let engine = FakeEngine::default();
+        let spec = spec_for(lab(1));
+        let name = spec.instance_id();
+        engine.insert(&spec, true);
+        engine.ignore_stops(true);
+        let mut thread = Thread::with(
+            &engine,
+            SupervisorConfig {
+                stop_policy: StopPolicy {
+                    confirm_timeout: Duration::from_millis(10),
+                    ..StopPolicy::default()
+                },
+                ..SupervisorConfig::default()
+            },
+        );
+        let reply = thread.stop_all();
+        assert!(reply.into_ack().is_err());
+        assert!(engine.running(&name));
+        assert_eq!(thread.supervisor.state(&name), Some(SandboxState::Running));
+    }
+
+    #[tokio::test]
+    async fn fencing_cancels_ingress_and_confirms_a_delayed_start_has_stopped() {
+        let engine = FakeEngine::default();
+        let running = with_service(spec_for(lab(1)), 40092);
+        let starting = spec_for(lab(2));
+        engine.insert(&running, true);
+        let resume = engine.pause_next_provision();
+        let supervisor =
+            SandboxSupervisor::new(Arc::new(engine.clone()), SupervisorConfig::default()).unwrap();
+        let (worker, _events) = SupervisorThread::spawn(supervisor).unwrap();
+        let mut pin = worker
+            .pin_ingress_backend(running.lab, IngressTarget::Teaching)
+            .await
+            .unwrap();
+        assert!(matches!(
+            worker.provision(starting.clone()).await.unwrap(),
+            SupervisorReply::Pending
+        ));
+        let stop = worker.stop_all();
+        tokio::pin!(stop);
+        tokio::select! {
+            result = &mut stop => panic!("shutdown finished during a blocked launch: {result:?}"),
+            changed = tokio::time::timeout(Duration::from_secs(2), pin.cancellation.changed()) => changed.unwrap().unwrap(),
+        }
+        assert!(*pin.cancellation.borrow());
+        resume.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), stop)
+            .await
+            .unwrap()
+            .unwrap();
+
+        for spec in [&running, &starting] {
+            let name = spec.instance_id();
+            assert_eq!(engine.count("stop", &name), 1);
+            assert!(engine.exists(&name) && !engine.running(&name));
+        }
+        assert!(
+            worker
+                .pin_ingress_backend(running.lab, IngressTarget::Teaching)
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_timed_out_launch_still_blocks_confirmation_until_its_late_boot_is_stopped() {
+        let engine = FakeEngine::default();
+        let resume = engine.pause_next_provision();
+        let spec = spec_for(lab(1));
+        let name = spec.instance_id();
+        let mut thread = Thread::with(
+            &engine,
+            SupervisorConfig {
+                provisioning_timeout: Duration::ZERO,
+                ..SupervisorConfig::default()
+            },
+        );
+        assert!(matches!(thread.provision(spec), SupervisorReply::Pending));
+        assert!(matches!(
+            thread.supervisor.poll().as_slice(),
+            [SandboxEvent::StartFailed { .. }]
+        ));
+
+        let reply = stop_for_fence(&mut thread.supervisor, Duration::from_millis(10));
+        assert!(
+            reply
+                .into_ack()
+                .unwrap_err()
+                .to_string()
+                .contains("timed out")
+        );
+        assert_eq!(engine.count("stop", &name), 0);
+        resume.send(()).unwrap();
+        assert!(matches!(thread.stop_all(), SupervisorReply::Ack));
+        assert!(engine.exists(&name) && !engine.running(&name));
     }
 
     #[test]

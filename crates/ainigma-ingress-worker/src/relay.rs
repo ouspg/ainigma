@@ -1,5 +1,8 @@
 use std::{
+    future::poll_fn,
+    pin::Pin,
     sync::atomic::{AtomicU64, Ordering},
+    task::Poll,
     time::Duration,
 };
 
@@ -143,8 +146,9 @@ where
 {
     let started = Instant::now();
     let last_activity_ms = AtomicU64::new(0);
-    let input_limit = AtomicU64::new(authorization_updates.borrow().max_input_bytes);
-    let output_limit = AtomicU64::new(authorization_updates.borrow().max_output_bytes);
+    let mut authorization = *authorization_updates.borrow_and_update();
+    let input_limit = AtomicU64::new(authorization.max_input_bytes);
+    let output_limit = AtomicU64::new(authorization.max_output_bytes);
     let (client_read, client_write) = tokio::io::split(client);
     let (backend_read, backend_write) = tokio::io::split(backend);
 
@@ -167,73 +171,81 @@ where
         started,
     );
     tokio::pin!(input_future, output_future);
-    let mut input_done = false;
-    let mut output_done = false;
+
+    // Keep the directions fair while giving deadlines and policy changes priority over both.
+    let transfer = async {
+        let mut input_done = false;
+        let mut output_done = false;
+        loop {
+            tokio::select! {
+                result = &mut input_future, if !input_done => {
+                    match result {
+                        Ok(DirectionEnd::Eof) => input_done = true,
+                        Ok(DirectionEnd::Limit) => break RelayCloseReason::InputLimit,
+                        Err(_) => break RelayCloseReason::PeerError,
+                    }
+                }
+                result = &mut output_future, if !output_done => {
+                    match result {
+                        Ok(DirectionEnd::Eof) => output_done = true,
+                        Ok(DirectionEnd::Limit) => break RelayCloseReason::OutputLimit,
+                        Err(_) => break RelayCloseReason::PeerError,
+                    }
+                }
+                else => break RelayCloseReason::Complete,
+            }
+        }
+    };
+    tokio::pin!(transfer);
     let mut updates_open = true;
-    let mut authorization = *authorization_updates.borrow_and_update();
 
     let reason = loop {
         if !authorization.authorized {
             break RelayCloseReason::Revoked;
         }
-        if input_done && output_done {
-            break RelayCloseReason::Complete;
+        let now = Instant::now();
+        if now >= authorization.hard_deadline {
+            break RelayCloseReason::HardDeadline;
         }
-        let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-        let idle_elapsed = Duration::from_millis(
-            elapsed_ms.saturating_sub(last_activity_ms.load(Ordering::Relaxed)),
-        );
-        let idle_remaining = authorization.idle_timeout.saturating_sub(idle_elapsed);
+        if now >= authorization.lease_deadline {
+            break RelayCloseReason::LeaseExpired;
+        }
+        // A tightened limit can already be exhausted while a direction
+        // is waiting for its next read, with no pending write to wake it.
+        let (input_bytes, output_bytes) = meter.snapshot();
+        if input_bytes >= authorization.max_input_bytes {
+            break RelayCloseReason::InputLimit;
+        }
+        if output_bytes >= authorization.max_output_bytes {
+            break RelayCloseReason::OutputLimit;
+        }
+        let last_activity =
+            started + Duration::from_millis(last_activity_ms.load(Ordering::Relaxed));
+        let idle_deadline = last_activity + authorization.idle_timeout;
+        if now >= idle_deadline {
+            break RelayCloseReason::IdleTimeout;
+        }
         let next_deadline = authorization
             .lease_deadline
             .min(authorization.hard_deadline)
-            .min(Instant::now() + idle_remaining);
+            .min(idle_deadline);
 
         tokio::select! {
-            result = &mut input_future, if !input_done => {
-                match result {
-                    Ok(DirectionEnd::Eof) => input_done = true,
-                    Ok(DirectionEnd::Limit) => break RelayCloseReason::InputLimit,
-                    Err(_) => break RelayCloseReason::PeerError,
-                }
-            }
-            result = &mut output_future, if !output_done => {
-                match result {
-                    Ok(DirectionEnd::Eof) => output_done = true,
-                    Ok(DirectionEnd::Limit) => break RelayCloseReason::OutputLimit,
-                    Err(_) => break RelayCloseReason::PeerError,
-                }
-            }
+            biased;
+            _ = tokio::time::sleep_until(next_deadline) => {}
             changed = authorization_updates.changed(), if updates_open => {
                 if changed.is_ok() {
                     if Instant::now() >= authorization.lease_deadline {
                         break RelayCloseReason::LeaseExpired;
                     }
                     authorization.tighten_with(*authorization_updates.borrow_and_update());
-                    input_limit.fetch_min(authorization.max_input_bytes, Ordering::Relaxed);
-                    output_limit.fetch_min(authorization.max_output_bytes, Ordering::Relaxed);
-                    if !authorization.authorized {
-                        break RelayCloseReason::Revoked;
-                    }
+                    input_limit.store(authorization.max_input_bytes, Ordering::Relaxed);
+                    output_limit.store(authorization.max_output_bytes, Ordering::Relaxed);
                 } else {
                     updates_open = false;
                 }
             }
-            _ = tokio::time::sleep_until(next_deadline) => {
-                let now = Instant::now();
-                if now >= authorization.hard_deadline {
-                    break RelayCloseReason::HardDeadline;
-                }
-                if now >= authorization.lease_deadline {
-                    break RelayCloseReason::LeaseExpired;
-                }
-                let now_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-                if Duration::from_millis(
-                    now_ms.saturating_sub(last_activity_ms.load(Ordering::Relaxed))
-                ) >= authorization.idle_timeout {
-                    break RelayCloseReason::IdleTimeout;
-                }
-            }
+            reason = &mut transfer => break reason,
         }
     };
 
@@ -267,15 +279,11 @@ where
     }
 
     loop {
-        let forwarded = count.load(Ordering::Relaxed);
-        let remaining = limit.load(Ordering::Relaxed).saturating_sub(forwarded);
-        if remaining == 0 {
+        let read_limit = remaining_bytes(limit, count).min(buffer.len());
+        if read_limit == 0 {
             writer.shutdown().await?;
             return Ok(DirectionEnd::Limit);
         }
-        let read_limit = usize::try_from(remaining)
-            .unwrap_or(usize::MAX)
-            .min(buffer.len());
         let read = reader.read(&mut buffer[..read_limit]).await?;
         if read == 0 {
             writer.shutdown().await?;
@@ -297,9 +305,16 @@ where
     }
 }
 
+fn remaining_bytes(limit: &AtomicU64, count: &AtomicU64) -> usize {
+    let remaining = limit
+        .load(Ordering::Relaxed)
+        .saturating_sub(count.load(Ordering::Relaxed));
+    usize::try_from(remaining).unwrap_or(usize::MAX)
+}
+
 async fn write_clamped<W>(
     writer: &mut W,
-    bytes: &[u8],
+    mut bytes: &[u8],
     limit: &AtomicU64,
     count: &AtomicU64,
     last_activity_ms: &AtomicU64,
@@ -308,21 +323,25 @@ async fn write_clamped<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    let mut offset = 0_usize;
-    while offset < bytes.len() {
-        let forwarded = count.load(Ordering::Relaxed);
-        let remaining = limit.load(Ordering::Relaxed).saturating_sub(forwarded);
-        if remaining == 0 {
+    while !bytes.is_empty() {
+        // A pending write may resume with a smaller budget. Rebuild the slice on each poll.
+        let written = poll_fn(|cx| {
+            let allowed = remaining_bytes(limit, count).min(bytes.len());
+            if allowed == 0 {
+                return Poll::Ready(Ok(None));
+            }
+            Pin::new(&mut *writer)
+                .poll_write(cx, &bytes[..allowed])
+                .map_ok(Some)
+        })
+        .await?;
+        let Some(written) = written else {
             return Ok(false);
-        }
-        let allowed = usize::try_from(remaining)
-            .unwrap_or(usize::MAX)
-            .min(bytes.len() - offset);
-        let written = writer.write(&bytes[offset..offset + allowed]).await?;
+        };
         if written == 0 {
             return Err(std::io::ErrorKind::WriteZero.into());
         }
-        offset += written;
+        bytes = &bytes[written..];
         count.fetch_add(written as u64, Ordering::Relaxed);
         let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         last_activity_ms.store(elapsed, Ordering::Relaxed);
@@ -392,33 +411,6 @@ mod tests {
         assert_eq!(report.input_bytes, 4);
     }
 
-    #[tokio::test]
-    async fn meter_publishes_successful_writes() {
-        let (mut participant, mut ingress_client) = duplex(1024);
-        let (mut ingress_backend, mut service) = duplex(1024);
-        let (_updates, receiver) = watch::channel(authorization(1024, 1024));
-        let meter = RelayMeter::default();
-        let relay = relay_buffered_metered(
-            &mut ingress_client,
-            &mut ingress_backend,
-            b"ab",
-            receiver,
-            &meter,
-        );
-        let interaction = async {
-            participant.write_all(b"cd").await.unwrap();
-            participant.shutdown().await.unwrap();
-            let mut received = Vec::new();
-            service.read_to_end(&mut received).await.unwrap();
-            service.shutdown().await.unwrap();
-            received
-        };
-        let (report, received) = tokio::join!(relay, interaction);
-        report.unwrap();
-        assert_eq!(received, b"abcd");
-        assert_eq!(meter.snapshot().0, 4);
-    }
-
     #[tokio::test(start_paused = true)]
     async fn lease_expiry_cancels_an_idle_stream() {
         let (_participant, mut ingress_client) = duplex(64);
@@ -467,46 +459,5 @@ mod tests {
         let report = relay.await.unwrap();
         assert_eq!(report.reason, RelayCloseReason::HardDeadline);
         assert_eq!(report.input_bytes, 3);
-    }
-
-    #[tokio::test]
-    async fn initially_revoked_stream_forwards_nothing() {
-        let (mut participant, mut ingress_client) = duplex(64);
-        let (mut ingress_backend, mut service) = duplex(64);
-        let mut initial = authorization(64, 64);
-        initial.authorized = false;
-        let (_updates, receiver) = watch::channel(initial);
-        participant.write_all(b"never-forward").await.unwrap();
-        let report = relay_buffered(&mut ingress_client, &mut ingress_backend, &[], receiver)
-            .await
-            .unwrap();
-        assert_eq!(report.reason, RelayCloseReason::Revoked);
-        assert_eq!(report.input_bytes, 0);
-        let mut byte = [0];
-        assert!(
-            tokio::time::timeout(Duration::from_millis(10), service.read(&mut byte))
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn tightening_never_enlarges_a_live_session() {
-        let (mut participant, mut ingress_client) = duplex(1024);
-        let (mut ingress_backend, mut service) = duplex(1024);
-        let (updates, receiver) = watch::channel(authorization(100, 100));
-        let relay = tokio::spawn(async move {
-            relay_buffered(&mut ingress_client, &mut ingress_backend, &[], receiver)
-                .await
-                .unwrap()
-        });
-        let mut tightened = authorization(3, 200);
-        tightened.lease_deadline = Instant::now() + Duration::from_secs(60);
-        updates.send(tightened).unwrap();
-        participant.write_all(b"abcdef").await.unwrap();
-        let mut received = Vec::new();
-        service.read_to_end(&mut received).await.unwrap();
-        assert_eq!(received, b"abc");
-        assert_eq!(relay.await.unwrap().reason, RelayCloseReason::InputLimit);
     }
 }

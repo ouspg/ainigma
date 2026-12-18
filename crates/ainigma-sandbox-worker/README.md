@@ -209,8 +209,14 @@ resolves.
 Normal SIGINT/SIGTERM leaves running sandboxes for the next worker process,
 which adopts them; the database hands it the provisions and cleanups the old
 process held on its first claim pass. Losing the database process-generation
-fence stops local sandboxes, keeping their disks, before exit. `list` and
-`info <instance-id>` are read-only inspection subcommands that print the
+fence cancels ingress and gives the supervisor 30 seconds to confirm local
+stops while keeping disks. The supervisor waits for each outstanding launch,
+including one past its provisioning timeout, before stopping that sandbox.
+It cancels pending disk deletions. A deletion already issued to the engine
+cannot be recalled. Failed stops, timeouts and an incomplete or still-running
+engine inventory prevent confirmation. The supervisor accepts no more work.
+
+`list` and `info <instance-id>` are read-only inspection subcommands that print the
 engine's record.
 
 ## Runtime-specific preparation and storage

@@ -461,7 +461,7 @@ async fn expect(
     }
     .to_owned();
     let response = router.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), status);
+    assert_eq!(response.status(), status, "{method} {path}");
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     if path == "/v1/catalog/chat" {
         let turn = response.headers()["x-request-id"].to_str().unwrap();
@@ -535,10 +535,17 @@ async fn run_supervision_is_operator_only_and_cancellation_requires_csrf() {
 }
 
 #[tokio::test]
-async fn only_operator_inventory_gets_accept_one_uuid_cursor() {
-    let router = routes::router(app(2), Router::new());
+async fn operator_history_routes_accept_exactly_one_canonical_uuid_cursor() {
+    let state = app(2);
+    state.db.close().await;
+    let router = routes::router(state, Router::new());
     let id = Uuid::new_v4();
-    for path in ["/v1/agents".to_owned(), format!("/v1/agents/{id}")] {
+    for path in [
+        "/v1/agents",
+        &format!("/v1/agents/{id}"),
+        "/v1/releases",
+        "/v1/evaluations",
+    ] {
         for query in [
             "after=".to_owned(),
             "after=bad".to_owned(),
@@ -557,6 +564,15 @@ async fn only_operator_inventory_gets_accept_one_uuid_cursor() {
             .await;
         }
         let url = format!("{path}?after={id}");
+        // A valid operator request must reach the closed pool, past query validation.
+        expect(
+            &router,
+            operator(Request::get(&url)),
+            "",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+        )
+        .await;
         expect(
             &router,
             Request::get(&url),
@@ -579,6 +595,7 @@ async fn only_operator_inventory_gets_accept_one_uuid_cursor() {
         Request::get(format!("/v1/agents/bad?after={id}")),
         Request::get(format!("/v1/session?after={id}")),
         Request::get(format!("/v1/catalog?after={id}")),
+        post(&format!("/v1/evaluations?after={id}")),
         post(&format!("/v1/agents?after={id}")),
         post(&format!("/v1/agents/disable?after={id}")),
     ] {

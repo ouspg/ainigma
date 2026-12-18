@@ -214,12 +214,6 @@ fn fixture_email_domain(offering_key: &str) -> String {
     fixture_offering(offering_key).email_domain
 }
 
-/// Return the repository template owner and name of one offering.
-fn fixture_template(offering_key: &str) -> (String, String) {
-    let offering = fixture_offering(offering_key);
-    (offering.template_owner, offering.template_name)
-}
-
 /// Create a fake platform that matches the provider kind, the group, and the
 /// repository template of one fixture offering.
 fn fixture_platform(offering_key: &str) -> FakePlatform {
@@ -514,6 +508,7 @@ struct JobState {
     /// Seconds from now until the job is claimable again (negative: past).
     next_attempt_in: Option<i64>,
     external_repository_id: Option<String>,
+    external_repository_url: Option<String>,
 }
 
 /// Read the repository job fields that the tests assert.
@@ -521,7 +516,7 @@ async fn job_state(database: &PgPool, offering_id: Uuid, profile_id: Uuid) -> Jo
     let row = sqlx::query(
         "select state::text as state, last_error, attempt_count,
                 extract(epoch from ((select vt from pgmq.q_offering_repositories where msg_id = work_message_id) - clock_timestamp()))::bigint as next_attempt_in,
-                external_repository_id
+                external_repository_id, external_repository_url
          from private.offering_repository_provisioning
          where offering_id = $1 and profile_id = $2",
     )
@@ -538,6 +533,9 @@ async fn job_state(database: &PgPool, offering_id: Uuid, profile_id: Uuid) -> Jo
         external_repository_id: row
             .try_get("external_repository_id")
             .expect("repository id"),
+        external_repository_url: row
+            .try_get("external_repository_url")
+            .expect("repository url"),
     }
 }
 

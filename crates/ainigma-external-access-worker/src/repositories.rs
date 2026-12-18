@@ -22,6 +22,8 @@ enum JobError {
     MissingExternalUserHandle,
     /// The worker has not generated the repository name for the job.
     MissingRepositoryName,
+    /// The provider returned a different repository than the job requested.
+    RepositoryNameMismatch,
     /// The provider created the repository, but the worker did not record the
     /// completion.
     CompletionFailed,
@@ -39,6 +41,7 @@ impl JobError {
         match self {
             Self::MissingExternalUserHandle => "external_user_handle_not_found".to_owned(),
             Self::MissingRepositoryName => "external_repository_name_not_generated".to_owned(),
+            Self::RepositoryNameMismatch => "repository_name_mismatch".to_owned(),
             Self::CompletionFailed => "repository_completion_failed".to_owned(),
             Self::Database(_) => "repository_database_error".to_owned(),
             Self::AccessRevoked => "offering_membership_revoked".to_owned(),
@@ -49,9 +52,10 @@ impl JobError {
     /// Return `true` only when a retry can succeed.
     fn is_retryable(&self) -> bool {
         match self {
-            Self::MissingExternalUserHandle | Self::MissingRepositoryName | Self::AccessRevoked => {
-                false
-            }
+            Self::MissingExternalUserHandle
+            | Self::MissingRepositoryName
+            | Self::RepositoryNameMismatch
+            | Self::AccessRevoked => false,
             // A database failure means the provisioning may have succeeded;
             // the lease expires and the retry re-checks idempotently.
             Self::CompletionFailed => true,
@@ -177,6 +181,12 @@ async fn try_provision_repository<P: ExternalPlatform>(
         .await
         .map_err(JobError::Provider)?;
 
+    // The database also checks the name at completion, after a grant would
+    // already have taken effect. Reject a redirect or rename before either.
+    if provisioning.repository.name != repository_name {
+        return Err(JobError::RepositoryNameMismatch);
+    }
+
     // Re-check the lease and authorization immediately before any grant or
     // completion. The provider adapter already checked this stable ID when it
     // considered adopting an existing repository.
@@ -196,11 +206,7 @@ async fn try_provision_repository<P: ExternalPlatform>(
             .await
             .map_err(JobError::Provider)?;
         platform
-            .grant_maintain(
-                &job.external_group_handle,
-                &provisioning.repository.name,
-                &username,
-            )
+            .grant_maintain(&job.external_group_handle, repository_name, &username)
             .await
             .map_err(JobError::Provider)?;
     }
@@ -277,6 +283,7 @@ mod tests {
         assert!(!ProviderError::Semantic(SemanticCode::RepositoryTemplateNotPublic).is_retryable());
         assert!(!JobError::MissingExternalUserHandle.is_retryable());
         assert!(!JobError::MissingRepositoryName.is_retryable());
+        assert!(!JobError::RepositoryNameMismatch.is_retryable());
         assert!(JobError::CompletionFailed.is_retryable());
     }
 }

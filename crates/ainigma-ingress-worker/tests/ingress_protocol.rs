@@ -7,7 +7,7 @@ use ainigma_ingress_worker::worker_protocol::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest as _, Sha256};
-use std::time::Duration;
+use std::{future::ready, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 use tokio::net::UnixStream;
 use tokio::time::Instant;
@@ -67,6 +67,61 @@ async fn the_ticket_digest_and_the_managed_instance_scope_are_distinct() {
         teaching.success_response(Duration::from_secs(1)),
         b"HTTP/1.1 200 Connection Established\r\n\r\n".as_slice()
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fragmented_raw_request_preserves_pipelined_binary_bytes() {
+    let (mut client, mut server) = duplex(128);
+    let ticket = format!("ain1_{}", URL_SAFE_NO_PAD.encode([7_u8; 32]));
+    let first = format!("AINIGMA/1 {ticket}\r");
+    client.write_all(first.as_bytes()).await.unwrap();
+    let handshake = read_handshake(&mut server, AUTHORITY);
+    tokio::pin!(handshake);
+    tokio::select! {
+        biased;
+        _ = &mut handshake => panic!("the handshake finished before the newline"),
+        () = ready(()) => {}
+    }
+
+    client.write_all(b"\n\0payload\xff").await.unwrap();
+    let parsed = handshake.await.unwrap();
+    assert_eq!(parsed.protocol(), ClientProtocol::Raw);
+    assert!(matches!(parsed.ticket(), AdmissionTicket::Teaching(_)));
+    assert_eq!(parsed.early_payload(), b"\0payload\xff");
+    assert_eq!(
+        parsed.success_response(Duration::from_secs(1)),
+        b"OK\n".as_slice()
+    );
+    assert!(!format!("{parsed:?}").contains(&ticket));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_raw_request_reports_eof_with_its_protocol() {
+    let (mut client, mut server) = duplex(128);
+    client.write_all(b"AINIGMA/1 ain1_").await.unwrap();
+    let handshake = read_handshake(&mut server, AUTHORITY);
+    tokio::pin!(handshake);
+    tokio::select! {
+        biased;
+        _ = &mut handshake => panic!("the handshake finished before the client closed"),
+        () = ready(()) => {}
+    }
+
+    client.shutdown().await.unwrap();
+    let error = handshake.await.unwrap_err();
+    assert_eq!(
+        error,
+        HandshakeError::UnexpectedEof(Some(ClientProtocol::Raw))
+    );
+    assert_eq!(error.protocol_hint(), Some(ClientProtocol::Raw));
+}
+
+#[tokio::test]
+async fn a_malformed_raw_teaching_ticket_keeps_the_raw_protocol_hint() {
+    let mut request = b"AINIGMA/1 ain1_short\r\n".as_slice();
+    let error = read_handshake(&mut request, AUTHORITY).await.unwrap_err();
+    assert_eq!(error, HandshakeError::Malformed(Some(ClientProtocol::Raw)));
+    assert_eq!(error.protocol_hint(), Some(ClientProtocol::Raw));
 }
 
 #[tokio::test(start_paused = true)]

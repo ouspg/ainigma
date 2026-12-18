@@ -177,6 +177,14 @@
         "external_user_id": "fake-user-22",
         "provider_user_handle": "fake-login-22",
         "state": "active"
+      },
+      {
+        "scenario": 23,
+        "target": "student-23@fake.example.edu",
+        "method": "external_user_id",
+        "external_user_id": "fake-user-23",
+        "provider_user_handle": "fake-login-23",
+        "state": "active"
       }
     ]
   },

@@ -182,7 +182,8 @@ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/ainigma_durability'
 - A failure records a stable code, a state, and a retry decision.
 - A job lease, a PGMQ receipt, or a webhook lease fences stale work.
 - The worker cannot write a result after a revocation.
-- The worker cannot record a wrong repository binding.
+- The worker blocks a mismatched repository name before granting access.
+  The database also rejects a completion with a different name.
 - Rate limits pause the work without data loss.
 - Webhook deliveries are deduplicated, acknowledged only after an
   authoritative pass, and blocked after the attempt limit.
@@ -220,7 +221,7 @@ override each default.
 The fixture seeds these offerings:
 
 - `fake-durability-test` — the main offering with the provider kind `fake`.
-  The scenarios 1 to 22 cover invitations, reconciliation, and repository
+  The scenarios 1 to 23 cover invitations, reconciliation, and repository
   provisioning.
 - `fake-durability-orch-1` to `fake-durability-orch-4` — one offering for each
   webhook orchestration test. Each offering has its own provider kind and
@@ -251,9 +252,10 @@ The fixture seeds these offerings:
 | 17     | active, external_user_id      | Stale worker after provider success          |
 | 18     | active, external_user_id      | Login lookup failure after creation          |
 | 19     | active, external_user_id      | Grant failure after creation                 |
-| 20     | active, external_user_id      | Completion binding mismatch                  |
+| 20     | active, external_user_id      | Provider name mismatch before grant          |
 | 21     | active, external_user_id      | Unsupported provider instance                |
 | 22     | active, external_user_id      | Identity RPC permission failure and recovery |
+| 23     | active, external_user_id      | Eligible job during the scenario 9 cooldown  |
 
 ### Add a scenario
 
@@ -281,7 +283,7 @@ The tests read fixture values only through the helpers in
 `durability/mod.rs`: `fixture_scenario`, `fixture_invitation_target`,
 `fixture_external_identity`, `fixture_provider_login`, `fixture_group`,
 `fixture_provider_kind`, `fixture_provider_kind_static`, `fixture_issuer`,
-`fixture_email_domain`, `fixture_template`, `fixture_owner_auth_id`, and
+`fixture_email_domain`, `fixture_owner_auth_id`, and
 `fixture_platform`.
 
 ## 9. Test isolation
@@ -290,8 +292,8 @@ Each webhook orchestration test has its own offering, provider kind, and
 group. An unfiltered `poll_with_webhooks` pass in one test cannot change the
 rows of another test.
 
-The other durability tests use one fixture scenario each, or a fresh participant
-that no other test uses. They filter the worker calls by course and profile.
+The other durability tests use dedicated fixture scenarios or fresh participants.
+They filter the worker calls by course and profile.
 
 ## 10. Add a test
 
@@ -326,7 +328,7 @@ Repository jobs (`private.offering_repository_provisioning.last_error`):
 | `repository_collaborator_invitation_pending` | The grant waits for acceptance            | Yes   |
 | `lookup_github_user_transport`               | Login lookup transport failure            | Yes   |
 | `repository_collaborator_transport`          | Grant transport failure                   | Yes   |
-| `repository_completion_failed`               | Database failure after provider success   | Yes   |
+| `repository_name_mismatch`                   | Provider returned a different name        | No    |
 | `repository_name_collision`                  | The repository exists but is not ours     | No    |
 | `offering_membership_revoked`                | Local access was revoked before recording | No¹   |
 | `unsupported_external_provider`              | No adapter supports the provider instance | No    |

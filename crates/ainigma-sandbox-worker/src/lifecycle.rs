@@ -79,12 +79,25 @@ pub fn stop(
     policy: StopPolicy,
     remove: bool,
 ) -> Result<()> {
+    stop_with_cleanup(backend, name, host_port, policy, || remove).map(|_| ())
+}
+
+/// Check the worker's authority to remove storage after the blocking stop.
+/// Return whether the disk was actually removed.
+pub(crate) fn stop_with_cleanup(
+    backend: &dyn SandboxBackend,
+    name: &InstanceId,
+    host_port: Option<u16>,
+    policy: StopPolicy,
+    should_remove: impl FnOnce() -> bool,
+) -> Result<bool> {
     let instance = backend.attach(name)?;
     confirm_termination(instance.as_ref(), name, host_port, policy)?;
+    let remove = should_remove();
     if remove {
         instance.cleanup_storage()?;
     }
-    Ok(())
+    Ok(remove)
 }
 
 /// The termination part of a stop: stop the sandbox, wait until it is gone,

@@ -1,6 +1,8 @@
 //! One TLS request, one instance-bound admission, one upstream HTTP exchange.
 //! Only ingress can authorize a ticket and select a worker.
-use std::{env, future::poll_fn, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    env, future::poll_fn, net::Ipv4Addr, num::NonZeroU16, pin::Pin, sync::Arc, time::Duration,
+};
 
 use ainigma_range_api::{
     COOKIE, REFRESH_COOKIE, hex_digest, http, serve, single, target_authority,
@@ -43,7 +45,19 @@ const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 #[derive(Clone)]
 struct Gateway {
     instance: Uuid,
+    ingress_port: u16,
     expires: watch::Sender<Instant>,
+}
+
+fn ingress_port(value: Option<&std::ffi::OsStr>) -> Result<u16, &'static str> {
+    let Some(value) = value else {
+        return Ok(31338);
+    };
+    value
+        .to_str()
+        .and_then(|port| port.parse::<NonZeroU16>().ok())
+        .map(NonZeroU16::get)
+        .ok_or("invalid RANGE_INGRESS_PORT")
 }
 
 fn instance_name(name: &str) -> Option<Uuid> {
@@ -339,7 +353,7 @@ async fn exchange(
 
 async fn proxy(State(gateway): State<Gateway>, request: Request) -> Result<Response, StatusCode> {
     let (ticket, request) = prepare(gateway.instance, request).await?;
-    let stream = TcpStream::connect("127.0.0.1:31338")
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, gateway.ingress_port))
         .await
         .map_err(|_| UNAVAILABLE)?;
     exchange(gateway, stream, ticket, request).await
@@ -355,7 +369,7 @@ fn router(gateway: Gateway) -> Router {
         ))
 }
 
-async fn connection(stream: TcpStream, acceptor: TlsAcceptor) {
+async fn connection(stream: TcpStream, acceptor: TlsAcceptor, ingress_port: u16) {
     let Ok(stream) = acceptor.accept(stream).await else {
         return;
     };
@@ -363,7 +377,11 @@ async fn connection(stream: TcpStream, acceptor: TlsAcceptor) {
         return;
     };
     let (expires, deadline) = watch::channel(Instant::now() + LIFETIME);
-    let router = router(Gateway { instance, expires });
+    let router = router(Gateway {
+        instance,
+        ingress_port,
+        expires,
+    });
     serve_until_expiry(stream, router, deadline).await;
 }
 
@@ -391,6 +409,7 @@ async fn main() -> Result<(), &'static str> {
         .with_env_filter("ainigma_range_gateway=info,ainigma_range_api=info")
         .with_target(false)
         .init();
+    let port = ingress_port(env::var_os("RANGE_INGRESS_PORT").as_deref())?;
     let certs = CertificateDer::pem_file_iter(
         env::var("RANGE_GATEWAY_CERT").map_err(|_| "missing RANGE_GATEWAY_CERT")?,
     )
@@ -415,7 +434,7 @@ async fn main() -> Result<(), &'static str> {
         .map_err(|_| "cannot bind gateway")?;
     tracing::info!("range HTTPS gateway listening");
     serve(listener, LIFETIME, |stream| {
-        connection(stream, acceptor.clone())
+        connection(stream, acceptor.clone(), port)
     })
     .await
 }
@@ -427,6 +446,15 @@ mod tests {
     use axum::http::{Request as HttpRequest, request::Builder};
     use tokio::{io::duplex, time::timeout};
     use tower::ServiceExt;
+
+    #[test]
+    fn ingress_only_accepts_a_loopback_port() {
+        assert_eq!(ingress_port(None), Ok(31338));
+        assert_eq!(ingress_port(Some("883".as_ref())), Ok(883));
+        for value in ["", "0", "65536", "example.org:443"] {
+            assert!(ingress_port(Some(value.as_ref())).is_err());
+        }
+    }
 
     fn credential() -> String {
         format!("ain1_{}", URL_SAFE_NO_PAD.encode([7; 32]))
@@ -441,6 +469,7 @@ mod tests {
     fn gateway(instance: Uuid) -> Gateway {
         Gateway {
             instance,
+            ingress_port: 31338,
             expires: watch::channel(Instant::now() + LIFETIME).0,
         }
     }

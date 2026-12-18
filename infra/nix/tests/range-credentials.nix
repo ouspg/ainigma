@@ -14,6 +14,15 @@ pkgs.runCommand "range-credentials-check"
     export PGPORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
     export RANGE_DATABASE_PORT="$PGPORT"
     mkdir "$RUNTIME_DIRECTORY"
+    mkdir gateway
+    bash ${../scripts/range-gateway-tls.sh} gateway 2
+    test ! -e gateway/gateway-ca-key.pem
+    test "$(stat -c %a gateway/gateway-key.pem)" = 600
+    openssl verify -purpose sslserver -verify_hostname probe.targets.test \
+      -CAfile gateway/gateway-ca.pem -untrusted gateway/gateway-chain.pem gateway/gateway-chain.pem
+    if openssl verify -verify_hostname example.org -CAfile gateway/gateway-ca.pem gateway/gateway-chain.pem; then
+      exit 1
+    fi
     initdb -D pg --no-sync --auth-local=peer --auth-host=scram-sha-256 -E UTF8 --locale=C >/dev/null
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
       -addext 'subjectAltName=DNS:localhost' -keyout pg/server.key -out pg/server.crt >/dev/null 2>&1

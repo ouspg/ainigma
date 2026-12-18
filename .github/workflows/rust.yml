@@ -75,7 +75,8 @@ jobs:
           vp run range:check-runner
           vp run --filter @ainigma/range-operator check
           vp run --filter @ainigma/range-operator test
-          nix build --no-link --print-build-logs .#range-web .#range-supabase
+          nix build --no-link --print-build-logs .#range-web .#range-supabase \
+            .#range-runner .#range-harness-image .#range-proxy-image
 
   promote:
     needs: build

@@ -36,6 +36,53 @@ let
   teaching = hosts.ainigma-data.config;
   profile =
     c:
+    let
+      units = c.systemd.services;
+      runner = units.ainigma-range-runner;
+      api = units.ainigma-range-api;
+      gateway = units.ainigma-range-gateway;
+      slots = toString c.ainigma.challengeWorkers.maxSandboxes;
+      consumers = [
+        "ainigma-range-api"
+        "ainigma-range-gateway"
+        "ainigma-range-runner"
+      ];
+    in
+    assert builtins.all (
+      name:
+      builtins.elem "${name}.service" c.systemd.targets.ainigma-range.wants
+      && units.${name}.wantedBy == [ ]
+      && builtins.elem "ainigma-range-credentials.service" units.${name}.requires
+      && builtins.elem "ainigma-range-credentials.service" units.${name}.partOf
+    ) consumers;
+    assert runner.serviceConfig.User != units.ainigma-sandbox-worker.serviceConfig.User;
+    assert runner.serviceConfig.Delegate && runner.serviceConfig.User == "ainigma-range-runner";
+    assert runner.serviceConfig.DelegateSubgroup == "runner";
+    assert units.ainigma-sandbox-worker.serviceConfig.DelegateSubgroup == "worker";
+    assert units.ainigma-artifact-builder.serviceConfig.DelegateSubgroup == "builder";
+    assert pkgs.lib.hasInfix "--service --podman --podman-image localhost/ainigma-range-harness:"
+      runner.serviceConfig.ExecStart;
+    assert pkgs.lib.hasInfix "--podman-proxy-image localhost/ainigma-range-proxy:"
+      runner.serviceConfig.ExecStart;
+    assert
+      runner.environment.RANGE_RUNNER_CONCURRENCY == slots && api.environment.RANGE_RUNNER_SLOTS == slots;
+    assert api.environment.RANGE_LISTEN == "127.0.0.1:${runner.environment.RANGE_AGENT_API_PORT}";
+    assert api.environment.RANGE_CHATGPT_CALLBACK_LISTEN_PORT == "882";
+    assert api.environment.RANGE_ACP_READY_FILE == "/run/ainigma-range-runner/ready";
+    assert !(api.environment ? RANGE_ACP_HARNESS_AVAILABLE);
+    assert runner.serviceConfig.EnvironmentFile == api.serviceConfig.EnvironmentFile;
+    assert builtins.elem "/run/ainigma-range-credentials/runner.env" api.serviceConfig.EnvironmentFile;
+    assert
+      runner.serviceConfig.LoadCredential
+      == "gateway-ca.pem:/run/ainigma-range-credentials/gateway-ca.pem";
+    assert !(gateway.serviceConfig ? EnvironmentFile);
+    assert c.ainigma.challengeWorkers.ingressListenPort < 1024;
+    assert
+      units.ainigma-ingress-worker.environment.AINIGMA_INGRESS_LISTEN
+      == "127.0.0.1:${gateway.environment.RANGE_INGRESS_PORT}";
+    assert builtins.elem "gateway.key:/run/ainigma-range-credentials/gateway-key.pem"
+      gateway.serviceConfig.LoadCredential;
+    assert pkgs.lib.hasInfix "respond /v1/runner/* 404" c.services.caddy.extraConfig;
     assert !c.system.autoUpgrade.enable;
     assert c.systemd.services.ainigma-range-build.serviceConfig.User == "ainigma-range-build";
     assert !(builtins.elem "ainigma-range-build" c.nix.settings.trusted-users);

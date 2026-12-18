@@ -238,11 +238,12 @@ keeps the remaining containment. A stopped container is replaced, never
 restarted; removal deletes only the verified container and its verified
 per-instance network. Shared images are never pruned by the worker.
 
-This backend requires native Linux, rootless Podman and cgroup v2. Production
-uses local Podman and maps container UIDs and GIDs to intermediate IDs
-200000–265535. The `infra/dev` sibling setup builds with `dev-podman` alone
+This backend requires native Linux, rootless Podman and cgroup v2. Both
+deployments use intermediate UIDs and GIDs 1–65536, excluding the host user.
+NixOS assigns the worker's subordinate host IDs starting at 200000.
+Production uses local Podman. The `infra/dev` sibling setup builds with `dev-podman` alone
 and uses the host's rootless service at `unix:///run/ainigma-dev/podman.sock`.
-It maps IDs to 1–65536, excluding the host user. The worker shares the host
+The worker shares the host
 network for loopback readiness probes. Only the worker gets the Podman socket.
 Enabling `smolvm`, including via `--all-features`, keeps Podman local.
 

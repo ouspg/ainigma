@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { createCustomHarnessAdapter } from "./adapters/custom.ts";
 import { runClaimLoop } from "./loop.ts";
+import { harnessRuntime, isSupportedPodmanImage } from "./podman.ts";
 import { resolveProxyBinary, type ProxyOptions, type ProxyRouteRule } from "./proxy.ts";
 import { maxRunnerConcurrency, runnerConcurrency, runRunnerService } from "./service.ts";
 import {
@@ -37,7 +38,7 @@ Environment:
   RANGE_RUNNER_TOKEN       64-hex trusted runner token (required with --service)
   RANGE_RUNNER_API_PORT    Loopback range API port for --service (default RANGE_AGENT_API_PORT)
   RANGE_RUNNER_CONCURRENCY Simultaneous --service trials per process (1-${maxRunnerConcurrency}, default 1)
-  RANGE_AGENT_API_PORT     Loopback range API port, 55400 or 55411 (default 55400)
+  RANGE_AGENT_API_PORT     Loopback range API port, 880, 55400 or 55411 (default 55400)
   RANGE_GATEWAY_CERT       Optional CA certificate path for the local target gateway
   RANGE_PROXY_BIN          Optional path to ainigma-range-proxy (auto-detected when installed)
 
@@ -187,14 +188,12 @@ function parseArguments(argv: readonly string[]): Arguments | "help" {
       case "--podman-image":
         podmanEnabled = true;
         podmanImage = value();
-        if (!/^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$/.test(podmanImage))
-          throw new Error("Invalid Podman image");
+        if (!isSupportedPodmanImage(podmanImage)) throw new Error("Invalid Podman image");
         break;
       case "--podman-proxy-image":
         podmanEnabled = true;
         podmanProxyImage = value();
-        if (!/^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$/.test(podmanProxyImage))
-          throw new Error("Invalid Podman image");
+        if (!isSupportedPodmanImage(podmanProxyImage)) throw new Error("Invalid Podman image");
         break;
       case "--podman-network":
         podmanEnabled = true;
@@ -217,6 +216,14 @@ function parseArguments(argv: readonly string[]): Arguments | "help" {
         throw new Error("Unknown argument");
     }
   }
+  const podman: StandalonePodmanOptions | undefined = podmanEnabled
+    ? {
+        ...(podmanImage === undefined ? {} : { image: podmanImage }),
+        ...(podmanProxyImage === undefined ? {} : { proxyImage: podmanProxyImage }),
+        ...(podmanNetwork === undefined ? {} : { network: podmanNetwork }),
+        ...(podmanBin === undefined ? {} : { binary: podmanBin }),
+      }
+    : undefined;
   if (probe !== undefined)
     return {
       claimRequest,
@@ -225,6 +232,7 @@ function parseArguments(argv: readonly string[]): Arguments | "help" {
       probe,
       watch: false,
       pollIntervalMs,
+      ...(podman === undefined ? {} : { podman }),
     };
   if (service && watch) throw new Error("Conflicting runner modes");
   if (service && explicitClaimRequest) throw new Error("Invalid service claim option");
@@ -248,14 +256,6 @@ function parseArguments(argv: readonly string[]): Arguments | "help" {
           ...(external.length ? { external } : {}),
         }
       : undefined;
-  const podman: StandalonePodmanOptions | undefined = podmanEnabled
-    ? {
-        ...(podmanImage === undefined ? {} : { image: podmanImage }),
-        ...(podmanProxyImage === undefined ? {} : { proxyImage: podmanProxyImage }),
-        ...(podmanNetwork === undefined ? {} : { network: podmanNetwork }),
-        ...(podmanBin === undefined ? {} : { binary: podmanBin }),
-      }
-    : undefined;
   if (!service && !process.env["RANGE_AGENT_KEY"]) throw new Error("Missing agent key");
   const caFile = caPath ?? process.env["RANGE_GATEWAY_CERT"];
   return {
@@ -298,6 +298,7 @@ if (import.meta.main) {
         const available = await adapter.probe({
           workspace,
           signal: AbortSignal.timeout(10_000),
+          ...(parsed.podman ? { podman: harnessRuntime(parsed.podman) } : {}),
         });
         process.stdout.write(available ? "available\n" : "unavailable\n");
         process.exitCode = available ? 0 : 1;

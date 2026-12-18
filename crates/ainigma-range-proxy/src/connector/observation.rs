@@ -19,10 +19,7 @@ use hyper_util::{
     rt::TokioIo,
 };
 use serde::Serialize;
-use tokio::{
-    io::{AsyncRead, AsyncWrite, ReadBuf},
-    net::TcpStream,
-};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::duration_ms;
 
@@ -63,16 +60,29 @@ impl ConnectionInfo {
     }
 }
 
-pub(super) struct ObservedTcp {
-    stream: TcpStream,
+pub(super) trait Transport:
+    AsyncRead + AsyncWrite + Connection + Unpin + Send + Sync
+{
+}
+impl Transport for tokio::net::TcpStream {}
+impl Transport for tokio::net::UnixStream {}
+
+pub(super) struct ObservedStream {
+    stream: Box<dyn Transport>,
     info: ConnectionInfo,
 }
 
-impl ObservedTcp {
-    pub(super) fn new(stream: TcpStream, id: u64, started: Instant, connecting: Instant) -> Self {
-        let tcp_connect_ms = duration_ms(connecting.elapsed());
+impl ObservedStream {
+    pub(super) fn new(
+        stream: impl Transport + 'static,
+        id: u64,
+        started: Instant,
+        tcp_started: Option<Instant>,
+    ) -> Self {
+        // A Unix relay cannot measure the runner's gateway TCP connect time.
+        let tcp_connect_ms = tcp_started.map(|instant| duration_ms(instant.elapsed()));
         Self {
-            stream,
+            stream: Box::new(stream),
             info: ConnectionInfo {
                 started,
                 responded: Arc::new(AtomicBool::new(false)),
@@ -80,7 +90,7 @@ impl ObservedTcp {
                     upstream_connection_id: id,
                     upstream_connection_reused: None,
                     upstream_tls_version: None,
-                    tcp_connect_ms: Some(tcp_connect_ms),
+                    tcp_connect_ms,
                 },
             },
         }
@@ -88,11 +98,11 @@ impl ObservedTcp {
 }
 
 pub(super) fn observe_tls(
-    mut stream: MaybeHttpsStream<TokioIo<ObservedTcp>>,
-) -> MaybeHttpsStream<TokioIo<ObservedTcp>> {
+    mut stream: MaybeHttpsStream<TokioIo<ObservedStream>>,
+) -> MaybeHttpsStream<TokioIo<ObservedStream>> {
     if let MaybeHttpsStream::Https(tls) = &mut stream {
-        let (tcp, session) = tls.inner_mut().get_mut();
-        let info = &mut tcp.inner_mut().inner_mut().info;
+        let (transport, session) = tls.inner_mut().get_mut();
+        let info = &mut transport.inner_mut().inner_mut().info;
         info.details.upstream_tls_version = match session.protocol_version() {
             Some(ProtocolVersion::TLSv1_2) => Some("TLS 1.2"),
             Some(ProtocolVersion::TLSv1_3) => Some("TLS 1.3"),
@@ -102,13 +112,13 @@ pub(super) fn observe_tls(
     stream
 }
 
-impl Connection for ObservedTcp {
+impl Connection for ObservedStream {
     fn connected(&self) -> Connected {
         self.stream.connected().extra(self.info.clone())
     }
 }
 
-impl AsyncRead for ObservedTcp {
+impl AsyncRead for ObservedStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -118,7 +128,7 @@ impl AsyncRead for ObservedTcp {
     }
 }
 
-impl AsyncWrite for ObservedTcp {
+impl AsyncWrite for ObservedStream {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

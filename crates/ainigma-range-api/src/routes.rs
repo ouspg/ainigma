@@ -459,6 +459,9 @@ async fn catalog(
     if let Some(data) = app.compatible.list(operator.user_id).await? {
         catalog.add_endpoints(data)?;
     }
+    if let Some(file) = std::env::var_os("RANGE_ACP_READY_FILE") {
+        catalog.check_runner(std::path::Path::new(&file));
+    }
     revalidate(&app.db, &token, operator.user_id).await?;
     Ok(Json(catalog))
 }

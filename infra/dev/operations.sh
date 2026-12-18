@@ -21,7 +21,7 @@ Targets: rust, web (teaching, range-web, docs), range (range-web, runner, client
          teaching, range-web, docs, runner, client, all.
 Check/test also support js, publisher, offering-admin and pulumi.
 Extra tests: cli, db and range-db (isolated), auth (running seeded teaching DB),
-             e2e (requires free Range ports).
+             e2e and packaged (require free Range ports).
 
 ./ainigma dev start|stop|restart|status|logs|watch [teaching|range|docs|all]
 ./ainigma dev restart|logs [teaching|range] SERVICE

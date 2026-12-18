@@ -214,7 +214,7 @@ async fn exchange(owner: Uuid, input: &[u8]) -> Result<Vec<u8>, &'static str> {
     let JsonObject(request): JsonObject<Request> =
         serde_json::from_slice(input).map_err(|_| "invalid plan command")?;
     let db = ainigma_range_api::database().await?;
-    let subscription = Subscription::new(db, owner, connection::LOCAL_ORIGIN.into())?;
+    let subscription = Subscription::new(db, owner, connection::LOCAL_ORIGIN.into(), None)?;
     let reply = match execute(&subscription, request).await {
         Ok(value) => value,
         Err(error) => json!({"error":match error{

@@ -11,7 +11,12 @@ use tokio::{
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::{catalog::Catalog, chat::Turns, error::Error, subscription::Subscription};
+use crate::{
+    catalog::Catalog,
+    chat::Turns,
+    error::Error,
+    subscription::{Callback, Subscription},
+};
 
 pub(crate) const LOCAL_ORIGIN: &str = "http://localhost:55410";
 
@@ -35,7 +40,11 @@ pub(crate) fn owner() -> Result<Option<Uuid>, &'static str> {
 
 impl Access {
     pub fn new(db: &PgPool, origin: &str, external: bool) -> Result<Self, &'static str> {
-        Self::configured(db, origin, external, owner()?)
+        let callback = Callback::parse(
+            env::var_os("RANGE_CHATGPT_CALLBACK_PORT").as_deref(),
+            env::var_os("RANGE_CHATGPT_CALLBACK_LISTEN_PORT").as_deref(),
+        )?;
+        Self::configured(db, origin, external, owner()?, callback)
     }
 
     fn configured(
@@ -43,13 +52,18 @@ impl Access {
         origin: &str,
         external: bool,
         owner: Option<Uuid>,
+        callback: Option<Callback>,
     ) -> Result<Self, &'static str> {
         // A separately provisioned snapshot remains read-only. Never shadow
         // its provider IDs with a local subscription.
+        // The local console can discover an ephemeral port. An HTTPS console
+        // needs a fixed browser port for the operator's SSH forward.
+        let browser =
+            origin == LOCAL_ORIGIN || (origin.starts_with("https://") && callback.is_some());
         let managed = owner
-            .filter(|_| !external && origin == LOCAL_ORIGIN)
+            .filter(|_| !external && browser)
             .map(|id| {
-                Subscription::new(db.clone(), id, origin.to_owned())
+                Subscription::new(db.clone(), id, origin.to_owned(), callback)
                     .map(Manager::new)
                     .map(Arc::new)
             })
@@ -229,19 +243,26 @@ mod tests {
     async fn only_the_owner_can_manage_the_subscription() {
         let owner = Uuid::new_v4();
         let db = PgPool::connect_lazy("postgresql://localhost/unused").unwrap();
-        for (origin, external) in [
-            (LOCAL_ORIGIN, true),
-            ("http://localhost:55400", false),
-            ("https://example.test", false),
+        let callback = Callback::parse(Some("55411".as_ref()), Some("882".as_ref())).unwrap();
+        let https = "https://range.example.test";
+        for (origin, external, ports) in [
+            (LOCAL_ORIGIN, true, None),
+            ("http://localhost:55400", false, callback),
+            (https, false, None),
+            (https, true, callback),
         ] {
-            let access = Access::configured(&db, origin, external, Some(owner)).unwrap();
+            let access = Access::configured(&db, origin, external, Some(owner), ports).unwrap();
             assert!(matches!(access.authorize(owner), Ok(None)));
             assert!(matches!(
                 access.authorize(Uuid::new_v4()),
                 Err(Error::Forbidden)
             ));
         }
-        let access = Access::configured(&db, LOCAL_ORIGIN, false, Some(owner)).unwrap();
+        let unowned = Access::configured(&db, https, false, None, callback).unwrap();
+        assert!(matches!(unowned.authorize(owner), Ok(None)));
+        let local = Access::configured(&db, LOCAL_ORIGIN, false, Some(owner), None).unwrap();
+        assert!(matches!(local.authorize(owner), Ok(Some(_))));
+        let access = Access::configured(&db, https, false, Some(owner), callback).unwrap();
         assert!(matches!(access.authorize(owner), Ok(Some(_))));
         assert!(matches!(
             access.authorize(Uuid::new_v4()),

@@ -210,9 +210,11 @@ const ACP: &str = "ainigma-acp-v2";
 const ACP_NAME: &str = "Ainigma custom harness (ACP v2)";
 
 fn acp_available() -> bool {
-    // The trusted runner host performs a real ACP v2 initialization probe.
-    // An unset or negative result must not be reported as detected.
     std::env::var("RANGE_ACP_HARNESS_AVAILABLE").is_ok_and(|value| value == "1")
+}
+
+fn acp_ready(path: &Path) -> bool {
+    path.is_absolute() && path.symlink_metadata().is_ok_and(|meta| meta.is_file())
 }
 
 fn codex_available() -> bool {
@@ -231,6 +233,14 @@ fn codex_available() -> bool {
 }
 
 impl Catalog {
+    // Provider discovery is cached. A colocated runner can restart separately,
+    // so apply its current readiness to the response and admission check.
+    pub fn check_runner(&mut self, file: &Path) {
+        if let Some(harness) = self.harnesses.iter_mut().find(|h| h.id.0 == ACP) {
+            harness.available = Some(acp_ready(file));
+        }
+    }
+
     pub async fn discover(subscription: &Subscription) -> (u64, Self) {
         use CatalogStatus::*;
         let (version, grant) = subscription.versioned_access().await;
@@ -427,6 +437,20 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runner_readiness_requires_a_live_regular_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("ready");
+        assert!(!acp_ready(directory.path()));
+        assert!(!acp_ready(&marker));
+        std::fs::write(&marker, []).unwrap();
+        assert!(acp_ready(&marker));
+        std::fs::remove_file(&marker).unwrap();
+        assert!(!acp_ready(&marker));
+        std::os::unix::fs::symlink("/dev/null", &marker).unwrap();
+        assert!(!acp_ready(&marker));
+    }
 
     #[test]
     fn managed_harness_availability_reflects_host_probe_results() {

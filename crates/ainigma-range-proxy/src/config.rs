@@ -50,9 +50,10 @@ pub struct TargetConfig {
     pub origin: String,
     /// Ingress ticket. It is injected only for the exact assigned origin.
     pub ticket: String,
-    /// Host or IP used to reach the target gateway.
-    pub upstream_host: String,
-    pub upstream_port: u16,
+    /// Either a direct TCP endpoint or the runner's private gateway socket.
+    pub upstream_host: Option<String>,
+    pub upstream_port: Option<u16>,
+    pub upstream_socket: Option<PathBuf>,
     /// PEM bundle trusted for the assigned target gateway.
     pub upstream_ca_path: PathBuf,
 }
@@ -81,12 +82,17 @@ pub struct Endpoint {
 }
 
 #[derive(Debug, Clone)]
+pub enum Gateway {
+    Tcp(Endpoint),
+    Unix(PathBuf),
+}
+
+#[derive(Debug, Clone)]
 pub struct ValidatedConfig {
     pub listen: SocketAddr,
     pub ca_cert_path: PathBuf,
     pub target: Endpoint,
-    pub target_upstream_host: String,
-    pub target_upstream_port: u16,
+    pub gateway: Gateway,
     pub target_upstream_ca_path: PathBuf,
     pub ticket: String,
     pub providers: Vec<RouteRule>,
@@ -135,11 +141,20 @@ impl ProxyConfig {
         if !valid_ticket(&self.target.ticket) {
             return Err(ConfigError::Ticket);
         }
-        let upstream_host =
-            normalize_host(&self.target.upstream_host).ok_or(ConfigError::Upstream)?;
-        if self.target.upstream_port == 0 {
-            return Err(ConfigError::Upstream);
-        }
+        let gateway = match (
+            self.target.upstream_host,
+            self.target.upstream_port,
+            self.target.upstream_socket,
+        ) {
+            (Some(host), Some(port), None) if port != 0 => Gateway::Tcp(Endpoint {
+                host: normalize_host(&host).ok_or(ConfigError::Upstream)?,
+                port,
+            }),
+            (None, None, Some(path)) if path.is_absolute() && path.file_name().is_some() => {
+                Gateway::Unix(path)
+            }
+            _ => return Err(ConfigError::Upstream),
+        };
         if !self.target.upstream_ca_path.is_absolute()
             || self.target.upstream_ca_path == Path::new("/")
         {
@@ -178,8 +193,7 @@ impl ProxyConfig {
                 host: target_host,
                 port: target_port,
             },
-            target_upstream_host: upstream_host,
-            target_upstream_port: self.target.upstream_port,
+            gateway,
             target_upstream_ca_path: self.target.upstream_ca_path,
             ticket: self.target.ticket,
             providers,
@@ -241,8 +255,9 @@ mod tests {
             target: TargetConfig {
                 origin: origin.into(),
                 ticket: ticket.into(),
-                upstream_host: "127.0.0.1".into(),
-                upstream_port: 55401,
+                upstream_host: Some("127.0.0.1".into()),
+                upstream_port: Some(55401),
+                upstream_socket: None,
                 upstream_ca_path: "/tmp/gateway.pem".into(),
             },
             providers: Vec::new(),
@@ -273,6 +288,29 @@ mod tests {
         assert_eq!(validated.target.port, 55401);
         assert_eq!(validated.providers[0].host, "api.example.com");
         assert!(validated.providers[0].mitm);
+    }
+
+    #[test]
+    fn gateway_transport_is_unambiguous_and_absolute() {
+        let mut value = config("https://targets.test/", &ticket());
+        value.target.upstream_socket = Some("/run/gateway.sock".into());
+        assert!(matches!(
+            value.clone().validate(),
+            Err(ConfigError::Upstream)
+        ));
+        value.target.upstream_host = None;
+        value.target.upstream_port = None;
+        assert!(matches!(
+            value.clone().validate().unwrap().gateway,
+            Gateway::Unix(_)
+        ));
+        value.target.upstream_socket = Some("relative.sock".into());
+        assert!(matches!(
+            value.clone().validate(),
+            Err(ConfigError::Upstream)
+        ));
+        value.target.upstream_socket = None;
+        assert!(matches!(value.validate(), Err(ConfigError::Upstream)));
     }
 
     #[test]

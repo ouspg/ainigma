@@ -90,7 +90,31 @@ fn subscription() -> Subscription {
     let db = PgPoolOptions::new()
         .connect_lazy("postgres://localhost/unused")
         .unwrap();
-    Subscription::new(db, Uuid::new_v4(), "https://range.example.test".to_owned()).unwrap()
+    Subscription::new(
+        db,
+        Uuid::new_v4(),
+        "https://range.example.test".to_owned(),
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn callback_requires_a_valid_browser_port_before_overriding_the_listener() {
+    let parse = |browser: Option<&str>, listen: Option<&str>| {
+        Callback::parse(browser.map(OsStr::new), listen.map(OsStr::new))
+    };
+    assert!(parse(None, None).unwrap().is_none());
+    let local = parse(Some("55411"), None).unwrap().unwrap();
+    assert_eq!(local.browser, local.listen);
+    let remote = parse(Some("55411"), Some("882")).unwrap().unwrap();
+    assert_eq!(remote.browser.get(), 55411);
+    assert_eq!(remote.listen.get(), 882);
+    assert!(parse(None, Some("882")).is_err());
+    for bad in ["", "0", "65536", "127.0.0.1:882", "443 "] {
+        assert!(parse(Some(bad), None).is_err());
+        assert!(parse(Some("55411"), Some(bad)).is_err());
+    }
 }
 
 #[tokio::test]
@@ -137,8 +161,37 @@ async fn current_access_checks_vault_each_time_without_rotating() {
 
 #[tokio::test]
 async fn browser_continuation_is_one_time_and_denial_uses_only_the_configured_origin() {
+    browser_flow(false).await;
+}
+
+#[tokio::test]
+async fn forwarded_browser_uses_its_own_loopback_authority_on_both_hops() {
+    browser_flow(true).await;
+}
+
+async fn browser_flow(forwarded: bool) {
     let service = subscription();
     let mut tasks = JoinSet::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let backend = listener.local_addr().unwrap();
+    let mut tunnel = JoinSet::new();
+    let browser_port = if forwarded {
+        // Like an SSH local forward, relay bytes without rewriting Host.
+        let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = proxy.local_addr().unwrap().port();
+        tunnel.spawn(async move {
+            loop {
+                let (mut front, _) = proxy.accept().await.unwrap();
+                let mut back = tokio::net::TcpStream::connect(backend).await.unwrap();
+                tokio::io::copy_bidirectional(&mut front, &mut back)
+                    .await
+                    .unwrap();
+            }
+        });
+        NonZeroU16::new(port)
+    } else {
+        None
+    };
     // A denial exercises both HTTP hops without any provider or database call.
     let url = browser::start(
         &mut tasks,
@@ -146,11 +199,13 @@ async fn browser_continuation_is_one_time_and_denial_uses_only_the_configured_or
         "synthetic".into(),
         0,
         &Profile::new(),
-        0,
+        listener,
+        browser_port,
     )
-    .await
     .ok()
     .unwrap();
+    let expected = browser_port.map_or(backend.port(), NonZeroU16::get);
+    assert!(url.starts_with(&format!("http://127.0.0.1:{expected}/connect/")));
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -159,7 +214,14 @@ async fn browser_continuation_is_one_time_and_denial_uses_only_the_configured_or
         .unwrap();
     let wrong = client
         .get(&url)
-        .header(header::HOST, "other.test")
+        .header(
+            header::HOST,
+            if forwarded {
+                backend.to_string()
+            } else {
+                "other.test".into()
+            },
+        )
         .send()
         .await
         .unwrap();
@@ -181,6 +243,10 @@ async fn browser_continuation_is_one_time_and_denial_uses_only_the_configured_or
             .into_owned()
     };
     let state = value("state");
+    assert_eq!(
+        value("redirect_uri"),
+        format!("http://127.0.0.1:{expected}/auth/callback")
+    );
     let callback = format!(
         "{}?state={state}&error=denied&error_description=private",
         value("redirect_uri")

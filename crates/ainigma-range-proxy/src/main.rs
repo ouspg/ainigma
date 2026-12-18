@@ -46,16 +46,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config: ProxyConfig = serde_json::from_slice(&raw)?;
     let config = config.validate()?;
 
-    let upstream = tokio::net::lookup_host((
-        config.target_upstream_host.as_str(),
-        config.target_upstream_port,
-    ))
-    .await?
-    .collect::<Vec<_>>();
-    if upstream.is_empty() {
-        return Err("target upstream did not resolve".into());
-    }
-
     let generated = ProxyAuthority::generate()?;
     write_private(&config.ca_cert_path, generated.cert_pem.as_bytes())?;
 
@@ -63,7 +53,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let sink = EventSink::new(tx);
     let handler = ScopedHandler::new(Routes::from_config(&config), &config.ticket, sink)
         .with_ticket_path(arguments.config.with_file_name("ticket"));
-    let connector = build_connector(&config, upstream)?;
+    let connector = build_connector(&config).await?;
     let listener = TcpListener::bind(config.listen).await?;
     let listen = listener.local_addr()?.to_string();
 

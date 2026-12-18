@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { components } from "@ainigma/range-client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { StandaloneResult } from "./standalone.ts";
+import { agentSession } from "./lifecycle.ts";
 import { runnerConcurrency, runRunnerService } from "./service.ts";
 
 type Trial = components["schemas"]["AssignedTrial"];
@@ -65,9 +66,74 @@ function api(handler: Handler) {
   });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("runner lease service", () => {
+  it("uses the privileged loopback endpoint for both lease and trial keys", async () => {
+    vi.stubEnv("RANGE_AGENT_API_PORT", "880");
+    vi.stubEnv("RANGE_RUNNER_API_PORT", "880");
+    const grant = lease();
+    const controller = new AbortController();
+    const requests: Request[] = [];
+    vi.stubGlobal("fetch", async (request: Request) => {
+      requests.push(request);
+      switch (new URL(request.url).pathname) {
+        case "/v1/runner/lease":
+          return Response.json({ lease: grant });
+        case "/v1/targets":
+          return Response.json({ generation_id: randomUUID() });
+        case "/v1/runner/release":
+          return Response.json({ released: true });
+        default:
+          throw new Error("Unexpected request");
+      }
+    });
+    await runRunnerService({
+      token,
+      signal: controller.signal,
+      intervalMs: 1,
+      async run(key, trial, signal) {
+        const { client, headers } = agentSession(key);
+        await client.POST("/v1/targets", {
+          headers,
+          signal,
+          body: { run_id: trial.run_id, request_id: randomUUID() },
+        });
+        return result(trial);
+      },
+      onResult: () => controller.abort(),
+      onError: () => controller.abort(),
+    });
+    expect(requests.map((request) => [request.url, request.headers.get("authorization")])).toEqual([
+      ["http://127.0.0.1:880/v1/runner/lease", `Bearer ${token}`],
+      ["http://127.0.0.1:880/v1/targets", `Bearer ${grant.agent_key}`],
+      ["http://127.0.0.1:880/v1/runner/release", `Bearer ${token}`],
+    ]);
+  });
+
+  it.each(["881", "0880", "880@evil.test", "https://evil.test"])(
+    "rejects an untrusted API port %s before sending either key",
+    async (port) => {
+      vi.stubEnv("RANGE_AGENT_API_PORT", port);
+      vi.stubEnv("RANGE_RUNNER_API_PORT", port);
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      expect(() => agentSession(lease().agent_key)).toThrow("Invalid range API port");
+      await expect(
+        runRunnerService({
+          token,
+          signal: AbortSignal.abort(),
+          intervalMs: 1,
+          run: vi.fn(),
+        }),
+      ).rejects.toThrow("Invalid range API port");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it("polls empty queues with fresh request IDs without running work", async () => {
     const controller = new AbortController();
     const ids: (string | null)[] = [];

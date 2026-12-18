@@ -35,6 +35,8 @@ export interface HarnessPodman {
 export interface HarnessProbeContext {
   readonly workspace: string;
   readonly signal: AbortSignal;
+  /** A probe has no target, gateway ticket or network. */
+  readonly podman?: Pick<HarnessPodman, "binary" | "image">;
 }
 
 export interface HarnessRunContext {

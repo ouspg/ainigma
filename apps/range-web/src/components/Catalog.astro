@@ -21,6 +21,7 @@ import CompatibleModelSettings from "./CompatibleModelSettings.astro";
       <div class="catalog-providers" id="catalog-providers"></div>
       <div class="catalog-connection" id="catalog-chatgpt" hidden>
         <p class="hint" id="catalog-consent">ChatGPT uses your plan or credits. When chosen for chat, it receives your message, up to four previous message and reply pairs, the current section, and built-in guidance. Evaluations send the assigned URL and public task. Disconnect to remove saved tokens from Supabase Vault.</p>
+        <p class="hint" id="catalog-callback-hint" hidden>Before continuing in the browser, open the SSH tunnel for the ChatGPT callback. Keep it open until you return to this page.</p>
         <div class="button-row">
           <button class="button primary" id="catalog-connect" type="button" aria-describedby="catalog-consent" data-oai-siwc-button hidden>Continue with ChatGPT</button>
           <button class="button secondary" id="catalog-import" type="button" aria-haspopup="dialog" hidden>Import Codex auth.json</button>

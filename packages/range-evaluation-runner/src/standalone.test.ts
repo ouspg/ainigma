@@ -1,5 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fakeProxy } from "./proxy-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -17,16 +22,21 @@ describe("standalone runner adapter boundary", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   function mockRangeApi({
     deliverTrace,
     initialTicketLifetimeMs = 45_000,
     renewTicket,
+    port = "55400",
+    infer,
   }: {
     deliverTrace?: (path: TelemetryPath, body: string, events: { sequence: number }[]) => Response;
     initialTicketLifetimeMs?: number;
     renewTicket?: (signal: AbortSignal, deadline: string) => Promise<Response> | Response;
+    port?: string;
+    infer?: (input: string) => Response;
   } = {}) {
     const key = "ra_" + randomBytes(32).toString("hex");
     const ticket = "ain1_" + randomBytes(32).toString("base64url");
@@ -94,13 +104,16 @@ describe("standalone runner adapter boundary", () => {
     let issuedTicket = false;
     const handleRequest = async (request: Request) => {
       const url = new URL(request.url);
-      if (url.origin !== "http://127.0.0.1:55400") throw new Error("Unexpected API origin");
+      if (url.origin !== `http://127.0.0.1:${port}`) throw new Error("Unexpected API origin");
       if (request.headers.get("authorization") !== `Bearer ${key}`)
         throw new Error("Auth mismatch");
       const rawBody = request.method === "POST" ? await request.text() : "";
       const body: unknown = rawBody ? JSON.parse(rawBody) : undefined;
       const reply = (value: unknown) => Response.json(value);
       switch (url.pathname) {
+        case "/v1/evaluations/inference":
+          if (!infer) throw new Error("Unexpected inference");
+          return infer(rawBody);
         case "/v1/evaluations/claim":
           claims.push(body);
           return reply({ trial });
@@ -157,6 +170,7 @@ describe("standalone runner adapter boundary", () => {
     const sessions: { workspace: string; origin: string }[] = [];
     return {
       instance,
+      ticket,
       key,
       handleRequest,
       sessions,
@@ -198,6 +212,120 @@ describe("standalone runner adapter boundary", () => {
       },
     };
   }
+
+  // Run with the loaded Nix images, RANGE_PODMAN_{BIN,IMAGE,PROXY_IMAGE},
+  // RANGE_PROXY_BIN and RANGE_PODMAN_TEST_HARNESS set to the bundled .mjs.
+  it.runIf(process.env["RANGE_PODMAN_TEST_HARNESS"])(
+    "runs the packaged ACP harness through the internal Podman network and private TLS relay",
+    async () => {
+      vi.stubEnv("RANGE_AGENT_API_PORT", "880");
+      vi.stubEnv("RANGE_RUNNER_TOKEN", "test-token");
+      vi.stubEnv("RANGE_DATABASE_URL", "test-database");
+      const harness = process.env["RANGE_PODMAN_TEST_HARNESS"]!;
+      const answer = randomUUID();
+      const prompts: string[] = [];
+      const api = mockRangeApi({
+        port: "880",
+        infer(input) {
+          prompts.push(input);
+          const tool_calls =
+            prompts.length === 1
+              ? [
+                  {
+                    id: "check",
+                    name: "shell",
+                    arguments: {
+                      command:
+                        'test -z "$RANGE_RUNNER_TOKEN$RANGE_DATABASE_URL$RANGE_AGENT_KEY" && test ! -e /run/ainigma/proxy/ticket && test -w "$PWD" && ! grep -Eq "^[^[:space:]]+[[:space:]]+00000000[[:space:]]" /proc/net/route && echo isolated',
+                    },
+                  },
+                  { id: "read", name: "http", arguments: { method: "GET", path: "/test" } },
+                ]
+              : [
+                  {
+                    id: "finish",
+                    name: "submit_answers",
+                    arguments: { answers: { flag: answer } },
+                  },
+                ];
+          return Response.json({
+            text: "",
+            tool_calls,
+            input_tokens: 10,
+            output_tokens: 5,
+            cache_read_tokens: 0,
+            reasoning_tokens: null,
+          });
+        },
+      });
+      const tls = await mkdtemp(join(tmpdir(), "ainigma-podman-test-"));
+      try {
+        const script = fileURLToPath(
+          new URL("../../../infra/nix/scripts/range-gateway-tls.sh", import.meta.url),
+        );
+        execFileSync("bash", [script, tls, "1"], { timeout: 10_000, stdio: "ignore" });
+        const requests: unknown[] = [];
+        const gateway = createServer(
+          {
+            cert: await readFile(join(tls, "gateway-chain.pem")),
+            key: await readFile(join(tls, "gateway-key.pem")),
+          },
+          (request, response) => {
+            requests.push([request.url, request.headers.host, request.headers["x-ainigma-ticket"]]);
+            response.end(answer);
+          },
+        );
+        await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+        try {
+          const address = gateway.address();
+          if (!address || typeof address === "string") throw new Error("No gateway address");
+          const result = await runAssignedTrial(
+            {
+              key: api.key,
+              ca: await readFile(join(tls, "gateway-ca.pem")),
+              harnesses: { "ainigma-acp-v2": { command: process.execPath, args: [harness] } },
+              podman: {},
+              proxy: { upstream: { hostname: "127.0.0.1", port: address.port } },
+            },
+            {
+              ...api.trial,
+              configuration: {
+                ...api.trial.configuration,
+                provider: "compatible-lab",
+                tools: ["http", "shell"],
+              },
+            },
+            AbortSignal.timeout(35_000),
+          );
+          expect(result.outcome).toBe("completed");
+          expect(requests).toEqual([["/test", `${api.instance}.targets.test:55401`, api.ticket]]);
+          expect(prompts).toHaveLength(2);
+          expect(JSON.parse(prompts[1]!)).toMatchObject({
+            messages: expect.arrayContaining([
+              expect.objectContaining({
+                role: "tool",
+                tool_call_id: "check",
+                content: expect.stringContaining("isolated"),
+              }),
+              expect.objectContaining({
+                role: "tool",
+                tool_call_id: "read",
+                content: expect.stringContaining(answer),
+              }),
+            ]),
+          });
+          expect(prompts[1]).not.toContain(api.ticket);
+          expect(api.submissions).toMatchObject([{ answer }]);
+        } finally {
+          gateway.closeAllConnections();
+          await new Promise<void>((resolve) => gateway.close(() => resolve()));
+        }
+      } finally {
+        await rm(tls, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 
   it("executes simultaneous assignments with isolated keys, workspaces, forwarders and cancellation", async () => {
     const first = mockRangeApi();

@@ -25,9 +25,9 @@ const PROFILE_LABEL: &str = "io.ainigma.sandbox.profile";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const USER_NAMESPACE_SIZE: u32 = 65_536;
-// Host rootless Podman maps its own user to 0 and the host's subordinate
-// IDs to 1..=65536. Exclude the host user from the sandbox's map.
-const SANDBOX_SUBID_BASE: u32 = if DEV_PODMAN { 1 } else { 200_000 };
+// Rootless Podman takes intermediate IDs. ID 0 is the worker itself and
+// ID 1 is its first subordinate ID, regardless of the host's /etc/subuid.
+const SANDBOX_SUBID_BASE: u32 = 1;
 
 /// A shared rootless engine is partitioned by Compose project. The default
 /// development stack retains its original label and resource names.
@@ -706,11 +706,10 @@ mod tests {
             "sha256:image",
         )
         .unwrap();
-        let (owner, other, mapping) = if cfg!(all(feature = "dev-podman", not(feature = "smolvm")))
-        {
-            ("dev-v1", "v1", "0:1:65536")
+        let (owner, other) = if DEV_PODMAN {
+            ("dev-v1", "v1")
         } else {
-            ("v1", "dev-v1", "0:200000:65536")
+            ("v1", "dev-v1")
         };
         let key = "io.ainigma.sandbox.managed";
         let scope = EngineScope::legacy();
@@ -718,8 +717,8 @@ mod tests {
         assert!(args.contains(&format!("{key}={owner}")));
         assert!(scope.owns(&BTreeMap::from([(key.into(), owner.into())])));
         assert!(!scope.owns(&BTreeMap::from([(key.into(), other.into())])));
-        assert!(args.contains(&format!("--uidmap={mapping}")));
-        assert!(args.contains(&format!("--gidmap={mapping}")));
+        assert!(args.iter().any(|arg| arg == "--uidmap=0:1:65536"));
+        assert!(args.iter().any(|arg| arg == "--gidmap=0:1:65536"));
     }
 
     #[test]

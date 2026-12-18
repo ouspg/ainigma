@@ -38,6 +38,35 @@ let
   };
 in
 {
+  # Cache an installed workspace independently of its source files. Keep the
+  # monorepo layout so npm's relative links to sibling workspaces still work.
+  installDependencies =
+    {
+      app,
+      pname,
+      version,
+      nodejs,
+      npm,
+      extraInstallFlags,
+    }:
+    pkgs.buildNpmPackage {
+      inherit
+        pname
+        version
+        nodejs
+        npmDeps
+        npmDepsFetcherVersion
+        ;
+      src = dependencySource;
+      nativeBuildInputs = [ npm ];
+      npmInstallFlags = [ "--workspace=${app}" ] ++ extraInstallFlags;
+      dontNpmBuild = true;
+      installPhase = ''
+        mkdir -p "$out"
+        mv -- * "$out/"
+      '';
+    };
+
   inherit
     workspaceSource
     dependencySource

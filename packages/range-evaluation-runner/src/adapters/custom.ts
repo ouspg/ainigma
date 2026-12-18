@@ -162,7 +162,8 @@ export function createCustomHarnessAdapter(
       return probeHarness(
         { ...launcher, cwd: launcher.cwd ?? context.workspace },
         {
-          timeoutMs: 5_000,
+          context,
+          timeoutMs: context.podman ? 10_000 : 5_000,
           validate: privateResultCapability,
         },
       );
@@ -493,6 +494,7 @@ export function createCustomHarnessAdapter(
             sessionSignal.removeEventListener("abort", kill);
             stop.abort();
             if (!grace && child.exitCode === null && child.signalCode === null) kill();
+            if (child.exitCode === null) await child.removeContainer?.();
             await closed;
             clearTimeout(grace);
           }

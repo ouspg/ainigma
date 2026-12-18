@@ -86,18 +86,15 @@ impl ScopedHandler {
     }
 
     async fn current_ticket(&self) -> HeaderValue {
-        if let Some(path) = &self.state.ticket_path {
-            if let Ok(value) = tokio::fs::read_to_string(path).await {
-                let value = value.trim();
-                if valid_ticket(value) {
-                    if let Ok(header) = HeaderValue::from_str(value) {
-                        if let Ok(mut ticket) = self.state.ticket.write() {
-                            *ticket = header.clone();
-                        }
-                        return header;
-                    }
-                }
+        if let Some(path) = &self.state.ticket_path
+            && let Ok(value) = tokio::fs::read_to_string(path).await
+            && valid_ticket(value.trim())
+            && let Ok(header) = HeaderValue::from_str(value.trim())
+        {
+            if let Ok(mut ticket) = self.state.ticket.write() {
+                *ticket = header.clone();
             }
+            return header;
         }
         match self.state.ticket.read() {
             Ok(ticket) => ticket.clone(),
@@ -476,8 +473,9 @@ mod tests {
             target: TargetConfig {
                 origin: "https://target.test:55401/".into(),
                 ticket: ticket(),
-                upstream_host: "127.0.0.1".into(),
-                upstream_port: 55401,
+                upstream_host: Some("127.0.0.1".into()),
+                upstream_port: Some(55401),
+                upstream_socket: None,
                 upstream_ca_path: "/tmp/gateway.pem".into(),
             },
             providers: vec![RouteRule {

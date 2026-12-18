@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  pkgs,
   rangePackages,
   ...
 }:
@@ -9,11 +10,20 @@ let
   workerState = "/var/lib/ainigma-sandbox-worker";
   # Public configuration, installed only after migrations and registration.
   site = "/etc/ainigma-range.env";
-  # Reserve both HTTP upstreams to privileged binders, including during restarts.
-  apiListen = "127.0.0.1:880";
+  # Reserve plaintext hops to privileged binders, including during restarts.
+  apiPort = "880";
+  ingressPort = 883;
+  apiListen = "127.0.0.1:${apiPort}";
   credentials = "/run/ainigma-range-credentials";
+  apiEnvironment = [
+    site
+    "${credentials}/api.env"
+    "${credentials}/runner.env"
+  ];
   consumers = [
     "ainigma-range-api"
+    "ainigma-range-gateway"
+    "ainigma-range-runner"
     "ainigma-ingress-worker"
     "ainigma-sandbox-worker"
     "ainigma-artifact-builder"
@@ -45,6 +55,7 @@ in
     ../modules/challenge-workers.nix
     ../modules/artifact-builder.nix
     ../modules/range-credentials.nix
+    (import ../modules/range-runner.nix { inherit apiPort apiEnvironment credentials; })
   ];
 
   networking.hostName = "ainigma-range";
@@ -78,7 +89,7 @@ in
     admissionEnabled = true;
     publicHost = "challenge.local.test";
     ingressListenAddress = "127.0.0.1";
-    ingressListenPort = 31338;
+    ingressListenPort = ingressPort;
     ingressOpenFirewall = false;
     guestPort = 8080;
     ingressEnvironmentFile = "${credentials}/ingress.env";
@@ -102,13 +113,7 @@ in
   };
   systemd.targets.ainigma-range = {
     description = "Ainigma range services";
-    wants = map (name: "${name}.service") (
-      consumers
-      ++ [
-        "caddy"
-        "ainigma-range-gateway"
-      ]
-    );
+    wants = map (name: "${name}.service") (consumers ++ [ "caddy" ]);
   };
   systemd.services = lib.mkMerge [
     {
@@ -122,10 +127,52 @@ in
         RequiresMountsFor = [ state ];
         AssertPathIsMountPoint = state;
       };
+      # Rotate the host-local token and gateway trust together. Neither
+      # belongs in the database export or the public site file.
+      ainigma-range-credentials.path = [
+        pkgs.openssl
+        pkgs.systemd
+      ];
+      ainigma-range-credentials.serviceConfig.RestrictAddressFamilies = [ "AF_UNIX" ];
+      ainigma-range-credentials.postStart = ''
+        set -euo pipefail
+        cd "$RUNTIME_DIRECTORY"
+        token=$(openssl rand -hex 32)
+        printf 'RANGE_RUNNER_TOKEN=%s\n' "$token" >runner.env
+        chmod 0400 runner.env
+        key=/etc/credstore.encrypted/ainigma-gateway
+        if [[ -e "$key" || -e /etc/ainigma-gateway.crt || -e /etc/ainigma-gateway-ca.crt ]]; then
+          # A partial existing deployment must never get replacement keys.
+          systemd-creds decrypt --name=gateway.key "$key" gateway-key.pem
+          cp /etc/ainigma-gateway.crt gateway-chain.pem
+          if [[ -f /etc/ainigma-gateway-ca.crt ]]; then
+            cp /etc/ainigma-gateway-ca.crt gateway-ca.pem
+          else
+            # Existing installations may include their private CA in the
+            # serving chain. Never trust the leaf itself as an issuer.
+            sed '1,/^-----END CERTIFICATE-----/d' gateway-chain.pem >gateway-ca.pem
+            if [[ ! -s gateway-ca.pem ]]; then
+              echo "Install the gateway issuer at /etc/ainigma-gateway-ca.crt" >&2
+              exit 1
+            fi
+          fi
+        else
+          ${pkgs.bash}/bin/bash ${../scripts/range-gateway-tls.sh} "$RUNTIME_DIRECTORY" 3650
+        fi
+        openssl verify -purpose sslserver -verify_hostname probe.targets.test \
+          -CAfile gateway-ca.pem -untrusted gateway-chain.pem gateway-chain.pem
+      '';
+      ainigma-ingress-worker.serviceConfig = {
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+      };
       ainigma-sandbox-worker.unitConfig = {
         RequiresMountsFor = [ workerState ];
         AssertPathIsMountPoint = workerState;
       };
+      ainigma-sandbox-worker.serviceConfig.DelegateSubgroup = "worker";
+      # Challenge entrypoints can also start build containers via Podman.
+      ainigma-artifact-builder.serviceConfig.DelegateSubgroup = "builder";
     }
     (lib.genAttrs consumers (_: {
       wantedBy = lib.mkForce [ ];
@@ -143,6 +190,11 @@ in
         description = "Range operator console and API";
         environment = {
           RANGE_LISTEN = apiListen;
+          RANGE_RUNNER_SLOTS = toString config.ainigma.rangeRunner.concurrency;
+          RANGE_CODEX_AVAILABLE = "0";
+          # The browser reaches this privileged loopback socket over SSH.
+          RANGE_CHATGPT_CALLBACK_PORT = "55411";
+          RANGE_CHATGPT_CALLBACK_LISTEN_PORT = "882";
           RANGE_SUPABASE_URL = config.ainigma.rangeDatabase.authOrigin;
           RANGE_UI_DIR = "${rangePackages.range-web}";
         };
@@ -150,26 +202,25 @@ in
           AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
           CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
           ExecStart = "${rangePackages.range-api}/bin/ainigma-range-api";
-          EnvironmentFile = [
-            site
-            "${credentials}/api.env"
-          ];
+          EnvironmentFile = apiEnvironment;
         };
         preStart = ''
           [[ "$RANGE_ORIGIN" =~ ^https://[a-z0-9.-]+$ && -n "$RANGE_CATALOG_OWNER" ]]
+          [[ "$RANGE_LISTEN" == "${apiListen}" && "$RANGE_RUNNER_TOKEN" =~ ^[0-9a-f]{64}$ ]]
           [[ "$RANGE_SUPABASE_URL" == ${lib.escapeShellArg config.ainigma.rangeDatabase.authOrigin} ]]
         '';
       };
       ainigma-range-gateway = {
         description = "Private range TLS endpoint";
-        partOf = [ target ];
         after = [ "ainigma-ingress-worker.service" ];
-        # A private wildcard certificate is needed only for HTTPS targets.
-        unitConfig.ConditionPathExists = "/etc/credstore.encrypted/ainigma-gateway";
+        environment.RANGE_INGRESS_PORT = toString ingressPort;
         serviceConfig = privateService // {
-          LoadCredentialEncrypted = "gateway.key:/etc/credstore.encrypted/ainigma-gateway";
+          LoadCredential = [
+            "gateway.key:${credentials}/gateway-key.pem"
+            "gateway.crt:${credentials}/gateway-chain.pem"
+          ];
           Environment = [
-            "RANGE_GATEWAY_CERT=/etc/ainigma-gateway.crt"
+            "RANGE_GATEWAY_CERT=%d/gateway.crt"
             "RANGE_GATEWAY_KEY=%d/gateway.key"
           ];
           ExecStart = "${rangePackages.range-gateway}/bin/ainigma-range-gateway";

@@ -706,7 +706,10 @@ await test(
     await page.locator("#evaluation-repetitions").fill("3");
     assert.equal(await start.isEnabled(), true);
 
-    // Refresh the same draft with more capacity while keeping the real operator session.
+    // Refresh replaces the catalog picker. Pin the configuration in the plan
+    // so the console revalidates it against the refreshed catalog and limits.
+    await page.locator("#evaluation-add").click();
+    assert.equal(await page.locator("#evaluation-configurations > li").count(), 1);
     await page.route("**/v1/evaluations/policy", async (route) => {
       const response = await route.fetch();
       assert.equal(response.status(), 200);

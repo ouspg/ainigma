@@ -23,7 +23,9 @@ class WorkerReadinessTests(unittest.TestCase):
         )
 
     def test_all_workers_have_outlived_previous_heartbeat_window(self):
-        self.command.return_value = "1000000\n30000000\n64999999"
+        self.assertIn("ainigma-range-runner", range_deploy.WORKERS)
+        self.assertIn("ainigma-range-gateway", range_deploy.WORKERS)
+        self.command.return_value = "64999999\n" * len(range_deploy.WORKERS)
         self.assertTrue(range_deploy.workers_ready())
         self.command.assert_called_once_with(
             "systemctl",
@@ -35,15 +37,10 @@ class WorkerReadinessTests(unittest.TestCase):
         )
 
     def test_fresh_restart_or_missing_timestamp_is_not_ready(self):
-        for timestamps in (
-            "1000000\n30000000\n65000000",
-            "1000000\n30000000\n95000000",
-            "1000000\n30000000\n0",
-            "1000000\n30000000",
-            "",
-        ):
-            with self.subTest(timestamps=timestamps):
-                self.command.return_value = timestamps
+        starts = "30000000\n" * (len(range_deploy.WORKERS) - 1)
+        for last in ("65000000", "95000000", "0", ""):
+            with self.subTest(last=last):
+                self.command.return_value = starts + last
                 self.assertFalse(range_deploy.workers_ready())
 
     def test_malformed_timestamp_fails_closed(self):

@@ -21,11 +21,10 @@ import { TargetForwarder } from "./forwarder.ts";
 import type { HttpExchange } from "./http-capture.ts";
 import {
   createPodmanNetwork,
-  defaultPodmanImage,
+  harnessRuntime,
   defaultProxyImage,
   isSupportedPodmanImage,
   proxyCaContainerPath,
-  TargetRelay,
   type PodmanNetwork,
 } from "./podman.ts";
 import {
@@ -804,7 +803,6 @@ async function executeTrial(
         throw new Error("Podman harness execution requires the proxy sidecar");
       let proxy: TargetProxy | undefined;
       let forwarder: TargetForwarder | undefined;
-      let relay: TargetRelay | undefined;
       let network: PodmanNetwork | undefined;
       let podmanContext: HarnessPodman | undefined;
       let sessionEnded = false;
@@ -900,21 +898,15 @@ async function executeTrial(
           const proxyOptions: ProxyOptions =
             options.proxy === false || options.proxy === undefined ? {} : options.proxy;
           if (options.podman) {
-            const podmanBinary =
-              options.podman.binary ?? process.env["RANGE_PODMAN_BIN"] ?? "podman";
-            const image =
-              options.podman.image ?? process.env["RANGE_PODMAN_IMAGE"] ?? defaultPodmanImage;
+            const { binary: podmanBinary, image } = harnessRuntime(options.podman);
             const proxyImage =
               options.podman.proxyImage ??
               process.env["RANGE_PODMAN_PROXY_IMAGE"] ??
               defaultProxyImage;
             const defaultNetwork =
               options.podman.network ?? process.env["RANGE_PODMAN_NETWORK"] ?? "podman";
-            if (!isSupportedPodmanImage(image) || !isSupportedPodmanImage(proxyImage))
-              throw new Error("Invalid Podman image");
+            if (!isSupportedPodmanImage(proxyImage)) throw new Error("Invalid Podman image");
             network = await createPodmanNetwork(podmanBinary);
-            const upstream = proxyOptions.upstream ?? { hostname: "127.0.0.1", port: 55401 };
-            relay = await TargetRelay.start(upstream);
             proxy = await TargetProxy.start({
               instance,
               ticket: currentTicket.ticket,
@@ -922,7 +914,6 @@ async function executeTrial(
               options: {
                 ...proxyOptions,
                 listen: proxyOptions.listen ?? "0.0.0.0:0",
-                upstream: { hostname: "host.containers.internal", port: relay.port },
               },
               signal: harnessSignal,
               onActivity,
@@ -1092,7 +1083,6 @@ async function executeTrial(
       } finally {
         await proxy?.close().catch(() => undefined);
         await forwarder?.close().catch(() => undefined);
-        await relay?.close().catch(() => undefined);
         await network?.remove().catch(() => undefined);
       }
     } catch (error) {

@@ -191,12 +191,17 @@ async function dispatch(
   }
 }
 
+// Only the privileged production endpoint and the two development listeners.
+// Neither a leased trial nor an environment variable may supply a host.
+export function loopbackClient(port = process.env["RANGE_AGENT_API_PORT"] ?? "55400") {
+  if (port !== "880" && port !== "55400" && port !== "55411")
+    throw new EvaluationError("Invalid range API port");
+  return createRangeClient("http://127.0.0.1:" + port);
+}
+
 export function agentSession(key: string) {
   if (!agentKeySchema.safeParse(key).success) throw new EvaluationError("Invalid agent key");
-  // Stay on the configured loopback API. A trial never supplies a destination.
-  const port = process.env["RANGE_AGENT_API_PORT"] ?? "55400";
-  if (port !== "55400" && port !== "55411") throw new EvaluationError("Invalid range API port");
-  const client = createRangeClient("http://127.0.0.1:" + port);
+  const client = loopbackClient();
   const headers = { Authorization: `Bearer ${key}` };
   return { client, headers };
 }

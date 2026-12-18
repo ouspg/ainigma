@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createRangeClient, type components } from "@ainigma/range-client";
+import type { components } from "@ainigma/range-client";
 import { z } from "zod";
-import { agentKeySchema, request, TransientRequestError } from "./lifecycle.ts";
+import { agentKeySchema, loopbackClient, request, TransientRequestError } from "./lifecycle.ts";
 import type { StandaloneResult } from "./standalone.ts";
 
 type Lease = components["schemas"]["RunnerLeaseGrant"];
@@ -39,11 +39,8 @@ export interface RunnerServiceOptions {
 
 function runnerClient(token: string) {
   if (!tokenSchema.safeParse(token).success) throw new Error("Invalid runner token");
-  const port =
-    process.env["RANGE_RUNNER_API_PORT"] ?? process.env["RANGE_AGENT_API_PORT"] ?? "55400";
-  if (port !== "55400" && port !== "55411") throw new Error("Invalid range API port");
   return {
-    client: createRangeClient("http://127.0.0.1:" + port),
+    client: loopbackClient(process.env["RANGE_RUNNER_API_PORT"]),
     headers: { Authorization: `Bearer ${token}` },
   };
 }

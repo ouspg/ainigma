@@ -121,6 +121,8 @@ test-auth:
     {{ ops }} run_script test:auth
 test-e2e:
     exec vp run range:e2e
+test-packaged:
+    bash infra/dev/test-packaged.sh
 
 generate-all: generate-openapi generate-client generate-permissions
 generate-openapi:

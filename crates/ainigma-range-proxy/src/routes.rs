@@ -108,8 +108,9 @@ mod tests {
                     "ain1_{}",
                     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([9u8; 32])
                 ),
-                upstream_host: "127.0.0.1".into(),
-                upstream_port: 55401,
+                upstream_host: Some("127.0.0.1".into()),
+                upstream_port: Some(55401),
+                upstream_socket: None,
                 upstream_ca_path: "/tmp/gateway.pem".into(),
             },
             providers: vec![RouteRule {

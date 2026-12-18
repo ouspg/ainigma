@@ -159,6 +159,15 @@
       rangeWebPackages = nixpkgs.lib.genAttrs linuxSystems (
         targetSystem: import ./infra/nix/packages/range-web.nix (webInputs targetSystem)
       );
+      rangeRunnerPackages = nixpkgs.lib.genAttrs linuxSystems (
+        targetSystem:
+        import ./infra/nix/packages/range-runner.nix (
+          webInputs targetSystem
+          // {
+            proxy = crateWorkerOutputs.${targetSystem}.range-proxy;
+          }
+        )
+      );
       supabaseDockerPackages = nixpkgs.lib.genAttrs linuxSystems (
         targetSystem:
         (import ./infra/nix/packages/supabase-docker.nix {
@@ -410,7 +419,18 @@
         ainigma-range = nixpkgs.lib.nixosSystem {
           inherit system;
           specialArgs = workerArgs // composeArgs // {
-            rangePackages = { inherit (self.packages.${system}) range-api range-gateway range-web range-probe; };
+            rangePackages = {
+              inherit (self.packages.${system})
+                range-api
+                range-gateway
+                range-web
+                range-probe
+                range-runner
+                range-proxy
+                range-harness-image
+                range-proxy-image
+                ;
+            };
             supabaseDockerPackage = self.packages.${system}.range-supabase;
           };
           modules = hostModules ++ [
@@ -466,6 +486,7 @@
         crateWorkerOutputs.${targetSystem}
         // {
           inherit (rangeWebPackages.${targetSystem}) range-web;
+          inherit (rangeRunnerPackages.${targetSystem}) range-runner range-harness-image range-proxy-image;
           range-supabase = import ./infra/nix/packages/range-supabase.nix {
             pkgs = stablePackages.${targetSystem};
             supabaseDocker = supabaseDockerPackages.${targetSystem};
@@ -484,6 +505,8 @@
             node = stablePackages.${targetSystem}.${pins.web.nodejs};
             npm = (webInputs targetSystem).npm;
             inherit (rangeWebPackages.${targetSystem}) npmDeps range-web-deps;
+            inherit (rangeRunnerPackages.${targetSystem}) range-runner-deps;
+            inherit (stablePackages.${targetSystem}) esbuild;
           };
           web = webPackages.production.${targetSystem};
           web-staging = webPackages.staging.${targetSystem};

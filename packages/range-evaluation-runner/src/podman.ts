@@ -2,8 +2,13 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createServer, connect, type Server, type Socket } from "node:net";
-import type { HarnessRunContext } from "./adapter.ts";
+import { createServer, connect, isIP, type Server, type Socket } from "node:net";
+import type {
+  HarnessPodman,
+  HarnessProxy,
+  HarnessProbeContext,
+  HarnessRunContext,
+} from "./adapter.ts";
 import type { ProbeLauncher } from "./probe.ts";
 
 export const defaultPodmanImage = "docker.io/library/node:24.22.3-bookworm-slim";
@@ -12,6 +17,57 @@ export const proxyCaContainerPath = "/run/ainigma-proxy-ca.pem";
 
 const MAX_COMMAND_OUTPUT = 64 * 1024;
 const PODMAN_TIMEOUT_MS = 20_000;
+const runnerLabel = "io.ainigma.runner.managed=v1";
+
+export function harnessRuntime(options: { readonly binary?: string; readonly image?: string }) {
+  const binary = options.binary ?? process.env["RANGE_PODMAN_BIN"] ?? "podman";
+  const image = options.image ?? process.env["RANGE_PODMAN_IMAGE"] ?? defaultPodmanImage;
+  if (!isSupportedPodmanImage(image)) throw new Error("Invalid Podman image");
+  return { binary, image };
+}
+
+/** Podman needs the same rootless store, runtime and configuration for every call.
+ * Never pass the runner's service token or database credentials to the engine. */
+export function podmanEnvironment(): NodeJS.ProcessEnv {
+  const { PATH, HOME, XDG_RUNTIME_DIR, CONTAINERS_CONF, TMPDIR } = process.env;
+  return { PATH, HOME, XDG_RUNTIME_DIR, CONTAINERS_CONF, TMPDIR };
+}
+
+export function podmanRunArgs(image: string, name: string, timeoutSeconds: number): string[] {
+  if (!isSupportedPodmanImage(image) || !validPodmanName(name))
+    throw new Error("Invalid Podman run");
+  return [
+    "run",
+    "--rm",
+    "--name",
+    name,
+    "--label",
+    runnerLabel,
+    // Nix-built images are loaded locally by the service before it accepts work.
+    ...(image.startsWith("localhost/") ? ["--pull=never"] : []),
+    "--read-only",
+    "--read-only-tmpfs=false",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges:true",
+    "--security-opt",
+    "label=disable",
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,size=64m,mode=1777",
+    "--pids-limit",
+    "256",
+    "--cpus=1",
+    "--memory=512m",
+    "--memory-swap=512m",
+    "--log-driver=none",
+    "--http-proxy=false",
+    "--no-hosts",
+    "--image-volume=ignore",
+    "--no-healthcheck",
+    `--timeout=${timeoutSeconds}`,
+  ];
+}
 
 export interface PodmanMount {
   readonly host: string;
@@ -32,19 +88,23 @@ export interface PodmanNetwork {
   remove(): Promise<void>;
 }
 
-/** A runner-local TCP relay used only so the proxy container can reach the loopback target gateway. */
+/** Only the sidecar mounts this socket's private directory. No host TCP port
+ * or outbound container network is needed to reach the loopback gateway. */
 export class TargetRelay {
   readonly #server: Server;
   readonly #sockets = new Set<Socket>();
-  readonly #port: number;
 
-  private constructor(server: Server, port: number, sockets: Set<Socket>) {
+  private constructor(server: Server, sockets: Set<Socket>) {
     this.#server = server;
-    this.#port = port;
     this.#sockets = sockets;
   }
 
-  static async start(upstream: { hostname: string; port: number }): Promise<TargetRelay> {
+  static async start(
+    path: string,
+    upstream: { hostname: string; port: number },
+  ): Promise<TargetRelay> {
+    // Linux sockaddr_un paths include a trailing NUL. Avoid silent truncation.
+    if (Buffer.byteLength(path) > 107) throw new Error("Target relay path too long");
     const sockets = new Set<Socket>();
     const server = createServer((client) => {
       const upstreamSocket = connect({ host: upstream.hostname, port: upstream.port });
@@ -60,24 +120,21 @@ export class TargetRelay {
       upstreamSocket.once("error", cleanup);
       client.once("close", cleanup);
       upstreamSocket.once("close", cleanup);
+      client.setTimeout(60_000, cleanup);
+      upstreamSocket.setTimeout(60_000, cleanup);
       client.pipe(upstreamSocket);
       upstreamSocket.pipe(client);
     });
+    server.maxConnections = 128;
     await new Promise<void>((resolve, reject) => {
       const onError = () => reject(new Error("Cannot bind target relay"));
       server.once("error", onError);
-      server.listen(0, "0.0.0.0", () => {
+      server.listen(path, () => {
         server.off("error", onError);
         resolve();
       });
     });
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Target relay did not bind");
-    return new TargetRelay(server, address.port, sockets);
-  }
-
-  get port(): number {
-    return this.#port;
+    return new TargetRelay(server, sockets);
   }
 
   async close(): Promise<void> {
@@ -98,7 +155,7 @@ export async function podmanCommand(
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
-      env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "/tmp" },
+      env: podmanEnvironment(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -138,7 +195,17 @@ export async function podmanCommand(
 export async function createPodmanNetwork(binary: string): Promise<PodmanNetwork> {
   const name = `ainigma-run-${randomUUID()}`;
   if (!validPodmanName(name)) throw new Error("Invalid Podman network name");
-  await podmanCommand(binary, ["network", "create", "--internal", name]);
+  await podmanCommand(binary, [
+    "network",
+    "create",
+    "--internal",
+    "--disable-dns",
+    "--opt",
+    "isolate=strict",
+    "--label",
+    runnerLabel,
+    name,
+  ]);
   return {
     binary,
     name,
@@ -148,15 +215,14 @@ export async function createPodmanNetwork(binary: string): Promise<PodmanNetwork
   };
 }
 
-/** Attach the proxy container to the isolated harness network and return its address there. */
-export async function connectProxyContainer(
+/** Return the proxy address only on this run's internal network. */
+export async function proxyContainerAddress(
   binary: string,
   network: string,
   container: string,
 ): Promise<string> {
   if (!validPodmanName(network) || !validPodmanName(container))
     throw new Error("Invalid Podman name");
-  await podmanCommand(binary, ["network", "connect", network, container]);
   const { stdout } = await podmanCommand(binary, [
     "inspect",
     container,
@@ -173,7 +239,7 @@ export async function connectProxyContainer(
   const networkInfo = (networks as Record<string, unknown>)[network];
   if (!networkInfo || typeof networkInfo !== "object") throw new Error("Proxy network missing");
   const address = (networkInfo as { readonly IPAddress?: unknown }).IPAddress;
-  if (typeof address !== "string" || !address) throw new Error("Proxy address missing");
+  if (typeof address !== "string" || !isIP(address)) throw new Error("Proxy address missing");
   return address;
 }
 
@@ -199,9 +265,9 @@ function safeEnv(key: string, value: string): string {
   return `${key}=${value}`;
 }
 
-function proxyEnvironment(context: HarnessRunContext): NodeJS.ProcessEnv {
-  const ca = context.podman?.proxyCaContainerPath ?? context.proxy?.caCertPath;
-  const url = context.podman?.proxyUrl.href ?? context.proxy?.url.href;
+function proxyEnvironment(podman?: HarnessPodman, host?: HarnessProxy): NodeJS.ProcessEnv {
+  const ca = podman?.proxyCaContainerPath ?? host?.caCertPath;
+  const url = podman?.proxyUrl.href ?? host?.url.href;
   if (!ca || !url) return {};
   return {
     HTTP_PROXY: url,
@@ -263,8 +329,15 @@ function autoNodeMounts(script: string): {
  * container receives only the workspace, the harness entry (read-only), the
  * proxy CA certificate, and proxy/network environment.
  */
-export function spawnHarness(launcher: ProbeLauncher, context: HarnessRunContext): ChildProcess {
-  const env: NodeJS.ProcessEnv = { ...launcher.env, ...proxyEnvironment(context) };
+export function spawnHarness(
+  launcher: ProbeLauncher,
+  context: HarnessRunContext | HarnessProbeContext,
+): ChildProcess & { removeContainer?: () => Promise<void> } {
+  const trial = "runId" in context ? context : undefined;
+  const env: NodeJS.ProcessEnv = {
+    ...launcher.env,
+    ...proxyEnvironment(trial?.podman, trial?.proxy),
+  };
   const stdio = ["pipe", "pipe", "ignore", "pipe", "pipe", "pipe"] as const;
   if (!context.podman) {
     return spawn(launcher.command, [...launcher.args], {
@@ -283,38 +356,34 @@ export function spawnHarness(launcher: ProbeLauncher, context: HarnessRunContext
       return { command: derived.command, mounts: derived.mounts };
     })();
 
+  const { binary } = context.podman;
   const image = spec.image ?? context.podman.image;
-  const mounts: PodmanMount[] = [
-    { host: context.workspace, target: context.podman.workspace, readOnly: false },
-    {
-      host: context.podman.proxyCaHostPath,
-      target: context.podman.proxyCaContainerPath,
+  const name = `ainigma-harness-${randomUUID()}`;
+  const podman = trial?.podman;
+  const workspace = podman?.workspace ?? "/evaluation";
+  const mounts: PodmanMount[] = [...(spec.mounts ?? [])];
+  if (podman)
+    mounts.push({
+      host: podman.proxyCaHostPath,
+      target: podman.proxyCaContainerPath,
       readOnly: true,
-    },
-    ...(spec.mounts ?? []),
-  ];
+    });
   const args = [
-    "run",
-    "--rm",
+    ...podmanRunArgs(image, name, podman ? 3600 : 15),
     "-i",
     "--preserve-fds",
     "3",
     "--network",
-    context.podman.network,
-    "--read-only",
-    "--cap-drop",
-    "ALL",
-    "--security-opt",
-    "no-new-privileges:true",
-    "--security-opt",
-    "label=disable",
-    "--tmpfs",
-    "/tmp:rw,size=64m",
-    "--pids-limit",
-    "256",
+    podman?.network ?? "none",
+    ...(podman ? ["--dns=none"] : []),
     "--workdir",
-    context.podman.workspace,
+    workspace,
   ];
+  // The packaged harness needs no files from the host workspace. Bound all
+  // writes, including shell output, independently of the host filesystem.
+  if (image.startsWith("localhost/"))
+    args.push("--tmpfs", `${workspace}:rw,nosuid,nodev,size=64m,mode=0700`);
+  else mounts.push({ host: context.workspace, target: workspace, readOnly: false });
   for (const mount of mounts) {
     args.push("-v", `${mount.host}:${mount.target}:${mount.readOnly === false ? "rw" : "ro"}`);
   }
@@ -329,10 +398,12 @@ export function spawnHarness(launcher: ProbeLauncher, context: HarnessRunContext
   };
   for (const [key, value] of Object.entries(containerEnv)) args.push("-e", safeEnv(key, value));
   args.push(image, ...spec.command, ...(spec.args ?? []));
-  return spawn(context.podman.binary, args, {
-    env: { PATH: process.env["PATH"] ?? "" },
+  const child = spawn(binary, args, {
+    env: podmanEnvironment(),
     stdio: [...stdio],
   });
+  // Killing the Podman CLI alone can leave conmon holding the private pipes.
+  return Object.assign(child, { removeContainer: () => removePodmanContainer(binary, name) });
 }
 
 export function isSupportedPodmanImage(image: string): boolean {

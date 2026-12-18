@@ -268,6 +268,7 @@ export function setupCatalog(
   const connection = element("catalog-chatgpt");
   const plan = element("catalog-plan-active");
   const connect = required("catalog-connect", HTMLButtonElement);
+  const callbackHint = element("catalog-callback-hint");
   const importButton = required("catalog-import", HTMLButtonElement);
   const importDialog = required("catalog-import-dialog", HTMLDialogElement);
   const importForm = form("catalog-import-form");
@@ -275,7 +276,6 @@ export function setupCatalog(
   const disconnect = required("catalog-disconnect", HTMLButtonElement);
   const disconnectDialog = required("catalog-disconnect-dialog", HTMLDialogElement);
   const disconnectSubmit = required("catalog-disconnect-submit", HTMLButtonElement);
-  const localConsole = window.location.origin === "http://localhost:55410";
   let pending: AbortController | undefined;
   let managed: { status: Provider["status"] | undefined } | undefined;
   let mutationBusy = false;
@@ -370,6 +370,7 @@ export function setupCatalog(
     plan.hidden = status !== "discovered";
     connect.hidden =
       status !== "sign_in_required" && status !== "unavailable" && status !== "consent_required";
+    callbackHint.hidden = connect.hidden || window.location.protocol !== "https:";
     connect.textContent =
       status === "consent_required" ? "Enable ChatGPT plan access" : "Continue with ChatGPT";
     importButton.hidden = status === undefined || status === "discovered";
@@ -474,7 +475,7 @@ export function setupCatalog(
         message("catalog-message", apiError(result, "The catalog is unavailable."), "error");
         return;
       }
-      const ownerManaged = localConsole && catalog.managed === true;
+      const ownerManaged = window.isSecureContext && catalog.managed === true;
       const providerById = new Map(catalog.providers.map((provider) => [provider.id, provider]));
       const chatgpt = ownerManaged ? providerById.get(chatgptProviderId) : undefined;
       managed = ownerManaged ? { status: chatgpt?.status } : undefined;

@@ -13,24 +13,13 @@ let
   };
   nodePackage = pkgs.${nodejs};
 
-  # Cache npm's installed workspace separately from Astro's inputs. The root
-  # provides Vite+, and npm links the range client relative to node_modules.
-  range-web-deps = pkgs.buildNpmPackage {
+  range-web-deps = workspace.installDependencies {
+    inherit app npm;
     pname = "ainigma-range-web-deps";
     inherit (manifest) version;
-    inherit (workspace) npmDeps npmDepsFetcherVersion;
-    src = workspace.dependencySource;
     nodejs = nodePackage;
-    nativeBuildInputs = [ npm ];
-    npmInstallFlags = [
-      "--workspace=${app}"
-      "--include-workspace-root"
-    ];
-    dontNpmBuild = true;
-    installPhase = ''
-      mkdir -p "$out"
-      mv -- * "$out/"
-    '';
+    # The root provides Vite+.
+    extraInstallFlags = [ "--include-workspace-root" ];
   };
 
   webSource = pkgs.lib.fileset.toSource {

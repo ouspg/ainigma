@@ -20,6 +20,8 @@ WORKERS = (
     "ainigma-artifact-builder",
     "ainigma-ingress-worker",
     "ainigma-sandbox-worker",
+    "ainigma-range-gateway",
+    "ainigma-range-runner",
 )
 
 
@@ -100,6 +102,7 @@ def check_http():
     return (
         run(*local, f"https://{host}/") == "200"
         and run(*local, f"https://{host}/v1/session") == "401"
+        and run(*local, "-X", "POST", f"https://{host}/v1/runner/lease") == "404"
         and run(
             *curl,
             "-H",
@@ -126,8 +129,6 @@ def healthy():
     units = ["ainigma-range-credentials", "ainigma-range-api", "caddy", *WORKERS]
     if not os.environ["RANGE_PROBE_HOST"]:
         units.append("supabase")
-    if Path("/etc/credstore.encrypted/ainigma-gateway").exists():
-        units.append("ainigma-range-gateway")
     try:
         for unit in units:
             run("systemctl", "is-active", "--quiet", unit)

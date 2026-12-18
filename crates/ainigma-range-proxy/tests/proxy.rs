@@ -9,7 +9,7 @@ use serde_json::json;
 use tempfile::tempdir;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UnixListener},
     sync::mpsc,
 };
 use tokio_rustls::{
@@ -109,6 +109,15 @@ async fn read_to_end(stream: &mut TcpStream) -> io::Result<String> {
 
 #[tokio::test]
 async fn intercepts_target_with_pinned_ca_and_denies_unknown_hosts() {
+    check_gateway(false).await;
+}
+
+#[tokio::test]
+async fn private_gateway_relay_preserves_target_tls_and_ticket_scope() {
+    check_gateway(true).await;
+}
+
+async fn check_gateway(unix_relay: bool) {
     let dir = tempdir().unwrap();
     let (target_ca_pem, _leaf_pem, target_tls) = server_config("target.test");
     let target_ca_path = dir.path().join("target-ca.pem");
@@ -165,19 +174,32 @@ async fn intercepts_target_with_pinned_ca_and_denies_unknown_hosts() {
     );
     let proxy_ca_path = dir.path().join("proxy-ca.pem");
     let config_path = dir.path().join("config.json");
-    let config = json!({
+    let mut config = json!({
         "listen": "127.0.0.1:0",
         "ca_cert_path": proxy_ca_path,
         "target": {
             "origin": "https://target.test:55401/",
             "ticket": ticket,
-            "upstream_host": "127.0.0.1",
-            "upstream_port": target_port,
             "upstream_ca_path": target_ca_path,
         },
         "providers": [],
         "external": [{"host": "example.test", "port": 443, "mitm": false}]
     });
+    if unix_relay {
+        let path = dir.path().join("gateway.sock");
+        let socket = UnixListener::bind(&path).unwrap();
+        config["target"]["upstream_socket"] = json!(path);
+        tokio::spawn(async move {
+            let (mut client, _) = socket.accept().await.unwrap();
+            let mut upstream = TcpStream::connect(("127.0.0.1", target_port))
+                .await
+                .unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        });
+    } else {
+        config["target"]["upstream_host"] = json!("127.0.0.1");
+        config["target"]["upstream_port"] = json!(target_port);
+    }
     std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
 
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ainigma-range-proxy"))
@@ -282,9 +304,13 @@ async fn intercepts_target_with_pinned_ca_and_denies_unknown_hosts() {
     assert_eq!(details["upstream_connection_reused"], false);
     assert!(details.get("dns_ms").is_none());
     assert!(details.get("tls_handshake_ms").is_none());
-    let tcp_connect = details["tcp_connect_ms"].as_u64().unwrap();
     let headers = details["response_headers_ms"].as_u64().unwrap();
-    assert!(tcp_connect <= headers && headers <= target_end["duration_ms"].as_u64().unwrap());
+    assert!(headers <= target_end["duration_ms"].as_u64().unwrap());
+    if unix_relay {
+        assert!(details.get("tcp_connect_ms").is_none());
+    } else {
+        assert!(details["tcp_connect_ms"].as_u64().unwrap() <= headers);
+    }
     assert_eq!(
         details["url"],
         "https://target.test:55401/secret/path?q=1&q=two%20words&%74oken=[redacted]"

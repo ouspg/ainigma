@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
 import { z } from "zod";
-import type { PodmanHarnessSpec } from "./podman.ts";
+import type { HarnessProbeContext } from "./adapter.ts";
+import { spawnHarness, type PodmanHarnessSpec } from "./podman.ts";
 
 export interface ProbeLauncher {
   readonly command: string;
@@ -13,6 +13,7 @@ export interface ProbeLauncher {
 
 export interface ProbeOptions {
   readonly timeoutMs?: number;
+  readonly context?: HarnessProbeContext;
   /** Adapter-specific capability check after the ACP v2 handshake. */
   readonly validate?: (result: AcpProbeResult) => boolean;
 }
@@ -44,11 +45,11 @@ export async function probeHarness(
 ): Promise<boolean> {
   const timeoutMs = typeof options === "number" ? options : (options.timeoutMs ?? 5_000);
   const validate = typeof options === "number" ? undefined : options.validate;
-  const child = spawn(launcher.command, [...launcher.args], {
-    env: { ...launcher.env },
-    ...(launcher.cwd === undefined ? {} : { cwd: launcher.cwd }),
-    stdio: ["pipe", "pipe", "ignore", "pipe", "pipe", "pipe"],
-  });
+  const context = typeof options === "number" ? undefined : options.context;
+  const child = spawnHarness(
+    launcher,
+    context ?? { workspace: process.cwd(), signal: AbortSignal.timeout(timeoutMs) },
+  );
   const done = new Promise<void>((resolve) => {
     child.once("close", () => resolve());
     child.once("error", () => resolve());
@@ -123,6 +124,7 @@ export async function probeHarness(
   } finally {
     clearTimeout(timer);
     child.kill("SIGKILL");
+    await child.removeContainer?.();
     await done;
   }
 }

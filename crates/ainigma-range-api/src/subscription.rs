@@ -4,7 +4,9 @@ mod browser;
 mod oauth;
 
 use std::{
-    env,
+    ffi::OsStr,
+    net::Ipv4Addr,
+    num::NonZeroU16,
     os::{
         linux::net::SocketAddrExt,
         unix::net::{SocketAddr, UnixListener},
@@ -20,6 +22,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::PgPool;
 use tokio::{
+    net::TcpListener,
     sync::{Mutex, watch},
     task::JoinSet,
     time::{sleep, timeout},
@@ -69,11 +72,41 @@ pub(crate) enum AccessError {
     Unavailable,
 }
 
+// A remote browser forwards its own loopback port to the API's loopback
+// listener. The API never accepts an address or redirect from the browser.
+#[derive(Clone, Copy)]
+pub(crate) struct Callback {
+    browser: NonZeroU16,
+    listen: NonZeroU16,
+}
+
+impl Callback {
+    pub(crate) fn parse(
+        browser: Option<&OsStr>,
+        listen: Option<&OsStr>,
+    ) -> Result<Option<Self>, &'static str> {
+        let port = |value: &OsStr| value.to_str()?.parse::<NonZeroU16>().ok();
+        let Some(browser) = browser else {
+            return if listen.is_some() {
+                Err("RANGE_CHATGPT_CALLBACK_LISTEN_PORT requires RANGE_CHATGPT_CALLBACK_PORT")
+            } else {
+                Ok(None)
+            };
+        };
+        let browser = port(browser).ok_or("invalid RANGE_CHATGPT_CALLBACK_PORT")?;
+        let listen = match listen {
+            Some(value) => port(value).ok_or("invalid RANGE_CHATGPT_CALLBACK_LISTEN_PORT")?,
+            None => browser,
+        };
+        Ok(Some(Self { browser, listen }))
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Subscription {
     core: Arc<Core>,
     listener: Arc<Mutex<JoinSet<()>>>,
-    port: u16,
+    callback: Option<Callback>,
 }
 
 struct Core {
@@ -89,7 +122,12 @@ struct Core {
 }
 
 impl Subscription {
-    pub(crate) fn new(db: PgPool, owner: Uuid, origin: String) -> Result<Self, &'static str> {
+    pub(crate) fn new(
+        db: PgPool,
+        owner: Uuid,
+        origin: String,
+        callback: Option<Callback>,
+    ) -> Result<Self, &'static str> {
         let url = reqwest::Url::parse(&origin).map_err(|_| "invalid range origin")?;
         if owner.is_nil()
             || url.origin().ascii_serialization() != origin
@@ -97,14 +135,6 @@ impl Subscription {
         {
             return Err("invalid subscription owner or origin");
         }
-        let port = match env::var_os("RANGE_CHATGPT_CALLBACK_PORT") {
-            None => 0,
-            Some(value) => value
-                .to_str()
-                .and_then(|s| s.parse::<u16>().ok())
-                .filter(|port| *port != 0)
-                .ok_or("invalid RANGE_CHATGPT_CALLBACK_PORT")?,
-        };
         Ok(Self {
             core: Arc::new(Core {
                 vault: Vault::Database(db.clone()),
@@ -118,7 +148,7 @@ impl Subscription {
                 flow: AtomicU64::new(0),
             }),
             listener: Arc::new(Mutex::new(JoinSet::new())),
-            port,
+            callback,
         })
     }
 
@@ -160,15 +190,19 @@ impl Subscription {
         let id = core.flow.fetch_add(1, Ordering::AcqRel) + 1;
         let mut listener = self.listener.lock().await;
         listener.shutdown().await;
+        let port = self.callback.map_or(0, |ports| ports.listen.get());
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(|_| Error::Unavailable)?;
         browser::start(
             &mut listener,
             core.clone(),
             operator_token.into(),
             id,
             &record.profile,
-            self.port,
+            socket,
+            self.callback.map(|ports| ports.browser),
         )
-        .await
     }
 
     pub(crate) async fn disconnect(&self) -> Result<bool, Error> {

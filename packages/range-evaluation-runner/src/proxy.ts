@@ -12,7 +12,13 @@ import { z } from "zod";
 import type { components } from "@ainigma/range-client";
 import { ingressTicketSchema, instanceSchema, targetUrl } from "./lifecycle.ts";
 import { httpDetailsSchema, type HttpExchange } from "./http-capture.ts";
-import { connectProxyContainer, removePodmanContainer } from "./podman.ts";
+import {
+  podmanEnvironment,
+  podmanRunArgs,
+  proxyContainerAddress,
+  removePodmanContainer,
+  TargetRelay,
+} from "./podman.ts";
 import {
   maxTraceSequence,
   traceMethod,
@@ -134,7 +140,7 @@ export interface TargetProxyOptions {
   readonly onActivity: (record: HarnessActivityRecord) => void;
   readonly onExchange?: (exchange: HttpExchange) => void;
   readonly onFailure?: (error: unknown) => void;
-  /** Run the proxy as a dual-network Podman sidecar next to a harness container. */
+  /** Run the proxy alongside the isolated harness on its internal network. */
   readonly container?: ProxyContainerOptions;
 }
 
@@ -236,6 +242,7 @@ export class TargetProxy {
   readonly #caCertPath: string;
   readonly #ticketPath: string;
   readonly #container: ProxyContainerOptions | undefined;
+  readonly #relay: TargetRelay | undefined;
   #closePromise: Promise<void> | undefined;
 
   private constructor(
@@ -249,6 +256,7 @@ export class TargetProxy {
     closed: Promise<void>,
     signal: AbortSignal,
     container: ProxyContainerOptions | undefined,
+    relay: TargetRelay | undefined,
   ) {
     this.#child = child;
     this.#reader = reader;
@@ -260,6 +268,7 @@ export class TargetProxy {
     this.#closed = closed;
     this.#signal = signal;
     this.#container = container;
+    this.#relay = relay;
     this.#abort = () => {
       if (this.#child.exitCode === null && this.#child.signalCode === null)
         this.#child.kill("SIGTERM");
@@ -284,16 +293,20 @@ export class TargetProxy {
     const gatewayCaConfigPath = container ? `${containerDir}/gateway-ca.pem` : gatewayCaPath;
     const configConfigPath = container ? `${containerDir}/config.json` : configPath;
     let child: ProxyChild | undefined;
+    let relay: TargetRelay | undefined;
     try {
       await writeFile(gatewayCaPath, options.gatewayCa, { mode: 0o600 });
+      const upstream = options.options.upstream ?? { hostname: "127.0.0.1", port: 55401 };
+      if (container) relay = await TargetRelay.start(join(dir, "gateway.sock"), upstream);
       const config = {
         listen: options.options.listen ?? (container ? "0.0.0.0:0" : "127.0.0.1:0"),
         ca_cert_path: proxyCaConfigPath,
         target: {
           origin: targetUrl(options.instance),
           ticket: options.ticket,
-          upstream_host: options.options.upstream?.hostname ?? "127.0.0.1",
-          upstream_port: options.options.upstream?.port ?? 55401,
+          ...(container
+            ? { upstream_socket: `${containerDir}/gateway.sock` }
+            : { upstream_host: upstream.hostname, upstream_port: upstream.port }),
           upstream_ca_path: gatewayCaConfigPath,
         },
         providers: (options.options.providers ?? []).map((rule) => ({
@@ -310,34 +323,27 @@ export class TargetProxy {
       await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
       await writeFile(ticketPath, options.ticket, { mode: 0o600 });
       if (container) {
+        const outbound = config.providers.length > 0 || config.external.length > 0;
         const args = [
-          "run",
-          "--rm",
-          "--name",
-          container.containerName,
+          ...podmanRunArgs(container.image, container.containerName, 3600),
           "--network",
-          container.defaultNetwork,
-          "--read-only",
-          "--cap-drop",
-          "ALL",
-          "--security-opt",
-          "no-new-privileges:true",
-          "--security-opt",
-          "label=disable",
-          "--tmpfs",
-          "/tmp:rw,size=64m",
+          container.harnessNetwork,
+          ...(outbound ? ["--network", container.defaultNetwork] : ["--dns=none"]),
           "-v",
           `${dir}:${container.containerDir}:rw`,
           "-v",
           `${binary}:/run/ainigma/proxy-bin:ro`,
-          ...(existsSync("/nix/store") ? ["-v", "/nix/store:/nix/store:ro"] : []),
+          // Only the generic development image needs host Nix libraries.
+          ...(!container.image.startsWith("localhost/") && existsSync("/nix/store")
+            ? ["-v", "/nix/store:/nix/store:ro"]
+            : []),
           container.image,
           "/run/ainigma/proxy-bin",
           "--config",
           configConfigPath,
         ];
         child = spawn(container.binary, args, {
-          env: { PATH: process.env["PATH"] ?? "" },
+          env: podmanEnvironment(),
           stdio: ["ignore", "pipe", "pipe"],
         }) as ProxyChild;
       } else {
@@ -428,7 +434,7 @@ export class TargetProxy {
       });
       let url = normalizedListenUrl(ready.listen);
       if (container) {
-        const address = await connectProxyContainer(
+        const address = await proxyContainerAddress(
           container.binary,
           container.harnessNetwork,
           container.containerName,
@@ -449,9 +455,11 @@ export class TargetProxy {
         closed,
         options.signal,
         container,
+        relay,
       );
     } catch (error) {
       if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await relay?.close();
       if (container) await removePodmanContainer(container.binary, container.containerName);
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       throw error;
@@ -498,6 +506,7 @@ export class TargetProxy {
       }
       // Drain stdout through child close so the last response is not lost.
       this.#reader.close();
+      await this.#relay?.close();
       if (this.#container)
         await removePodmanContainer(this.#container.binary, this.#container.containerName);
       await rm(this.#dir, { recursive: true, force: true }).catch(() => undefined);

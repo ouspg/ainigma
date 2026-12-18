@@ -3,12 +3,13 @@
 //! The assigned target is resolved to the configured gateway address and its
 //! TLS chain is checked only against the pinned target gateway CA. Provider and
 //! external routes use public WebPKI roots. The URI authority is preserved so
-//! Host/SNI stay the assigned target while TCP connects to the gateway.
+//! Host/SNI stay the assigned target even when the gateway uses a Unix relay.
 
 use std::{
     future::Future,
     io,
     net::SocketAddr,
+    path::PathBuf,
     pin::Pin,
     sync::{
         Arc,
@@ -33,17 +34,19 @@ use hudsucker::{
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::{client::legacy::connect::Connect, rt::TokioIo};
 use thiserror::Error;
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UnixStream};
 use tower::{Service, ServiceExt};
 
-use crate::config::ValidatedConfig;
+use crate::config::{Gateway, ValidatedConfig};
 
 mod observation;
 pub(crate) use observation::{ConnectionInfo, UpstreamDetails};
-use observation::{ObservedTcp, observe_tls};
+use observation::{ObservedStream, observe_tls};
 
 #[derive(Debug, Error)]
 pub enum ConnectorError {
+    #[error("target gateway did not resolve")]
+    GatewayResolution,
     #[error("cannot read target gateway CA")]
     TargetCaRead,
     #[error("target gateway CA contains no usable certificates")]
@@ -115,18 +118,22 @@ impl ServerCertVerifier for RoutingVerifier {
     }
 }
 
-/// Low-level TCP connector. It ignores the target port when connecting the
-/// assigned target so a host-side relay or container gateway can use a
-/// different port without changing the client-visible target origin.
+enum GatewayAddress {
+    Tcp(Vec<SocketAddr>),
+    Unix(PathBuf),
+}
+
+/// Only the exact target host uses this preconfigured destination. Connecting
+/// through a Unix relay must never fall back to resolving the target on DNS.
 #[derive(Clone)]
 struct RouteConnector {
     target_host: Arc<str>,
-    target_addrs: Arc<Vec<SocketAddr>>,
+    gateway: Arc<GatewayAddress>,
     next_connection: Arc<AtomicU64>,
 }
 
 impl Service<Uri> for RouteConnector {
-    type Response = TokioIo<ObservedTcp>;
+    type Response = TokioIo<ObservedStream>;
     type Error = io::Error;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
@@ -136,7 +143,7 @@ impl Service<Uri> for RouteConnector {
 
     fn call(&mut self, dst: Uri) -> Self::Future {
         let target_host = Arc::clone(&self.target_host);
-        let target_addrs = Arc::clone(&self.target_addrs);
+        let gateway = Arc::clone(&self.gateway);
         let next_connection = Arc::clone(&self.next_connection);
         Box::pin(async move {
             let host = dst
@@ -152,7 +159,14 @@ impl Service<Uri> for RouteConnector {
             // Pool races can start before this request, even during resolution.
             let started = Instant::now();
             let addrs: Vec<SocketAddr> = if host.eq_ignore_ascii_case(&target_host) {
-                target_addrs.as_ref().clone()
+                match gateway.as_ref() {
+                    GatewayAddress::Tcp(addrs) => addrs.clone(),
+                    GatewayAddress::Unix(path) => {
+                        let stream = UnixStream::connect(path).await?;
+                        let id = next_connection.fetch_add(1, Ordering::Relaxed);
+                        return Ok(TokioIo::new(ObservedStream::new(stream, id, started, None)));
+                    }
+                }
             } else {
                 tokio::net::lookup_host((host, port)).await?.collect()
             };
@@ -168,8 +182,11 @@ impl Service<Uri> for RouteConnector {
                 match TcpStream::connect(addr).await {
                     Ok(stream) => {
                         let id = next_connection.fetch_add(1, Ordering::Relaxed);
-                        return Ok(TokioIo::new(ObservedTcp::new(
-                            stream, id, started, connecting,
+                        return Ok(TokioIo::new(ObservedStream::new(
+                            stream,
+                            id,
+                            started,
+                            Some(connecting),
                         )));
                     }
                     Err(error) => last = Some(error),
@@ -182,10 +199,22 @@ impl Service<Uri> for RouteConnector {
     }
 }
 
-pub fn build_connector(
+pub async fn build_connector(
     config: &ValidatedConfig,
-    target_addrs: Vec<SocketAddr>,
 ) -> Result<impl Connect + Clone + Send + Sync + 'static, ConnectorError> {
+    let gateway = match &config.gateway {
+        Gateway::Tcp(endpoint) => {
+            let addrs: Vec<_> = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port))
+                .await
+                .map_err(|_| ConnectorError::GatewayResolution)?
+                .collect();
+            if addrs.is_empty() {
+                return Err(ConnectorError::GatewayResolution);
+            }
+            GatewayAddress::Tcp(addrs)
+        }
+        Gateway::Unix(path) => GatewayAddress::Unix(path.clone()),
+    };
     let pem =
         std::fs::read(&config.target_upstream_ca_path).map_err(|_| ConnectorError::TargetCaRead)?;
     let certs = <CertificateDer<'static> as PemObject>::pem_slice_iter(&pem)
@@ -227,7 +256,7 @@ pub fn build_connector(
 
     let connector = RouteConnector {
         target_host: Arc::from(config.target.host.as_str()),
-        target_addrs: Arc::new(target_addrs),
+        gateway: Arc::new(gateway),
         next_connection: Arc::new(AtomicU64::new(1)),
     };
     // hyper-rustls requires the caller to leave ALPN empty and configure it
@@ -275,7 +304,7 @@ mod tests {
         let client = Client::builder(TokioExecutor::new())
             .build::<_, http_body_util::Empty<Bytes>>(RouteConnector {
                 target_host: Arc::from("target.test"),
-                target_addrs: Arc::new(Vec::new()),
+                gateway: Arc::new(GatewayAddress::Tcp(Vec::new())),
                 next_connection: Arc::new(AtomicU64::new(1)),
             });
         let server = async {

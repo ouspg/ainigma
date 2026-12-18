@@ -1,7 +1,7 @@
 # Provision teaching hosts on CSC cPouta
 
 For ordinary application upgrades, use [NixOS](../nix/README.md#update-a-teaching-host).
-For the single-host range, use [OpenStack range setup](../nix/range.md).
+For the single-host range, use [OpenStack range setup](../nix/README.md#single-host-range).
 
 ## Deploy
 

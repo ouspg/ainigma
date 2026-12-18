@@ -1,9 +1,126 @@
 # Deploy with NixOS
 
-Run commands from the repository root. For the **cyber range**, use
-[OpenStack setup](range.md), [database credentials](range-credentials.md) and
-[automatic releases](range-releases.md).
-The three-host deployment below is for **teaching**.
+Run commands from the repository root. The [single-host range](#single-host-range)
+and the three-host teaching installation use separate databases and credentials.
+
+## Single-host range
+
+The `ainigma-range` NixOS configuration runs Supabase, Caddy, the operator
+console and API, builder, sandbox, ingress, private gateway and evaluation
+runner. Only SSH and HTTPS need inbound access. Restrict SSH to administrators.
+
+Before rollout, run `./ainigma dev test packaged` on x86_64 Linux with rootless
+Podman and free [fixture ports](../../cyber-range/README.md#run-the-local-fixture).
+It exercises the Nix API, runner and proxy against a disposable Range database,
+a synthetic target and a local model. It makes no paid inference requests.
+
+### First boot
+
+1. Build `./ainigma dev build nix packages.x86_64-linux.range-image` on x86_64
+   Linux. Locate the output with `./ainigma dev exec nix path-info .#range-image`.
+   Use the resulting QCOW2 as a private image with an encrypted boot
+   disk and a separately retained encrypted ext4 volume labelled `ainigma-range`.
+   Point DNS at the VPS, allow HTTPS for ACME, verify the SSH host key and
+   connect as `cloud-user`. Keep secrets out of cloud-init and Git.
+2. Check `findmnt --mountpoint /var/lib/ainigma` against the attached volume.
+   Stop if it does not match. On an empty volume only, run on the VPS
+
+   ```sh
+   sudo install -d -m 0700 -o ainigma-sandbox-worker -g ainigma-challenge /var/lib/ainigma/worker
+   sudo mount /var/lib/ainigma-sandbox-worker
+   sudo mountpoint /var/lib/ainigma-sandbox-worker
+   sudo systemd-tmpfiles --create --prefix=/var/lib/ainigma --prefix=/var/lib/ainigma-sandbox-worker
+   sudo ainigma-supabase-init
+   sudo systemctl start supabase.service
+   ```
+
+3. Forward localhost port 15432 over SSH to `127.0.0.1:5432` on the VPS.
+   Supply the bootstrap database password from the protected host environment
+   via a temporary mode-0600 `PGPASSFILE` on tmpfs for both logins. Review the
+   dry run before applying the **fresh database** baseline. Never seed production.
+   Run the owner policy after every migration, restore or Vault upgrade.
+
+   ```sh
+   db='postgresql://postgres@127.0.0.1:15432/postgres?sslmode=disable'
+   owner='postgresql://supabase_admin@127.0.0.1:15432/postgres?sslmode=disable'
+   ./ainigma dev exec supabase --workdir cyber-range db push --remote="$db" --include-roles --skip-vault --dry-run
+   ./ainigma dev exec supabase --workdir cyber-range db push --remote="$db" --include-roles --skip-vault
+   ./ainigma dev exec psql -Xw -v ON_ERROR_STOP=1 --dbname="$owner" -f supabase/vault_access.sql
+   ```
+
+4. On the database host, run `sudo systemctl start ainigma-range-register.service`
+   once to create restricted logins and Vault references. Provision a confirmed
+   user via the private Supabase Auth admin API on `127.0.0.1:881`. Enroll and
+   verify TOTP. As `ainigma_maintenance`, call
+   `private.register_range_operator(user_uuid, 'range')`. Close the tunnel
+   and remove the temporary password file.
+5. Install the complete [challenge checkout](../dev/README.md#run-an-older-release)
+   at `/var/lib/ainigma/challenges`, readable by `ainigma-sandbox-worker`.
+   Preserve published Git commits and keep credentials outside this checkout.
+6. Activate last. Atomically install the following as `/etc/ainigma-range.env`,
+   owned by root with mode 0600. Use the actual console origin without a
+   trailing slash and the provisioned operator's UUID.
+
+   ```dotenv
+   RANGE_ORIGIN=https://range.example.org
+   RANGE_CATALOG_OWNER=<operator-uuid>
+   ```
+
+The credential service generates the runner token and a private gateway CA
+in tmpfs on activation. The CA signing key is discarded. To keep an existing
+`*.targets.test` identity, supply the whole set before activation. Use the
+chain in `/etc/ainigma-gateway.crt` and a host-encrypted systemd credential
+named `gateway.key` at `/etc/credstore.encrypted/ainigma-gateway`. If the
+chain omits its private root, install it as `/etc/ainigma-gateway-ca.crt`
+**before upgrading**. Incomplete or untrusted chains block activation.
+
+### Run an evaluation
+
+Check each unit on the VPS. The runner tests the packaged ACP handshake in
+rootless Podman, API authentication and gateway TLS before it claims work.
+
+```sh
+systemctl is-active supabase ainigma-range-credentials ainigma-range-api caddy \
+  ainigma-artifact-builder ainigma-sandbox-worker ainigma-ingress-worker \
+  ainigma-range-gateway ainigma-range-runner
+sudo journalctl -u ainigma-range-runner -n 50
+```
+
+Sign in with TOTP. In **Models & harnesses**, connect an HTTPS OpenAI-compatible
+provider or import a Codex login. For **Continue with ChatGPT**, run the
+following on the browser machine and leave it open through sign-in.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:55411:127.0.0.1:882 cloud-user@ainigma-range
+```
+
+Publish a registered challenge in **Releases** and register an agent in
+**Agents & keys**. In **Evaluations**, select the release, challenge, agent,
+model and `ainigma-acp-v2`. Start one trial and check its run, activity and
+final report. The API leases a scoped key automatically. The two default
+slots share sandbox capacity. To run two trials at once, raise one of the
+[parallelism settings](../../cyber-range/README.md#managing-agents-and-reading-results)
+to two. Set `ainigma.rangeRunner.concurrency` to lower the host limit.
+
+### Updates and recovery
+
+Drain work before manual updates and credential rotation. Stop the
+`ainigma-range-deploy.timer` and wait for any active deployment. Back up
+the volume, database, `db-config` Vault keys, host credentials and site
+settings under encryption. Preserve the builder salt and verifier peppers.
+Never initialize a restored volume. Existing databases with older migration
+history need a reviewed schema upgrade. NixOS rollback leaves SQL in place.
+
+From a reviewed checkout on the VPS, switch with
+`sudo nixos-rebuild switch --flake .#ainigma-range`. Restart
+`ainigma-range-credentials.service` after changing credentials or the site
+file. This restarts the consumers together. Check the units and HTTPS again.
+For planned downtime stop `ainigma-range.path` before `ainigma-range.target`.
+Start the path to resume. The optional [release controller](modules/range-deployment.nix)
+requires a protected `range-release` branch, the [promotion workflow](../../.github/workflows/rust.yml)
+and a separate read-only GitHub credential. It drains work and checks the
+runner, gateway, API, worker heartbeats and public route restrictions before
+accepting a new generation.
 
 ## Update a teaching host
 

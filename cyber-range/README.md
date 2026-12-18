@@ -9,6 +9,7 @@ Use the Linux range development shell. It provides rootless Podman, podman-compo
 ```sh
 ./ainigma dev install
 ./ainigma dev run range:e2e
+./ainigma dev test packaged # Nix release binaries and a local model fixture
 ./ainigma dev run range:test:stack parallel # just the concurrent claim and cancellation test
 ./ainigma dev run range:supabase:test:workers
 ./ainigma dev run range:test:registration # opt-in registration suite
@@ -24,6 +25,12 @@ Run the database suites separately on freshly migrated local projects before reg
 ./ainigma dev test range-db
 ./ainigma dev test db
 ```
+
+For the [single-host NixOS deployment](../infra/nix/README.md#single-host-range),
+the packaged test checks the console, API, gateway, runner, ACP harness and
+proxy with the disposable workers. It requires a systemd user session with
+cgroup delegation. The model requests a fixture file and reports an unsolved
+trial. The test verifies the response, completion, usage and telemetry.
 
 ## Registration and execution
 

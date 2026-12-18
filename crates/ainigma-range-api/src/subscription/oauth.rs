@@ -679,7 +679,7 @@ mod tests {
         );
         let owner = connection::owner().unwrap().unwrap();
         let db = ainigma_range_api::database().await.unwrap();
-        let sub = Subscription::new(db, owner, connection::LOCAL_ORIGIN.to_owned()).unwrap();
+        let sub = Subscription::new(db, owner, connection::LOCAL_ORIGIN.to_owned(), None).unwrap();
         let core = &sub.core;
         let old = core.read().await.ok().unwrap();
         assert!(old.profile.credentials.is_none());

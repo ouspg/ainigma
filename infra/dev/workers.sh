@@ -155,29 +155,7 @@ if [[ $1 == up && $AINIGMA_DEV_MODE == range ]]; then
   : "${AINIGMA_DEV_BUILD_PATH:?missing artifact-builder PATH}"
   mkdir -p "$AINIGMA_DEV_TLS_DIR"
   chmod 700 "$AINIGMA_DEV_TLS_DIR"
-  # A private development CA signs the serving leaf. The gateway serves the
-  # leaf/chain; runners and tests trust only gateway-ca.pem.
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 2 \
-    -subj '/CN=Ainigma Range Dev Gateway CA' \
-    -addext 'basicConstraints=critical,CA:TRUE' \
-    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-    -keyout "$AINIGMA_DEV_TLS_DIR/gateway-ca-key.pem" -out "$AINIGMA_DEV_TLS_DIR/gateway-ca.pem"
-  printf '%s\n' \
-    'basicConstraints=critical,CA:FALSE' \
-    'keyUsage=critical,digitalSignature' \
-    'extendedKeyUsage=serverAuth' \
-    'subjectAltName=DNS:*.targets.test' >"$AINIGMA_DEV_TLS_DIR/gateway-leaf.ext"
-  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
-    -subj '/CN=*.targets.test' \
-    -keyout "$AINIGMA_DEV_TLS_DIR/gateway-key.pem" -out "$AINIGMA_DEV_TLS_DIR/gateway.csr"
-  openssl x509 -req -in "$AINIGMA_DEV_TLS_DIR/gateway.csr" \
-    -CA "$AINIGMA_DEV_TLS_DIR/gateway-ca.pem" -CAkey "$AINIGMA_DEV_TLS_DIR/gateway-ca-key.pem" \
-    -set_serial "0x$(openssl rand -hex 16)" -days 2 \
-    -extfile "$AINIGMA_DEV_TLS_DIR/gateway-leaf.ext" -out "$AINIGMA_DEV_TLS_DIR/gateway-leaf.pem"
-  cat "$AINIGMA_DEV_TLS_DIR/gateway-leaf.pem" "$AINIGMA_DEV_TLS_DIR/gateway-ca.pem" \
-    >"$AINIGMA_DEV_TLS_DIR/gateway-chain.pem"
-  rm -f "$AINIGMA_DEV_TLS_DIR/gateway-ca-key.pem" "$AINIGMA_DEV_TLS_DIR/gateway-leaf.ext" \
-    "$AINIGMA_DEV_TLS_DIR/gateway.csr"
+  bash infra/nix/scripts/range-gateway-tls.sh "$AINIGMA_DEV_TLS_DIR" 2
   printf 'Range gateway CA at %s/gateway-ca.pem and serving chain at %s/gateway-chain.pem\n' \
     "$AINIGMA_DEV_TLS_DIR" "$AINIGMA_DEV_TLS_DIR"
 fi

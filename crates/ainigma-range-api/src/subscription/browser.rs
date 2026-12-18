@@ -1,6 +1,6 @@
 //! Short-lived loopback redirect for a single owner-initiated browser flow.
 use std::{
-    net::Ipv4Addr,
+    num::NonZeroU16,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -49,18 +49,19 @@ fn random() -> Result<String, Error> {
     Ok(base16ct::lower::encode_string(&bytes))
 }
 
-pub(super) async fn start(
+pub(super) fn start(
     tasks: &mut JoinSet<()>,
     core: Arc<Core>,
     operator: SecretString,
     flow: u64,
     profile: &Profile,
-    port: u16,
+    listener: TcpListener,
+    browser_port: Option<NonZeroU16>,
 ) -> Result<String, Error> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .await
-        .map_err(|_| Error::Unavailable)?;
-    let address = listener.local_addr().map_err(|_| Error::Unavailable)?;
+    let mut address = listener.local_addr().map_err(|_| Error::Unavailable)?;
+    if let Some(port) = browser_port {
+        address.set_port(port.get());
+    }
     let path = format!("/connect/{}", random()?);
     let continuation = format!("http://{address}{path}");
     let browser = Arc::new(Browser {

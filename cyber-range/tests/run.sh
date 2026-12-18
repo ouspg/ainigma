@@ -47,6 +47,27 @@ if [[ $1 == vault ]]; then
   timeout 90 node --test cyber-range/tests/{provider-vault,chat-ui}.test.mjs
   exit 0
 fi
+if [[ $1 == packaged ]]; then
+  : "${RANGE_PACKAGED_API_BIN:?missing packaged Range API}"
+  : "${RANGE_PACKAGED_GATEWAY_BIN:?missing packaged gateway}"
+  : "${RANGE_PACKAGED_UI_DIR:?missing packaged console}"
+  : "${RANGE_PACKAGED_RUNNER_BIN:?missing packaged Range runner}"
+  : "${RANGE_PACKAGED_PROXY_BIN:?missing packaged Range proxy}"
+  : "${RANGE_PACKAGED_PODMAN_BIN:?missing packaged test Podman wrapper}"
+  : "${RANGE_PACKAGED_HARNESS_IMAGE:?missing packaged harness image}"
+  : "${RANGE_PACKAGED_PROXY_IMAGE:?missing packaged proxy image}"
+  timeout 900 "${workers[@]}" up -d sandbox-worker ingress artifact-builder
+  RANGE_PUBLISHABLE_KEY=$(timeout 15 supabase --workdir "$AINIGMA_DEV_SUPABASE_DIR" status -o json | jq -er .PUBLISHABLE_KEY)
+  export RANGE_PUBLISHABLE_KEY RANGE_SUPABASE_URL=http://127.0.0.1:58321
+  # Match the VPS's delegated cgroupfs parent and let systemd reap descendants.
+  systemd-run --user --pipe --wait --collect --quiet --working-directory="$PWD" \
+    -p Delegate=true -p DelegateSubgroup=runner -p RuntimeMaxSec=180 \
+    --setenv=PATH --setenv=AINIGMA_DEV_{CREDENTIALS_DIR,SUPABASE_DIR,TLS_DIR} \
+    --setenv=RANGE_{ORIGIN,GATEWAY_CERT,TEST_ACCOUNT_FILE,SUPABASE_URL,PUBLISHABLE_KEY} \
+    --setenv=RANGE_PACKAGED_{API_BIN,GATEWAY_BIN,UI_DIR,RUNNER_BIN,PROXY_BIN,PODMAN_BIN,HARNESS_IMAGE,PROXY_IMAGE} \
+    "$(type -P node)" --test cyber-range/tests/packaged-runner.test.mjs
+  exit 0
+fi
 if [[ $1 == e2e || $1 == parallel ]]; then
   RANGE_RUNNER_TOKEN=$(openssl rand -hex 32)
   export RANGE_RUNNER_TOKEN

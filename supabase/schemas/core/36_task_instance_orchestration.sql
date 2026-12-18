@@ -299,6 +299,7 @@ declare
   v_capacity private.task_instance_capacity%rowtype;
   v_reserved_units bigint;
   v_provisioning_count bigint;
+  v_managed boolean;
   v_deadline timestamptz;
   v_terminal_reason text;
   v_now timestamptz;
@@ -407,8 +408,8 @@ begin
   if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
     raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
   end if;
-  if exists (select from private.managed_participants m where m.profile_id = v_generation.profile_id)
-    and not private.worker_route_ready(v_worker_host_id)
+  v_managed := exists (select from private.managed_participants m where m.profile_id = v_generation.profile_id);
+  if v_managed and not private.worker_route_ready(v_worker_host_id)
   then raise sqlstate 'PT409' using message = 'worker_route_unavailable'; end if;
   if exists (select 1 from private.task_instances as instance
     where instance.profile_id = v_generation.profile_id
@@ -455,8 +456,11 @@ begin
     return;
   end if;
   v_now := clock_timestamp();
-  v_expires_at := least(v_now + pg_catalog.make_interval(secs => v_capacity.max_lifetime_seconds),
-    v_now + pg_catalog.make_interval(secs => v_capacity.max_absolute_lifetime_seconds), v_deadline);
+  -- Managed instances cannot renew their lifetime. Reserve through the
+  -- participant deadline, subject to the same absolute cap as renewable labs.
+  v_expires_at := least(v_deadline, v_now + pg_catalog.make_interval(secs =>
+    case when v_managed then v_capacity.max_absolute_lifetime_seconds
+         else v_capacity.max_lifetime_seconds end));
   if v_expires_at <= v_now then raise sqlstate 'PT409' using message = 'instance_execution_window_closed'; end if;
   select version.* into v_task_version from private.task_versions as version
   where version.id = v_generation.task_version_id;

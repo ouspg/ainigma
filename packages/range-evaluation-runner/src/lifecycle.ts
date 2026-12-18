@@ -88,6 +88,7 @@ type Result = Readonly<
 
 // Only locally authored diagnostics and generated, validated API error codes can escape.
 class EvaluationError extends Error {}
+export class TransientRequestError extends EvaluationError {}
 
 export function cancellationReason(message: string) {
   const reason = message.replaceAll("\0", " ").trim().slice(0, 2000).trim();
@@ -106,14 +107,14 @@ export function until(signal: AbortSignal, expires: number) {
   return AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
 }
 
-type ResponseBody<T> = { data: T; error?: never } | { data?: never; error: Api["Failure"] };
+export type ResponseBody<T> = { data: T; error?: never } | { data?: never; error: Api["Failure"] };
 
 // The caller constructs the request once. A lost reply can include a truncated
 // response body, so replay through the validating client with the same identity.
 export async function request<T>(
   signal: AbortSignal,
   send: () => Promise<ResponseBody<T>>,
-  replay = true,
+  retryDelaysMs: readonly number[] | false = [0],
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     checkActive(signal);
@@ -121,13 +122,18 @@ export async function request<T>(
     if (reply && !reply.error) return reply.data;
     checkActive(signal);
     const code = reply?.error.error;
-    if (!replay || attempt > 0 || (code && code !== "unavailable")) {
-      throw new EvaluationError(
+    const delay = retryDelaysMs === false ? undefined : retryDelaysMs[attempt];
+    if (code && code !== "unavailable") {
+      throw new EvaluationError(`Range API rejected request (${code})`);
+    }
+    if (delay === undefined) {
+      throw new TransientRequestError(
         code ? `Range API rejected request (${code})` : "Range API outcome unknown",
       );
     }
-    if (code === "unavailable") {
-      await sleep(2_000, undefined, { signal }).catch(() => checkActive(signal));
+    const wait = code === "unavailable" ? Math.max(2_000, delay) : delay;
+    if (wait > 0) {
+      await sleep(wait, undefined, { signal }).catch(() => checkActive(signal));
     }
   }
 }

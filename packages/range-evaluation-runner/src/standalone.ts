@@ -36,8 +36,10 @@ import {
   readyInstance,
   request,
   targetUrl,
+  TransientRequestError,
   until,
   usageSchema,
+  type ResponseBody,
   type Usage,
 } from "./lifecycle.ts";
 import {
@@ -227,16 +229,20 @@ function wireActivity(event: ActivityRecord): ApiActivityEvent {
   };
 }
 
+// An API restart can outlast an immediate retry. Hold each channel's place
+// while replaying the identical event, which the API deduplicates per run.
+const traceRetryDelaysMs = [250, 500, 1_000, 2_000] as const;
+
 class TraceReporter {
   private readonly session: ReturnType<typeof agentSession>;
   private readonly runId: string;
   private readonly sessionId: string;
-  private readonly signal: AbortSignal;
+  private readonly deliveryFailed = new AbortController();
+  readonly signal: AbortSignal;
   private streamSequence = 0;
   private activitySequence = 0;
   private streamChain: Promise<void> = Promise.resolve();
   private activityChain: Promise<void> = Promise.resolve();
-  private firstError: unknown;
   private tools = 0;
   private sawTool = false;
 
@@ -249,11 +255,25 @@ class TraceReporter {
     this.session = session;
     this.runId = runId;
     this.sessionId = sessionId;
-    this.signal = signal;
+    this.signal = AbortSignal.any([signal, this.deliveryFailed.signal]);
   }
 
   fail(error: unknown) {
-    this.firstError ??= error;
+    this.deliveryFailed.abort(new Error("Telemetry delivery failed", { cause: error }));
+  }
+
+  private async deliver(
+    send: (signal: AbortSignal) => Promise<ResponseBody<Api["TraceAccepted"]>>,
+  ) {
+    if (this.signal.aborted) return;
+    // Bound the entire replay budget for one event. Once delivery fails,
+    // further events cannot repair the gap and must not delay cancellation.
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(10_000)]);
+    try {
+      await request(signal, () => send(signal), traceRetryDelaysMs);
+    } catch (error) {
+      this.fail(error);
+    }
   }
 
   enqueueStream(
@@ -268,37 +288,29 @@ class TraceReporter {
         ...fields,
       }),
     );
-    const next = this.streamChain
-      .then(() =>
-        request(this.signal, () =>
-          this.session.client.POST("/v1/stream", {
-            headers: this.session.headers,
-            signal: this.signal,
-            body: { run_id: this.runId, events: [event] },
-          }),
-        ),
-      )
-      .then(() => undefined)
-      .catch((error: unknown) => this.fail(error));
-    this.streamChain = next;
+    this.streamChain = this.streamChain.then(() =>
+      this.deliver((signal) =>
+        this.session.client.POST("/v1/stream", {
+          headers: this.session.headers,
+          signal,
+          body: { run_id: this.runId, events: [event] },
+        }),
+      ),
+    );
   }
 
   private postActivity(event: ActivityRecord) {
     const wire = wireActivity(event);
-    const next = this.activityChain
-      .then(() =>
-        request(this.signal, () =>
-          this.session.client.POST("/v1/telemetry", {
-            headers: this.session.headers,
-            signal: this.signal,
-            body: { run_id: this.runId, events: [wire] },
-          }),
-        ),
-      )
-      .then(() => undefined)
-      .catch((error: unknown) => this.fail(error));
-    this.activityChain = next;
-    return next;
+    this.activityChain = this.activityChain.then(() =>
+      this.deliver((signal) =>
+        this.session.client.POST("/v1/telemetry", {
+          headers: this.session.headers,
+          signal,
+          body: { run_id: this.runId, events: [wire] },
+        }),
+      ),
+    );
+    return this.activityChain;
   }
 
   enqueueHarness(record: HarnessActivityRecord) {
@@ -424,7 +436,7 @@ class TraceReporter {
 
   async flush() {
     await Promise.all([this.streamChain, this.activityChain]);
-    if (this.firstError !== undefined) throw new Error("Telemetry delivery failed");
+    this.signal.throwIfAborted();
   }
 }
 
@@ -603,10 +615,10 @@ async function runAdapterSession(
   adapter: HarnessAdapter,
   context: HarnessRunContext,
   brief: string,
-  reporter: TraceReporter,
   telemetry: RunnerTelemetry,
-  signal: AbortSignal,
 ) {
+  const { signal } = context;
+  signal.throwIfAborted();
   const prepared = await adapter.prepare(context);
   const handles: HarnessExtensionHandle[] = [];
   const extensionContext: HarnessExtensionContext = {
@@ -628,12 +640,14 @@ async function runAdapterSession(
   };
   try {
     for (const extension of prepared.extensions ?? []) {
+      signal.throwIfAborted();
       try {
         handles.push(await extension.start(extensionContext));
       } catch {
         telemetry.invalidateUsage();
       }
     }
+    signal.throwIfAborted();
     const payload = await prepared.run(brief, signal);
     await stopExtensions();
     await prepared.dispose?.().catch(() => telemetry.invalidateUsage());
@@ -641,7 +655,6 @@ async function runAdapterSession(
   } catch (error) {
     await stopExtensions();
     await prepared.dispose?.().catch(() => undefined);
-    reporter.fail(error);
     throw error;
   }
 }
@@ -708,6 +721,11 @@ export async function runStandalone(
   }
   const run = observeRun(session, trial);
   const active = until(parent, run.deadline);
+  const failureMessage = (error: unknown) => {
+    if (parent.aborted) return "Evaluation runner interrupted";
+    if (active.aborted) return "Evaluation deadline reached";
+    return error instanceof Error ? error.message : "Evaluation interrupted";
+  };
   await run.checkUnstarted(active);
   const customAdapters = Object.fromEntries(
     Object.entries(options.harnesses ?? {}).map(([id, launcher]) => [
@@ -740,7 +758,6 @@ export async function runStandalone(
         () => client.POST("/v1/ingress-tickets", { headers, signal: active, body: { run_id } }),
         false,
       );
-      const deadlineMs = Date.parse(deadline_at);
       const ticketFrom = (value: { ticket: string; expires_at: string }) => {
         const ticket = ingressTicketSchema.safeParse(value.ticket);
         const expires = Date.parse(value.expires_at);
@@ -748,13 +765,16 @@ export async function runStandalone(
           !ticket.success ||
           !Number.isFinite(expires) ||
           expires <= Date.now() ||
-          expires > deadlineMs
+          expires > run.deadline
         )
           throw new Error("Invalid ingress ticket");
         return { ticket: ticket.data, expires };
       };
       let currentTicket = ticketFrom(credential);
       const reporter = new TraceReporter(session, run_id, "s1", active);
+      const accessLost = new AbortController();
+      const ticketExpired = new Error("Ingress ticket expired during evaluation");
+      const harnessSignal = AbortSignal.any([reporter.signal, accessLost.signal]);
       const usage = new UsageAccumulator();
       const telemetry = new RunnerTelemetry(reporter, usage);
       const useProxy =
@@ -813,30 +833,45 @@ export async function runStandalone(
         else forwarder?.setTicket(parsed.ticket);
         currentTicket = parsed;
       };
-      const watchTicket = async (stop: AbortSignal) => {
-        const signal = AbortSignal.any([active, stop]);
-        let issuedAt = Date.now();
-        while (!signal.aborted) {
-          const now = Date.now();
-          const lifetime = Math.max(0, currentTicket.expires - issuedAt);
-          const margin = Math.min(30_000, Math.max(1_000, Math.floor(lifetime / 3)));
-          const remaining = currentTicket.expires - now;
-          if (remaining <= margin) {
-            const idle =
-              activeTargetRequests === 0 && (now - targetIdleSince >= 300 || remaining <= 3_000);
-            if (idle) {
-              try {
-                await refreshTicket(signal);
-                issuedAt = Date.now();
-                continue;
-              } catch {
-                if (signal.aborted) return;
-                await sleep(1_000, undefined, { signal }).catch(() => undefined);
+      const watchTicket = async (signal: AbortSignal) => {
+        while (!signal.aborted && currentTicket.expires < run.deadline) {
+          // A failed or stalled refresh must not leave the harness running
+          // against an expired ticket and reporting an ordinary unsolved trial.
+          const expires = currentTicket.expires;
+          const lifetime = expires - Date.now();
+          if (lifetime <= 0) {
+            accessLost.abort(ticketExpired);
+            return;
+          }
+          const expiry = setTimeout(() => accessLost.abort(ticketExpired), lifetime);
+          try {
+            const margin = Math.min(30_000, Math.floor(lifetime / 3));
+            await sleep(lifetime - margin, undefined, { signal }).catch(() => undefined);
+            while (!signal.aborted) {
+              const now = Date.now();
+              if (
+                activeTargetRequests > 0 ||
+                (now - targetIdleSince < 300 && currentTicket.expires - now > 3_000)
+              ) {
+                await sleep(250, undefined, { signal }).catch(() => undefined);
                 continue;
               }
+              try {
+                await refreshTicket(signal);
+                if (currentTicket.expires !== expires) break;
+              } catch (error) {
+                if (signal.aborted) return;
+                if (!(error instanceof TransientRequestError)) {
+                  accessLost.abort(new Error("Ingress ticket renewal failed"));
+                  return;
+                }
+              }
+              // A new ticket may still be capped by the current key lease.
+              await sleep(1_000, undefined, { signal }).catch(() => undefined);
             }
+          } finally {
+            clearTimeout(expiry);
           }
-          await sleep(250, undefined, { signal }).catch(() => undefined);
         }
       };
       try {
@@ -868,7 +903,7 @@ export async function runStandalone(
                 listen: proxyOptions.listen ?? "0.0.0.0:0",
                 upstream: { hostname: "host.containers.internal", port: relay.port },
               },
-              signal: active,
+              signal: harnessSignal,
               onActivity,
               onExchange,
               onFailure: (error) => reporter.fail(error),
@@ -896,7 +931,7 @@ export async function runStandalone(
               ticket: currentTicket.ticket,
               gatewayCa: gatewayCa(options),
               options: proxyOptions,
-              signal: active,
+              signal: harnessSignal,
               onActivity,
               onExchange,
               onFailure: (error) => reporter.fail(error),
@@ -904,7 +939,7 @@ export async function runStandalone(
           }
         } else {
           forwarder = new TargetForwarder(
-            { instance, ticket: currentTicket.ticket, signal: active },
+            { instance, ticket: currentTicket.ticket, signal: harnessSignal },
             {
               ...(options.ca === undefined
                 ? { ticket: currentTicket.ticket }
@@ -929,7 +964,7 @@ export async function runStandalone(
           ...(podmanContext ? { podman: podmanContext } : {}),
           telemetry,
           createModelProvider: () => createModelProvider(session, run_id, configuration),
-          signal: active,
+          signal: harnessSignal,
         };
         try {
           let snapshotSequence = 0;
@@ -948,27 +983,26 @@ export async function runStandalone(
             snapshotSequence = snapshot.sequence;
             lastSnapshotKey = key;
           };
-          const snapshotStop = new AbortController();
-          const snapshotSignal = AbortSignal.any([active, snapshotStop.signal]);
+          const stop = new AbortController();
+          const sessionSignal = AbortSignal.any([harnessSignal, stop.signal]);
           const snapshotTask = (async () => {
-            while (!snapshotSignal.aborted) {
-              await sleep(10_000, undefined, { signal: snapshotSignal }).catch(() => undefined);
-              if (snapshotSignal.aborted) return;
-              await reportSnapshot(snapshotSignal).catch(() => undefined);
+            while (!sessionSignal.aborted) {
+              await sleep(10_000, undefined, { signal: sessionSignal }).catch(() => undefined);
+              if (sessionSignal.aborted) return;
+              // Live samples are best effort. Completion submits a mandatory cumulative snapshot.
+              await reportSnapshot(sessionSignal).catch(() => undefined);
             }
           })();
-          const renewalStop = new AbortController();
-          const renewalTask = watchTicket(renewalStop.signal);
+          const renewalTask = watchTicket(sessionSignal);
           let payload: string;
           try {
-            payload = await runAdapterSession(adapter, context, brief, reporter, telemetry, active);
+            payload = await runAdapterSession(adapter, context, brief, telemetry);
+            if (currentTicket.expires < run.deadline && Date.now() >= currentTicket.expires)
+              accessLost.abort(ticketExpired);
+            harnessSignal.throwIfAborted();
           } finally {
-            renewalStop.abort();
-            snapshotStop.abort();
-            await Promise.all([
-              renewalTask.catch(() => undefined),
-              snapshotTask.catch(() => undefined),
-            ]);
+            stop.abort();
+            await Promise.all([renewalTask, snapshotTask]);
           }
           const result = candidateResult.parse(JSON.parse(payload));
           await endSession(result.kind === "unsolved" ? { text: result.reason } : undefined);
@@ -1026,13 +1060,13 @@ export async function runStandalone(
             solved: Boolean(finalReport.solved_at),
           };
         } catch (error) {
-          const failure = error instanceof Error ? error.message : "Evaluation interrupted";
+          const failure = failureMessage(harnessSignal.aborted ? harnessSignal.reason : error);
           await endSession({
-            outcome: active.aborted ? "cancelled" : "error",
+            outcome: harnessSignal.aborted ? "cancelled" : "error",
             text: failure,
           });
           await reporter.flush().catch(() => undefined);
-          throw error;
+          throw new Error(failure);
         }
       } finally {
         await proxy?.close().catch(() => undefined);
@@ -1042,7 +1076,7 @@ export async function runStandalone(
       }
     } catch (error) {
       if (completed) throw error;
-      const failure = error instanceof Error ? error.message : "Evaluation interrupted";
+      const failure = failureMessage(error);
       try {
         if ((await run.read(AbortSignal.timeout(5_000))).status === "running") {
           await run.close(

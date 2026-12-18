@@ -455,6 +455,8 @@ values (
 select private.register_worker_task_support(t.id('instance_host'), 'instance');
 select t.act('ainigma_instance_worker',
   $$select private.start_worker_process(t.id('instance_process'))$$);
+select t.act('ainigma_maintenance',
+  $$select private.configure_task_instance_capacity(20, 2, 120, 2700, 7200)$$);
 select t.remember('instance_op', result ->> 'operation_id'),
   t.remember('instance_token', result -> 'claim' ->> 'provision_lease_token'),
   t.remember('instance_token_old', result -> 'claim' ->> 'provision_lease_token'),
@@ -467,6 +469,9 @@ from t.rows(
 ) as result;
 select extensions.is(t.ref('claim_has_service')::boolean, false,
   'a legacy teaching release claim omits the service field');
+select extensions.is(
+  (select expires_at - authorized_at from private.task_instances where instance_id = t.id('instance')),
+  interval '45 minutes', 'a teaching instance honors the ordinary lifetime');
 select t.is('ainigma_instance_worker',
   $$select image_ref from private.get_task_work_input(
   t.id('instance_op'), t.id('instance_token'))$$,

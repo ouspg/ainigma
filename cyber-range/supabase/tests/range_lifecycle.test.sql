@@ -802,9 +802,15 @@ begin
   return v_instance;
 end
 $function$;
+select t.act('ainigma_maintenance',
+  $$select private.configure_task_instance_capacity(20, 2, 120, 2700, 7200)$$);
 select t.remember('instance', t.provision_next('owner', t.id('generation'))::text);
 select extensions.is(t.ref('owner-claimed-service')::jsonb, t.ref('task-service')::jsonb,
   'a range provision claim carries the service approved for its release');
+select extensions.is(
+  (select expires_at from private.task_instances where instance_id = t.id('instance')),
+  (select deadline_at from private.range_runs where run_id = t.id('run')),
+  'a managed instance can run until its one-hour trial deadline');
 
 savepoint weighted_answers;
 select t.is_json('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('run-body')::jsonb)
@@ -876,7 +882,12 @@ select t.remember('peer-run', t.value('ainigma_range_api', $$select private.rang
   jsonb_build_object('request_id', gen_random_uuid(), 'release_id', t.id('release')))->>'run_id'$$));
 select t.remember('peer-generation', t.value('ainigma_range_api', $$select private.range_target(t.ref('peer-key'),
   jsonb_build_object('run_id', t.id('peer-run'), 'request_id', gen_random_uuid()))->>'generation_id'$$));
-select t.provision_next('peer', t.id('peer-generation'));
+select t.act('ainigma_maintenance',
+  $$select private.configure_task_instance_capacity(20, 2, 120, 2700, 3000)$$);
+select t.remember('peer-instance', t.provision_next('peer', t.id('peer-generation'))::text);
+select extensions.is(
+  (select expires_at - authorized_at from private.task_instances where instance_id = t.id('peer-instance')),
+  interval '50 minutes', 'a managed instance honors the absolute lifetime when it ends before the trial');
 select t.act('ainigma_range_api', $$select private.range_submit(t.ref('peer-key'), jsonb_build_object(
   'run_id', t.id('peer-run'), 'request_id', gen_random_uuid(), 'stage_key', 'finish',
   'answer', t.ref('peer-flags')::jsonb->>'finish', 'snapshot', t.ref('snapshot-3')::jsonb))$$);

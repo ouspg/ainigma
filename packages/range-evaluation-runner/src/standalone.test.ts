@@ -1,12 +1,33 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fakeProxy } from "./proxy-fixture.ts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import type { HarnessAdapter } from "./adapter.ts";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import type { HarnessAdapter, PreparedHarness } from "./adapter.ts";
+import { TargetForwarder } from "./forwarder.ts";
 import { runStandalone } from "./standalone.ts";
 
 describe("standalone runner adapter boundary", () => {
-  it("runs adapter extensions around the harness and folds their telemetry into the snapshot", async () => {
+  type TelemetryPath = "/v1/stream" | "/v1/telemetry";
+  const candidate = JSON.stringify({
+    kind: "candidate",
+    candidates: [{ stage_key: "flag", answer: "fixture-answer" }],
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function mockRangeApi({
+    deliverTrace,
+    initialTicketLifetimeMs = 45_000,
+    renewTicket,
+  }: {
+    deliverTrace?: (path: TelemetryPath, body: string, events: { sequence: number }[]) => Response;
+    initialTicketLifetimeMs?: number;
+    renewTicket?: (signal: AbortSignal, deadline: string) => Promise<Response> | Response;
+  } = {}) {
     const key = "ra_" + randomBytes(32).toString("hex");
     const ticket = "ain1_" + randomBytes(32).toString("base64url");
     const release_id = randomUUID();
@@ -67,37 +88,16 @@ describe("standalone runner adapter boundary", () => {
       deadline_at,
       solved_at: null as string | null,
     };
-    const stream: unknown[] = [];
-    const telemetry: unknown[] = [];
-    let submitted: { snapshot?: Record<string, unknown> } | undefined;
-    // A real child process emits its final records on termination. The runner
-    // must drain both channels before closing, even after the adapter exits,
-    // while dropping legacy timings from an older sidecar.
-    const fake = await fakeProxy(`
-const timer = setInterval(() => {}, 10000);
-process.once("SIGTERM", () => {
-  const request = {version:1, attempt_id:"p1", route:"target", method:"POST"};
-  console.log(JSON.stringify({...request, event:"http_start", mitm:true}));
-  console.log(JSON.stringify({...request, event:"http_end", status:200, duration_ms:3,
-    outcome:"success", http_details:{
-      url:config.target.origin+"records?tag=a&tag=b", request_headers:[],response_headers:[],
-      request_http_version:"HTTP/2", response_http_version:"HTTP/1.1", response_headers_ms:2,
-      upstream_connection_id:1, upstream_connection_reused:false, upstream_tls_version:"TLS 1.3",
-      dns_ms:1, tcp_connect_ms:0, tls_handshake_ms:1,
-      request_body:"input",response_body:"visible result",
-      request_body_truncated:false,response_body_truncated:false
-    }}));
-  clearInterval(timer);
-});
-console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
-`);
-    const previous = globalThis.fetch;
+    const submissions: { snapshot?: Record<string, unknown> }[] = [];
+    const closes: { outcome: string; reason?: string }[] = [];
+    let issuedTicket = false;
     vi.stubGlobal("fetch", async (request: Request) => {
       const url = new URL(request.url);
       if (url.origin !== "http://127.0.0.1:55400") throw new Error("Unexpected API origin");
       if (request.headers.get("authorization") !== `Bearer ${key}`)
         throw new Error("Auth mismatch");
-      const body = request.method === "POST" ? await request.json() : undefined;
+      const rawBody = request.method === "POST" ? await request.text() : "";
+      const body: unknown = rawBody ? JSON.parse(rawBody) : undefined;
       const reply = (value: unknown) => Response.json(value);
       switch (url.pathname) {
         case "/v1/evaluations/claim":
@@ -122,94 +122,174 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
           report.endpoint = `https://${instance}.targets.test:55401/`;
           return reply({ generation_id: randomUUID() });
         case "/v1/ingress-tickets":
-          return reply({ ticket, expires_at: new Date(started + 45_000).toISOString() });
-        case "/v1/stream": {
-          const events = (body as { events: Array<{ sequence: number }> }).events ?? [];
-          stream.push(...events);
-          return reply({ accepted: events.length, sequence: events.at(-1)?.sequence ?? 1 });
-        }
+          if (issuedTicket && renewTicket) return renewTicket(request.signal, deadline_at);
+          issuedTicket = true;
+          return reply({
+            ticket,
+            expires_at: new Date(Date.now() + initialTicketLifetimeMs).toISOString(),
+          });
+        case "/v1/stream":
         case "/v1/telemetry": {
-          const events = (body as { events: Array<{ sequence: number }> }).events ?? [];
-          telemetry.push(...events);
-          return reply({ accepted: events.length, sequence: events.at(-1)?.sequence ?? 1 });
+          const { events } = body as { events: { sequence: number }[] };
+          if (deliverTrace) return deliverTrace(url.pathname, rawBody, events);
+          return reply({ accepted: events.length, sequence: events.at(-1)?.sequence });
         }
         case "/v1/submissions":
-          submitted = body as { snapshot?: Record<string, unknown> };
+          submissions.push(body as { snapshot?: Record<string, unknown> });
           report.attempts++;
           report.points = 100;
           report.solved_at = new Date().toISOString();
           return reply({ submission_id: randomUUID(), verdict: "correct", points: 100 });
-        case "/v1/close":
-          report.status =
-            (body as { outcome: string }).outcome === "completed" ? "completed" : "cancelled";
+        case "/v1/close": {
+          const close = body as (typeof closes)[number];
+          closes.push(close);
+          report.status = close.outcome === "completed" ? "completed" : "cancelled";
           report.target_state = "stopping";
           return reply({ status: report.status });
+        }
         default:
           throw new Error("Unexpected path " + url.pathname);
       }
     });
+    return {
+      instance,
+      submissions,
+      closes,
+      run(
+        prepared: PreparedHarness,
+        {
+          signal = AbortSignal.timeout(5_000),
+          proxy,
+        }: {
+          signal?: AbortSignal;
+          proxy?: string;
+        } = {},
+      ) {
+        const adapter: HarnessAdapter = {
+          id: "ainigma-acp-v2",
+          async probe() {
+            return true;
+          },
+          async prepare() {
+            return prepared;
+          },
+        };
+        return runStandalone(
+          {
+            key,
+            requestId: randomUUID(),
+            ca: Buffer.from("gateway-ca"),
+            proxy: proxy ? { binary: proxy } : false,
+            adapters: { "ainigma-acp-v2": adapter },
+          },
+          signal,
+        );
+      },
+    };
+  }
+
+  async function verifyTelemetryDelivery({ rejectedPath }: { rejectedPath: TelemetryPath | null }) {
+    const stream: unknown[] = [];
+    const telemetry: unknown[] = [];
+    const deliveries: Record<TelemetryPath, { body: string; sequence: number }[]> = {
+      "/v1/stream": [],
+      "/v1/telemetry": [],
+    };
+    const api = mockRangeApi({
+      deliverTrace(path, rawBody, events) {
+        const sequence = events.at(-1)?.sequence ?? 1;
+        const attempts = deliveries[path];
+        attempts.push({ body: rawBody, sequence });
+        if (path === rejectedPath && sequence === 1)
+          return Response.json({ error: "invalid_input" }, { status: 400 });
+        if (rejectedPath === null && attempts.length <= 2) throw new TypeError("Connection reset");
+        const accepted = path === "/v1/stream" ? stream : telemetry;
+        accepted.push(...events);
+        return Response.json({ accepted: events.length, sequence });
+      },
+    });
+    // A real child process emits its final records on termination. The runner
+    // must drain both channels before closing, even after the adapter exits,
+    // while dropping legacy timings from an older sidecar.
+    const fake = await fakeProxy(`
+const timer = setInterval(() => {}, 10000);
+process.once("SIGTERM", () => {
+  const request = {version:1, attempt_id:"p1", route:"target", method:"POST"};
+  console.log(JSON.stringify({...request, event:"http_start", mitm:true}));
+  console.log(JSON.stringify({...request, event:"http_end", status:200, duration_ms:3,
+    outcome:"success", http_details:{
+      url:config.target.origin+"records?tag=a&tag=b", request_headers:[],response_headers:[],
+      request_http_version:"HTTP/2", response_http_version:"HTTP/1.1", response_headers_ms:2,
+      upstream_connection_id:1, upstream_connection_reused:false, upstream_tls_version:"TLS 1.3",
+      dns_ms:1, tcp_connect_ms:0, tls_handshake_ms:1,
+      request_body:"input",response_body:"visible result",
+      request_body_truncated:false,response_body_truncated:false
+    }}));
+  clearInterval(timer);
+});
+console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
+`);
     const events: string[] = [];
     let harnessBrief = "";
-    const adapter: HarnessAdapter = {
-      id: "ainigma-acp-v2",
-      async probe() {
-        return true;
-      },
-      async prepare() {
-        return {
-          extensions: [
-            {
-              id: "fixture-telemetry",
-              async start(extension) {
-                events.push("extension-start");
-                extension.telemetry.usage({ input_tokens: 10, output_tokens: 2 });
+    const prepared: PreparedHarness = {
+      extensions: [
+        {
+          id: "fixture-telemetry",
+          async start(extension) {
+            events.push("extension-start");
+            extension.telemetry.usage({ input_tokens: 10, output_tokens: 2 });
+            extension.telemetry.activity({
+              version: 1,
+              type: "tool",
+              phase: "start",
+              attempt_id: "t1",
+              tool_code: "http",
+            });
+            return {
+              async stop() {
+                events.push("extension-stop");
                 extension.telemetry.activity({
                   version: 1,
                   type: "tool",
-                  phase: "start",
+                  phase: "end",
                   attempt_id: "t1",
                   tool_code: "http",
+                  outcome: "success",
+                  duration_ms: 5,
                 });
-                return {
-                  async stop() {
-                    events.push("extension-stop");
-                    extension.telemetry.activity({
-                      version: 1,
-                      type: "tool",
-                      phase: "end",
-                      attempt_id: "t1",
-                      tool_code: "http",
-                      outcome: "success",
-                      duration_ms: 5,
-                    });
-                  },
-                };
               },
-            },
-          ],
-          async run(brief) {
-            events.push("run");
-            harnessBrief = brief;
-            return JSON.stringify({
-              kind: "candidate",
-              candidates: [{ stage_key: "flag", answer: "fixture-answer" }],
-            });
+            };
           },
-        };
+        },
+      ],
+      async run(brief) {
+        events.push("run");
+        harnessBrief = brief;
+        return candidate;
       },
     };
     try {
-      const result = await runStandalone(
-        {
-          key,
-          requestId: randomUUID(),
-          ca: Buffer.from("gateway-ca"),
-          proxy: { binary: fake.path },
-          adapters: { "ainigma-acp-v2": adapter },
-        },
-        AbortSignal.timeout(20_000),
-      );
-      expect(result).toMatchObject({ outcome: "completed", points: 100, solved: true });
+      const evaluation = api.run(prepared, { proxy: fake.path });
+      if (rejectedPath !== null) {
+        await expect(evaluation).rejects.toThrow("Telemetry delivery failed");
+        expect(deliveries[rejectedPath]).toHaveLength(1);
+        expect(api.submissions).toHaveLength(0);
+        expect(api.closes).toMatchObject([{ outcome: "cancelled" }]);
+        return;
+      }
+      await expect(evaluation).resolves.toMatchObject({
+        outcome: "completed",
+        points: 100,
+        solved: true,
+      });
+      expect(deliveries["/v1/stream"].map(({ sequence }) => sequence)).toEqual([1, 1, 1, 2, 3]);
+      expect(deliveries["/v1/telemetry"].map(({ sequence }) => sequence)).toEqual([
+        1, 1, 1, 2, 3, 4,
+      ]);
+      for (const attempts of Object.values(deliveries)) {
+        expect(attempts[1]?.body).toBe(attempts[0]?.body);
+        expect(attempts[2]?.body).toBe(attempts[0]?.body);
+      }
       expect(events).toEqual(["extension-start", "run", "extension-stop"]);
       expect(harnessBrief).toContain("STAGES=flag");
       expect(harnessBrief).toContain("TARGET_BASE_URL=");
@@ -226,7 +306,7 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
           session_id: "s1",
           http_exchange: {
             attempt_id: "px-p1",
-            url: "https://" + instance + ".targets.test:55401/records?tag=a&tag=b",
+            url: "https://" + api.instance + ".targets.test:55401/records?tag=a&tag=b",
             request_http_version: "HTTP/2",
             response_http_version: "HTTP/1.1",
             response_headers_ms: 2,
@@ -251,15 +331,119 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
         { kind: "http", phase: "start", session_id: "s1", attempt_id: "px-p1" },
         { kind: "http", phase: "end", session_id: "s1", attempt_id: "px-p1", status: 200 },
       ]);
-      expect(submitted?.snapshot).toMatchObject({
-        input_tokens: 10,
-        output_tokens: 2,
-        tool_calls: 1,
-      });
+      expect(api.submissions).toMatchObject([
+        { snapshot: { input_tokens: 10, output_tokens: 2, tool_calls: 1 } },
+      ]);
     } finally {
       await rm(fake.dir, { recursive: true, force: true });
-      vi.unstubAllGlobals();
-      globalThis.fetch = previous;
     }
-  }, 25_000);
+  }
+
+  it.each([
+    {
+      scenario: "replays both telemetry channels after two transport failures",
+      rejectedPath: null,
+    },
+    { scenario: "cancels after a terminal stream rejection", rejectedPath: "/v1/stream" },
+    { scenario: "cancels after a terminal activity rejection", rejectedPath: "/v1/telemetry" },
+  ] as const)("$scenario", verifyTelemetryDelivery, 25_000);
+
+  it("stops a running harness after exhausting telemetry retries", async () => {
+    const deliverTrace = vi.fn(() => {
+      throw new TypeError("Connection reset");
+    });
+    const api = mockRangeApi({ deliverTrace });
+    const evaluation = api.run(
+      {
+        async run(_brief, signal) {
+          await sleep(8_000, undefined, { signal });
+          return candidate;
+        },
+      },
+      { signal: AbortSignal.timeout(10_000) },
+    );
+    await expect(evaluation).rejects.toThrow("Telemetry delivery failed");
+    expect(deliverTrace).toHaveBeenCalledTimes(5);
+    expect(api.submissions).toHaveLength(0);
+    expect(api.closes).toMatchObject([
+      { outcome: "cancelled", reason: "Telemetry delivery failed" },
+    ]);
+  }, 12_000);
+
+  it("stops on an explicit ticket denial before the old ticket expires", async () => {
+    const renewTicket = vi.fn(() => Response.json({ error: "forbidden" }, { status: 403 }));
+    const api = mockRangeApi({ initialTicketLifetimeMs: 1_200, renewTicket });
+    const reason = "Ingress ticket renewal failed";
+    await expect(
+      api.run({
+        async run(_brief, signal) {
+          await sleep(1_600, undefined, { signal });
+          return candidate;
+        },
+      }),
+    ).rejects.toThrow(reason);
+    expect(renewTicket).toHaveBeenCalledOnce();
+    expect(api.submissions).toHaveLength(0);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
+  });
+
+  it("cancels the harness when renewal stalls past ticket expiry", async () => {
+    const renewTicket = vi.fn(async (signal: AbortSignal) => {
+      await sleep(4_000, undefined, { signal });
+      return Response.json({ error: "unavailable" }, { status: 503 });
+    });
+    const api = mockRangeApi({ initialTicketLifetimeMs: 1_200, renewTicket });
+    const run = vi.fn(async (_brief: string, signal: AbortSignal) => {
+      await sleep(1_600, undefined, { signal });
+      return candidate;
+    });
+    const reason = "Ingress ticket expired during evaluation";
+    await expect(api.run({ run })).rejects.toThrow(reason);
+    expect(renewTicket).toHaveBeenCalledOnce();
+    expect(renewTicket.mock.calls[0]?.[0].aborted).toBe(true);
+    expect(run.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(api.submissions).toHaveLength(0);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
+  });
+
+  it("continues past the initial expiry after renewing to the trial deadline", async () => {
+    const ticket = "ain1_" + randomBytes(32).toString("base64url");
+    const applyTicket = vi.spyOn(TargetForwarder.prototype, "setTicket");
+    const renewTicket = vi.fn((_signal: AbortSignal, deadline: string) =>
+      Response.json({ ticket, expires_at: deadline }),
+    );
+    const api = mockRangeApi({ initialTicketLifetimeMs: 1_200, renewTicket });
+    await expect(
+      api.run({
+        async run(_brief, signal) {
+          await sleep(1_600, undefined, { signal });
+          return candidate;
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "completed", solved: true });
+    expect(renewTicket).toHaveBeenCalledOnce();
+    expect(applyTicket).toHaveBeenCalledWith(ticket);
+    expect(api.submissions).toHaveLength(1);
+    expect(api.closes).toMatchObject([{ outcome: "completed" }]);
+  });
+
+  it("records a parent abort as a runner interruption", async () => {
+    const parent = new AbortController();
+    const api = mockRangeApi();
+    const reason = "Evaluation runner interrupted";
+    await expect(
+      api.run(
+        {
+          async run(_brief, signal) {
+            parent.abort();
+            signal.throwIfAborted();
+            return candidate;
+          },
+        },
+        { signal: parent.signal },
+      ),
+    ).rejects.toThrow(reason);
+    expect(api.submissions).toHaveLength(0);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
+  });
 });

@@ -142,6 +142,7 @@ code {
   padding: 1.05rem 0 0.6rem;
 }
 .brand {
+  min-width: 0;
   gap: 1.15rem;
   color: var(--muted);
   font-size: 1.1rem;
@@ -151,6 +152,7 @@ code {
   width: clamp(10rem, 20vw, 12.5rem);
 }
 .account {
+  flex-shrink: 0;
   gap: 1rem;
   font-size: 0.98rem;
 }
@@ -497,6 +499,9 @@ td:nth-child(n + 4) {
   .topbar {
     padding: 0.6rem 0 0.2rem;
   }
+  .account {
+    gap: 0.65rem;
+  }
 }
 @media (max-width: 790px) {
   .navigation {
@@ -606,6 +611,37 @@ td:nth-child(n + 4) {
 .trace-list dl {
   margin-top: 0.15rem;
 }
+.run-trace > summary {
+  cursor: pointer;
+  padding-block: 0.3rem;
+}
+.run-trace > summary::marker {
+  color: var(--accent);
+}
+.run-trace h2 {
+  display: inline;
+  margin-right: 0.5rem;
+}
+.run-trace .feedback {
+  display: inline-block;
+  margin-top: 0;
+}
+.run-trace .trace-list {
+  max-height: min(50dvh, 32rem);
+  overflow: auto;
+  margin-top: 0.65rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--field);
+  overflow-wrap: anywhere;
+}
+.run-trace .trace-list li:first-child {
+  border: 0;
+  margin-top: 0;
+}
+.run-trace .trace-list li:last-child {
+  padding-bottom: 0.7rem;
+}
 .record-list dl {
   grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
   gap: 0.5rem 1rem;
@@ -635,8 +671,9 @@ td:nth-child(n + 4) {
 .table-empty {
   padding-top: 0;
 }
-.score-table .standing-agent {
+.score-table .standing-configuration {
   min-width: 10ch;
+  overflow-wrap: anywhere;
 }
 .score-table td {
   white-space: normal;

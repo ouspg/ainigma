@@ -3,7 +3,10 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { usageSchema } from "./lifecycle.ts";
 import {
+  chatRequestSchema,
   modelSelection,
+  toolCallSchema,
+  type ChatRequest,
   type ModelProvider,
   type ModelResponse,
   type ModelSelection,
@@ -24,7 +27,11 @@ export class PlanUnavailable extends Error {
 
 const maxMessageBytes = 256 * 1024;
 type Request = ModelSelection &
-  ({ action: "complete"; prompt: string; schema?: object } | { action: "prepare_codex" });
+  (
+    | { action: "complete"; prompt: string; schema?: object }
+    | { action: "chat"; messages: ChatRequest["messages"]; tools: ChatRequest["tools"] }
+    | { action: "prepare_codex" }
+  );
 const failure = z.strictObject({
   error: z.enum([
     "limited",
@@ -38,6 +45,18 @@ const completion = z.strictObject({
   text: z.string().min(1),
   usage: usageSchema.refine((value) => value.tool_calls === 0),
 });
+const chatCompletion = z
+  .strictObject({
+    text: z.string().max(16 * 1024),
+    thinking: z
+      .string()
+      .max(32 * 1024)
+      .optional(),
+    tool_calls: z.array(toolCallSchema).min(1).max(8).optional(),
+    usage: usageSchema,
+  })
+  .refine((reply) => reply.text.length > 0 || (reply.tool_calls?.length ?? 0) > 0)
+  .refine((reply) => reply.usage.tool_calls === (reply.tool_calls?.length ?? 0));
 const grant = z.strictObject({
   access_token: z
     .string()
@@ -118,10 +137,31 @@ export function responseText(text: string, schema: z.ZodType | undefined) {
   return answer.shape.text.parse(JSON.stringify(decision));
 }
 
+type Turn = (
+  selection: ModelSelection,
+  prompt: string,
+  signal: AbortSignal,
+) => Promise<ModelResponse>;
+type ChatTurn = (
+  selection: ModelSelection,
+  request: ChatRequest,
+  signal: AbortSignal,
+) => Promise<ModelResponse>;
+
+function publicFailure(error: unknown, signal: AbortSignal): never {
+  if (error instanceof PlanLimit)
+    throw new PlanLimit("Check ChatGPT usage at https://chatgpt.com/settings/usage");
+  if (error instanceof PlanUnavailable) throw new PlanUnavailable("ChatGPT plan unavailable");
+  if (error instanceof SignInRequired)
+    throw new SignInRequired("Connect ChatGPT in the operator catalog");
+  throw new Error(signal.aborted ? "ChatGPT cancelled or timed out" : "ChatGPT inference failed");
+}
+
 export function planProvider(
   requested: ModelSelection,
   name: "ChatGPT" | "Codex",
-  turn: (selection: ModelSelection, prompt: string, signal: AbortSignal) => Promise<ModelResponse>,
+  turn: Turn,
+  chatTurn?: ChatTurn,
 ): ModelProvider {
   const parsed = modelSelection.safeParse(requested);
   if (!parsed.success) throw new Error("Invalid " + name + " model");
@@ -139,16 +179,26 @@ export function planProvider(
         signal.throwIfAborted();
         return response;
       } catch (error) {
-        if (error instanceof PlanLimit)
-          throw new PlanLimit("Check ChatGPT usage at https://chatgpt.com/settings/usage");
-        if (error instanceof PlanUnavailable) throw new PlanUnavailable("ChatGPT plan unavailable");
-        if (error instanceof SignInRequired)
-          throw new SignInRequired("Connect ChatGPT in the operator catalog");
-        throw new Error(
-          signal.aborted ? "ChatGPT cancelled or timed out" : "ChatGPT inference failed",
-        );
+        publicFailure(error, signal);
       }
     },
+    ...(chatTurn === undefined
+      ? {}
+      : {
+          async chat(request: ChatRequest, parent: AbortSignal) {
+            const signal = AbortSignal.any([parent, AbortSignal.timeout(90_000)]);
+            try {
+              signal.throwIfAborted();
+              const parsedRequest = chatRequestSchema.safeParse(request);
+              if (!parsedRequest.success) throw new Error("Invalid chat request");
+              const response = await chatTurn(selection, parsedRequest.data, signal);
+              signal.throwIfAborted();
+              return response;
+            } catch (error) {
+              publicFailure(error, signal);
+            }
+          },
+        }),
   };
 }
 
@@ -161,17 +211,39 @@ export async function prepareCodex(
 
 /** The direct path never receives a credential. Rust checks the selection and runs the turn. */
 export function chatgpt(requested: ModelSelection, schema?: z.ZodType): ModelProvider {
-  return planProvider(requested, "ChatGPT", async (selection, prompt, signal) => {
-    const reply = await command(
-      {
-        action: "complete",
-        ...selection,
-        prompt,
-        ...(schema === undefined ? {} : { schema: z.toJSONSchema(schema) }),
-      },
-      signal,
-    );
-    const { text, usage } = completion.parse(reply);
-    return { text: responseText(text, schema), usage };
-  });
+  return planProvider(
+    requested,
+    "ChatGPT",
+    async (selection, prompt, signal) => {
+      const reply = await command(
+        {
+          action: "complete",
+          ...selection,
+          prompt,
+          ...(schema === undefined ? {} : { schema: z.toJSONSchema(schema) }),
+        },
+        signal,
+      );
+      const { text, usage } = completion.parse(reply);
+      return { text: responseText(text, schema), usage };
+    },
+    async (selection, request, signal) => {
+      const reply = await command(
+        {
+          action: "chat",
+          ...selection,
+          messages: request.messages,
+          tools: request.tools,
+        },
+        signal,
+      );
+      const { text, thinking, tool_calls, usage } = chatCompletion.parse(reply);
+      return {
+        text,
+        ...(thinking === undefined ? {} : { thinking }),
+        ...(tool_calls === undefined ? {} : { tool_calls }),
+        usage,
+      };
+    },
+  );
 }

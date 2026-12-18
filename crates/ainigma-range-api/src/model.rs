@@ -1098,13 +1098,12 @@ impl ActivityEvent {
                     && self.method.is_none()
                     && self.destination_class.is_none()
                     && self.input_tokens.is_none_or(|input| {
-                        self.cache_read_tokens.unwrap_or(0)
-                            + self.cache_write_tokens.unwrap_or(0)
+                        self.cache_read_tokens.unwrap_or(0) + self.cache_write_tokens.unwrap_or(0)
                             <= input
                     })
-                    && self.output_tokens.is_none_or(|output| {
-                        self.reasoning_tokens.unwrap_or(0) <= output
-                    })
+                    && self
+                        .output_tokens
+                        .is_none_or(|output| self.reasoning_tokens.unwrap_or(0) <= output)
             }
         };
         if !valid {
@@ -1295,18 +1294,38 @@ pub struct Run {
     pub solved_at: Option<OffsetDateTime>,
 }
 
-// The same report fields appear on the board, but it never discloses a live URL.
-// Derive the public schema from Run so every new metric has one definition.
-#[derive(Deserialize, Serialize)]
-#[serde(transparent)]
-pub struct Standing(Run);
+/// The immutable trial settings visible to the evaluation's owner.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct StandingConfiguration {
+    model: String,
+    harness: String,
+}
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Standing {
+    #[serde(flatten)]
+    run: Run,
+    #[serde(
+        default,
+        deserialize_with = "present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    configuration: Option<StandingConfiguration>,
+}
+
+// Derive the report fields from Run so every metric has one definition.
+// Only standings include trial settings, and they never disclose a live URL.
 impl PartialSchema for Standing {
     fn schema() -> RefOr<Schema> {
         let RefOr::T(Schema::Object(mut report)) = Run::schema() else {
             unreachable!("Run must be an object")
         };
         report.properties.remove("endpoint");
+        report
+            .properties
+            .insert("configuration".into(), StandingConfiguration::schema());
         RefOr::T(Schema::Object(report))
     }
 }

@@ -9,6 +9,21 @@ export type ScoreboardTask = ScoreboardRelease["tasks"][number];
 
 export type ResultGroup = "ranked" | "provisional" | "cancelled";
 
+export function scoreboardResults(standings: ScoreboardStandings, taskId: string) {
+  function group(rows: readonly ScoreboardRun[], releaseTotal: number) {
+    return {
+      rows: taskId ? rows.filter((run) => run.task_id === taskId) : rows,
+      releaseTotal,
+      bounded: releaseTotal > rows.length,
+    };
+  }
+  return {
+    ranked: group(standings.runs, standings.total_ranked),
+    provisional: group(standings.provisional, standings.total_provisional),
+    cancelled: group(standings.cancelled, standings.total_cancelled),
+  };
+}
+
 function validateRows(
   rows: readonly ScoreboardRun[],
   group: ResultGroup,
@@ -77,20 +92,10 @@ export function validateScoreboard(
   validateRows(standings.cancelled, "cancelled", release.release_id, tasks, runIds);
 }
 
-export function scoreboardGroups(
-  release: ScoreboardRelease,
-  standings: ScoreboardStandings,
-  selection: { result: ResultGroup; taskId: string },
-) {
-  const rows =
-    selection.result === "ranked"
-      ? standings.runs
-      : selection.result === "provisional"
-        ? standings.provisional
-        : standings.cancelled;
+export function scoreboardGroups(release: ScoreboardRelease, rows: readonly ScoreboardRun[]) {
+  const byTask = Map.groupBy(rows, (run) => run.task_id);
   return release.tasks.flatMap((task) => {
-    if (selection.taskId && task.task_id !== selection.taskId) return [];
-    const runs = rows.filter((run) => run.task_id === task.task_id);
-    return runs.length ? [{ task, runs }] : [];
+    const runs = byTask.get(task.task_id);
+    return runs ? [{ task, runs }] : [];
   });
 }

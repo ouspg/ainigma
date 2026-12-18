@@ -30,6 +30,16 @@ function score(run: Run) {
   return `${points(run.points)} / ${points(run.max_points)}`;
 }
 
+function configurationField(run: Run, key: "model" | "harness"): string {
+  const value = run.configuration?.[key];
+  return typeof value === "string" && value.trim() ? value : "Unavailable";
+}
+
+export const standingConfigurationColumns = [
+  ["Model", (run) => configurationField(run, "model")],
+  ["Harness", (run) => configurationField(run, "harness")],
+] satisfies EvidenceField[];
+
 export const standingColumns = [
   ["Points", score],
   ["Stages solved", stageProgress],

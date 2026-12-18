@@ -6,6 +6,8 @@ import {
   sameConfiguration,
   snapshotConfiguration,
   trialCount,
+  type Configuration,
+  type HarnessTool,
 } from "./evaluation-plan.ts";
 
 const settings = {
@@ -14,18 +16,20 @@ const settings = {
   harness: "codex",
   effort: undefined,
   tool_calling: "openai_chat" as const,
+  tools: ["http"] as HarnessTool[],
 };
-const first = {
+const first: Configuration = {
   provider: "chatgpt",
   model: "model",
   harness: "codex",
   tool_calling: "openai_chat" as const,
+  tools: ["http"],
   show_time_remaining: true,
   show_stage_count: true,
   repetitions: 2,
   timeout_seconds: 300,
 };
-const second = { ...first, effort: "high", repetitions: 3 };
+const second: Configuration = { ...first, effort: "high", repetitions: 3 };
 
 describe("evaluation plan", () => {
   it("uses the current configuration when starting a single-setting plan", () => {
@@ -48,6 +52,7 @@ describe("evaluation plan", () => {
     expect(
       snapshotConfiguration({ ...settings, tool_calling: undefined }, 1, 60, 300),
     ).toBeUndefined();
+    expect(snapshotConfiguration({ ...settings, tools: [] }, 1, 60, 300)).toBeUndefined();
     expect(snapshotConfiguration(settings, 0, 60, 300)).toBeUndefined();
     expect(snapshotConfiguration(settings, 21, 60, 300)).toBeUndefined();
     expect(snapshotConfiguration(settings, 1, 60.5, 300)).toBeUndefined();
@@ -78,6 +83,7 @@ describe("evaluation plan", () => {
     expect(sameConfiguration(first, { ...first, timeout_seconds: 301 })).toBe(false);
     expect(sameConfiguration(first, { ...first, iteration_limit: 50 })).toBe(false);
     expect(sameConfiguration(first, { ...first, effort: "high" })).toBe(false);
+    expect(sameConfiguration(first, { ...first, tools: ["http", "shell"] })).toBe(false);
     expect(sameConfiguration(first, { ...first, show_time_remaining: false })).toBe(false);
     expect(sameConfiguration(first, { ...first, show_stage_count: false })).toBe(false);
     const { tool_calling: _toolCalling, ...withoutToolCalling } = first;
@@ -86,6 +92,10 @@ describe("evaluation plan", () => {
 
   it("describes the frozen tool-calling mode and optional iteration limit", () => {
     expect(configurationDescription(first)).toContain("OpenAI Chat Completions tools");
+    expect(configurationDescription(first)).toContain("Tools: HTTP");
+    expect(configurationDescription({ ...first, tools: ["shell", "http"] })).toContain(
+      "Tools: HTTP, Shell",
+    );
     expect(configurationDescription({ ...first, iteration_limit: 50 })).toContain(
       "50 iteration limit",
     );

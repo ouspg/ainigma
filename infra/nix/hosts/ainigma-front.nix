@@ -11,9 +11,7 @@ let
   publicSettings = import ../supabase-public.nix environment;
 in {
   imports = [
-    ../modules/base.nix
     ../modules/front.nix
-    ../modules/sops.nix
   ];
 
   networking.hostName = "ainigma-front";

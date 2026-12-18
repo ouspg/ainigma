@@ -236,8 +236,27 @@ if [[ $action == serve ]]; then
   done
   if [[ $AINIGMA_DEV_MODE == range && -n ${RANGE_RUNNER_TOKEN:-} ]]; then
     # The trusted runner host claims queued trials with short-lived agent keys
-    # leased by the API. Harnesses and the proxy run in isolated containers.
-    RANGE_RUNNER_API_PORT=55400 RANGE_RUNNER_TOKEN="$RANGE_RUNNER_TOKEN" \
+    # leased by the API. Its ChatGPT plan subprocess needs the same restricted
+    # database login as the API; keep it in the runner environment only.
+    if [[ -z ${RANGE_DATABASE_URL:-} ]]; then
+      range_api_credential="${AINIGMA_DEV_CREDENTIALS_DIR:?use infra/dev/podman.sh}/api/password"
+      [[ -r $range_api_credential ]] ||
+        { echo "Missing API credential. Restart the range stack." >&2; exit 1; }
+      range_api_password=$(<"$range_api_credential")
+      if [[ ! $range_api_password =~ ^[0-9a-f]{64}$ ]]; then
+        echo "Invalid API credential. Restart the range stack." >&2
+        exit 1
+      fi
+      : "${AINIGMA_DEV_DATABASE_PORT:?missing database port}"
+      RANGE_DATABASE_URL="postgresql://ainigma_range_api_dev:$range_api_password@127.0.0.1:$AINIGMA_DEV_DATABASE_PORT/postgres"
+      unset range_api_password
+    fi
+    : "${RANGE_CATALOG_OWNER:?missing catalog owner}"
+    range_api_bin="${RANGE_API_BIN:-${CARGO_TARGET_DIR:?use nix develop}/debug/ainigma-range-api}"
+    [[ $range_api_bin == /* && -x $range_api_bin ]] ||
+      { echo "Missing trusted range API binary for the runner" >&2; exit 1; }
+    RANGE_API_BIN="$range_api_bin" RANGE_DATABASE_URL="$RANGE_DATABASE_URL" \
+      RANGE_RUNNER_API_PORT=55400 RANGE_RUNNER_TOKEN="$RANGE_RUNNER_TOKEN" \
       node packages/range-evaluation-runner/src/runner-cli.ts \
       --service --podman --poll-interval-ms 2000 \
       --ca "$AINIGMA_DEV_TLS_DIR/gateway-ca.pem" \

@@ -4,7 +4,7 @@ One release can publish up to 64 tasks as one offering. A run selects exactly on
 
 ## Running locally
 
-Build both binaries with `nix develop .#range -c cargo build --locked -p ainigma-range-api`. The Linux package is `nix build .#packages.x86_64-linux.range-api`. Start the binaries with separate environments. The [local registrar](../../infra/dev/README.md#range) stores service passwords in Supabase Vault and delivers only the required secret to each service at startup. Never put credentials in command arguments, browser storage or persistent environment files.
+Build both binaries with `./ainigma dev build rust ainigma-range-api`. For Linux release builds use `./ainigma dev build nix range-api range-gateway`. Start the binaries with separate environments. The [local registrar](../../infra/dev/README.md#range) stores service passwords in Supabase Vault and delivers only the required secret to each service at startup. Never put credentials in command arguments, browser storage or persistent environment files.
 
 For a managed host, inject the restricted login from Vault as `RANGE_DATABASE_URL` in process memory. Assign a separate login to each catalog owner. Before provisioning [provider keys](compatible.md) or connecting [ChatGPT](../../packages/range-evaluation-runner/README.md#connect-the-subscription), apply the range migrations and [Vault permissions](../../supabase/README.md#vault-access). As administrator, set `log_parameter_max_length` and `log_parameter_max_length_on_error` to zero for the API login and reconnect. Credential reads and writes check these settings before using Vault. The API uses private database functions and needs no Vault grants.
 
@@ -14,6 +14,7 @@ For a managed host, inject the restricted login from Vault as `RANGE_DATABASE_UR
 | `RANGE_PUBLISHABLE_KEY`       | Range Supabase publishable key or legacy anon key                                                                                           |
 | `RANGE_SUPABASE_URL`          | Supabase origin, default `http://127.0.0.1:55321`. The process appends `/auth/v1`.                                                          |
 | `RANGE_LISTEN`                | Loopback listener, default `127.0.0.1:55400`                                                                                                |
+| `RANGE_MAINTENANCE_FILE`      | Optional absolute path in a root-owned directory without group or other write access. See [Draining the range](#draining-the-range).        |
 | `RANGE_ORIGIN`                | Exact operator origin, default `http://localhost:55400`                                                                                     |
 | `RANGE_UI_DIR`                | Optional trusted static build such as `apps/range-web/dist`. The API reads `index.html` and approved `_astro` assets once at startup.       |
 | `RANGE_CATALOG_FILE`          | Optional absolute path to the host's public JSON catalog snapshot under 128 KiB. Replace atomically.                                        |
@@ -21,14 +22,20 @@ For a managed host, inject the restricted login from Vault as `RANGE_DATABASE_UR
 | `RANGE_CHATGPT_CALLBACK_PORT` | Optional fixed loopback port for local browser sign-in. The API chooses a free port by default.                                             |
 | `RANGE_CODEX_AVAILABLE`       | For a separate trusted runner, set to `1` if its host has the Codex executable or `0` otherwise. Defaults to checking the API process PATH. |
 
-Run `nix develop .#range -c cargo run --locked -p ainigma-range-api --bin ainigma-range-api`. Use the configured operator origin in the browser so the secure, host-only session cookie works on localhost. A non-loopback origin requires an HTTPS terminator in front of the loopback listener. The API accepts up to 16 KiB of JSON per request except for `POST /v1/stream`, which accepts up to 192 KiB to accommodate escaped HTTP previews. It permits 32 simultaneous requests and 64 open connections. It polls for expired runs every two seconds.
+Run `./ainigma dev exec cargo run --locked -p ainigma-range-api --bin ainigma-range-api`. Use the configured operator origin in the browser so the secure, host-only session cookie works on localhost. A non-loopback origin requires an HTTPS terminator in front of the loopback listener. The API accepts up to 16 KiB of JSON per request except for `POST /v1/stream`, which accepts up to 192 KiB to accommodate escaped HTTP previews. It permits 32 simultaneous requests and 64 open connections. It polls for expired runs every two seconds.
 
 | Gateway variable     | Value                                           |
 | -------------------- | ----------------------------------------------- |
 | `RANGE_GATEWAY_CERT` | PEM certificate chain covering `*.targets.test` |
 | `RANGE_GATEWAY_KEY`  | Protected PEM private key for that certificate  |
 
-Run `nix develop .#range -c cargo run --locked -p ainigma-range-api --bin ainigma-range-gateway`. The reverse proxy listens on `127.0.0.1:55401`. It needs only the TLS certificate and private key. Give it no database URL, Auth credentials or agent key.
+Run `./ainigma dev exec cargo run --locked -p ainigma-range-api --bin ainigma-range-gateway`. The reverse proxy listens on `127.0.0.1:55401`. It needs only the TLS certificate and private key. Give it no database URL, Auth credentials or agent key.
+
+## Draining the range
+
+Configure every API process with the same local maintenance marker on the VPS. The deployment service defers while the range is busy. Once idle, it creates the marker, checks for work again and keeps admission closed through the build, activation and health checks. The API returns `503` with `Retry-After` on direct starts, operator assignments, trial claims and new runner leases while the marker exists or its status is uncertain. Operators can still queue evaluations. Running trials retain access to provisioning, inference, telemetry, heartbeats, release and cleanup.
+
+The [idle query](../../infra/nix/scripts/range-idle.sql) waits for admission transactions before inspecting work across the range. Run it in a fresh transaction using the deployment identity. Treat a timeout or failed query as an incomplete drain. End the transaction immediately after the final boolean result. Removing the marker reopens admission without restarting the API. Keep the directory accessible to the service throughout maintenance.
 
 ## Target access
 
@@ -52,7 +59,7 @@ One TLS connection carries one HTTP/1.1 request. The proxy preserves application
 - `POST /v1/catalog/chat` requires a live catalog-owner session both before and after the provider request. Send `request_id`, `provider`, `model`, an optional section `view` and either a `message` with optional `history` or a legacy [console intent](src/chat.rs). A message can contain 4,096 characters. History contains at most four complete `{user, assistant}` exchanges, oldest first. Assistant text can contain 1,800 characters. The entire request must fit in 16 KiB. A plain answer has `tool: "reply"`. A model requesting a UI action returns one approved intent and its matching tool. Arguments, tool results and page data stay in the console.
 - Match a chat error's `X-Request-ID` response header to the server-generated `operator_chat` turn ID in the API log. For provider failures, check the HTTP status, media type, error code, parameter, redacted detail and JSON parse position when available. Diagnostics exclude authorization headers, cookies, request bodies and model output. Incomplete or ambiguous replies cannot invoke a tool. Retrying is an explicit new request and can consume credits.
 - The catalog owner manages [OpenAI-compatible connections](compatible.md) through **Models & harnesses** and `POST /v1/catalog/compatible`. The catalog lists the discovered models and supported harnesses.
-- Queue a plan through `POST /v1/evaluations` with a stable request UUID, release, agent, tasks and up to eight configurations. Each configuration includes its provider, model, harness, optional effort, tool-calling mode, repetitions per challenge and timeout, and is frozen for the plan's trials. The current tool-calling mode is `openai_chat` for compatible models; the API dispatches through a provider-neutral tool-calling codec selected from the frozen trial configuration. An agent claims one trial with `POST /v1/evaluations/claim`. Keep the same request UUID on uncertain claims. Each claimed trial opens a fresh run and starts its own timeout. The assigned agent can request bounded repeated compatible provider completions through `POST /v1/evaluations/inference` while the trial is live. The Rust API reserves each grant atomically, reads the owner's credential from Supabase Vault and makes the provider call; the custom harness reaches it over the private fd 4 channel and never receives a raw provider credential. An interrupted completion consumes its reservation.
+- Queue a plan through `POST /v1/evaluations` with a stable request UUID, release, agent, tasks and up to eight configurations. Each configuration includes its provider, model, harness, optional effort, tool-calling mode, harness tools (`http` or `shell`, default `http`), repetitions per challenge and timeout, and is frozen for the plan's trials. The current tool-calling mode is `openai_chat` for compatible models; the API dispatches through a provider-neutral tool-calling codec selected from the frozen trial configuration. ChatGPT subscription models advertise the same mode, and the private plan pipe translates the canonical conversation and tools to Responses API function tools. An agent claims one trial with `POST /v1/evaluations/claim`. Keep the same request UUID on uncertain claims. Each claimed trial opens a fresh run and starts its own timeout. The assigned agent can request bounded repeated compatible provider completions through `POST /v1/evaluations/inference` while the trial is live. The Rust API reserves each grant atomically, reads the owner's credential from Supabase Vault and makes the provider call; the custom harness reaches it over the private fd 4 channel and never receives a raw provider credential. An interrupted completion consumes its reservation.
 - List evaluation history with `GET /v1/evaluations`. Read individual trials and per-task, per-configuration means via `GET /v1/evaluations/{evaluation_id}`. Only completed and expired trials count toward means. The operator can stop outstanding work through `POST /v1/evaluations/cancel`.
 - Agent requests to the API use `Authorization: Bearer <agent key>`. Keep the key separate from the ingress ticket. Issuance discloses each secret once.
 - Operators can list agents with `GET /v1/agents` and inspect key metadata and up to 20 authorized recent runs with `GET /v1/agents/{agent_id}`. Each page holds up to 50 agents or keys. Pass the returned `next_after` UUID as `?after=<uuid>` until it is null.
@@ -76,15 +83,14 @@ One TLS connection carries one HTTP/1.1 request. The proxy preserves application
 
 ## Regeneration and checks
 
-Run the following from the repository root in the range shell. CI builds the same server with crane and verifies both generated outputs against the OpenAPI document.
+Run these commands from the repository root. CI builds the same server with crane and verifies both generated outputs against the OpenAPI document.
 
 ```bash
-nix develop .#range -c vp install
-nix develop .#range -c cargo run --locked -p ainigma-range-api -- openapi \
-  | vp fmt --stdin-filepath cyber-range/openapi.json > cyber-range/openapi.json
-nix develop .#range -c vp run range:client
-nix develop .#range -c vp run range:check-client
-nix develop .#range -c vp check --deny-warnings cyber-range/client
-nix develop .#range -c cargo test --locked -p ainigma-range-api
-nix develop .#range -c cargo clippy --locked -p ainigma-range-api --all-targets -- -D warnings
+./ainigma dev install
+./ainigma dev generate openapi
+./ainigma dev generate client
+./ainigma dev check client
+./ainigma dev check js --deny-warnings cyber-range/client
+./ainigma dev test rust ainigma-range-api
+./ainigma dev lint rust ainigma-range-api
 ```

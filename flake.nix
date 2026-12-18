@@ -58,13 +58,9 @@
         web = {
           nodejs = "nodejs_24";
           npmHash = "sha256-+gcR3VE/oThrutOWKiksuBNGHLV97fB9brfv523/6Jc=";
-          # Recompute it from package-lock.json when the dependency graph changes:
-          #   NPM_FETCHER_VERSION=2 nix shell --impure --no-write-lock-file \
-          #     --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.aarch64-darwin.prefetch-npm-deps' \
-          #     -c prefetch-npm-deps package-lock.json
-          # The fetcher version must match `npmDepsFetcherVersion` in
-          # infra/nix/packages/web.nix, and one hash serves every system because
-          # the v2 cache holds the dependencies of all platforms.
+          # Match npm-workspace.nix. Use Git-tracked flake inputs only.
+          # NPM_FETCHER_VERSION=2 nix shell --inputs-from . nixpkgs#prefetch-npm-deps \
+          #   -c prefetch-npm-deps package-lock.json
           npmDepsHash = "sha256-x3pCdFnaVAU8K13oCqac3YwV4lrdim+9Nv06QJgYduk=";
         };
       };
@@ -106,17 +102,14 @@
             patchShebangs "$out/lib/node_modules/npm/bin"
           '';
         };
-      mkWebPackage =
-        webSystem: settings:
-        import ./infra/nix/packages/web.nix (
-          {
-            pkgs = stablePackages.${webSystem};
-            src = ./.;
-            npm = npmFor stablePackages.${webSystem};
-            inherit (pins.web) nodejs npmDepsHash;
-          }
-          // settings
-        );
+      webInputs = targetSystem: {
+        pkgs = stablePackages.${targetSystem};
+        src = ./.;
+        npm = npmFor stablePackages.${targetSystem};
+        inherit (pins.web) nodejs npmDepsHash;
+      };
+      mkWebPackage = targetSystem: settings:
+        import ./infra/nix/packages/web.nix (webInputs targetSystem // settings);
       webPackages = {
         staging = nixpkgs.lib.genAttrs linuxSystems (
           webSystem:
@@ -163,6 +156,9 @@
         }
       );
       supabaseStateDirectory = "/var/lib/ainigma/supabase";
+      rangeWebPackages = nixpkgs.lib.genAttrs linuxSystems (
+        targetSystem: import ./infra/nix/packages/range-web.nix (webInputs targetSystem)
+      );
       supabaseDockerPackages = nixpkgs.lib.genAttrs linuxSystems (
         targetSystem:
         (import ./infra/nix/packages/supabase-docker.nix {
@@ -172,16 +168,10 @@
           images = pins.containerImages.supabase;
         }).supabaseDocker
       );
-      crateWorkerSpecialArgs = {
-        externalAccessWorkerPackageSet = externalAccessWorkerPackageSets.${system};
+      workerArgs = {
         ingressWorkerPackage = crateWorkerOutputs.${system}.ingress-worker;
         sandboxWorkerPackage = crateWorkerOutputs.${system}.sandbox-worker;
         artifactBuilderPackage = crateWorkerOutputs.${system}.artifact-builder;
-        artifactBuilderContract = ./tracks/software-hardware-security/track.toml;
-        # The track's build files live in a private repository. Add it as a
-        # `flake = false` input and pass it here; until then the artifact
-        # builder module refuses to evaluate.
-        artifactBuilderSource = null;
       };
       challengeWorkerModule =
         { pkgs, ... }:
@@ -207,6 +197,7 @@
         external-access-worker-image = externalAccessWorkerPackageSets.${workerSystem}.image;
         ingress-worker = rustWorkspaces.${workerSystem}.mkWorker "ainigma-ingress-worker" { };
         range-proxy = rustWorkspaces.${workerSystem}.mkWorker "ainigma-range-proxy" { };
+        range-gateway = rustWorkspaces.${workerSystem}.mkWorker "ainigma-range-gateway" { };
         range-api = rustWorkspaces.${workerSystem}.mkWorker "ainigma-range-api" {
           preCheck = ''
             export SSL_CERT_FILE="${stablePackages.${workerSystem}.cacert}/etc/ssl/certs/ca-bundle.crt"
@@ -222,6 +213,7 @@
             artifact-builder
             ingress-worker
             range-api
+            range-gateway
             range-proxy
             sandbox-worker
             external-access-worker
@@ -300,6 +292,8 @@
               pkgs.postgresql_17.out
               pkgs.jq
               cli
+            ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+              pkgs.flock
             ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               devPodman
               podmanComposePackages.${workerSystem}
@@ -353,19 +347,36 @@
         })
         ./infra/nix/images/csc-pouta.nix
       ];
+      hostModules = cscPoutaModules ++ [
+        sops-nix.nixosModules.sops
+        ./infra/nix/modules/sops.nix
+        ./infra/nix/modules/base.nix
+      ];
+      teachingUpgrade = role: environment: {
+        system.autoUpgrade = {
+          enable = true;
+          flake = "github:ouspg/ainigma#ainigma-${nixpkgs.lib.optionalString (environment == "staging") "staging-"}${role}";
+          dates = "Sun 04:15";
+          randomizedDelaySec = "45min";
+          allowReboot = false;
+        };
+      };
+      composeArgs = {
+        podmanComposePackage = podmanComposePackages.${system};
+        podmanComposeMinimumVersion = pins.podmanCompose.minimumVersion;
+      };
       mkDataConfiguration =
         deploymentEnvironment:
         supabaseEnvironmentReady:
         nixpkgs.lib.nixosSystem {
           inherit system;
-          specialArgs = crateWorkerSpecialArgs // {
+          specialArgs = composeArgs // {
+            externalAccessWorkerPackageSet = externalAccessWorkerPackageSets.${system};
             inherit deploymentEnvironment supabaseEnvironmentReady;
-            podmanComposePackage = podmanComposePackages.${system};
-            podmanComposeMinimumVersion = pins.podmanCompose.minimumVersion;
             supabaseDockerPackage = supabaseDockerPackages.${system};
           };
-          modules = cscPoutaModules ++ [
-            sops-nix.nixosModules.sops
+          modules = hostModules ++ [
+            (nixpkgs.lib.mkIf supabaseEnvironmentReady (teachingUpgrade "data" deploymentEnvironment))
             ./infra/nix/hosts/ainigma-data.nix
           ];
         };
@@ -377,8 +388,8 @@
             inherit deploymentEnvironment;
             webPackage = webPackages.${deploymentEnvironment}.${system};
           };
-          modules = cscPoutaModules ++ [
-            sops-nix.nixosModules.sops
+          modules = hostModules ++ [
+            (teachingUpgrade "front" deploymentEnvironment)
             ./infra/nix/hosts/ainigma-front.nix
           ];
         };
@@ -386,15 +397,24 @@
         deploymentEnvironment:
         nixpkgs.lib.nixosSystem {
           inherit system;
-          specialArgs = crateWorkerSpecialArgs // {
+          specialArgs = workerArgs // {
             inherit deploymentEnvironment;
           };
-          modules = cscPoutaModules ++ [
-            sops-nix.nixosModules.sops
+          modules = hostModules ++ [
             ./infra/nix/hosts/ainigma-worker.nix
           ];
         };
       nixosConfigurations = {
+        ainigma-range = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = workerArgs // composeArgs // {
+            rangePackages = { inherit (self.packages.${system}) range-api range-gateway range-web range-probe; };
+            supabaseDockerPackage = self.packages.${system}.range-supabase;
+          };
+          modules = hostModules ++ [
+            ./infra/nix/hosts/ainigma-range.nix
+          ];
+        };
         csc-pouta-image = nixpkgs.lib.nixosSystem {
           inherit system;
           modules = cscPoutaModules;
@@ -417,6 +437,17 @@
       inherit nixosConfigurations;
 
       nixosModules = {
+        # Import on an independently provisioned Supabase host. Both database
+        # operations are manual and read the same worker identity configuration.
+        range-database-admin = { pkgs, ... }: {
+          systemd.services = import ./infra/nix/lib/range-credential-services.nix {
+            inherit pkgs;
+            application = nixosConfigurations.ainigma-range.config.ainigma;
+            inherit (self.packages.${system}.range-supabase) databasePort;
+            environmentFile = "/run/ainigma-range-bootstrap/supabase.env";
+          };
+        };
+        range-database-probe = ./infra/nix/modules/range-database-probe.nix;
         challenge-workers = ./infra/nix/modules/challenge-workers.nix;
         challenge-worker-podman-pilot = {
           imports = [
@@ -432,6 +463,26 @@
         targetSystem:
         crateWorkerOutputs.${targetSystem}
         // {
+          inherit (rangeWebPackages.${targetSystem}) range-web;
+          range-supabase = import ./infra/nix/packages/range-supabase.nix {
+            pkgs = stablePackages.${targetSystem};
+            supabaseDocker = supabaseDockerPackages.${targetSystem};
+          };
+          range-probe = import ./infra/nix/packages/range-probe.nix {
+            pkgs = stablePackages.${targetSystem};
+            inherit (self.packages.${targetSystem}.range-supabase) databasePort;
+          };
+          # Optional GC root on a trusted builder. Never part of the deployed closure.
+          range-build-inputs = stablePackages.${targetSystem}.linkFarm "range-build-inputs" {
+            cargo = rustWorkspaces.${targetSystem}.dependencies;
+            vendor = rustWorkspaces.${targetSystem}.dependencies.cargoVendorDir;
+            inherit (unstablePackages.${targetSystem}) rustc;
+            cargo-tool = unstablePackages.${targetSystem}.cargo;
+            linker = unstablePackages.${targetSystem}.stdenv.cc;
+            node = stablePackages.${targetSystem}.${pins.web.nodejs};
+            npm = (webInputs targetSystem).npm;
+            inherit (rangeWebPackages.${targetSystem}) npmDeps range-web-deps;
+          };
           web = webPackages.production.${targetSystem};
           web-staging = webPackages.staging.${targetSystem};
           supabase-docker = supabaseDockerPackages.${targetSystem};
@@ -440,6 +491,7 @@
           front-nginx-config =
             nixosConfigurations.ainigma-front.config.environment.etc."nginx/nginx.conf".source;
           openstack-image = nixosConfigurations.csc-pouta-image.config.system.build.openstackImage;
+          range-image = nixosConfigurations.ainigma-range.config.system.build.openstackImage;
           front-image = nixosConfigurations.ainigma-front.config.system.build.openstackImage;
           front-staging-image = nixosConfigurations.ainigma-staging-front.config.system.build.openstackImage;
           ainigma-worker-image = nixosConfigurations.ainigma-worker.config.system.build.openstackImage;
@@ -448,7 +500,20 @@
         }
       );
 
-      checks = rustChecks;
+      checks = rustChecks // {
+        ${system} = rustChecks.${system} // {
+          range-credentials = import ./infra/nix/tests/range-credentials.nix {
+            pkgs = stablePackages.${system};
+          };
+          range-hosts = import ./infra/nix/tests/range-hosts.nix {
+            hosts = nixosConfigurations;
+            pkgs = stablePackages.${system};
+            adminModule = self.nixosModules.range-database-admin;
+            probeModule = self.nixosModules.range-database-probe;
+            probePackage = self.packages.${system}.range-probe;
+          };
+        };
+      };
 
       devShells = rustDevShells;
     };

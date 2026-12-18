@@ -383,6 +383,8 @@ await test(
           [removed?.agent_name, removed?.rank, removed?.points],
           [independent.name, null, 0],
         );
+        assert.ok(!Object.hasOwn(ranked, "configuration"));
+        assert.ok(!Object.hasOwn(removed, "configuration"));
       },
     );
 

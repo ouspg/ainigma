@@ -226,6 +226,10 @@ export function setupCatalog(
   const harnessSelect = required("evaluation-harness", HTMLSelectElement);
   const effortSelect = required("evaluation-effort", HTMLSelectElement);
   const toolCallingSelect = required("evaluation-tool-calling", HTMLSelectElement);
+  const toolControls = [
+    ["http", required("evaluation-tool-http", HTMLInputElement)],
+    ["shell", required("evaluation-tool-shell", HTMLInputElement)],
+  ] as const;
   const selectionStatus = element("evaluation-model-status");
   const endpointSection = element("compatible-section");
   const endpointProviders = element("compatible-providers");
@@ -297,6 +301,14 @@ export function setupCatalog(
       showSelection();
     });
   }
+  for (const [tool, control] of toolControls) {
+    control.addEventListener("change", () => {
+      if (!draft || !choosing() || !signedIn()) return;
+      chat.cancel();
+      draft.setTool(tool, control.checked);
+      showSelection();
+    });
+  }
 
   function showSelection() {
     if (!draft) return;
@@ -323,9 +335,14 @@ export function setupCatalog(
     updateSelect(
       toolCallingSelect,
       choices.tool_calling,
-      choices.tool_calling.length ? "Choose a tool calling mode" : "Choose a model first",
+      choices.tool_calling.length
+        ? "Choose a tool calling mode"
+        : draft.selected.model
+          ? "No tool calling modes"
+          : "Choose a model first",
       draft.selected.tool_calling,
     );
+    for (const [tool, control] of toolControls) control.checked = draft.tools.includes(tool);
     selectionStatus.textContent = choices.model.length
       ? ""
       : "Connect a model provider to start an evaluation.";

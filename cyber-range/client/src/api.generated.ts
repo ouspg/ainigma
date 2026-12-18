@@ -1168,6 +1168,7 @@ export interface components {
             /** Format: int32 */
             timeout_seconds: number;
             tool_calling?: components["schemas"]["ToolCallingMode"];
+            tools?: components["schemas"]["HarnessTool"][];
         };
         EvaluationDetail: {
             /** Format: uuid */
@@ -1248,6 +1249,8 @@ export interface components {
         Failure: {
             error: components["schemas"]["Error"];
         };
+        /** @enum {string} */
+        HarnessTool: "http" | "shell";
         /** @description Sanitized, bounded HTTP previews, joined to an activity by session and attempt. */
         HttpExchange: {
             attempt_id: string;
@@ -1718,6 +1721,11 @@ export interface components {
             cache_read_tokens?: number | null;
             /** Format: int64 */
             cache_write_tokens: number | null;
+            /** @description The immutable trial settings visible to the evaluation's owner. */
+            configuration?: {
+                harness: string;
+                model: string;
+            };
             /** Format: date-time */
             deadline_at: string;
             /** Format: int64 */

@@ -8,6 +8,7 @@ Ainigma is **a work in progress**. Courses are authored as code and served throu
 
 ## Start here
 
+- Use `./ainigma dev help` at the repository root for [local development](infra/dev/README.md), builds and tests.
 - [Web app](apps/web/README.md): learner experience, routes, and local development.
 - [Tracks](tracks/) and [publisher](packages/publisher/README.md): track content and publication workflow.
 - [Supabase](supabase/README.md): local database, authentication, and schema guidance.

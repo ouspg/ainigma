@@ -2,7 +2,7 @@ import type { components } from "@ainigma/range-client";
 
 import { element, message, required, routeLink } from "./dom.ts";
 import { count } from "./format.ts";
-import { runSummary, runTiming, runUsage } from "./run-evidence.ts";
+import { runSummary, runTiming, runUsage, standingConfigurationColumns } from "./run-evidence.ts";
 
 type StandingsRun = components["schemas"]["Standing"];
 
@@ -74,7 +74,9 @@ export function setupComparison(authorized: (release: string) => boolean) {
       return;
     }
     rows.replaceChildren(
-      row("Agent", left.agent_name, right.agent_name),
+      ...standingConfigurationColumns.map(([label, value]) =>
+        row(label, value(left), value(right)),
+      ),
       row(
         "Run ID",
         routeLink(`#run/${left.run_id}`, left.run_id),
@@ -112,9 +114,10 @@ export function setupComparison(authorized: (release: string) => boolean) {
       group.label = `Task ${taskId}`;
       for (const run of taskRuns) {
         ranked.set(run.run_id, run);
-        group.append(
-          new Option(`Rank ${count(run.rank)} · ${run.agent_name} · ${run.run_id}`, run.run_id),
-        );
+        const label = [`Rank ${count(run.rank)}`];
+        if (run.configuration) label.push(run.configuration.model, run.configuration.harness);
+        label.push(run.run_id);
+        group.append(new Option(label.join(" · "), run.run_id));
       }
       options.append(group);
     }

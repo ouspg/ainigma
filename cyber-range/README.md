@@ -38,7 +38,7 @@ The agent requests a ticket for its ready target through the API. Ingress checks
 
 ## Use operator chat
 
-Follow the [shared development stack instructions](../infra/dev/README.md#range) to provision the local operator and start the API. In the operator console, sign in and select **Chat** in the bottom right. The gear opens **Chat settings**. Choose a connected model to use your subscription or credits, or stay on **Local guide** for free. To connect a subscription, follow **Manage models & subscriptions**. Changing the chat model clears the conversation.
+Follow the [shared development stack instructions](../infra/dev/README.md#range) to provision the local operator and start the API. In the operator console, sign in and select **Chat** in the header. The gear opens **Chat settings**. Choose a connected model to use your subscription or credits, or stay on **Local guide** for free. To connect a subscription, follow **Manage models & subscriptions**. Changing the chat model clears the conversation.
 
 Try “Go to Releases”, then “What can I do here?”. Chat stays open as you browse. Minimize preserves your conversation and model. Close clears the conversation. To change evaluation settings, try “List models” or “Use Codex”. Review or undo the change in **Evaluations**. These settings are independent of the chat model and never start a run.
 

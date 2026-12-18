@@ -3,18 +3,19 @@
 import fcntl
 import hashlib
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
 import time
 import tomllib
-
+from pathlib import Path
 
 GIB = 1024**3
 MAX_AGE = 7 * 86400
 CHECK_INTERVAL = 300
+MIN_FREE = 2 * GIB
+FREE_TARGET = 3 * GIB
 
 
 def fail(message):
@@ -51,11 +52,7 @@ def check_arguments(args, target):
         except (OSError, ValueError):
             fail("cannot verify Cargo config")
         build = config.get("build", {})
-        if (
-            "include" in config
-            or not isinstance(build, dict)
-            or "rustc-workspace-wrapper" in build
-        ):
+        if "include" in config or not isinstance(build, dict) or "rustc-workspace-wrapper" in build:
             fail("cannot verify Cargo directory settings")
         for key in ("target-dir", "build-dir"):
             if key in build and build[key] != str(target):
@@ -67,6 +64,7 @@ def workspace_root(cargo, source):
     result = subprocess.run(
         [cargo, "locate-project", "--workspace", "--message-format", "plain"],
         cwd=source,
+        check=False,
         capture_output=True,
         timeout=10,
     )
@@ -104,26 +102,27 @@ def open_stamp(path, flags):
     return os.open(path, flags | os.O_NOFOLLOW, 0o600)
 
 
-def acquire_build_lease(lock):
+def acquire_lease(lock, mode):
     deadline = time.monotonic() + 600
     while True:
         try:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
             return
         except BlockingIOError:
             if time.monotonic() >= deadline:
-                fail("timed out waiting for Rust cache maintenance or publication")
+                fail("timed out waiting for an active Rust build or cache maintenance")
             time.sleep(0.1)
 
 
 def candidates(target, pressure):
     # Only Cargo's disposable session directories and singly linked
     # artifacts qualify. Keep published binaries, fingerprints and registries.
+    directories = ("incremental", "deps") if pressure else ("incremental",)
     for path, dirs, _ in os.walk(target):
         if ".fingerprint" not in dirs:
             continue
         dirs.clear()
-        for name in (("incremental", "deps") if pressure else ("incremental",)):
+        for name in directories:
             base = Path(path) / name
             if base.is_symlink() or not base.is_dir():
                 continue
@@ -131,17 +130,22 @@ def candidates(target, pressure):
                 info = entry.lstat()
                 if name == "incremental" and stat.S_ISDIR(info.st_mode):
                     yield (0, info.st_mtime, entry, 0)
-                elif name == "deps" and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                    if entry.suffix in (".rlib", ".rmeta", ".so", ".dylib", ""):
-                        yield (1, max(info.st_mtime, info.st_atime), entry, info.st_blocks * 512)
+                elif (
+                    name == "deps"
+                    and stat.S_ISREG(info.st_mode)
+                    and info.st_nlink == 1
+                    and entry.suffix in (".rlib", ".rmeta", ".so", ".dylib", "")
+                ):
+                    yield (1, max(info.st_mtime, info.st_atime), entry, info.st_blocks * 512)
 
 
-def collect(root, limit, free_floor=5 * GIB, *, force=False):
+def collect(root, limit, *, force=False):
     free = shutil.disk_usage(root).free
+    emergency = free < MIN_FREE
     # Avoid walking thousands of files on a warm check or test loop. Always
     # recheck on disk pressure, a changed budget or explicit maintenance.
     stamp = root / "last-check"
-    if not force and free >= free_floor:
+    if not force and not emergency:
         try:
             with open(stamp, opener=open_stamp) as file:
                 elapsed = time.time() - os.fstat(file.fileno()).st_mtime
@@ -150,8 +154,12 @@ def collect(root, limit, free_floor=5 * GIB, *, force=False):
         except FileNotFoundError:
             pass
     used = allocated(root)
-    # Leave headroom after a sweep so that a routine build doesn't thrash.
-    needed = max(used - limit * 3 // 4 if used > limit else 0, free_floor - free)
+    # Separate the emergency trigger from its recovery target. Otherwise the
+    # next build can evict dependencies it just rebuilt to reach that target.
+    needed = max(
+        used - limit * 3 // 4 if used > limit else 0,
+        FREE_TARGET - free if emergency else 0,
+    )
     cutoff = time.time() - MAX_AGE
     reclaimed = 0
     for dependency, accessed, path, size in sorted(candidates(root / "target", needed > 0)):
@@ -166,7 +174,9 @@ def collect(root, limit, free_floor=5 * GIB, *, force=False):
     if reclaimed:
         print(f"ainigma cargo: reclaimed {reclaimed / 1024**2:.1f} MiB", file=sys.stderr)
     if reclaimed < needed:
-        print("ainigma cargo: cache pressure remains after pruning build artifacts", file=sys.stderr)
+        print(
+            "ainigma cargo: cache pressure remains after pruning build artifacts", file=sys.stderr
+        )
     with open(stamp, "w", opener=open_stamp) as file:
         file.write(str(limit))
 
@@ -188,6 +198,7 @@ def main(root, cargo, args):
     limit = os.environ.get("AINIGMA_DEV_TARGET_LIMIT_GIB", "8")
     if not limit.isdecimal() or len(limit) > 5 or not 1 <= int(limit) <= 65536:
         fail("AINIGMA_DEV_TARGET_LIMIT_GIB must be between 1 and 65536")
+    limit = int(limit) * GIB
     if not root.is_absolute() or root.resolve() != root:
         fail("use a canonical, absolute cache root without symlinks")
     root.parent.mkdir(parents=True, exist_ok=True)
@@ -195,12 +206,11 @@ def main(root, cargo, args):
     directory(target)
     directory(home)
     locks = directory(root / "locks")
-    # Salt only workspace fingerprints. Clippy substitutes its own rustc
-    # wrapper and tracks CLIPPY_CONF_DIR separately in its dependency info.
-    workspace = workspace_root(cargo, source)
-    key = hashlib.sha256(os.fsencode(workspace)).hexdigest()[:24]
-    os.environ.setdefault("CLIPPY_CONF_DIR", str(workspace))
     with (locks / "usage").open("a") as lock:
+        if args == ["ainigma-cache"]:
+            acquire_lease(lock, fcntl.LOCK_EX)
+            collect(root, limit, force=True)
+            return
         # Never wait for another build just to collect. Hold a shared lease
         # through exec so a subsequent collector also sees active compilers.
         if not args or args[0] not in ("-V", "--version", "version", "fmt", "metadata", "help"):
@@ -209,11 +219,14 @@ def main(root, cargo, args):
             except BlockingIOError:
                 pass
             else:
-                collect(root, int(limit) * GIB, force=args == ["ainigma-cache"])
-        acquire_build_lease(lock)
+                collect(root, limit)
+        acquire_lease(lock, fcntl.LOCK_SH)
+        # Salt only workspace fingerprints. Clippy substitutes its own rustc
+        # wrapper and tracks CLIPPY_CONF_DIR separately in its dependency info.
+        workspace = workspace_root(cargo, source)
+        key = hashlib.sha256(os.fsencode(workspace)).hexdigest()[:24]
+        os.environ.setdefault("CLIPPY_CONF_DIR", str(workspace))
         workspace_wrapper(home, key)
-        if args == ["ainigma-cache"]:
-            return
         if args == ["ainigma-workspace"]:
             (home / "registry").mkdir(exist_ok=True)
             print(key)

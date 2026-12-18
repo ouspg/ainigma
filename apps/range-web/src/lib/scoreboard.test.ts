@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   scoreboardGroups,
+  scoreboardResults,
   validateScoreboard,
   type ScoreboardRelease,
   type ScoreboardRun,
@@ -56,7 +57,7 @@ function standings(): ScoreboardStandings {
 describe("live scoreboard data", () => {
   it("groups API rows by their release assignment and preserves server ranks", () => {
     const data = standings();
-    const groups = scoreboardGroups(release(), data, { result: "ranked", taskId });
+    const groups = scoreboardGroups(release(), scoreboardResults(data, taskId).ranked.rows);
     expect(groups).toHaveLength(1);
     expect(groups[0]?.task.task_key).toBe("fixture-one");
     expect(groups[0]?.runs.map((entry) => entry.rank)).toEqual([1, 1]);
@@ -64,11 +65,35 @@ describe("live scoreboard data", () => {
 
   it("selects only the requested status without inventing assignment settings", () => {
     expect(
-      scoreboardGroups(release(), standings(), { result: "provisional", taskId: "" }),
+      scoreboardGroups(release(), scoreboardResults(standings(), "").provisional.rows),
     ).toMatchObject([{ task: { task_key: "fixture-two" }, runs: [{ status: "running" }] }]);
-    expect(scoreboardGroups(release(), standings(), { result: "cancelled", taskId })).toMatchObject(
-      [{ task: { task_key: "fixture-one" }, runs: [{ status: "cancelled" }] }],
-    );
+    expect(
+      scoreboardGroups(release(), scoreboardResults(standings(), taskId).cancelled.rows),
+    ).toMatchObject([{ task: { task_key: "fixture-one" }, runs: [{ status: "cancelled" }] }]);
+  });
+
+  it("counts returned runs for the selected assignment in every status", () => {
+    const data = standings();
+    const filtered = scoreboardResults(data, taskId);
+    expect(filtered.ranked.rows).toEqual(data.runs);
+    expect(filtered.provisional).toEqual({ rows: [], releaseTotal: 1, bounded: false });
+    expect(filtered.cancelled.rows).toEqual(data.cancelled);
+    expect(scoreboardResults(data, otherTaskId).provisional.rows).toEqual(data.provisional);
+  });
+
+  it("distinguishes an empty filtered page from an exact zero when results are bounded", () => {
+    const data = standings();
+    data.total_ranked = 101;
+    expect(scoreboardResults(data, "").ranked).toEqual({
+      rows: data.runs,
+      releaseTotal: 101,
+      bounded: true,
+    });
+    expect(scoreboardResults(data, otherTaskId).ranked).toEqual({
+      rows: [],
+      releaseTotal: 101,
+      bounded: true,
+    });
   });
 
   it("accepts bounded API pages while preserving release-wide totals", () => {

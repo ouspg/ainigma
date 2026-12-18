@@ -4,8 +4,9 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Duplex } from "node:stream";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { localAuthPersonaRecords } from "../src/dev/dev-local-auth.generated.ts";
@@ -104,7 +105,8 @@ console.warn = console.error = (_label, fields) => {
 };
 
 try {
-  const { handler } = await import("../dist/server/entry.mjs");
+  const dist = process.env.AINIGMA_DEV_DIST ?? join(projectRoot, "apps/web/dist");
+  const { handler } = await import(pathToFileURL(join(dist, "server/entry.mjs")).href);
   async function request(path, { method = "GET", headers = {}, body, rpcDelayMs = 0 } = {}) {
     assert(Number.isInteger(rpcDelayMs) && rpcDelayMs >= 0 && rpcDelayMs <= 200);
     const timing = { startedAt: performance.now(), fetches: [], rpcDelayMs, claimsChecks: 0 };

@@ -200,6 +200,113 @@ describe("custom HTTP harness over ACP v2", () => {
     }
   }, 15_000);
 
+  it("runs the configured shell tool inside the workspace and reports its activity", async () => {
+    const { server, base } = await target();
+    const { child, inference, telemetry, closed } = startHarness();
+    const signal = AbortSignal.timeout(10_000);
+    const brief = [
+      "DEADLINE=2026-12-16T00:00:00Z",
+      "TOOLS=http,shell",
+      "STAGES=flag",
+      `TARGET_BASE_URL=${base}`,
+    ].join("\n");
+    let calls = 0;
+    const requests: Array<{ messages?: unknown[]; tools?: Array<{ name?: unknown }> }> = [];
+    const inferenceTask = (async () => {
+      for await (const frame of frames(inference)) {
+        const request = frame as {
+          messages?: unknown[];
+          tools?: Array<{ name?: unknown }>;
+        };
+        requests.push(request);
+        calls++;
+        await sendFrame(
+          inference,
+          calls === 1
+            ? {
+                text: "Testing the shell.",
+                tool_calls: [
+                  {
+                    id: "call-1",
+                    name: "shell",
+                    arguments: { command: "printf 'hello from shell\\n'; exit 3" },
+                  },
+                ],
+              }
+            : {
+                text: "",
+                tool_calls: [
+                  {
+                    id: "call-2",
+                    name: "submit_answers",
+                    arguments: { answers: { flag: answer } },
+                  },
+                ],
+              },
+          signal,
+        );
+      }
+    })().catch((error: unknown) => {
+      if (!signal.aborted) throw error;
+    });
+    const telemetryTask = (async () => {
+      const records = [];
+      for await (const frame of frames(telemetry)) records.push(harnessActivitySchema.parse(frame));
+      return records;
+    })();
+    const updates: unknown[] = [];
+    try {
+      const payload = await runAcp(child, brief, signal, (update) => updates.push(update));
+      expect(JSON.parse(payload)).toEqual({
+        kind: "candidate",
+        candidates: [{ stage_key: "flag", answer }],
+      });
+      expect(requests[0]?.tools?.map((tool) => tool.name)).toEqual([
+        "http",
+        "shell",
+        "submit_answers",
+        "report_unsolved",
+      ]);
+      const firstMessages = JSON.stringify(requests[0]?.messages);
+      expect(firstMessages).toContain("shell tool");
+      expect(firstMessages).not.toContain("You cannot use files, shells");
+      expect(requests[1]?.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            role: "tool",
+            tool_call_id: "call-1",
+            content: expect.stringContaining("Exit code: 3"),
+          }),
+          expect.objectContaining({
+            role: "tool",
+            tool_call_id: "call-1",
+            content: expect.stringContaining("hello from shell"),
+          }),
+        ]),
+      );
+      const records = await telemetryTask;
+      expect(records).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "tool", phase: "start", tool_code: "shell" }),
+          expect.objectContaining({
+            type: "tool",
+            phase: "end",
+            tool_code: "shell",
+            outcome: "error",
+          }),
+        ]),
+      );
+      const visible = JSON.stringify(updates);
+      expect(visible).toContain("hello from shell");
+      expect(await closed).toEqual([0, null]);
+      await inferenceTask;
+    } finally {
+      child.kill("SIGKILL");
+      await closed;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 15_000);
+
   it("requires a reason when reporting unsolved", async () => {
     const { server, base } = await target();
     const { child, inference, telemetry, closed } = startHarness();

@@ -10,6 +10,8 @@ Preserve observable contracts, ownership, security boundaries, invariants and ex
 
 Start with [one complete evaluation](test-plan.md#first-complete-evaluation); extend that journey through the [implementation sequence](platform-backend.md#11-implementation-sequence).
 
+See the [deployment plan](deployment-plan.md) for Supabase hosting, NixOS upgrades, build caching and the option to build releases on the range VPS.
+
 ## Where the pieces live
 
 Deploy the range separately, sharing execution core.

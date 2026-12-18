@@ -157,7 +157,7 @@ function challengeCell(
 }
 
 export function evaluationResults(data: Evaluation) {
-  return evaluationGroups(data).map(({ configuration, runs, challenges }) => {
+  return evaluationGroups(data).map(({ configuration, runs, challenges }, index) => {
     const result = document.createElement("article");
     result.className = "evaluation-result";
     const title = heading(configuration.model);
@@ -173,6 +173,7 @@ export function evaluationResults(data: Evaluation) {
       "Elapsed",
       "Run",
     ]);
+    tableOfTrials.wrapper.dataset["configuration"] = String(index);
     const byChallenge = Map.groupBy(runs, (trial) => trial.task_id);
     for (const { trial, average } of challenges) {
       const group = byChallenge.get(trial.task_id) ?? [trial];

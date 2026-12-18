@@ -6,18 +6,13 @@ the current week, course progress, and staff updates.
 
 ## Run it
 
-From this directory:
+From the repository root, follow the [teaching setup](../../infra/dev/README.md#teaching).
+The app uses port `4323`. Build and validate with
 
 ```sh
-vp run dev --background
-```
-
-The app uses port `4323`. Build and validate with:
-
-```sh
-vp run build
-vp test
-vp run check
+./ainigma dev build teaching
+./ainigma dev test teaching
+./ainigma dev check teaching
 ```
 
 ## Architecture
@@ -114,8 +109,8 @@ and Auth Admin/service-role secrets must never use Astro's `PUBLIC_` prefix.
 ## Course manifest
 
 Course entry IDs are canonical: an `index.mdx` file has its directory's ID, while every other entry
-has its extension-free path. `vp run course:generate` validates all course frontmatter and structure
-before updating the committed manifest. CI or reviewers can use `vp run course:check` to reject drift
+has its extension-free path. `./ainigma dev run @ainigma/web#course:generate` validates all course frontmatter and structure
+before updating the committed manifest. CI or reviewers can use `./ainigma dev run @ainigma/web#course:check` to reject drift
 without rewriting the file. The manifest is derived output and must not be edited directly.
 
 The generator rejects missing or nested course/week overviews, orphaned week content, readings
@@ -235,7 +230,7 @@ submissions remain signed-in operations and are authorized again by their server
 Supabase RPC/RLS policy; hiding a client component is never the security control.
 
 Supabase clients use the CLI-generated types exported by `@ainigma/supabase-types/public`. After a
-local schema change and reset, regenerate them from the repository root with `vp run supabase:types`;
+local schema change and reset, regenerate them from the repository root with `./ainigma dev run supabase:types`;
 do not edit the generated files by hand. JSON-returning RPCs are additionally validated at runtime
 because their generated return type is necessarily the broad `Json` type.
 
@@ -250,17 +245,17 @@ The shell supports light and dark modes, a resizable desktop course rail, a mobi
 and a reading outline that disappears when space is constrained.
 
 Production builds verify the checked-in raw and gzip client-JavaScript snapshot for representative
-public, authenticated, and task routes. `vp run bundle:baseline` reruns that check.
-`vp run bundle:baseline:update` only tightens budgets to the measured size plus 10 %; to raise one
+public, authenticated, and task routes. `./ainigma dev run bundle:baseline` reruns that check.
+`./ainigma dev run bundle:baseline:update` only tightens budgets to the measured size plus 10 %; to raise one
 after inspecting an intentional bundle change, run
-`node scripts/client-bundle-baseline.mjs --write --allow-growth`.
+`./ainigma dev run bundle:baseline:update --allow-growth`.
 The reported zero-byte profiles mean no external hydrated module graph; they do not mean the HTML
 contains zero JavaScript. Static pages retain a small native inline appearance script.
 `src/behavior/` (`pages`, `endpoints` and `auth` tests over one shared `harness.ts`) similarly locks
 down route, authentication, cache, and same-origin behavior while the remaining middleware phases
 are refactored.
 
-From `apps/web`, run `vp run build` followed by `vp run test:auth` to verify real local Supabase
+From the repository root, run `./ainigma dev test auth` to verify real local Supabase
 session rotation and the built Astro request pipeline. The seeded local Supabase stack must already
 be running. These tests sign a seeded persona in with a one-time magic-link token, store the
 session as @supabase/ssr cookies, and clean up only their new session; they do not start a server or reset data. The Astro test checks activity
@@ -269,7 +264,7 @@ also reports the known `JWT issued at future` error, verifies the private 503 pr
 and allows at most two new GET requests after that exact error. Other failures fail the test. This
 test-only handling can be removed once the local stack includes the upstream fix in 16.3 or later.
 
-After a fresh build, `vp run bench:auth` benchmarks 17 real request scenarios against that same
+`./ainigma dev run bench:auth` builds the app and benchmarks 17 real request scenarios against that same
 local stack. It requires the `multiCourseParticipant` persona to have a published, authored course and
 task; it does not publish content or start task instances. The report includes local
 latency, an additional 100 ms per RPC to expose serial dependencies, four concurrent desk requests,

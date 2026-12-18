@@ -123,6 +123,7 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
     if (!planned.length) {
       if (!settings?.model || !settings.harness) return "Choose a model and harness.";
       if (!settings.tool_calling) return "Choose a tool calling mode.";
+      if (!settings.tools?.length) return "Choose at least one harness tool.";
       if (!repetitions.validity.valid)
         return "Enter 1 to " + maxRepetitions + " whole repetitions per challenge.";
       if (iterationLimitInvalid)
@@ -136,7 +137,7 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
     const catalog = getDraft();
     if (!catalog) return "Waiting for the model catalog.";
     if (planned.some((item) => !catalog.supports(item)))
-      return "A saved model, harness, thinking level or tool calling mode is unavailable. Reconnect the provider or remove that configuration.";
+      return "A saved model, harness, thinking level, tool calling mode or harness tool is unavailable. Reconnect the provider or remove that configuration.";
     if (planned.some((item) => item.timeout_seconds > maxTimeout))
       return "Remove configurations that exceed this release’s timeout limit and add them with a shorter timeout.";
     if (total > maxTrials)

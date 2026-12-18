@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    io::ErrorKind,
+    time::{Duration, Instant},
+};
 use tracing::Instrument;
 
 use axum::{
@@ -13,7 +16,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
-use sqlx::{PgPool, types::Json as DbJson};
+use sqlx::{PgPool, Postgres, postgres::PgArguments, query::QueryScalar, types::Json as DbJson};
 use tokio::time::timeout;
 use tower::ServiceBuilder;
 use utoipa::{
@@ -288,8 +291,8 @@ impl<T: DeserializeOwned> FromRequest<App> for Input<T> {
     }
 }
 
-// One scoped function call owns the entire transaction, including reauthorization
-// and replay. Only static statements reach this boundary.
+// One scoped function call owns reauthorization and replay. Only static
+// statements reach this boundary.
 async fn call<T: DeserializeOwned + Send + Unpin + 'static>(
     db: &PgPool,
     sql: &'static str,
@@ -314,6 +317,48 @@ async fn runner_call<T: DeserializeOwned + Send + Unpin + 'static>(
     let DbJson(result) = timeout(Duration::from_secs(5), query.fetch_one(db))
         .await
         .map_err(|_| Error::Unavailable)??;
+    Ok(Json(result))
+}
+
+async fn require_open(marker: &std::path::Path) -> Result<(), Error> {
+    // A dangling symlink is still a marker. A missing parent, permission
+    // failure or other ambiguous lookup must never be treated as open.
+    if let Err(e) = tokio::fs::symlink_metadata(marker).await
+        && e.kind() == ErrorKind::NotFound
+        && let Some(parent) = marker.parent()
+        && tokio::fs::symlink_metadata(parent)
+            .await
+            .is_ok_and(|dir| dir.is_dir())
+    {
+        return Ok(());
+    }
+    Err(Error::Unavailable)
+}
+
+async fn admit<T: DeserializeOwned + Send + Unpin + 'static>(
+    app: &App,
+    query: QueryScalar<'_, Postgres, DbJson<T>, PgArguments>,
+) -> Result<Json<T>, Error> {
+    let DbJson(result) = timeout(Duration::from_secs(5), async {
+        let Some(marker) = &app.maintenance_file else {
+            return query.fetch_one(&app.db).await.map_err(Error::from);
+        };
+        // Reject polling clients without taking database connections while
+        // closed. Only the second check, under the lock, authorizes a start.
+        require_open(marker).await?;
+        let mut tx = app.db.begin().await?;
+        // range-idle.sql takes this lock exclusively before checking for work.
+        // PostgreSQL keeps it through commit even if the client disconnects.
+        sqlx::query("select pg_catalog.pg_advisory_xact_lock_shared(1396786247, 1)")
+            .execute(&mut *tx)
+            .await?;
+        require_open(marker).await?;
+        let result = query.fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(result)
+    })
+    .await
+    .map_err(|_| Error::Unavailable)??;
     Ok(Json(result))
 }
 
@@ -643,11 +688,11 @@ async fn assign_run(
     Operator(token): Operator,
     Input(input): Input<AssignRun>,
 ) -> Result<Json<Started>, Error> {
-    call(
-        &app.db,
-        "select private.range_operator_start($1,$2)",
-        &token,
-        input,
+    admit(
+        &app,
+        sqlx::query_scalar("select private.range_operator_start($1,$2)")
+            .bind(token)
+            .bind(DbJson(input)),
     )
     .await
 }
@@ -760,11 +805,11 @@ async fn claim_evaluation(
     Agent(token): Agent,
     Input(JsonObject(input)): Input<JsonObject<EvaluationClaim>>,
 ) -> Result<Json<EvaluationAssignment>, Error> {
-    call(
-        &app.db,
-        "select private.range_evaluation_claim($1,$2)",
-        &token,
-        input,
+    admit(
+        &app,
+        sqlx::query_scalar("select private.range_evaluation_claim($1,$2)")
+            .bind(token)
+            .bind(DbJson(input)),
     )
     .await
 }
@@ -831,7 +876,11 @@ async fn runner_lease(
     State(app): State<App>,
     _: Runner,
 ) -> Result<Json<RunnerLeaseResponse>, Error> {
-    runner_call(&app.db, "select private.range_runner_lease($1)", json!({})).await
+    admit(
+        &app,
+        sqlx::query_scalar("select private.range_runner_lease($1)").bind(DbJson(json!({}))),
+    )
+    .await
 }
 
 /// Extend a live runner lease while its trial runs.
@@ -999,7 +1048,13 @@ async fn start(
     Agent(token): Agent,
     Input(body): Input<Start>,
 ) -> Result<Json<Started>, Error> {
-    call(&app.db, "select private.range_start($1,$2)", &token, body).await
+    admit(
+        &app,
+        sqlx::query_scalar("select private.range_start($1,$2)")
+            .bind(token)
+            .bind(DbJson(body)),
+    )
+    .await
 }
 
 #[utoipa::path(post, path = "/v1/targets", request_body = Target, responses((status = 200, description = "Success", body = Provisioned), Error))]

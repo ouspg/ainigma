@@ -41,6 +41,7 @@ const sections = [
         </div>
         <div class="account">
           <span class="access-state">Signed in</span>
+          <Chat />
           <button class="button secondary compact" id="sign-out" type="button">Sign out</button>
         </div>
       </header>
@@ -87,7 +88,7 @@ const sections = [
               <div class="overview-banner">
                 <RangeMaze scene="overview" />
                 <h1 id="heading-scoreboard" tabindex="-1">Scoreboard</h1>
-                <p class="lede"><a href="#evaluations">Start an evaluation</a> · <a href="#standings">Live standings</a></p>
+                <p class="lede"><a href="#evaluations">Start an evaluation</a> · <a id="board-standings" href="#standings">Live standings</a></p>
               </div>
               <Scoreboard />
             </section>
@@ -155,18 +156,22 @@ const sections = [
                   <p class="feedback" id="run-activity-message" role="status"></p>
                   <ol class="record-list" id="run-activity-events" aria-labelledby="run-activity-heading" role="list" hidden></ol>
                 </section>
-                <section class="card section-card" aria-labelledby="run-stream-heading">
-                  <h2 id="run-stream-heading">Live stream</h2>
+                <details class="section-card run-trace" id="run-stream-details">
+                  <summary>
+                    <h2 id="run-stream-heading">Live stream</h2>
+                    <span class="feedback" id="run-stream-message" role="status"></span>
+                  </summary>
                   <p class="hint">Sanitized visible model messages and tool progress, kept separate from measurement history and scoring.</p>
-                  <p class="feedback" id="run-stream-message" role="status"></p>
-                  <ol class="record-list trace-list" id="run-stream-events" aria-labelledby="run-stream-heading" role="list" hidden></ol>
-                </section>
-                <section class="card section-card" aria-labelledby="run-telemetry-heading">
-                  <h2 id="run-telemetry-heading">Telemetry activity</h2>
+                  <ol class="record-list trace-list" id="run-stream-events" aria-labelledby="run-stream-heading" role="list" tabindex="0" hidden></ol>
+                </details>
+                <details class="section-card run-trace" id="run-telemetry-details">
+                  <summary>
+                    <h2 id="run-telemetry-heading">Telemetry activity</h2>
+                    <span class="feedback" id="run-telemetry-message" role="status"></span>
+                  </summary>
                   <p class="hint">Sanitized tool calls and HTTP requests. Start and end phases are grouped by session and attempt.</p>
-                  <p class="feedback" id="run-telemetry-message" role="status"></p>
-                  <ol class="record-list trace-list" id="run-telemetry-events" aria-labelledby="run-telemetry-heading" role="list" hidden></ol>
-                </section>
+                  <ol class="record-list trace-list" id="run-telemetry-events" aria-labelledby="run-telemetry-heading" role="list" tabindex="0" hidden></ol>
+                </details>
                 <section class="card section-card" aria-labelledby="observations-heading">
                   <h2 id="observations-heading">Measurement history and attempts</h2>
                   <p class="hint">Each snapshot contains cumulative agent reports. Attempts appear with the exact snapshot used for scoring.</p>
@@ -211,7 +216,6 @@ const sections = [
               <StandingsTables />
             </section>
           </div>
-          <Chat />
         </div>
       </main>
     </div>

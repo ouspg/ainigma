@@ -28,6 +28,23 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum HarnessTool {
+    Http,
+    Shell,
+}
+
+impl HarnessTool {
+    pub(crate) fn is_supported(self) -> bool {
+        matches!(self, Self::Http | Self::Shell)
+    }
+}
+
+fn default_tools() -> Vec<HarnessTool> {
+    vec![HarnessTool::Http]
+}
+
 #[derive(Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluationConfiguration {
@@ -36,6 +53,9 @@ pub struct EvaluationConfiguration {
     pub harness: String,
     #[serde(default)]
     pub tool_calling: ToolCallingMode,
+    #[serde(default = "default_tools")]
+    #[schema(min_items = 1, max_items = 8)]
+    pub tools: Vec<HarnessTool>,
     #[serde(
         default,
         deserialize_with = "crate::model::present",
@@ -87,6 +107,9 @@ impl EvaluationRequest {
                         .as_ref()
                         .is_some_and(|level| !token(level, 32, b"_-"))
                     || !c.tool_calling.is_supported()
+                    || !(1..=8).contains(&c.tools.len())
+                    || c.tools.iter().collect::<HashSet<_>>().len() != c.tools.len()
+                    || c.tools.iter().any(|tool| !tool.is_supported())
                     || c.iteration_limit
                         .is_some_and(|limit| !(1..=1_000_000).contains(&limit))
                     || !(1..=20).contains(&c.repetitions)
@@ -601,13 +624,57 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(legacy.tool_calling, ToolCallingMode::OpenAiChat);
+        assert_eq!(legacy.tools, vec![HarnessTool::Http]);
         assert_eq!(legacy.iteration_limit, Some(50));
         assert!(legacy.show_time_remaining);
         assert!(legacy.show_stage_count);
         let serialized = serde_json::to_value(&legacy).unwrap();
         assert_eq!(serialized["tool_calling"], json!("openai_chat"));
+        assert_eq!(serialized["tools"], json!(["http"]));
         assert_eq!(serialized["show_time_remaining"], json!(true));
         assert_eq!(serialized["show_stage_count"], json!(true));
+        let configured: EvaluationConfiguration = serde_json::from_value(json!({
+            "provider":"compatible-fixture",
+            "model":"model",
+            "harness":"ainigma-acp-v2",
+            "tools":["http","shell"],
+            "repetitions":1,
+            "timeout_seconds":30
+        }))
+        .unwrap();
+        assert_eq!(
+            configured.tools,
+            vec![HarnessTool::Http, HarnessTool::Shell]
+        );
+        for tools in [
+            json!([]),
+            json!(["http", "http"]),
+            json!(["browser"]),
+            json!("http"),
+            json!(null),
+        ] {
+            let config = json!({
+                "provider":"compatible-fixture",
+                "model":"model",
+                "harness":"ainigma-acp-v2",
+                "tools":tools,
+                "repetitions":1,
+                "timeout_seconds":30
+            });
+            let parsed = serde_json::from_value::<EvaluationConfiguration>(config);
+            if parsed.is_err() {
+                continue;
+            }
+            let request = json!({
+                "request_id":Uuid::new_v4(),
+                "agent_id":Uuid::new_v4(),
+                "release_id":Uuid::new_v4(),
+                "task_ids":[Uuid::new_v4()],
+                "configurations":[parsed.unwrap()]
+            });
+            let request: EvaluationRequest = serde_json::from_value(request).unwrap();
+            assert!(matches!(request.validate(), Err(Error::InvalidInput)));
+        }
         let hidden: EvaluationConfiguration = serde_json::from_value(json!({
             "provider":"compatible-fixture",
             "model":"model",

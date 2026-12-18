@@ -21,7 +21,13 @@ import {
 import { count, parseRoute, runStatus, timestamp, uuid, type View } from "./format.ts";
 import { apiError, type Binding, type Mutation, type Reply, type Request } from "./operations.ts";
 import { setupReleaseBuilder } from "./release-builder.ts";
-import { runSummary, runTiming, runUsage, standingColumns } from "./run-evidence.ts";
+import {
+  runSummary,
+  runTiming,
+  runUsage,
+  standingColumns,
+  standingConfigurationColumns,
+} from "./run-evidence.ts";
 import { followingMessage, followRun, retryingMessage } from "./run-follow.ts";
 import {
   activityEventLimit,
@@ -41,6 +47,7 @@ import { setupScoreboard } from "./scoreboard-view.ts";
 type Session = components["schemas"]["Session"];
 type Run = components["schemas"]["Run"];
 type RunEvent = components["schemas"]["RunEvent"];
+type Standing = components["schemas"]["Standing"];
 type Standings = components["schemas"]["Standings"];
 type ActiveSession = { identity: Session; controller: AbortController };
 const api = createRangeClient(window.location.origin);
@@ -54,6 +61,8 @@ const signOut = required("sign-out", HTMLButtonElement);
 const refreshRun = required("refresh-run", HTMLButtonElement);
 const cancelRun = required("cancel-run", HTMLButtonElement);
 const cancelRunDialog = required("cancel-run-dialog", HTMLDialogElement);
+const streamDetails = required("run-stream-details", HTMLDetailsElement);
+const telemetryDetails = required("run-telemetry-details", HTMLDetailsElement);
 const channel = new BroadcastChannel("ainigma-operator-session");
 
 let session: ActiveSession | undefined;
@@ -131,6 +140,8 @@ function clearRun() {
 
 function clearReports() {
   clearRun();
+  streamDetails.open = false;
+  telemetryDetails.open = false;
   element("run-actions").hidden = true;
   message("run-cancellation-message", "");
   message("run-message", "");
@@ -561,94 +572,92 @@ function setTraceMessage(
   if (node.textContent !== value || node.dataset["tone"] !== tone) message(id, value, tone);
 }
 
-function showStream() {
-  const list = element("run-stream-events");
-  list.replaceChildren(
-    ...streamTrace.events.map((event) => {
-      const view = streamEventView(event);
-      const item = document.createElement("li");
-      const heading = document.createElement("div");
-      heading.className = "record-heading";
-      const title = document.createElement("strong");
-      const meta = document.createElement("span");
-      title.textContent = view.heading;
-      meta.className = "hint";
-      meta.textContent = view.meta;
-      heading.append(title, meta);
-      item.append(heading);
-      if (view.text !== null) {
-        const text = document.createElement("p");
-        text.className = "trace-text";
-        text.textContent = view.text;
-        item.append(text);
-      }
-      return item;
-    }),
-  );
-  list.hidden = streamTrace.events.length === 0;
-  if (streamTrace.total === 0) {
-    setTraceMessage("run-stream-message", "No stream events recorded.");
-    return;
-  }
-  const retained = streamTrace.events.length;
+function showTraceCount(
+  kind: "stream" | "telemetry",
+  { total, events }: TraceState<StreamEvent | ActivityEvent>,
+) {
   const suffix =
-    streamTrace.total > retained
-      ? ` · Showing latest ${count(retained)} of ${count(streamTrace.total)}`
-      : "";
+    total > events.length ? ` · Showing latest ${count(events.length)} of ${count(total)}` : "";
   setTraceMessage(
-    "run-stream-message",
-    `${count(streamTrace.total)} stream ${streamTrace.total === 1 ? "event" : "events"} · Oldest first${suffix}`,
+    `run-${kind}-message`,
+    total
+      ? `${count(total)} ${total === 1 ? "event" : "events"} · Oldest first${suffix}`
+      : "No events recorded.",
   );
 }
 
-function showTelemetry() {
+function renderStream() {
+  const list = element("run-stream-events");
+  const items = document.createDocumentFragment();
+  for (const event of streamTrace.events.slice(list.childElementCount)) {
+    const view = streamEventView(event);
+    const item = document.createElement("li");
+    const heading = document.createElement("div");
+    heading.className = "record-heading";
+    const title = document.createElement("strong");
+    const meta = document.createElement("span");
+    title.textContent = view.heading;
+    meta.className = "hint";
+    meta.textContent = view.meta;
+    heading.append(title, meta);
+    item.append(heading);
+    if (view.text !== null) {
+      const text = document.createElement("p");
+      text.className = "trace-text";
+      text.textContent = view.text;
+      item.append(text);
+    }
+    items.append(item);
+  }
+  list.append(items);
+  list.hidden = streamTrace.events.length === 0;
+}
+
+function renderTelemetry() {
   const list = element("run-telemetry-events");
   const rows = activityRows(telemetryTrace.events);
-  list.replaceChildren(
-    ...rows.map((row) => {
-      const item = document.createElement("li");
-      const heading = document.createElement("div");
-      heading.className = "record-heading";
-      const title = document.createElement("strong");
-      const phase = document.createElement("span");
-      title.textContent = row.heading;
-      phase.className = "hint";
-      phase.textContent = row.phase;
-      heading.append(title, phase);
-      const values = document.createElement("dl");
-      values.append(...details(row.details));
-      item.append(heading, values);
-      return item;
-    }),
-  );
-  list.hidden = rows.length === 0;
-  if (telemetryTrace.total === 0) {
-    setTraceMessage("run-telemetry-message", "No telemetry activity recorded.");
-    return;
+  const items = document.createDocumentFragment();
+  for (const row of rows) {
+    const item = document.createElement("li");
+    const heading = document.createElement("div");
+    heading.className = "record-heading";
+    const title = document.createElement("strong");
+    const phase = document.createElement("span");
+    title.textContent = row.heading;
+    phase.className = "hint";
+    phase.textContent = row.phase;
+    heading.append(title, phase);
+    const values = document.createElement("dl");
+    values.append(...details(row.details));
+    item.append(heading, values);
+    items.append(item);
   }
-  const retained = telemetryTrace.events.length;
-  const suffix =
-    telemetryTrace.total > retained
-      ? ` · Showing latest ${count(retained)} of ${count(telemetryTrace.total)}`
-      : "";
-  setTraceMessage(
-    "run-telemetry-message",
-    `${count(telemetryTrace.total)} telemetry ${telemetryTrace.total === 1 ? "event" : "events"} · Oldest first${suffix}`,
-  );
+  list.replaceChildren(items);
+  list.hidden = rows.length === 0;
 }
+
+// Keep polling the trace cursors, but only build the long lists when inspected.
+streamDetails.addEventListener("toggle", () => {
+  if (streamDetails.open) renderStream();
+});
+telemetryDetails.addEventListener("toggle", () => {
+  if (telemetryDetails.open) renderTelemetry();
+});
 
 function showStandingGroup(
   group: (typeof standingGroups)[number],
-  runs: readonly Run[],
+  runs: readonly Standing[],
   total: number,
 ) {
   const rows = runs.map((run) => {
     const row = document.createElement("tr");
     if (group === "standings") row.insertCell().textContent = count(run.rank);
     row.insertCell().append(benchmark.choice(run));
-    const agent = row.insertCell();
-    agent.className = "standing-agent";
-    agent.append(routeLink(`#agents/${run.agent_id}`, run.agent_name));
+    for (const [, value] of standingConfigurationColumns) {
+      const cell = row.insertCell();
+      cell.className = "standing-configuration";
+      cell.textContent = value(run);
+    }
     for (const [, value] of standingColumns) row.insertCell().textContent = value(run);
     const task = row.insertCell();
     task.className = "task-id mono";
@@ -753,7 +762,8 @@ async function loadRunStream(
         return "retry";
       }
       streamTrace = mergeTracePage(before, result.data, streamEventLimit);
-      showStream();
+      showTraceCount("stream", streamTrace);
+      if (streamDetails.open && before.total !== streamTrace.total) renderStream();
       if (result.data.next_after === null) return "continue";
       if (streamTrace.cursor === before.cursor) return "continue";
     }
@@ -798,7 +808,8 @@ async function loadRunTelemetry(
         return "retry";
       }
       telemetryTrace = mergeTracePage(before, result.data, activityEventLimit);
-      showTelemetry();
+      showTraceCount("telemetry", telemetryTrace);
+      if (telemetryDetails.open && before.total !== telemetryTrace.total) renderTelemetry();
       if (result.data.next_after === null) return "continue";
       if (telemetryTrace.cursor === before.cursor) return "continue";
       if (!drain && result.data.events.length < tracePageSize) return "continue";

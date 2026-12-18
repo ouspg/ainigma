@@ -1,22 +1,4 @@
-{
-  config,
-  pkgs,
-  deploymentEnvironment ? "staging",
-  ...
-}:
-let
-  # Unqualified flake attributes are production; the staging hosts must never
-  # upgrade themselves to the production configuration.
-  upgradeAttribute =
-    if deploymentEnvironment == "staging" then
-      {
-        ainigma-data = "ainigma-staging-data";
-        ainigma-front = "ainigma-staging-front";
-        ainigma-worker = "ainigma-staging-worker";
-      }.${config.networking.hostName}
-    else
-      config.networking.hostName;
-in
+{ pkgs, ... }:
 {
   nix = {
     settings.experimental-features = [
@@ -34,14 +16,6 @@ in
       automatic = true;
       dates = [ "Sun 03:45" ];
     };
-  };
-
-  system.autoUpgrade = {
-    enable = true;
-    flake = "github:ouspg/ainigma#${upgradeAttribute}";
-    dates = "Sun 04:15";
-    randomizedDelaySec = "45min";
-    allowReboot = false;
   };
 
   boot.tmp.cleanOnBoot = true;

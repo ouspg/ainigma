@@ -269,7 +269,7 @@ impl Catalog {
                     is_default: model.is_default,
                     default_effort: model.default_effort.map(CatalogEffort),
                     efforts: model.efforts.into_iter().map(CatalogEffort).collect(),
-                    tool_calling: Vec::new(),
+                    tool_calling: vec![ToolCallingMode::OpenAiChat],
                     defaults: None,
                 })
                 .collect(),
@@ -440,5 +440,27 @@ mod tests {
         };
         assert!(availability("ainigma-acp-v2"));
         assert!(!availability("codex"));
+    }
+
+    #[test]
+    fn subscription_models_advertise_tool_calling_for_evaluations() {
+        let catalog = Catalog::subscription(
+            CatalogStatus::Discovered,
+            vec![plan::Model {
+                id: "fixture-model".into(),
+                name: "Fixture Model".into(),
+                is_default: true,
+                default_effort: Some("low".into()),
+                efforts: vec!["low".into()],
+            }],
+            true,
+            true,
+        );
+        let value = serde_json::to_value(catalog).unwrap();
+        assert_eq!(value["providers"][0]["id"], "chatgpt");
+        assert_eq!(
+            value["providers"][0]["models"][0]["tool_calling"],
+            serde_json::json!(["openai_chat"])
+        );
     }
 }

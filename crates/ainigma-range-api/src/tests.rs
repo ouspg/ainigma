@@ -19,7 +19,7 @@ use crate::{
     benchmark::Selection,
     catalog::Catalog,
     error::Error,
-    model::{MAX_SAFE_INTEGER, Published, Run, Start, Status},
+    model::{MAX_SAFE_INTEGER, Published, Run, Standing, Start, Status},
     routes,
 };
 
@@ -99,6 +99,7 @@ fn app(permits: usize) -> App {
         catalog_access: Default::default(),
         compatible: Default::default(),
         runner_token: None,
+        maintenance_file: None,
         requests: Arc::new(Semaphore::new(permits)),
     }
 }
@@ -264,6 +265,92 @@ async fn every_operation_enforces_and_documents_its_access_class() {
     }
     paths.retain(|_, item| !item.as_object().unwrap().is_empty());
     assert!(paths.is_empty(), "unclassified operations: {paths:?}");
+}
+
+#[tokio::test]
+async fn maintenance_denies_only_admission_and_reopens_without_a_restart() {
+    use std::time::Duration;
+    use tokio::{net::TcpListener, time::timeout};
+
+    // Keep connection attempts pending so a database error cannot be
+    // mistaken for a rejection by the gate.
+    let database = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut state = app(2);
+    state.db = PgPoolOptions::new()
+        .connect_lazy(&format!(
+            "postgresql://{}/fixture",
+            database.local_addr().unwrap()
+        ))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("maintenance");
+    fs::write(&marker, []).unwrap();
+    state.maintenance_file = Some(marker.clone());
+    let token = "a".repeat(64);
+    state.runner_token = Some(token.clone());
+    let router = routes::router(state, Router::new());
+    let id = Uuid::new_v4();
+    let runner = |path| post(path).header(header::AUTHORIZATION, format!("Bearer {token}"));
+    let start = || {
+        (
+            agent("/v1/runs"),
+            json!({"request_id": id, "release_id": id}),
+        )
+    };
+    let request = |(builder, body): (Builder, Value)| {
+        router
+            .clone()
+            .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+    };
+    let rejected = |input| {
+        let response = request(input);
+        async move {
+            let response = timeout(Duration::from_secs(2), response)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()[header::RETRY_AFTER], "2");
+        }
+    };
+    for input in [
+        start(),
+        (
+            operator(post("/v1/runs/assign")),
+            json!({"request_id": id, "release_id": id, "agent_id": id, "task_id": id}),
+        ),
+        (agent("/v1/evaluations/claim"), json!({"request_id": id})),
+        (runner("/v1/runner/lease"), json!({})),
+    ] {
+        rejected(input).await;
+    }
+    assert_eq!(
+        request((post("/v1/runs"), json!({})))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let reaches_database = |input| {
+        let response = request(input);
+        let database = &database;
+        async move {
+            tokio::select! {
+                connected = database.accept() => { connected.unwrap(); },
+                _ = response => panic!("request failed before reaching the database"),
+                _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("database was never contacted"),
+            }
+        }
+    };
+    reaches_database((agent("/v1/targets"), json!({"request_id":id, "run_id":id}))).await;
+    reaches_database((runner("/v1/runner/heartbeat"), json!({"lease_id":id}))).await;
+    reaches_database((runner("/v1/runner/release"), json!({"lease_id":id}))).await;
+    fs::remove_file(&marker).unwrap();
+    reaches_database(start()).await;
+    symlink(directory.path().join("missing"), &marker).unwrap();
+    rejected(start()).await;
+    directory.close().unwrap();
+    rejected(start()).await;
 }
 
 #[tokio::test]
@@ -686,6 +773,34 @@ fn comparison_measurements_require_explicit_null_or_a_safe_integer() {
 }
 
 #[test]
+fn standings_only_accept_a_complete_model_and_harness_pair() {
+    let mut row = run_report();
+    let direct: Standing = serde_json::from_value(row.clone()).unwrap();
+    let output = serde_json::to_value(direct).unwrap();
+    assert!(output.get("configuration").is_none());
+
+    row["configuration"] = json!({"model": "model-a", "harness": "harness-a"});
+    let trial: Standing = serde_json::from_value(row.clone()).unwrap();
+    let output = serde_json::to_value(trial).unwrap();
+    assert_eq!(output["configuration"], row["configuration"]);
+    assert_eq!(output["run_id"], row["run_id"]);
+    assert!(serde_json::from_value::<Run>(row.clone()).is_err());
+    let mut unexpected = row.clone();
+    unexpected["provider"] = json!("private");
+    assert!(serde_json::from_value::<Standing>(unexpected).is_err());
+    for invalid in [
+        Value::Null,
+        json!(["model-a", "harness-a"]),
+        json!({"model": "model-a"}),
+        json!({"harness": "harness-a"}),
+        json!({"model": "model-a", "harness": "harness-a", "provider": "private"}),
+    ] {
+        row["configuration"] = invalid;
+        assert!(serde_json::from_value::<Standing>(row.clone()).is_err());
+    }
+}
+
+#[test]
 fn database_reports_cannot_supply_a_gateway_endpoint_or_zero_rank() {
     let mut row = run_report();
     let run: Run = serde_json::from_value(row.clone()).unwrap();
@@ -696,6 +811,7 @@ fn database_reports_cannot_supply_a_gateway_endpoint_or_zero_rank() {
     row["rank"] = json!(1);
     let id = row["instance_id"].as_str().unwrap();
     row["endpoint"] = json!(format!("https://{id}.targets.test:55401/"));
+    assert!(serde_json::from_value::<Standing>(row.clone()).is_err());
     assert!(serde_json::from_value::<Run>(row).is_err());
 }
 

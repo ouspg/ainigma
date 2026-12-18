@@ -7503,6 +7503,14 @@
           },
           "tool_calling": {
             "$ref": "#/components/schemas/ToolCallingMode"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarnessTool"
+            },
+            "maxItems": 8,
+            "minItems": 1
           }
         },
         "additionalProperties": false
@@ -7773,6 +7781,10 @@
           }
         },
         "additionalProperties": false
+      },
+      "HarnessTool": {
+        "type": "string",
+        "enum": ["http", "shell"]
       },
       "HttpExchange": {
         "type": "object",
@@ -9121,6 +9133,20 @@
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0
+          },
+          "configuration": {
+            "type": "object",
+            "description": "The immutable trial settings visible to the evaluation's owner.",
+            "required": ["model", "harness"],
+            "properties": {
+              "harness": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           },
           "deadline_at": {
             "type": "string",

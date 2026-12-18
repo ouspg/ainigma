@@ -32,82 +32,25 @@ let
   assetRoot = "courses"; # runtime mount for served course assets
   wrapperName = "ainigma-web"; # ${wrapperName} binary consumed by infra/nix/modules/front.nix
 
-  rootManifest = builtins.fromJSON (builtins.readFile (src + "/package.json"));
   webManifest = builtins.fromJSON (builtins.readFile (src + "/${webApp}/package.json"));
 
   # `nodejs` is the nixpkgs attribute pinned in flake.nix.
   nodePackage = pkgs.${nodejs};
 
-  # npm validates the workspace set of the root manifest against
-  # package-lock.json while installing, so every workspace directory and its
-  # manifest has to be present even when the application does not build it.
-  isWorkspacePath =
+  workspace = import ./npm-workspace.nix {
+    inherit pkgs src npmDepsHash;
+  };
+  inherit (workspace) dependencySource npmDeps npmDepsFetcherVersion;
+
+  webSource = workspace.workspaceSource (
     path:
-    builtins.elem path (map (dir: "${dir}/package.json") rootManifest.workspaces)
-    || builtins.any (dir: path == dir || pkgs.lib.hasPrefix "${path}/" dir) rootManifest.workspaces;
-
-  webSource = pkgs.lib.cleanSourceWith {
-    inherit src;
-    filter =
-      path: _type:
-      let
-        absolutePath = toString path;
-        rootPath = toString src;
-        relativePath =
-          if absolutePath == rootPath then "" else pkgs.lib.removePrefix "${rootPath}/" absolutePath;
-        pathComponents = pkgs.lib.splitString "/" relativePath;
-        containsNodeModules = builtins.elem "node_modules" pathComponents;
-        excluded =
-          containsNodeModules
-          || isWithin webDist relativePath
-          || isWithin astroCache relativePath
-          || isWithin "target" relativePath
-          || isWithin ".direnv" relativePath
-          || pkgs.lib.hasSuffix ".env" relativePath
-          || pkgs.lib.hasSuffix ".env.local" relativePath;
-        allowed =
-          relativePath == ""
-          || relativePath == "package.json"
-          || relativePath == "package-lock.json"
-          || isWorkspacePath relativePath
-          || isWithin webApp relativePath
-          || isWithin courseRoot relativePath
-          || isWithin "packages/design-tokens" relativePath;
-      in
-      !excluded && allowed;
-  };
-
-  # Dependency resolution reads package-lock.json and the workspace manifests
-  # only. Keeping them in their own source tree is what makes the dependency
-  # derivations below independent of application and course content.
-  dependencyPaths = [
-    "package.json"
-    "package-lock.json"
-  ]
-  ++ map (dir: "${dir}/package.json") rootManifest.workspaces;
-  isDependencyPath =
-    path:
-    builtins.elem path dependencyPaths
-    || builtins.any (candidate: pkgs.lib.hasPrefix "${path}/" candidate) dependencyPaths;
-  dependencySource = pkgs.lib.cleanSourceWith {
-    inherit src;
-    filter =
-      path: _type:
-      let
-        absolutePath = toString path;
-        rootPath = toString src;
-        relativePath =
-          if absolutePath == rootPath then "" else pkgs.lib.removePrefix "${rootPath}/" absolutePath;
-      in
-      relativePath == "" || isDependencyPath relativePath;
-  };
-
-  npmDeps = pkgs.fetchNpmDeps {
-    name = "ainigma-web-${webManifest.version}-npm-deps";
-    src = dependencySource;
-    hash = npmDepsHash;
-    fetcherVersion = 2;
-  };
+    (isWithin webApp path || isWithin courseRoot path || isWithin "packages/design-tokens" path)
+    && !builtins.elem "node_modules" (pkgs.lib.splitString "/" path)
+    && !isWithin webDist path
+    && !isWithin astroCache path
+    && !pkgs.lib.hasSuffix ".env" path
+    && !pkgs.lib.hasSuffix ".env.local" path
+  );
 
   # The runtime asset root is content rather than dependencies, and the build
   # validated exactly this subtree, so serve the same bytes: a standalone path
@@ -123,11 +66,10 @@ let
   # hundreds of megabytes of node_modules on every revision.
   runtimeDeps = pkgs.buildNpmPackage {
     pname = "ainigma-web-runtime-deps";
-    inherit npmDeps;
+    inherit npmDeps npmDepsFetcherVersion;
     version = webManifest.version;
     src = dependencySource;
     nodejs = nodePackage;
-    npmDepsFetcherVersion = 2;
     nativeBuildInputs = [ npm ];
     dontNpmBuild = true;
     # Install the production graph directly instead of pruning a development one.
@@ -170,11 +112,10 @@ let
 
   web = pkgs.buildNpmPackage {
     pname = "ainigma-web";
-    inherit npmDeps;
+    inherit npmDeps npmDepsFetcherVersion;
     version = webManifest.version;
     src = webSource;
     nodejs = nodePackage;
-    npmDepsFetcherVersion = 2;
     npmBuildScript = "build:web";
     nativeBuildInputs = [
       npm

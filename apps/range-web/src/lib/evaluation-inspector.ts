@@ -73,20 +73,12 @@ function traceList() {
   return list;
 }
 
-function streamEntryKey(row: StreamEventView) {
-  return `${row.session_id}:${row.sequence}:${row.kind}:${row.iteration ?? ""}`;
-}
-
-function conversationItem(row: StreamEventView, open = false) {
-  const item = document.createElement("li");
-  item.className = `trace-entry trace-entry-`;
-  item.dataset["kind"] = row.kind;
+function streamContent(row: StreamEventView, prompt = false) {
   const collapsible = row.text !== null;
   const content = collapsible ? document.createElement("details") : document.createElement("div");
   if (content instanceof HTMLDetailsElement) {
-    content.open = open;
-    content.className = "trace-details";
-    content.dataset["entry"] = streamEntryKey(row);
+    content.open = prompt;
+    content.className = prompt ? "trace-details evaluation-prompt-block" : "trace-details";
   }
   const header = collapsible ? document.createElement("summary") : document.createElement("div");
   header.className = "record-heading";
@@ -113,8 +105,7 @@ function conversationItem(row: StreamEventView, open = false) {
     body.textContent = row.text;
     content.append(body);
   }
-  item.append(content);
-  return item;
+  return content;
 }
 
 type ActivityStats = {
@@ -824,10 +815,8 @@ export function setupEvaluationInspector(host: HTMLElement) {
   activate(0);
 
   let runId: string | undefined;
-  let streamSignature = "";
+  let renderedEvents = 0;
   let activitySignature = "";
-  let promptSignature = "";
-  let promptInitialized = false;
 
   function reset() {
     http.clear();
@@ -840,10 +829,8 @@ export function setupEvaluationInspector(host: HTMLElement) {
     promptEmpty.hidden = false;
     updateText(trialReason, "");
     trialReason.hidden = true;
-    streamSignature = "";
+    renderedEvents = 0;
     activitySignature = "";
-    promptSignature = "";
-    promptInitialized = false;
   }
 
   return {
@@ -855,68 +842,29 @@ export function setupEvaluationInspector(host: HTMLElement) {
       updateText(trialReason, trial.reason ? `Trial reason: ${trial.reason}` : "");
       trialReason.hidden = !trial.reason;
       updateStatus(streamStatus, trial.stream.status, trial.stream.message);
-      const stream = trial.stream.rows
-        .map((row) => `${row.sequence}:${row.kind}:${row.text?.length ?? 0}`)
-        .join(",");
-      if (stream !== streamSignature) {
-        streamSignature = stream;
-        const openEntries = new Set(
-          Array.from(
-            conversation.querySelectorAll<HTMLDetailsElement>(
-              "details.trace-details[open][data-entry]",
-            ),
-            (details) => details.dataset["entry"],
-          ).filter((key): key is string => key !== undefined),
-        );
-        conversation.replaceChildren(
-          ...conversationEntries(trial.stream.rows).map((row) =>
-            conversationItem(row, openEntries.has(streamEntryKey(row))),
-          ),
-        );
+      const events = trial.stream.rows;
+      if (events.length > renderedEvents) {
+        // Trace pages only append to this run. A new chunk can extend the last
+        // message, so update that body without replacing focused disclosures.
+        const entries = conversationEntries(events);
+        const shown = conversation.childElementCount;
+        const lastBody = conversation.lastElementChild?.querySelector("pre");
+        const lastText = entries[shown - 1]?.text;
+        if (lastBody && lastText != null) updateText(lastBody, lastText);
+        for (const row of entries.slice(shown)) {
+          const item = document.createElement("li");
+          item.className = "trace-entry";
+          item.dataset["kind"] = row.kind;
+          item.append(streamContent(row));
+          conversation.append(item);
+        }
+        for (const row of events.slice(renderedEvents)) {
+          if (row.kind === "system_message" && row.text !== null)
+            promptList.append(streamContent(row, true));
+        }
+        promptEmpty.hidden = promptList.childElementCount > 0;
+        renderedEvents = events.length;
       }
-      const systemPrompt = trial.stream.rows.filter(
-        (row) => row.kind === "system_message" && row.text !== null,
-      );
-      const promptSignatureNext = JSON.stringify(
-        systemPrompt.map((row) => [row.sequence, row.meta, row.text]),
-      );
-      if (promptSignatureNext !== promptSignature) {
-        promptSignature = promptSignatureNext;
-        const initiallyOpen = !promptInitialized;
-        if (systemPrompt.length > 0) promptInitialized = true;
-        const openPrompts = new Set(
-          Array.from(
-            promptList.querySelectorAll<HTMLDetailsElement>(
-              "details.evaluation-prompt-block[open][data-entry]",
-            ),
-            (block) => block.dataset["entry"],
-          ).filter((key): key is string => key !== undefined),
-        );
-        promptList.replaceChildren(
-          ...systemPrompt.map((row) => {
-            const block = document.createElement("details");
-            const promptKey = `${row.session_id}:${row.sequence}:${row.kind}`;
-            block.className = "trace-details evaluation-prompt-block";
-            block.dataset["entry"] = promptKey;
-            block.open = initiallyOpen || openPrompts.has(promptKey);
-            const summary = document.createElement("summary");
-            summary.className = "record-heading";
-            const title = document.createElement("strong");
-            title.textContent = row.heading;
-            const meta = document.createElement("span");
-            meta.className = "hint";
-            meta.textContent = row.meta;
-            summary.append(title, meta);
-            const body = document.createElement("pre");
-            body.className = "trace-text trace-message-text";
-            body.tabIndex = 0;
-            body.textContent = row.text;
-            block.append(summary, body);
-            return block;
-          }),
-        );
-      }
-      promptEmpty.hidden = systemPrompt.length > 0;
       const rows = trial.telemetry.rows.filter((row) => row.kind !== "http");
       updateStatus(
         activityStatus,

@@ -134,12 +134,22 @@ begin
       select from jsonb_array_elements(v_configs)
       where not private.jsonb_matches_object_shape(value,
         '{"provider":"string","model":"string","harness":"string","repetitions":"number","timeout_seconds":"number"}',
-        '{"effort":"string","tool_calling":"string","iteration_limit":"number","show_time_remaining":"boolean","show_stage_count":"boolean"}')
+        '{"effort":"string","tool_calling":"string","tools":"array","iteration_limit":"number","show_time_remaining":"boolean","show_stage_count":"boolean"}')
         or value->>'provider' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
         or value->>'harness' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
         or value->>'model' !~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
         or (value ? 'effort' and coalesce(value->>'effort', '') !~ '^[a-z0-9][a-z0-9_-]{0,31}$')
         or (value ? 'tool_calling' and coalesce(value->>'tool_calling', '') not in ('openai_chat'))
+        or (value ? 'tools' and (
+          jsonb_typeof(value->'tools') is distinct from 'array'
+          or jsonb_array_length(value->'tools') not between 1 and 8
+          or exists (
+            select from jsonb_array_elements(value->'tools') tool
+            where jsonb_typeof(tool) <> 'string'
+              or tool #>> '{}' not in ('http', 'shell')
+          )
+          or (select count(distinct tool) from jsonb_array_elements_text(value->'tools') tool)
+            <> jsonb_array_length(value->'tools')))
         or (value ? 'iteration_limit' and (
           not private.jsonb_is_nonnegative_integer(value->'iteration_limit')
           or value->'iteration_limit' not between '1'::jsonb and '1000000'::jsonb))

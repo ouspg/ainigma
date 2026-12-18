@@ -15,7 +15,9 @@ mod tool_calling;
 mod ui;
 mod vault;
 
-use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    env, net::SocketAddr, os::unix::fs::MetadataExt, path::PathBuf, sync::Arc, time::Duration,
+};
 
 use ainigma_range_api::{database, http, serve};
 use reqwest::Url;
@@ -35,7 +37,25 @@ struct App {
     catalog_access: connection::Access,
     compatible: compatible::Service,
     runner_token: Option<String>,
+    maintenance_file: Option<PathBuf>,
     requests: Arc<Semaphore>,
+}
+
+fn maintenance_file() -> Result<Option<PathBuf>, &'static str> {
+    let Some(path) = env::var_os("RANGE_MAINTENANCE_FILE").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    // The deployment service owns this directory. The API can only inspect it.
+    if !path.is_absolute()
+        || path.file_name().is_none()
+        || !path
+            .parent()
+            .and_then(|dir| dir.symlink_metadata().ok())
+            .is_some_and(|dir| dir.is_dir() && dir.uid() == 0 && dir.mode() & 0o022 == 0)
+    {
+        return Err("invalid RANGE_MAINTENANCE_FILE or unsafe parent directory");
+    }
+    Ok(Some(path))
 }
 
 fn origin(name: &str, default: &str) -> Result<String, &'static str> {
@@ -127,6 +147,7 @@ async fn main() -> Result<(), &'static str> {
         catalog_access,
         db,
         runner_token,
+        maintenance_file: maintenance_file()?,
         requests: Arc::new(Semaphore::new(32)),
     };
     let listener = TcpListener::bind(listen)

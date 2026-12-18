@@ -1,21 +1,8 @@
 .chat-widget {
-  --chat-edge: clamp(0.4rem, 1.6vw, 1rem);
-  --chat-right: max(var(--chat-edge), env(safe-area-inset-right));
-  --chat-bottom: max(var(--chat-edge), env(safe-area-inset-bottom));
-  position: fixed;
-  max-width: calc(100% - var(--chat-right) - max(var(--chat-edge), env(safe-area-inset-left)));
-  inset: auto var(--chat-right) var(--chat-bottom) auto;
-  z-index: 4;
   font-size: 1rem;
 }
 .chat-widget button {
   cursor: pointer;
-}
-/* On small screens the development toolbar sits over the bottom of the window. */
-@media (max-width: 76rem) {
-  body:has(astro-dev-toolbar) .chat-widget:has(.chat-panel:not([hidden])) {
-    --chat-bottom: max(4.25rem, env(safe-area-inset-bottom));
-  }
 }
 .chat-widget button:disabled {
   cursor: wait;
@@ -33,7 +20,8 @@
   color: var(--gold);
   font: 600 0.875rem var(--sans);
 }
-.chat-launcher:hover {
+.chat-launcher:hover,
+.chat-launcher[aria-expanded="true"] {
   border-color: var(--gold);
 }
 @media (max-width: 660px) {
@@ -47,10 +35,16 @@
   }
 }
 .chat-panel {
+  --chat-edge: clamp(0.4rem, 1.6vw, 1rem);
+  --chat-right: max(var(--chat-edge), env(safe-area-inset-right));
+  --chat-bottom: max(var(--chat-edge), env(safe-area-inset-bottom));
+  position: fixed;
+  inset: auto var(--chat-right) var(--chat-bottom) auto;
+  z-index: 4;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   width: 35rem;
-  max-width: 100%;
+  max-width: calc(100% - var(--chat-right) - max(var(--chat-edge), env(safe-area-inset-left)));
   height: min(
     41rem,
     max(82dvh, 32rem),
@@ -61,6 +55,12 @@
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: 0 0.6rem 2rem rgb(0 0 0 / 35%);
+}
+/* Leave the bottom of short development viewports clear for the Astro toolbar. */
+@media (max-width: 76rem) {
+  body:has(astro-dev-toolbar) .chat-panel {
+    --chat-bottom: max(4.25rem, env(safe-area-inset-bottom));
+  }
 }
 .chat-header {
   display: flex;

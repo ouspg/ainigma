@@ -1,8 +1,14 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, value::RawValue};
 
 use super::{Diagnostics, Error, echoes_access, object, parse_error, valid_effort};
-use crate::{compatible::Completion, model::JsonObject};
+use crate::{
+    compatible::Completion,
+    model::JsonObject,
+    tool_calling::{InferenceToolCall, valid_tool_call_id, valid_tool_name},
+};
 
 #[derive(Deserialize)]
 struct Event<'a> {
@@ -42,6 +48,13 @@ enum Output {
         role: String,
         status: String,
         content: [JsonObject<Content>; 1],
+    },
+    FunctionCall {
+        call_id: String,
+        name: String,
+        arguments: String,
+        #[serde(default)]
+        status: Option<String>,
     },
 }
 
@@ -217,10 +230,29 @@ impl<'a> Stream<'a> {
     }
 
     pub(super) fn finish(
+        self,
+        model: &str,
+        effort: Option<&str>,
+        structured: bool,
+    ) -> Result<Completion, Error> {
+        self.finish_with(model, effort, structured, None)
+    }
+
+    pub(super) fn finish_chat(
+        self,
+        model: &str,
+        effort: Option<&str>,
+        tools: &BTreeSet<&str>,
+    ) -> Result<Completion, Error> {
+        self.finish_with(model, effort, false, Some(tools))
+    }
+
+    fn finish_with(
         mut self,
         model: &str,
         effort: Option<&str>,
         structured: bool,
+        tools: Option<&BTreeSet<&str>>,
     ) -> Result<Completion, Error> {
         let access = self.diagnostics.access;
         if self.json_body {
@@ -262,58 +294,151 @@ impl<'a> Stream<'a> {
             return Err(Error::InferenceFailed);
         }
         let mut message = None;
+        let mut raw_calls = Vec::new();
         for JsonObject(output) in reply.output {
-            if let Output::Message {
-                role,
-                status,
-                content: [JsonObject(content)],
-            } = output
-            {
-                if message.is_some()
-                    || role != "assistant"
-                    || status != "completed"
-                    || content.kind != "output_text"
-                {
-                    return Err(Error::InferenceFailed);
+            match output {
+                Output::Reasoning {} => {}
+                Output::Message {
+                    role,
+                    status,
+                    content: [JsonObject(content)],
+                } => {
+                    if message.is_some()
+                        || role != "assistant"
+                        || status != "completed"
+                        || content.kind != "output_text"
+                    {
+                        return Err(Error::InferenceFailed);
+                    }
+                    message = Some(content.text);
                 }
-                message = Some(content.text);
-            }
-        }
-        let text = message.ok_or(Error::InferenceFailed)?;
-        if text.is_empty() || text.len() > 64 * 1024 || echoes_access(&text, access) {
-            return Err(Error::InferenceFailed);
-        }
-        if structured {
-            // Preserve the original JSON for strict typed decoding by the
-            // caller. Check escaped strings for credential echoes as well.
-            if text.encode_utf16().count() > 4096 {
-                return Err(Error::InferenceFailed);
-            }
-            // The standalone provider can have an array or scalar schema.
-            // Operator chat separately requires its exact ChatResult object.
-            let decoded: Value = serde_json::from_str(&text).map_err(parse_error)?;
-            if echoes_access(&decoded.to_string(), access)
-                || decoded
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| echoes_access(s, access))
-            {
-                return Err(Error::InferenceFailed);
+                Output::FunctionCall {
+                    call_id,
+                    name,
+                    arguments,
+                    status,
+                } => {
+                    if tools.is_none() || status.is_some_and(|value| value != "completed") {
+                        return Err(Error::InferenceFailed);
+                    }
+                    raw_calls.push((call_id, name, arguments));
+                }
             }
         }
         let usage = reply.usage.map(|u| u.0).unwrap_or_default();
         let input = usage.input_tokens_details.map(|d| d.0).unwrap_or_default();
-        let result = Completion {
-            text,
-            thinking: None,
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            cache_read_tokens: input.cached_tokens,
-            cache_write_tokens: input.cache_write_tokens,
-            reasoning_tokens: usage
+        let counters = (
+            usage.input_tokens,
+            usage.output_tokens,
+            input.cached_tokens,
+            input.cache_write_tokens,
+            usage
                 .output_tokens_details
                 .and_then(|d| d.0.reasoning_tokens),
-            tool_calls: None,
+        );
+        let result = if let Some(tools) = tools {
+            let text = message.unwrap_or_default();
+            if text.len() > 16 * 1024
+                || echoes_access(&text, access)
+                || raw_calls.len() > 8
+                || (text.is_empty() && raw_calls.is_empty())
+                || (raw_calls.is_empty() && text.trim().is_empty())
+            {
+                return Err(Error::InferenceFailed);
+            }
+            let mut seen = BTreeSet::new();
+            let mut calls = Vec::with_capacity(raw_calls.len());
+            let mut total = 0usize;
+            for (call_id, name, arguments) in raw_calls {
+                if !valid_tool_call_id(&call_id)
+                    || !seen.insert(call_id.clone())
+                    || echoes_access(&call_id, access)
+                    || !valid_tool_name(&name)
+                    || !tools.contains(name.as_str())
+                    || echoes_access(&name, access)
+                {
+                    return Err(Error::InferenceFailed);
+                }
+                let raw = arguments.trim();
+                let raw = if raw.is_empty() { "{}" } else { raw };
+                if raw.len() > 16 * 1024 || echoes_access(raw, access) {
+                    return Err(Error::InferenceFailed);
+                }
+                let arguments: Value =
+                    serde_json::from_str(raw).map_err(|_| Error::InferenceFailed)?;
+                if !arguments.is_object() {
+                    return Err(Error::InferenceFailed);
+                }
+                total += raw.len();
+                if total > 64 * 1024 {
+                    return Err(Error::InferenceFailed);
+                }
+                calls.push(InferenceToolCall {
+                    id: call_id,
+                    name,
+                    arguments,
+                });
+            }
+            let (
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_tokens,
+            ) = counters;
+            Completion {
+                text,
+                thinking: None,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_tokens,
+                tool_calls: if calls.is_empty() { None } else { Some(calls) },
+            }
+        } else {
+            if !raw_calls.is_empty() {
+                return Err(Error::InferenceFailed);
+            }
+            let text = message.ok_or(Error::InferenceFailed)?;
+            if text.is_empty() || text.len() > 64 * 1024 || echoes_access(&text, access) {
+                return Err(Error::InferenceFailed);
+            }
+            if structured {
+                // Preserve the original JSON for strict typed decoding by the
+                // caller. Check escaped strings for credential echoes as well.
+                if text.encode_utf16().count() > 4096 {
+                    return Err(Error::InferenceFailed);
+                }
+                // The standalone provider can have an array or scalar schema.
+                // Operator chat separately requires its exact ChatResult object.
+                let decoded: Value = serde_json::from_str(&text).map_err(parse_error)?;
+                if echoes_access(&decoded.to_string(), access)
+                    || decoded
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| echoes_access(s, access))
+                {
+                    return Err(Error::InferenceFailed);
+                }
+            }
+            let (
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_tokens,
+            ) = counters;
+            Completion {
+                text,
+                thinking: None,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_tokens,
+                tool_calls: None,
+            }
         };
         if !result.valid_usage() {
             return Err(Error::InferenceFailed);

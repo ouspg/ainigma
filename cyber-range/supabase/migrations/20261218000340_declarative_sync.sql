@@ -221,6 +221,32 @@ ALTER TABLE "private"."profile_identifiers"
 ALTER TABLE "private"."profile_identifiers"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."range_activity_events" (
+  "run_id"         uuid                     NOT NULL,
+  "sequence"       bigint                   NOT NULL,
+  "schema_version" integer                  NOT NULL DEFAULT 1,
+  "captured_at"    timestamp with time zone NOT NULL,
+  "received_at"    timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "session_id"     text                     NOT NULL,
+  "event_id"       text                     NOT NULL,
+  "kind"           text                     NOT NULL,
+  "phase"          text                     NOT NULL,
+  "payload"        jsonb                    NOT NULL,
+  CONSTRAINT "range_activity_events_captured_at_check" CHECK (isfinite(captured_at)),
+  CONSTRAINT "range_activity_events_kind_check" CHECK ((kind = ANY (ARRAY['tool'::text, 'http'::text, 'inference'::text]))),
+  CONSTRAINT "range_activity_events_phase_check" CHECK ((phase = ANY (ARRAY['start'::text, 'end'::text]))),
+  CONSTRAINT "range_activity_events_pkey" PRIMARY KEY (run_id, SEQUENCE),
+  CONSTRAINT "range_activity_events_run_id_event_id_key" UNIQUE (run_id, event_id),
+  CONSTRAINT "range_activity_events_schema_version_check" CHECK ((schema_version = 1)),
+  CONSTRAINT "range_activity_events_sequence_check" CHECK (((sequence >= 1) AND (sequence <= '9007199254740991'::bigint)))
+);
+
+ALTER TABLE "private"."range_activity_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."range_activity_events"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."range_agents" (
   "agent_id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "name"     text NOT NULL,
@@ -249,6 +275,28 @@ ALTER TABLE "private"."range_audit"
 ALTER TABLE "private"."range_audit"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."range_compatible_endpoints" (
+  "user_id"             uuid  NOT NULL,
+  "profile"             text  COLLATE pg_catalog."C" NOT NULL,
+  "database_login_role" name  NOT NULL,
+  "base_url"            text  COLLATE pg_catalog."C" NOT NULL,
+  "revision"            uuid,
+  "name"                text,
+  "models"              jsonb,
+  "efforts"             jsonb,
+  "connection"          jsonb NOT NULL DEFAULT '{}'::jsonb,
+  "header_names"        jsonb NOT NULL DEFAULT '[]'::jsonb,
+  "model_defaults"      jsonb NOT NULL DEFAULT '{}'::jsonb,
+  CONSTRAINT "range_compatible_endpoints_check" CHECK ((num_nonnulls(revision, name, models, efforts) = ANY (ARRAY[0, 4]))),
+  CONSTRAINT "range_compatible_endpoints_pkey" PRIMARY KEY (user_id, profile)
+);
+
+ALTER TABLE "private"."range_compatible_endpoints"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."range_compatible_endpoints"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."range_evaluation_trials" (
   "trial_id"               bigint                   GENERATED ALWAYS AS IDENTITY NOT NULL,
   "evaluation_id"          uuid                     NOT NULL,
@@ -260,12 +308,15 @@ CREATE TABLE "private"."range_evaluation_trials" (
   "claim_key_id"           uuid,
   "run_id"                 uuid,
   "inference_requested_at" timestamp with time zone,
+  "inference_requests"     integer                  NOT NULL DEFAULT 0,
   CONSTRAINT "range_evaluation_trials_agent_id_claim_id_key" UNIQUE (agent_id, claim_id),
   CONSTRAINT "range_evaluation_trials_check1" CHECK (((claim_key_id IS NULL) OR (run_id IS NOT NULL))),
   CONSTRAINT "range_evaluation_trials_check2" CHECK (((inference_requested_at IS NULL) OR (run_id IS NOT NULL))),
+  CONSTRAINT "range_evaluation_trials_check3" CHECK (((inference_requests = 0) OR (run_id IS NOT NULL))),
   CONSTRAINT "range_evaluation_trials_check" CHECK (((run_id IS NULL) = (claim_id IS NULL))),
   CONSTRAINT "range_evaluation_trials_configuration_index_check" CHECK (((configuration_index >= 0) AND (configuration_index <= 7))),
   CONSTRAINT "range_evaluation_trials_evaluation_id_configuration_index_t_key" UNIQUE (evaluation_id, configuration_index, task_id, repetition),
+  CONSTRAINT "range_evaluation_trials_inference_requests_check" CHECK ((inference_requests >= 0)),
   CONSTRAINT "range_evaluation_trials_pkey" PRIMARY KEY (trial_id),
   CONSTRAINT "range_evaluation_trials_repetition_check" CHECK (((repetition >= 1) AND (repetition <= 20))),
   CONSTRAINT "range_evaluation_trials_run_id_key" UNIQUE (run_id)
@@ -298,6 +349,16 @@ ALTER TABLE "private"."range_evaluations"
   ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE "private"."range_evaluations"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."range_historical_registrations" (
+  "worker_host_id" uuid NOT NULL
+);
+
+ALTER TABLE "private"."range_historical_registrations"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."range_historical_registrations"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."range_keys" (
@@ -418,6 +479,24 @@ ALTER TABLE "private"."range_requests"
 ALTER TABLE "private"."range_requests"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."range_runner_leases" (
+  "lease_id"   uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "agent_id"   uuid                     NOT NULL,
+  "key_id"     uuid                     NOT NULL,
+  "created_at" timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "expires_at" timestamp with time zone NOT NULL,
+  CONSTRAINT "range_runner_leases_agent_id_key" UNIQUE (agent_id),
+  CONSTRAINT "range_runner_leases_check" CHECK ((expires_at > created_at)),
+  CONSTRAINT "range_runner_leases_key_id_key" UNIQUE (key_id),
+  CONSTRAINT "range_runner_leases_pkey" PRIMARY KEY (lease_id)
+);
+
+ALTER TABLE "private"."range_runner_leases"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."range_runner_leases"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."range_runs" (
   "run_id"      uuid                     NOT NULL DEFAULT gen_random_uuid(),
   "release_id"  uuid                     NOT NULL,
@@ -441,25 +520,6 @@ ALTER TABLE "private"."range_runs"
 ALTER TABLE "private"."range_runs"
   FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE "private"."range_sessions" (
-  "verifier"            bytea                    NOT NULL,
-  "user_id"             uuid                     NOT NULL,
-  "entitlement_version" bigint                   NOT NULL DEFAULT 1,
-  "session_id"          uuid                     NOT NULL,
-  "factor_id"           uuid                     NOT NULL,
-  "password_version"    bytea                    NOT NULL,
-  "created_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "last_seen"           timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT "range_sessions_pkey" PRIMARY KEY (verifier),
-  CONSTRAINT "range_sessions_session_id_key" UNIQUE (session_id)
-);
-
-ALTER TABLE "private"."range_sessions"
-  ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE "private"."range_sessions"
-  FORCE ROW LEVEL SECURITY;
-
 CREATE TABLE "private"."range_snapshots" (
   "run_id"         uuid                     NOT NULL,
   "sequence"       bigint                   NOT NULL,
@@ -476,6 +536,44 @@ ALTER TABLE "private"."range_snapshots"
   ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE "private"."range_snapshots"
+  FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE "private"."range_stream_events" (
+  "run_id"         uuid                     NOT NULL,
+  "sequence"       bigint                   NOT NULL,
+  "schema_version" integer                  NOT NULL DEFAULT 1,
+  "captured_at"    timestamp with time zone NOT NULL,
+  "received_at"    timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "session_id"     text                     NOT NULL,
+  "kind"           text                     NOT NULL,
+  "iteration"      integer,
+  "tool_call_id"   text,
+  "tool_name"      text,
+  "tool_code"      text,
+  "outcome"        text,
+  "text"           text,
+  "http_exchange"  jsonb,
+  CONSTRAINT "range_stream_events_captured_at_check" CHECK (isfinite(captured_at)),
+  CONSTRAINT "range_stream_events_check" CHECK (((kind = 'http_exchange'::text) = (http_exchange IS NOT NULL))),
+  CONSTRAINT "range_stream_events_iteration_check" CHECK (((iteration >= 0) AND (iteration <= 2147483647))),
+  CONSTRAINT "range_stream_events_kind_check"
+    CHECK
+    ((kind = ANY (ARRAY['session_start'::text, 'session_end'::text, 'iteration_start'::text, 'iteration_end'::text, 'system_message'::text, 'user_message'::text,
+    'assistant_thought'::text, 'assistant_message'::text, 'tool_call'::text, 'tool_result'::text, 'status'::text, 'http_exchange'::text]))),
+  CONSTRAINT "range_stream_events_outcome_check"
+    CHECK ((outcome = ANY (ARRAY['success'::text, 'error'::text, 'cancelled'::text, 'denied'::text, 'timeout'::text, 'unknown'::text]))),
+  CONSTRAINT "range_stream_events_pkey" PRIMARY KEY (run_id, SEQUENCE),
+  CONSTRAINT "range_stream_events_schema_version_check" CHECK ((schema_version = 1)),
+  CONSTRAINT "range_stream_events_sequence_check" CHECK (((sequence >= 1) AND (sequence <= '9007199254740991'::bigint))),
+  CONSTRAINT "range_stream_events_tool_code_check"
+    CHECK ((tool_code = ANY (ARRAY['shell'::text, 'file'::text, 'browser'::text, 'http'::text, 'mcp'::text, 'delegation'::text, 'other'::text]))),
+  CONSTRAINT "range_stream_events_tool_name_check" CHECK ((tool_name ~ '^[a-z][a-z0-9_-]{0,63}$'::text))
+);
+
+ALTER TABLE "private"."range_stream_events"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."range_stream_events"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."task_bookmarks" (
@@ -809,6 +907,16 @@ ALTER TABLE "private"."tasks"
 ALTER TABLE "private"."tasks"
   FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE "private"."track_release_sources" (
+  "track_release_id" uuid NOT NULL
+);
+
+ALTER TABLE "private"."track_release_sources"
+  ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE "private"."track_release_sources"
+  FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE "private"."track_release_tasks" (
   "track_release_id" uuid NOT NULL
 );
@@ -1056,6 +1164,9 @@ ALTER TABLE "private"."task_ingress_policies"
   ADD COLUMN "enabled" boolean NOT NULL;
 
 ALTER TABLE "private"."task_ingress_policies"
+  ADD COLUMN "rate_limit_enabled" boolean NOT NULL DEFAULT true;
+
+ALTER TABLE "private"."task_ingress_policies"
   ADD COLUMN "max_concurrent_sessions" private.positive_integer NOT NULL;
 
 ALTER TABLE "private"."task_ingress_policies"
@@ -1120,6 +1231,9 @@ CREATE DOMAIN "private"."queue_message_id" AS bigint CONSTRAINT "queue_message_i
 
 CREATE DOMAIN "private"."reason_text" AS text CONSTRAINT "reason_text_check"
   CHECK (((VALUE = btrim(VALUE)) AND ((char_length(VALUE) >= 1) AND (char_length(VALUE) <= 2000))));
+
+ALTER TABLE "private"."range_runs"
+  ADD COLUMN "close_reason" private.reason_text;
 
 CREATE DOMAIN "private"."sha256_digest" AS bytea CONSTRAINT "sha256_digest_check"
   CHECK ((octet_length(VALUE) = 32));
@@ -1278,6 +1392,9 @@ ALTER TABLE "private"."range_operators"
 ALTER TABLE "private"."range_operators"
   ADD COLUMN "entitlement_version" bigint NOT NULL DEFAULT 1;
 
+ALTER TABLE "private"."range_operators"
+  ADD COLUMN "entitlement_changed_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
 ALTER TABLE "private"."task_definitions"
   ADD COLUMN "track_key" private.track_key NOT NULL;
 
@@ -1325,6 +1442,9 @@ ALTER TABLE "private"."track_release_tasks"
 
 ALTER TABLE "private"."track_release_tasks"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT clock_timestamp();
+
+ALTER TABLE "private"."track_release_tasks"
+  ADD COLUMN "service" jsonb;
 
 ALTER TABLE "private"."track_releases"
   ADD COLUMN "track_key" private.track_key NOT NULL;
@@ -2901,8 +3021,12 @@ begin
           v_claim := v_claim || jsonb_build_object('managed_profile_id', v_candidate.profile_id);
         end if;
       elsif p_operation_kind = 'provision_instance' then
-        select to_jsonb(result) into v_claim
-        from private.claim_task_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result;
+        -- Reclaims use the same immutable service even after the offering advances.
+        select to_jsonb(result) || jsonb_strip_nulls(jsonb_build_object('service', mapping.service))
+        into v_claim
+        from private.claim_task_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result
+        join private.task_generations as generation using (generation_id)
+        join private.track_release_tasks as mapping using (track_release_id, task_definition_id, task_version_id);
       else
         select to_jsonb(result) into v_claim
         from private.claim_task_instance_cleanup(v_candidate.id, p_process_generation, p_lease_seconds) as result;
@@ -5115,7 +5239,7 @@ begin
   select 1, generation.generation_id, task.task_key::text,
     version.task_version::text, generation.backend::text,
     case when v_host.worker_kind = 'artifact_builder' then release.artifact_ref end,
-    case when v_host.worker_kind = 'artifact_builder' then release.track_release_digest end,
+    source.digest,
     case when v_host.worker_kind = 'instance_worker' then image.image_ref end,
     case when v_host.worker_kind = 'instance_worker' then image.image_digest end,
     task.track_key::text
@@ -5123,11 +5247,15 @@ begin
   join private.tasks as task on task.id = generation.task_id
   join private.task_versions as version on version.id = generation.task_version_id
   join private.track_releases as release on release.id = generation.track_release_id
+  left join lateral (
+    select private.worker_release_source(v_host.worker_host_id, generation.track_release_id) as digest
+    where v_host.worker_kind = 'artifact_builder'
+  ) as source on true
   left join private.task_instance_images as image on image.generation_id = generation.generation_id
   where generation.generation_id = v_operation.generation_id
     and generation.slot = 'pending' and generation.status = 'pending'
     and (v_host.worker_kind <> 'artifact_builder'
-      or (private.worker_builds_release(v_host.worker_host_id, generation.track_release_id)
+      or (source.digest is not null
         and not exists (select 1 from private.managed_participants m
           where m.profile_id = generation.profile_id and m.deadline <= clock_timestamp())))
     and (
@@ -6114,25 +6242,26 @@ declare
   v_override jsonb := coalesce(p_override, '{}'::jsonb);
   v_revision integer;
   v_enabled boolean := true;
-  v_max_concurrent integer := 1;
-  v_refill_tokens integer := 6;
+  v_rate_limit_enabled boolean := true;
+  v_max_concurrent integer := 8;
+  v_refill_tokens integer := 60;
   v_refill_period integer := 60;
-  v_bucket_capacity integer := 3;
-  v_hour_limit integer := 60;
+  v_bucket_capacity integer := 60;
+  v_hour_limit integer := 1000;
   v_duration integer := 300;
   v_idle integer := 120;
   v_input bigint := 1048576;
   v_output bigint := 8388608;
-  v_cooldown_initial integer := 30;
-  v_cooldown_second integer := 120;
-  v_cooldown_max integer := 600;
-  v_strike_decay integer := 3600;
+  v_cooldown_initial integer := 5;
+  v_cooldown_second integer := 15;
+  v_cooldown_max integer := 60;
+  v_strike_decay integer := 300;
 begin
   if p_task_id is null
     or not private.jsonb_matches_object_shape(
       v_override,
       '{}'::jsonb,
-      '{"enabled":"boolean","max_concurrent_sessions":"number","refill_tokens":"number","refill_period_seconds":"number","bucket_capacity":"number","rolling_hour_limit":"number","session_duration_seconds":"number","idle_timeout_seconds":"number","max_input_bytes":"number","max_output_bytes":"number","cooldown_initial_seconds":"number","cooldown_second_seconds":"number","cooldown_max_seconds":"number","strike_decay_seconds":"number"}'::jsonb
+      '{"enabled":"boolean","rate_limit_enabled":"boolean","max_concurrent_sessions":"number","refill_tokens":"number","refill_period_seconds":"number","bucket_capacity":"number","rolling_hour_limit":"number","session_duration_seconds":"number","idle_timeout_seconds":"number","max_input_bytes":"number","max_output_bytes":"number","cooldown_initial_seconds":"number","cooldown_second_seconds":"number","cooldown_max_seconds":"number","strike_decay_seconds":"number"}'::jsonb
     )
     or exists (
       select 1
@@ -6146,6 +6275,7 @@ begin
 
   begin
     v_enabled := coalesce((v_override->>'enabled')::boolean, v_enabled);
+    v_rate_limit_enabled := coalesce((v_override->>'rate_limit_enabled')::boolean, v_rate_limit_enabled);
     v_max_concurrent := coalesce((v_override->>'max_concurrent_sessions')::integer, v_max_concurrent);
     v_refill_tokens := coalesce((v_override->>'refill_tokens')::integer, v_refill_tokens);
     v_refill_period := coalesce((v_override->>'refill_period_seconds')::integer, v_refill_period);
@@ -6195,6 +6325,7 @@ begin
   from private.task_ingress_policies as policy
   where policy.task_id = p_task_id
     and policy.enabled = v_enabled
+    and policy.rate_limit_enabled = v_rate_limit_enabled
     and policy.max_concurrent_sessions = v_max_concurrent
     and policy.refill_tokens = v_refill_tokens
     and policy.refill_period_seconds = v_refill_period
@@ -6216,13 +6347,13 @@ begin
     from private.task_ingress_policies as policy
     where policy.task_id = p_task_id;
     insert into private.task_ingress_policies (
-      task_id, revision, enabled, max_concurrent_sessions,
+      task_id, revision, enabled, rate_limit_enabled, max_concurrent_sessions,
       refill_tokens, refill_period_seconds, bucket_capacity, rolling_hour_limit,
       session_duration_seconds, idle_timeout_seconds, max_input_bytes, max_output_bytes,
       cooldown_initial_seconds, cooldown_second_seconds, cooldown_max_seconds,
       strike_decay_seconds
     ) values (
-      p_task_id, v_revision, v_enabled, v_max_concurrent,
+      p_task_id, v_revision, v_enabled, v_rate_limit_enabled, v_max_concurrent,
       v_refill_tokens, v_refill_period, v_bucket_capacity, v_hour_limit,
       v_duration, v_idle, v_input, v_output,
       v_cooldown_initial, v_cooldown_second, v_cooldown_max, v_strike_decay
@@ -6273,7 +6404,7 @@ begin
   if exists (select 1 from jsonb_array_elements(p_tasks) as item(value)
     where not private.jsonb_matches_object_shape(item.value,
       '{"task_key":"string","task_version":"string","backend":"string","category_key":"string","points":"object","stages":"array"}',
-      '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string","ingress_policy":"object"}'))
+      '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string","ingress_policy":"object","service":"object"}'))
     or (select count(*) <> count(distinct value->>'task_key') from jsonb_array_elements(p_tasks)) then
     raise sqlstate 'PT400' using message = 'invalid_task_publication';
   end if;
@@ -6334,8 +6465,9 @@ begin
       <> jsonb_array_length(v_item->'stages') then
       raise sqlstate 'PT409' using message = 'task_stage_set_mismatch';
     end if;
-    v_mapping := v_mapping || jsonb_build_object('task_key', v_item->>'task_key',
-      'task_version', v_item->>'task_version');
+    v_mapping := v_mapping || (jsonb_build_object('task_key', v_item->>'task_key',
+      'task_version', v_item->>'task_version') || case when v_item ? 'service'
+        then jsonb_build_object('service', v_item->'service') else '{}'::jsonb end);
     v_offering_tasks := v_offering_tasks || jsonb_build_object('task_key', v_item->>'task_key',
       'category_key', v_item->>'category_key', 'submission_deadline', v_item->>'submission_deadline',
       'ingress_policy', coalesce(nullif(v_item->'ingress_policy', 'null'::jsonb), '{}'::jsonb));
@@ -6370,7 +6502,6 @@ declare
   v_task_version private.task_semver;
   v_definition_id uuid;
   v_version_id uuid;
-  v_existing_version_id uuid;
   v_points_numerator integer;
   v_total_weight bigint;
   v_inserted integer := 0;
@@ -6405,7 +6536,8 @@ begin
     from pg_catalog.jsonb_array_elements(p_tasks) as item(value)
     order by value->>'task_key'
   loop
-    if v_item->>'task_key' is null or v_item->>'task_version' is null then
+    if not private.jsonb_matches_object_shape(v_item,
+      '{"task_key":"string","task_version":"string"}', '{"service":"object"}') then
       raise sqlstate 'PT400' using message = 'invalid_release_task_publication';
     end if;
 
@@ -6450,30 +6582,30 @@ begin
       track_key,
       task_definition_id,
       task_version_id,
-      task_key
+      task_key,
+      service
     )
     values (
       p_track_release_id,
       v_track_key,
       v_definition_id,
       v_version_id,
-      v_task_key
+      v_task_key,
+      v_item->'service'
     )
-    on conflict (track_release_id, task_key) do nothing
-    returning task_version_id into v_existing_version_id;
+    on conflict (track_release_id, task_key) do nothing;
 
-    if v_existing_version_id is null then
-      select release_task.task_version_id
-      into strict v_existing_version_id
+    if found then
+      v_inserted := v_inserted + 1;
+    elsif not exists (
+      select 1
       from private.track_release_tasks as release_task
       where release_task.track_release_id = p_track_release_id
-        and release_task.task_key = v_task_key;
-
-      if v_existing_version_id <> v_version_id then
-        raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
-      end if;
-    else
-      v_inserted := v_inserted + 1;
+        and release_task.task_key = v_task_key
+        and release_task.task_version_id = v_version_id
+        and release_task.service is not distinct from v_item->'service'
+    ) then
+      raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
     end if;
   end loop;
 
@@ -6576,6 +6708,70 @@ end
 $function$;
 
 ALTER FUNCTION "private"."range_activity"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_activity_events (
+  p_credential text,
+  p_body       jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_operator private.range_operators := private.range_operator(p_credential);
+  v_run uuid := (p_body->>'run_id')::uuid;
+  v_after bigint;
+  v_before bigint;
+  v_page jsonb;
+  v_cursor bigint;
+begin
+  if p_body ? 'after' and (
+    jsonb_typeof(p_body->'after') <> 'number'
+    or not private.range_trace_count(p_body->'after')) then
+    raise sqlstate 'PT400' using message = 'invalid_activity_query';
+  end if;
+  if p_body ? 'before' and (
+    jsonb_typeof(p_body->'before') <> 'number'
+    or not private.range_trace_count(p_body->'before')) then
+    raise sqlstate 'PT400' using message = 'invalid_activity_query';
+  end if;
+  if p_body ? 'after' and p_body ? 'before' then
+    raise sqlstate 'PT400' using message = 'invalid_activity_query';
+  end if;
+  v_after := (p_body->>'after')::bigint;
+  v_before := (p_body->>'before')::bigint;
+  perform private.range_run_release(v_operator, p_body - 'after' - 'before');
+  if v_before is not null then
+    with page as (
+      select e.sequence, e.payload from private.range_activity_events e
+      where e.run_id = v_run and e.sequence < v_before
+      order by e.sequence desc limit 100
+    )
+    select coalesce(jsonb_agg(p.payload order by p.sequence), '[]'::jsonb), min(p.sequence)
+    into v_page, v_cursor from page p;
+    if v_cursor is not null and exists (
+      select 1 from private.range_activity_events e
+      where e.run_id = v_run and e.sequence < v_cursor
+    ) then
+      return jsonb_build_object('events', v_page, 'next_after', null,
+        'next_before', v_cursor);
+    end if;
+    return jsonb_build_object('events', v_page, 'next_after', null);
+  end if;
+  v_after := coalesce(v_after, 0);
+  with page as (
+    select e.sequence, e.payload from private.range_activity_events e
+    where e.run_id = v_run and e.sequence > v_after
+    order by e.sequence limit 100
+  )
+  select coalesce(jsonb_agg(p.payload order by p.sequence), '[]'::jsonb), max(p.sequence)
+  into v_page, v_after from page p;
+  return jsonb_build_object('events', v_page, 'next_after', v_after);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_activity_events"(text, jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_agent (
   p_credential text,
@@ -6691,7 +6887,7 @@ begin
     and t.offering_id = p_release.offering_id and t.track_release_id = p_release.release_id
     and t.availability = 'enabled';
   if not found then raise sqlstate 'PT404' using message = 'task_not_found'; end if;
-  if not private.range_manifest_registered(p_manifest.digest, p_manifest.track_key) then
+  if not private.range_release_registered(p_release.release_id) then
     raise sqlstate 'PT409' using message = 'builder_registration_required';
   end if;
   if not exists (
@@ -6715,6 +6911,39 @@ end
 $function$;
 
 ALTER FUNCTION "private"."range_begin_run"(uuid, private.range_releases, private.range_manifests, jsonb, integer) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_builder_history (
+  p_process_generation uuid,
+  p_after              uuid
+)
+  RETURNS TABLE (
+    release_id      uuid,
+    track_key       text,
+    source_revision text,
+    manifest_digest text,
+    task_digests    jsonb
+  )
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts;
+begin
+  if p_process_generation is null then
+    raise sqlstate 'PT400' using message = 'worker_process_generation_required';
+  end if;
+  v_host := private.require_worker_host('artifact_builder', p_process_generation);
+  return query
+    select src.* from private.range_builder_git_sources src
+    where (p_after is null or src.release_id > p_after)
+      and not private.worker_builds_release(v_host.worker_host_id, src.release_id)
+    order by src.release_id limit 8;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_builder_history"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_cancel (
   p_credential text,
@@ -6793,11 +7022,233 @@ CREATE OR REPLACE FUNCTION private.range_change_entitlement()
   AS $function$
 begin
   new.entitlement_version := old.entitlement_version + 1;
+  new.entitlement_changed_at := clock_timestamp();
   return new;
 end
 $function$;
 
 ALTER FUNCTION "private"."range_change_entitlement"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_compatible_list (
+  p_owner uuid
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  perform private.range_require_provider_owner(p_owner);
+  return (
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'profile', profile, 'name', name, 'base_url', base_url, 'revision', revision,
+      'models', models, 'efforts', efforts
+    ) || jsonb_strip_nulls(jsonb_build_object(
+      'connection', nullif(connection, '{}'::jsonb),
+      'header_names', nullif(header_names, '[]'::jsonb),
+      'model_defaults', nullif(model_defaults, '{}'::jsonb)
+    )) order by profile), '[]'::jsonb)
+    from private.range_compatible_endpoints
+    where user_id = p_owner and database_login_role = session_user and revision is not null
+  );
+end
+$function$;
+
+ALTER FUNCTION "private"."range_compatible_list"(uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_compatible_remove (
+  p_owner             uuid,
+  p_profile           text,
+  p_expected_revision uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_previous text;
+begin
+  perform pg_advisory_xact_lock(hashtextextended('range-compatible:' || p_owner, 0));
+  v_previous := private.range_provider_read(p_owner, 'compatible-' || p_profile);
+  if not exists (
+    select from private.range_compatible_endpoints where user_id = p_owner
+      and database_login_role = session_user and profile = p_profile and revision = p_expected_revision
+  ) then return false; end if;
+  if v_previous is null then raise no_data_found using message = 'range_provider_secret_missing'; end if;
+
+  -- Keep the Vault reference but erase the old credential. This marker cannot
+  -- authorize even an unauthenticated provider if a reader races removal.
+  if not private.range_provider_store(p_owner, 'compatible-' || p_profile, '{"removed":true}', v_previous)
+  then return false; end if;
+  update private.range_compatible_endpoints set revision = null, name = null, models = null, efforts = null,
+    connection = default, header_names = default, model_defaults = default
+  where user_id = p_owner and profile = p_profile;
+  return true;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_compatible_remove"(uuid, text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_compatible_save (
+  p_owner             uuid,
+  p_body              jsonb,
+  p_secret            text,
+  p_expected_revision uuid
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_profile text := p_body->>'profile';
+  v_base text := p_body->>'base_url';
+  v_efforts jsonb := coalesce(p_body->'efforts', '{}');
+  v_connection jsonb := coalesce(p_body->'connection', '{}');
+  v_header_names jsonb := coalesce(p_body->'header_names', '[]');
+  v_model_defaults jsonb := coalesce(p_body->'model_defaults', '{}');
+  v_model_pattern constant text := '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$';
+  v_header_pattern constant text := '^[a-z0-9][a-z0-9-]{0,63}$';
+  v_entry private.range_compatible_endpoints;
+  v_previous text;
+  v_credential jsonb;
+  v_headers jsonb;
+  v_active integer;
+  v_total integer;
+begin
+  if not private.jsonb_matches_object_shape(p_body,
+      '{"profile":"string","base_url":"string","name":"string","models":"array"}',
+      '{"efforts":"object","connection":"object","header_names":"array","model_defaults":"object"}')
+    or octet_length(p_body::text) > 524288
+    or jsonb_typeof(v_efforts) <> 'object'
+    or jsonb_typeof(v_model_defaults) <> 'object'
+    or not private.jsonb_matches_object_shape(v_connection, '{}', '{"org_id":"string","project_id":"string"}')
+    or (v_connection->>'org_id') collate "C" !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+    or (v_connection->>'project_id') collate "C" !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+    or not private.range_compatible_tokens(v_header_names, 16, v_header_pattern)
+    or octet_length(v_base) > 512
+    or v_base collate "C" !~ '^https?://([a-z0-9._-]+|\[[a-f0-9:]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$'
+    or (p_body->>'name') collate "C" !~ '^[A-Za-z0-9+._()-]([A-Za-z0-9 +._()-]{0,126}[A-Za-z0-9+._()-])?$'
+  then raise invalid_parameter_value using message = 'invalid_range_endpoint'; end if;
+
+  if not private.range_compatible_tokens(p_body->'models', 256, v_model_pattern)
+    or (select count(*) from jsonb_object_keys(v_efforts)) > 256
+    or (select count(*) from jsonb_object_keys(v_model_defaults)) > 256
+    or exists (
+      select from jsonb_each(v_efforts) where key collate "C" !~ v_model_pattern
+        or not private.range_compatible_tokens(value, 16, '^[a-z0-9][a-z0-9_-]{0,31}$')
+    )
+    or exists (
+      select from jsonb_each(v_model_defaults)
+      where key collate "C" !~ v_model_pattern or jsonb_typeof(value) <> 'object'
+    )
+  then raise invalid_parameter_value using message = 'invalid_range_endpoint'; end if;
+
+  -- Never let a malformed secret appear in a cast error or in endpoint data.
+  if p_secret is not null then
+    if octet_length(p_secret) > 16384 or not pg_input_is_valid(p_secret, 'jsonb') then
+      raise invalid_parameter_value using message = 'invalid_range_endpoint_credential';
+    end if;
+    v_credential := p_secret::jsonb;
+    v_headers := coalesce(v_credential->'headers', '{}');
+    if not private.jsonb_matches_object_shape(v_credential, '{"base_url":"string"}',
+        '{"api_key":"string","headers":"object"}')
+      or not v_credential ? 'api_key'
+      or jsonb_typeof(v_headers) <> 'object'
+      or (v_credential->>'base_url') collate "C" <> v_base
+      or octet_length(v_credential->>'api_key') not between 1 and 4096
+      or (v_credential->>'api_key') collate "C" ~ '[^!-~]'
+    then raise invalid_parameter_value using message = 'invalid_range_endpoint_credential'; end if;
+
+    if v_header_names is distinct from (
+      select coalesce(jsonb_agg(key order by key collate "C"), '[]'::jsonb) from jsonb_object_keys(v_headers) key
+    ) or exists (
+      select from jsonb_each(v_headers)
+      where jsonb_typeof(value) <> 'string' or octet_length(value#>>'{}') not between 1 and 2048
+        or (value#>>'{}') collate "C" ~ '[^ -~]'
+    ) then raise invalid_parameter_value using message = 'invalid_range_endpoint_credential'; end if;
+  end if;
+
+  -- Serialize the quota and initial profile binding across all of this owner's
+  -- logins. The Vault writer also serializes first use of a database login.
+  perform pg_advisory_xact_lock(hashtextextended('range-compatible:' || p_owner, 0));
+  v_previous := private.range_provider_read(p_owner, 'compatible-' || v_profile);
+  select * into v_entry from private.range_compatible_endpoints
+  where user_id = p_owner and profile = v_profile;
+  if v_entry.revision is distinct from p_expected_revision
+    or v_entry.database_login_role <> session_user or v_entry.base_url <> v_base
+    or (v_entry.revision is null and p_secret is null)
+    or (p_secret is null and v_entry.header_names <> v_header_names)
+  then return false; end if;
+
+  if v_entry.revision is null then
+    select count(revision), count(*) into v_active, v_total
+    from private.range_compatible_endpoints where user_id = p_owner;
+    if v_active >= 8 or (v_entry.profile is null and v_total >= 4096) then return false; end if;
+  end if;
+
+  if v_entry.profile is not null and v_previous is null then
+    raise no_data_found using message = 'range_provider_secret_missing';
+  end if;
+  -- Legacy Vault entries predate the metadata table. Reserve the profile
+  -- across logins without reading any other login's credential. Only the
+  -- original login may adopt it, and only at its original destination.
+  if v_entry.profile is null then
+    if exists (
+      select from private.range_provider_owners b
+      join private.range_provider_secrets s using (database_login_role)
+      where b.user_id = p_owner and b.database_login_role <> session_user
+        and s.provider = 'compatible-' || v_profile
+    ) then return false; end if;
+    if v_previous is not null then
+      if not pg_input_is_valid(v_previous, 'jsonb') then return false; end if;
+      if (v_previous::jsonb->>'base_url') collate "C" is distinct from v_base then return false; end if;
+    end if;
+  end if;
+  if p_secret is not null and not private.range_provider_store(
+    p_owner, 'compatible-' || v_profile, p_secret, v_previous
+  ) then return false; end if;
+
+  insert into private.range_compatible_endpoints
+    (user_id, profile, database_login_role, base_url, revision, name, models, efforts,
+      connection, header_names, model_defaults)
+  values (p_owner, v_profile, session_user, v_base, gen_random_uuid(), p_body->>'name', p_body->'models', v_efforts,
+    v_connection, v_header_names, v_model_defaults)
+  on conflict (user_id, profile) do update set
+    revision = excluded.revision, name = excluded.name, models = excluded.models, efforts = excluded.efforts,
+    connection = excluded.connection, header_names = excluded.header_names, model_defaults = excluded.model_defaults;
+  return true;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_compatible_save"(uuid, jsonb, text, uuid) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_compatible_tokens (
+  p_values  jsonb,
+  p_limit   integer,
+  p_pattern text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+         CASE
+             WHEN (jsonb_typeof(p_values) = 'array'::text) THEN ((jsonb_array_length(p_values) <= p_limit) AND (( SELECT count(DISTINCT jsonb_array_elements.value) AS count
+                FROM jsonb_array_elements(range_compatible_tokens.p_values) jsonb_array_elements(VALUE)) = jsonb_array_length(p_values)) AND (NOT (EXISTS ( SELECT
+                FROM jsonb_array_elements(range_compatible_tokens.p_values) jsonb_array_elements(VALUE)
+               WHERE
+                 ((jsonb_typeof(jsonb_array_elements.value) <> 'string'::text) OR (((jsonb_array_elements.value #>> '{}'::text[]) COLLATE "C") !~
+                 range_compatible_tokens.p_pattern))))))
+             ELSE false
+         END
+  AS "case";
+END;
+
+ALTER FUNCTION "private"."range_compatible_tokens"(jsonb, integer, text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_disable_agent (
   p_credential text,
@@ -7023,11 +7474,27 @@ begin
       select from jsonb_array_elements(v_configs)
       where not private.jsonb_matches_object_shape(value,
         '{"provider":"string","model":"string","harness":"string","repetitions":"number","timeout_seconds":"number"}',
-        '{"effort":"string"}')
+        '{"effort":"string","tool_calling":"string","tools":"array","iteration_limit":"number","show_time_remaining":"boolean","show_stage_count":"boolean"}')
         or value->>'provider' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
         or value->>'harness' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
         or value->>'model' !~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
         or (value ? 'effort' and coalesce(value->>'effort', '') !~ '^[a-z0-9][a-z0-9_-]{0,31}$')
+        or (value ? 'tool_calling' and coalesce(value->>'tool_calling', '') not in ('openai_chat'))
+        or (value ? 'tools' and (
+          jsonb_typeof(value->'tools') is distinct from 'array'
+          or jsonb_array_length(value->'tools') not between 1 and 8
+          or exists (
+            select from jsonb_array_elements(value->'tools') tool
+            where jsonb_typeof(tool) <> 'string'
+              or tool #>> '{}' not in ('http', 'shell')
+          )
+          or (select count(distinct tool) from jsonb_array_elements_text(value->'tools') tool)
+            <> jsonb_array_length(value->'tools')))
+        or (value ? 'iteration_limit' and (
+          not private.jsonb_is_nonnegative_integer(value->'iteration_limit')
+          or value->'iteration_limit' not between '1'::jsonb and '1000000'::jsonb))
+        or (value ? 'show_time_remaining' and value->'show_time_remaining' not in ('true'::jsonb, 'false'::jsonb))
+        or (value ? 'show_stage_count' and value->'show_stage_count' not in ('true'::jsonb, 'false'::jsonb))
         or not private.jsonb_is_nonnegative_integer(value->'repetitions')
         or value->'repetitions' not between '1'::jsonb and '20'::jsonb
         or not private.jsonb_is_nonnegative_integer(value->'timeout_seconds')
@@ -7060,6 +7527,44 @@ $function$;
 
 ALTER FUNCTION "private"."range_evaluation_create"(text, jsonb) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.range_evaluation_delete (
+  p_credential text,
+  p_body       jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_operator private.range_operators := private.range_operator(p_credential);
+  v_id uuid := private.range_owned_evaluation(v_operator, p_body);
+  v_runs uuid[];
+begin
+  perform 1 from private.range_evaluations where evaluation_id = v_id for update;
+  if not found then raise sqlstate 'PT404' using message = 'evaluation_not_found'; end if;
+  select coalesce(array_agg(t.run_id), array[]::uuid[]) into v_runs
+  from private.range_evaluation_trials t
+  where t.evaluation_id = v_id and t.run_id is not null;
+  if exists (
+    select from private.range_runs r where r.run_id = any(v_runs) and r.status = 'running'
+  ) then raise sqlstate 'PT409' using message = 'evaluation_active'; end if;
+  delete from private.range_requests q where q.run_id = any(v_runs);
+  delete from private.range_snapshots s where s.run_id = any(v_runs);
+  delete from private.range_activity_events a where a.run_id = any(v_runs);
+  delete from private.range_stream_events e where e.run_id = any(v_runs);
+  delete from private.range_operator_starts o where o.run_id = any(v_runs);
+  delete from private.range_evaluation_trials t where t.evaluation_id = v_id;
+  delete from private.range_runs r where r.run_id = any(v_runs);
+  delete from private.range_evaluations e where e.evaluation_id = v_id;
+  insert into private.range_audit (action, actor_id, resource_id)
+  values ('evaluation_delete', v_operator.user_id, v_id);
+  return jsonb_build_object('evaluation_id', v_id);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_evaluation_delete"(text, jsonb) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.range_evaluation_get (
   p_credential text,
   p_body       jsonb
@@ -7081,6 +7586,9 @@ begin
         'task_id', t.task_id, 'task_key', a.task_key, 'run_id', t.run_id,
         'status', coalesce(private.range_run_status(r),
           case when e.cancelled_at is null then 'queued' else 'cancelled' end),
+        'reason', case when r.run_id is null then
+          case when e.cancelled_at is not null then 'Evaluation cancelled' else null end
+          else private.range_run_reason(r) end,
         'points', case when t.run_id is not null then private.range_awarded_points(r.profile_id, t.task_id) end,
         'max_points', v.points_numerator,
         'elapsed_ms', private.range_duration_ms(r.started_at,
@@ -7127,15 +7635,21 @@ begin
     and private.range_key_can_access_run(r.run_id, v_key.key_id)
     and e.user_id = (p_body->>'owner_id')::uuid and e.cancelled_at is null
     and o.enabled and l.auth_user_id = e.user_id and s.status = 'active' and s.role in ('owner', 'staff')
-    and t.inference_requested_at is null
     and e.configurations->t.configuration_index->>'provider' like 'compatible-_%'
   for update of r for share of s;
   if found then
     v_trial := private.range_live_trial(v_key.agent_id, v_run);
     if v_trial is not null then
-      update private.range_evaluation_trials set inference_requested_at = clock_timestamp() where run_id = v_run;
-      insert into private.range_audit (action, actor_id, resource_id)
-      values ('evaluation_inference', v_key.key_id, v_run);
+      update private.range_evaluation_trials
+      set inference_requests = inference_requests + 1,
+        inference_requested_at = coalesce(inference_requested_at, clock_timestamp())
+      where run_id = v_run;
+      if not found then
+        v_trial := null;
+      else
+        insert into private.range_audit (action, actor_id, resource_id)
+        values ('evaluation_inference', v_key.key_id, v_run);
+      end if;
     end if;
   end if;
   return jsonb_build_object('trial', v_trial);
@@ -7404,7 +7918,8 @@ declare
   v_contract jsonb;
 begin
   if not private.jsonb_matches_object_shape(p_task,
-    '{"key":"string","digest":"string","points":"number","stages":"array"}') then
+    '{"key":"string","digest":"string","points":"number","stages":"array"}',
+    '{"service":"object"}') then
     raise sqlstate 'PT400' using message = 'invalid_http_task';
   end if;
   if jsonb_array_length(p_task->'stages') not between 1 and 64 or exists (
@@ -7418,6 +7933,9 @@ begin
     'points', jsonb_build_object('numerator', p_task->'points', 'denominator', 1),
     'stages', jsonb_agg(private.range_http_stage(value->>'id', value->'weight') order by ordinality))
   into v_contract from jsonb_array_elements(p_task->'stages') with ordinality;
+  if p_task ? 'service' then
+    v_contract := v_contract || jsonb_build_object('service', p_task->'service');
+  end if;
   if private.range_valid_http_task(v_contract) is not true then
     raise sqlstate 'PT400' using message = 'invalid_http_task';
   end if;
@@ -7563,21 +8081,15 @@ CREATE OR REPLACE FUNCTION private.range_login (
   SET search_path TO ''
   AS $function$
 declare
-  v_user_id uuid := (p_body->>'user_id')::uuid;
+  v_session jsonb;
+  v_user_id uuid;
 begin
-  if p_credential !~ '^rs_[0-9a-f]{64}$' then
-    raise sqlstate 'PT400' using message = 'invalid_session';
-  end if;
-  delete from private.range_sessions where verifier = private.range_hash(p_body->>'previous_token');
-  insert into private.range_sessions (verifier, user_id, session_id, factor_id, password_version, entitlement_version)
-  select private.range_hash(p_credential), s.user_id, s.session_id, s.factor_id, s.password_version, o.entitlement_version
-  from private.range_verified_sessions s
-  join private.range_operators o using (user_id)
-  where s.user_id = v_user_id and o.enabled
-    and s.session_id = (p_body->>'session_id')::uuid and s.factor_id = (p_body->>'factor_id')::uuid;
-  if not found then raise sqlstate 'PT403' using message = 'operator_required'; end if;
+  v_session := private.range_session(p_credential, p_body);
+  v_user_id := (v_session->>'user_id')::uuid;
   insert into private.range_audit (action, actor_id, resource_id) values ('login', v_user_id, v_user_id);
-  return private.range_session(p_credential, '{}'::jsonb);
+  return v_session;
+exception when sqlstate 'PT401' then
+  raise sqlstate 'PT403' using message = 'operator_required';
 end
 $function$;
 
@@ -7595,12 +8107,12 @@ CREATE OR REPLACE FUNCTION private.range_logout (
 declare
   v_user_id uuid;
 begin
-  if p_body <> '{}'::jsonb then raise sqlstate 'PT400' using message = 'invalid_logout'; end if;
-  delete from private.range_sessions where verifier = private.range_hash(p_credential)
-  returning user_id into v_user_id;
-  if found then
-    insert into private.range_audit (action, actor_id, resource_id) values ('logout', v_user_id, v_user_id);
+  if p_body is distinct from '{}'::jsonb or not pg_input_is_valid(p_credential, 'uuid') then
+    raise sqlstate 'PT400' using message = 'invalid_logout';
   end if;
+  select user_id into v_user_id from private.range_operators where user_id = p_credential::uuid;
+  if not found then raise sqlstate 'PT403' using message = 'operator_required'; end if;
+  insert into private.range_audit (action, actor_id, resource_id) values ('logout', v_user_id, v_user_id);
   return jsonb_build_object('logged_out', true);
 end
 $function$;
@@ -7702,7 +8214,7 @@ begin
     end if;
   end if;
   if (select count(*) from private.range_audit
-      where actor_id = v_key.key_id and action <> 'admit'
+      where actor_id = v_key.key_id and action not in ('admit', 'evaluation_inference')
         and occurred_at > statement_timestamp() - interval '1 minute') >= 120 then
     raise sqlstate 'PT429' using message = 'mutation_limit';
   end if;
@@ -7757,10 +8269,19 @@ begin
       if coalesce(p_body->>'outcome', '') not in ('completed', 'cancelled') then
         raise sqlstate 'PT400' using message = 'invalid_outcome';
       end if;
+      if p_body ? 'reason' and (
+        jsonb_typeof(p_body->'reason') <> 'string'
+        or p_body->>'reason' is null
+        or btrim(p_body->>'reason') <> p_body->>'reason'
+        or char_length(p_body->>'reason') not between 1 and 2000
+      ) then raise sqlstate 'PT400' using message = 'invalid_reason'; end if;
       if p_body->>'outcome' = 'completed' and v_snapshot is null then
         raise sqlstate 'PT400' using message = 'final_snapshot_required';
       end if;
       perform private.range_finish(v_run, p_body->>'outcome', v_key.key_id);
+      if p_body ? 'reason' then
+        update private.range_runs set close_reason = p_body->>'reason' where run_id = v_run.run_id;
+      end if;
       v_result := jsonb_build_object('status', p_body->>'outcome');
     else raise sqlstate 'PT400' using message = 'invalid_operation';
   end case;
@@ -7841,32 +8362,6 @@ end
 $function$;
 
 ALTER FUNCTION "private"."range_new_key"(private.range_operators, uuid, jsonb, text) OWNER TO "ainigma_function_owner";
-
-CREATE OR REPLACE FUNCTION private.range_operator (
-  p_credential text
-)
-  RETURNS private.range_operators
-  LANGUAGE plpgsql
-  SET search_path TO ''
-  AS $function$
-declare
-  v_operator private.range_operators;
-begin
-  update private.range_sessions s set last_seen = clock_timestamp()
-  from private.range_verified_sessions live, private.range_operators o
-  where s.verifier = private.range_hash(p_credential)
-    and s.last_seen > clock_timestamp() - interval '30 minutes'
-    and s.created_at > clock_timestamp() - interval '8 hours'
-    and (live.session_id, live.user_id, live.factor_id, live.password_version) =
-        (s.session_id, s.user_id, s.factor_id, s.password_version)
-    and o.user_id = s.user_id and o.enabled and o.entitlement_version = s.entitlement_version
-  returning o.* into v_operator;
-  if not found then raise sqlstate 'PT401' using message = 'session_required'; end if;
-  return v_operator;
-end
-$function$;
-
-ALTER FUNCTION "private"."range_operator"(text) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_operator_start (
   p_credential text,
@@ -7956,38 +8451,13 @@ CREATE OR REPLACE FUNCTION private.range_provider_id (
   STABLE
   SET search_path TO ''
   AS $function$
-declare
-  v_owner uuid;
-  v_id uuid;
 begin
   if p_provider is null or p_provider collate "C" !~ '^(chatgpt|compatible-[a-z0-9][a-z0-9._-]{0,31})$' then
     raise invalid_parameter_value using message = 'invalid_range_provider';
   end if;
-
-  -- Refuse the default platform grants or later drift until the Vault owner
-  -- reconciles access. The installer and the Vault owner administer Vault.
-  if exists (
-    select from pg_roles
-    where (rolname in ('anon', 'authenticated', 'service_role')
-      or (rolname like 'ainigma\_%' and rolname <> 'ainigma_function_owner')
-      or (rolname = session_user and rolname not in ('postgres', 'supabase_admin')))
-      and has_schema_privilege(oid, 'vault', 'USAGE')
-  ) then
-    raise insufficient_privilege using message = 'range_provider_vault_access_unsafe';
-  end if;
-
-  select b.user_id, s.vault_secret_id into v_owner, v_id
-  from private.range_operators o
-  left join private.range_provider_owners b on b.database_login_role = session_user
-  left join private.range_provider_secrets s on s.database_login_role = b.database_login_role
-    and b.user_id = o.user_id and s.provider = p_provider
-  where o.user_id = p_owner and o.enabled;
-  if not found or (v_owner is not null and v_owner <> p_owner)
-    or not pg_has_role(session_user, 'ainigma_range_api', 'SET')
-  then
-    raise insufficient_privilege using message = 'range_provider_owner_required';
-  end if;
-  return v_id;
+  perform private.range_require_provider_owner(p_owner);
+  return (select vault_secret_id from private.range_provider_secrets
+    where database_login_role = session_user and provider = p_provider);
 end
 $function$;
 
@@ -8016,7 +8486,7 @@ $function$;
 
 ALTER FUNCTION "private"."range_provider_read"(uuid, text) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.range_provider_write (
+CREATE OR REPLACE FUNCTION private.range_provider_store (
   p_owner    uuid,
   p_provider text,
   p_value    text,
@@ -8063,6 +8533,27 @@ begin
 end
 $function$;
 
+CREATE OR REPLACE FUNCTION private.range_provider_write (
+  p_owner    uuid,
+  p_provider text,
+  p_value    text,
+  p_expected text
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  if p_provider is distinct from 'chatgpt' then
+    raise invalid_parameter_value using message = 'invalid_range_provider';
+  end if;
+  return private.range_provider_store(p_owner, p_provider, p_value, p_expected);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_provider_write"(uuid, text, text, text) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.range_publish (
   p_credential text,
   p_body       jsonb
@@ -8074,6 +8565,27 @@ CREATE OR REPLACE FUNCTION private.range_publish (
   AS $function$
 declare
   v_operator private.range_operators := private.range_operator(p_credential);
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"manifest_digest":"string"}')
+    or not private.valid_sha256_hex(p_body->>'manifest_digest') then
+    raise sqlstate 'PT400' using message = 'invalid_manifest';
+  end if;
+  return private.range_publish_manifest(v_operator, p_body->>'manifest_digest', null);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_publish"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_publish_manifest (
+  p_operator      private.range_operators,
+  p_source_digest text,
+  p_task_keys     jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
   v_manifest private.range_manifests;
   v_existing private.range_manifests;
   v_versions bytea;
@@ -8083,11 +8595,29 @@ declare
   v_tasks jsonb;
 begin
   select * into v_manifest from private.range_manifests
-  where digest = p_body->>'manifest_digest' and private.managed_track_allowed(v_operator.track_key, track_key);
+  where digest = p_source_digest and private.managed_track_allowed(p_operator.track_key, track_key);
   if not found then raise sqlstate 'PT404' using message = 'manifest_not_found'; end if;
   -- Serialize publications, including approvals made at two different Git
   -- revisions. A replay always returns the original offering and task IDs.
   perform private.lock_offering_key(v_manifest.track_key, 'range-publication');
+  if p_task_keys is not null then
+    -- Inventory keys are unique. Matching every requested entry exactly once
+    -- rejects duplicates, non-string keys, aliases and foreign tasks together.
+    select jsonb_agg(value order by (value->>'task_key') collate "C") into v_tasks
+    from jsonb_array_elements(case when jsonb_typeof(v_manifest.task) = 'array'
+      then v_manifest.task else jsonb_build_array(v_manifest.task) end)
+    where p_task_keys ? (value->>'task_key');
+    if jsonb_array_length(v_tasks) is distinct from jsonb_array_length(p_task_keys) then
+      raise sqlstate 'PT400' using message = 'invalid_task_selection';
+    end if;
+    -- Full selections retain the original digest, task order and legacy policy.
+    if jsonb_typeof(v_manifest.task) = 'array' then
+      if jsonb_array_length(v_tasks) < jsonb_array_length(v_manifest.task) then
+        v_manifest := private.range_record_manifest(v_manifest.track_key, v_manifest.source_revision,
+          v_manifest.duration_seconds, v_tasks, (v_manifest.policy->>'ticket_ttl_seconds')::integer);
+      end if;
+    end if;
+  end if;
   v_versions := private.range_hash(private.range_versions(v_manifest.task, v_manifest.image_digest)::text);
   select m.* into v_existing from private.range_manifests m
   join private.range_releases r using (digest)
@@ -8109,21 +8639,29 @@ begin
   v_key := 'r' || v_manifest.digest;
   select * into v_release from private.range_releases where digest = v_manifest.digest;
   if not found then
-    if not private.range_manifest_registered(v_manifest.digest, v_manifest.track_key) then
+    if not private.range_manifest_registered(p_source_digest, v_manifest.track_key) then
       raise sqlstate 'PT409' using message = 'builder_registration_required';
     end if;
     perform private.register_track(v_manifest.track_key);
     v_release.release_id := private.register_track_release(v_manifest.track_key,
       v_manifest.source_revision, v_manifest.digest, v_manifest.image_ref);
+    perform private.range_link_release_sources(v_release.release_id, null);
+    if not private.range_release_registered(v_release.release_id) then
+      raise sqlstate 'PT409' using message = 'builder_registration_required';
+    end if;
     v_release.offering_id := private.provision_live_offering(v_key, v_manifest.track_key,
-      'Range ' || left(v_manifest.digest, 12), v_operator.user_id);
+      'Range ' || left(v_manifest.digest, 12), p_operator.user_id);
     perform private.pin_managed_offering(v_release.offering_id);
     select route_key into strict v_route from public.offerings where id = v_release.offering_id;
     -- Release policy can change without rebuilding the image. Keep the
     -- request budget and ticket lifetime in the approval digest only.
+    -- In a mixed release, a task without service retains its legacy version
+    -- digest even though a sibling now declares a different port or probe.
     select jsonb_agg(contract || jsonb_build_object('content_digest',
       encode(private.range_hash(jsonb_build_array(contract - 'ingress_policy', image_digest,
-        v_manifest.policy - 'ticket_ttl_seconds')::text), 'hex'))
+        case when not contract ? 'service' and not v_manifest.policy ? 'port'
+          then private.range_layer_policy((v_manifest.policy->>'ticket_ttl_seconds')::integer)
+          else v_manifest.policy end - 'ticket_ttl_seconds')::text), 'hex'))
       order by item_no)
     into v_tasks from private.range_manifest_items(v_manifest.task, v_manifest.image_digest);
     perform private.publish_task_release(v_route, v_release.release_id, v_tasks, null);
@@ -8132,9 +8670,9 @@ begin
     insert into private.range_releases (release_id, digest, offering_id, task_id)
     values (v_release.release_id, v_manifest.digest, v_release.offering_id, v_release.task_id);
     insert into private.range_audit (action, actor_id, resource_id)
-    values ('publish', v_operator.user_id, v_release.release_id);
+    values ('publish', p_operator.user_id, v_release.release_id);
   end if;
-  perform private.range_require_staff(v_operator.user_id, v_release.offering_id);
+  perform private.range_require_staff(p_operator.user_id, v_release.offering_id);
   select route_key into strict v_route from public.offerings where id = v_release.offering_id;
   select jsonb_agg(jsonb_build_object('task_id', t.id, 'task_key', t.task_key) order by item_no)
   into v_tasks from private.range_manifest_items(v_manifest.task, v_manifest.image_digest) m
@@ -8145,7 +8683,136 @@ begin
 end
 $function$;
 
-ALTER FUNCTION "private"."range_publish"(text, jsonb) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."range_publish_manifest"(private.range_operators, text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_publish_selection (
+  p_credential text,
+  p_body       jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_operator private.range_operators := private.range_operator(p_credential);
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"manifest_digest":"string","task_keys":"array"}')
+    or not private.valid_sha256_hex(p_body->>'manifest_digest') then
+    raise sqlstate 'PT400' using message = 'invalid_task_selection';
+  end if;
+  if jsonb_array_length(p_body->'task_keys') not between 1 and 64 then
+    raise sqlstate 'PT400' using message = 'invalid_task_selection';
+  end if;
+  return private.range_publish_manifest(v_operator, p_body->>'manifest_digest', p_body->'task_keys');
+end
+$function$;
+
+ALTER FUNCTION "private"."range_publish_selection"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_record_activity (
+  p_credential text,
+  p_body       jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_key private.range_keys := private.range_key(p_credential);
+  v_run private.range_runs;
+  v_event jsonb;
+  v_old private.range_activity_events;
+  v_sequence bigint;
+  v_max bigint;
+  v_count bigint := 0;
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"run_id":"string","events":"array"}')
+    or not pg_input_is_valid(p_body->>'run_id', 'uuid')
+    or jsonb_array_length(p_body->'events') not between 1 and 64
+  then raise sqlstate 'PT400' using message = 'invalid_activity'; end if;
+  select * into v_run from private.range_runs
+  where run_id = (p_body->>'run_id')::uuid and agent_id = v_key.agent_id for update;
+  if not found or not private.range_key_can_access_run(v_run.run_id, v_key.key_id) then
+    raise sqlstate 'PT404' using message = 'run_not_found';
+  end if;
+  select coalesce(max(sequence), 0) into v_max
+  from private.range_activity_events where run_id = v_run.run_id;
+  for v_event in select value from jsonb_array_elements(p_body->'events') loop
+    if not private.range_valid_activity_event(v_event) then
+      raise sqlstate 'PT400' using message = 'invalid_activity';
+    end if;
+    select * into v_old from private.range_activity_events
+    where run_id = v_run.run_id and event_id = v_event->>'event_id';
+    if found then
+      if v_old.payload is distinct from v_event then
+        raise sqlstate 'PT409' using message = 'activity_conflict';
+      end if;
+      continue;
+    end if;
+    v_sequence := (v_event->>'sequence')::bigint;
+    if exists (select 1 from private.range_activity_events
+      where run_id = v_run.run_id and sequence = v_sequence)
+      then raise sqlstate 'PT409' using message = 'activity_sequence'; end if;
+    if v_run.status <> 'running' or clock_timestamp() >= v_run.deadline_at then
+      raise sqlstate 'PT410' using message = 'run_closed';
+    end if;
+    if v_sequence <= v_max then
+      raise sqlstate 'PT409' using message = 'activity_sequence';
+    end if;
+    insert into private.range_activity_events (run_id, sequence, schema_version, captured_at,
+      session_id, event_id, kind, phase, payload)
+    values (v_run.run_id, v_sequence, 1, (v_event->>'captured_at')::timestamptz,
+      v_event->>'session_id', v_event->>'event_id', v_event->>'kind', v_event->>'phase', v_event);
+    v_max := v_sequence;
+    v_count := v_count + 1;
+  end loop;
+  return jsonb_build_object('accepted', v_count, 'sequence', v_max);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_record_activity"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_record_manifest (
+  p_track    text,
+  p_revision text,
+  p_duration integer,
+  p_tasks    jsonb,
+  p_ttl      integer
+)
+  RETURNS private.range_manifests
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_source text := private.range_source_digest(p_tasks);
+  v_ref text := 'source://sha256/' || v_source;
+  v_revision text := coalesce(p_revision, v_source);
+  v_policy jsonb := private.range_inventory_policy(p_ttl, p_tasks);
+  v_manifest private.range_manifests;
+begin
+  select m.* into v_manifest from private.range_manifests m
+  where m.track_key = p_track and m.image_ref = v_ref
+    and m.source_revision = v_revision
+    and m.duration_seconds = p_duration and m.policy = v_policy
+    and jsonb_typeof(m.task) = 'array'
+    and (select jsonb_agg(value order by (value->>'task_key') collate "C") from jsonb_array_elements(m.task))
+      = (select jsonb_agg(value order by (value->>'task_key') collate "C") from jsonb_array_elements(p_tasks))
+  order by m.digest limit 1;
+  if not found then
+    insert into private.range_manifests (digest, track_key, source_revision, image_digest,
+      image_ref, duration_seconds, task, policy)
+    values (encode(sha256(convert_to(jsonb_build_array(
+        p_track, v_revision, v_source, v_ref, p_duration, p_tasks, v_policy)::text, 'UTF8')), 'hex'),
+      p_track, v_revision, v_source, v_ref, p_duration, p_tasks, v_policy)
+    returning * into v_manifest;
+  end if;
+  return v_manifest;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_record_manifest"(text, text, integer, jsonb, integer) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_record_snapshot (
   p_run_id   uuid,
@@ -8208,6 +8875,75 @@ $function$;
 
 ALTER FUNCTION "private"."range_record_snapshot"(uuid, jsonb, boolean) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.range_record_stream (
+  p_credential text,
+  p_body       jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_key private.range_keys := private.range_key(p_credential);
+  v_run private.range_runs;
+  v_event jsonb;
+  v_old private.range_stream_events;
+  v_sequence bigint;
+  v_max bigint;
+  v_count bigint := 0;
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"run_id":"string","events":"array"}')
+    or not pg_input_is_valid(p_body->>'run_id', 'uuid')
+    or jsonb_array_length(p_body->'events') not between 1 and 32
+  then raise sqlstate 'PT400' using message = 'invalid_stream'; end if;
+  select * into v_run from private.range_runs
+  where run_id = (p_body->>'run_id')::uuid and agent_id = v_key.agent_id for update;
+  if not found or not private.range_key_can_access_run(v_run.run_id, v_key.key_id) then
+    raise sqlstate 'PT404' using message = 'run_not_found';
+  end if;
+  select coalesce(max(sequence), 0) into v_max
+  from private.range_stream_events where run_id = v_run.run_id;
+  for v_event in select value from jsonb_array_elements(p_body->'events') loop
+    if not private.range_valid_stream_event(v_event) then
+      raise sqlstate 'PT400' using message = 'invalid_stream';
+    end if;
+    v_sequence := (v_event->>'sequence')::bigint;
+    select * into v_old from private.range_stream_events
+    where run_id = v_run.run_id and sequence = v_sequence;
+    if found then
+      if (v_old.schema_version, v_old.captured_at, v_old.session_id, v_old.kind, v_old.iteration,
+          v_old.tool_call_id, v_old.tool_name, v_old.tool_code, v_old.outcome, v_old.text,
+          v_old.http_exchange)
+        is distinct from
+        (1, (v_event->>'captured_at')::timestamptz, v_event->>'session_id', v_event->>'kind',
+         (v_event->>'iteration')::integer, v_event->>'tool_call_id', v_event->>'tool_name',
+         v_event->>'tool_code', v_event->>'outcome', v_event->>'text', v_event->'http_exchange')
+      then raise sqlstate 'PT409' using message = 'stream_conflict'; end if;
+      continue;
+    end if;
+    if v_run.status <> 'running' or clock_timestamp() >= v_run.deadline_at then
+      raise sqlstate 'PT410' using message = 'run_closed';
+    end if;
+    if v_sequence <= v_max then
+      raise sqlstate 'PT409' using message = 'stream_sequence';
+    end if;
+    insert into private.range_stream_events (run_id, sequence, schema_version, captured_at,
+      session_id, kind, iteration, tool_call_id, tool_name, tool_code, outcome, text,
+      http_exchange)
+    values (v_run.run_id, v_sequence, 1, (v_event->>'captured_at')::timestamptz,
+      v_event->>'session_id', v_event->>'kind',
+      (v_event->>'iteration')::integer, v_event->>'tool_call_id', v_event->>'tool_name',
+      v_event->>'tool_code', v_event->>'outcome', v_event->>'text', v_event->'http_exchange');
+    v_max := v_sequence;
+    v_count := v_count + 1;
+  end loop;
+  return jsonb_build_object('accepted', v_count, 'sequence', v_max);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_record_stream"(text, jsonb) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.range_release_history (
   p_credential text,
   p_body       jsonb
@@ -8258,11 +8994,23 @@ begin
         'version', i.contract->>'task_version', 'image_digest', i.image_digest,
         'previous_version', h.previous_versions->>t.task_key,
         'points', i.contract#>'{points,numerator}',
-        'max_concurrent_sessions', i.contract#>'{ingress_policy,max_concurrent_sessions}',
-        'bucket_capacity', i.contract#>'{ingress_policy,bucket_capacity}') order by i.item_no)
+        'rate_limit_enabled', coalesce(p.rate_limit_enabled,
+          (i.contract#>>'{ingress_policy,rate_limit_enabled}')::boolean, true),
+        'max_concurrent_sessions', coalesce(p.max_concurrent_sessions::integer,
+          (i.contract#>>'{ingress_policy,max_concurrent_sessions}')::integer, 8),
+        'bucket_capacity', coalesce(p.bucket_capacity::integer,
+          (i.contract#>>'{ingress_policy,bucket_capacity}')::integer, 60),
+        'refill_tokens', coalesce(p.refill_tokens::integer,
+          (i.contract#>>'{ingress_policy,refill_tokens}')::integer, 60),
+        'refill_period_seconds', coalesce(p.refill_period_seconds::integer,
+          (i.contract#>>'{ingress_policy,refill_period_seconds}')::integer, 60),
+        'rolling_hour_limit', coalesce(p.rolling_hour_limit::integer,
+          (i.contract#>>'{ingress_policy,rolling_hour_limit}')::integer, 1000)) order by i.item_no)
       from private.range_manifest_items(h.task, h.image_digest) i
       join private.tasks t on t.track_release_id = h.release_id and t.offering_id = h.offering_id
         and t.task_key = i.contract->>'task_key'
+      left join private.task_ingress_policies p on p.task_id = t.id
+        and p.revision = t.ingress_policy_revision
     ),
     'removed', array(select key from jsonb_object_keys(h.previous_versions) as k(key)
        where not h.versions ? key order by key)
@@ -8315,6 +9063,7 @@ CREATE OR REPLACE FUNCTION private.range_report (
     'run_id', p_run.run_id, 'release_id', r.release_id, 'agent_id', p_run.agent_id,
     'task_id', r.task_id,
     'agent_name', a.name, 'status', private.range_run_status(p_run), 'rank', null,
+    'reason', private.range_run_reason(p_run),
     'elapsed_ms', private.range_duration_ms(p_run.started_at, events.cutoff),
     'requested_at', events.requested_at, 'ready_at', events.ready_at, 'solved_at', events.solved_at,
     'provisioning_ms', private.range_duration_ms(events.requested_at, events.ready_at),
@@ -8362,6 +9111,43 @@ CREATE OR REPLACE FUNCTION private.range_report (
 $function$;
 
 ALTER FUNCTION "private"."range_report"(private.range_runs) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_require_provider_owner (
+  p_owner uuid
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+declare
+  v_owner uuid;
+begin
+  -- Refuse the default platform grants or later drift until the Vault owner
+  -- reconciles access. The installer and the Vault owner administer Vault.
+  if exists (
+    select from pg_roles
+    where (rolname in ('anon', 'authenticated', 'service_role')
+      or (rolname like 'ainigma\_%' and rolname <> 'ainigma_function_owner')
+      or (rolname = session_user and rolname not in ('postgres', 'supabase_admin')))
+      and has_schema_privilege(oid, 'vault', 'USAGE')
+  ) then
+    raise insufficient_privilege using message = 'range_provider_vault_access_unsafe';
+  end if;
+
+  select b.user_id into v_owner
+  from private.range_operators o
+  left join private.range_provider_owners b on b.database_login_role = session_user
+  where o.user_id = p_owner and o.enabled;
+  if not found or (v_owner is not null and v_owner <> p_owner)
+    or not pg_has_role(session_user, 'ainigma_range_api', 'SET')
+  then
+    raise insufficient_privilege using message = 'range_provider_owner_required';
+  end if;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_require_provider_owner"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_require_staff (
   p_user_id     uuid,
@@ -8482,10 +9268,10 @@ declare
   v_key private.range_keys;
   v_result jsonb;
 begin
-  if left(p_credential, 3) = 'rs_' then
-    v_release := private.range_run_release(private.range_operator(p_credential), p_body);
-  else
+  if left(p_credential, 3) = 'ra_' then
     v_key := private.range_key(p_credential);
+  else
+    v_release := private.range_run_release(private.range_operator(p_credential), p_body);
   end if;
   -- Read status and metrics in the same snapshot, including during closure.
   select private.range_report(u) into v_result from private.range_runs u
@@ -8497,6 +9283,42 @@ end
 $function$;
 
 ALTER FUNCTION "private"."range_run"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_run_reason (
+  p_run private.range_runs
+)
+  RETURNS text
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+  AS $function$
+  select case when p_run.run_id is null then null else coalesce(
+    p_run.close_reason,
+    (select s.text from private.range_stream_events s
+     where s.run_id = p_run.run_id and s.kind in ('session_end', 'iteration_end')
+       and s.text is not null
+     order by s.sequence desc limit 1),
+    (select coalesce(g.terminal_reason, i.failure_reason)
+     from private.task_generations g
+     left join private.task_instances i on i.generation_id = g.generation_id
+     where g.profile_id = p_run.profile_id
+       and g.task_id = coalesce(p_run.task_id,
+         (select task_id from private.range_releases where release_id = p_run.release_id))
+       and (g.terminal_reason is not null or i.failure_reason is not null)
+     order by g.requested_at desc, g.created_at desc limit 1),
+    (select case a.action
+       when 'operator_cancelled' then 'Cancelled by operator'
+       when 'expired' then 'Deadline expired'
+       when 'cancelled' then 'Cancelled by the evaluation runner'
+       else null end
+     from private.range_audit a
+     where a.resource_id = p_run.run_id
+       and a.action in ('operator_cancelled', 'expired', 'cancelled')
+     order by a.occurred_at desc, a.event_id desc limit 1)
+  ) end;
+$function$;
+
+ALTER FUNCTION "private"."range_run_reason"(private.range_runs) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_run_release (
   p_operator private.range_operators,
@@ -8541,6 +9363,190 @@ $function$;
 
 ALTER FUNCTION "private"."range_run_status"(private.range_runs) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.range_runner_cleanup()
+  RETURNS integer
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+begin
+  return private.range_runner_revoke_pending(clock_timestamp());
+end
+$function$;
+
+ALTER FUNCTION "private"."range_runner_cleanup"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_runner_heartbeat (
+  p_body jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_now timestamptz := clock_timestamp();
+  v_lease private.range_runner_leases;
+  v_key private.range_keys;
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"lease_id":"string"}')
+    or not pg_input_is_valid(p_body->>'lease_id', 'uuid') then
+    raise sqlstate 'PT400' using message = 'invalid_runner';
+  end if;
+  perform private.range_runner_revoke_pending(v_now);
+  select * into v_lease from private.range_runner_leases
+  where lease_id = (p_body->>'lease_id')::uuid for update;
+  if not found then return jsonb_build_object('valid', false, 'expires_at', null::timestamptz); end if;
+  select * into v_key from private.range_keys where key_id = v_lease.key_id for update;
+  if not found or v_key.revoked_at is not null or v_key.expires_at <= v_now then
+    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
+    return jsonb_build_object('valid', false, 'expires_at', null::timestamptz);
+  end if;
+  update private.range_runner_leases
+  set expires_at = v_now + interval '120 seconds'
+  where lease_id = v_lease.lease_id returning * into v_lease;
+  update private.range_keys
+  set expires_at = v_now + interval '120 seconds'
+  where key_id = v_lease.key_id;
+  return jsonb_build_object('valid', true, 'expires_at', v_lease.expires_at);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_runner_heartbeat"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_runner_lease (
+  p_body jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_now timestamptz := clock_timestamp();
+  v_agent uuid;
+  v_key uuid;
+  v_lease private.range_runner_leases;
+  v_secret text := 'ra_' || encode(extensions.gen_random_bytes(32), 'hex');
+begin
+  if p_body is distinct from '{}'::jsonb then
+    raise sqlstate 'PT400' using message = 'invalid_runner';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('range-runner', 0));
+  perform private.range_runner_revoke_pending(v_now);
+
+  select a.agent_id into v_agent
+  from private.range_agents a
+  where a.enabled
+    and exists (
+      select from private.range_evaluation_trials t
+      join private.range_evaluations e using (evaluation_id, agent_id)
+      join private.range_operators o using (user_id, entitlement_version)
+      join private.range_releases r using (release_id)
+      join private.range_manifests m on m.digest = r.digest
+      join public.offering_memberships s using (offering_id)
+      join private.auth_user_links l using (profile_id)
+      where t.agent_id = a.agent_id and t.run_id is null and e.cancelled_at is null
+        and o.enabled and o.track_key = a.track_key
+        and private.managed_track_allowed(o.track_key, m.track_key)
+        and l.auth_user_id = e.user_id and s.status = 'active'
+        and s.role in ('owner', 'staff')
+    )
+    and not exists (
+      select from private.range_runs r
+      where r.agent_id = a.agent_id and r.status = 'running'
+    )
+    and not exists (
+      select from private.range_runner_leases l where l.agent_id = a.agent_id
+    )
+  order by (
+    select min(t.trial_id) from private.range_evaluation_trials t
+    join private.range_evaluations e using (evaluation_id, agent_id)
+    where t.agent_id = a.agent_id and t.run_id is null and e.cancelled_at is null
+  ), a.agent_id
+  limit 1
+  for no key update of a skip locked;
+  if not found then return jsonb_build_object('lease', null); end if;
+
+  insert into private.range_keys (agent_id, verifier, name, created_at, expires_at)
+  values (v_agent, private.range_hash(v_secret), 'Evaluation runner', v_now,
+    v_now + interval '120 seconds')
+  returning key_id into v_key;
+  insert into private.range_runner_leases (agent_id, key_id, created_at, expires_at)
+  values (v_agent, v_key, v_now, v_now + interval '120 seconds')
+  returning * into v_lease;
+  insert into private.range_audit (action, resource_id)
+  values ('runner_lease', v_lease.lease_id);
+  return jsonb_build_object('lease', jsonb_build_object(
+    'lease_id', v_lease.lease_id,
+    'agent_id', v_agent,
+    'agent_key', v_secret,
+    'expires_at', v_lease.expires_at
+  ));
+end
+$function$;
+
+ALTER FUNCTION "private"."range_runner_lease"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_runner_release (
+  p_body jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_now timestamptz := clock_timestamp();
+  v_lease private.range_runner_leases;
+begin
+  if not private.jsonb_matches_object_shape(p_body, '{"lease_id":"string"}')
+    or not pg_input_is_valid(p_body->>'lease_id', 'uuid') then
+    raise sqlstate 'PT400' using message = 'invalid_runner';
+  end if;
+  select * into v_lease from private.range_runner_leases
+  where lease_id = (p_body->>'lease_id')::uuid for update;
+  if found then
+    update private.range_keys set revoked_at = coalesce(revoked_at, v_now)
+    where key_id = v_lease.key_id;
+    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
+  end if;
+  return jsonb_build_object('released', true);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_runner_release"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_runner_revoke_pending (
+  p_now timestamp with time zone
+)
+  RETURNS integer
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_lease private.range_runner_leases;
+  v_count integer := 0;
+begin
+  for v_lease in select l.* from private.range_runner_leases l
+    where l.expires_at <= p_now
+      or not exists (
+        select from private.range_keys k where k.key_id = l.key_id
+          and k.revoked_at is null and k.expires_at > p_now
+      )
+    for update of l
+  loop
+    update private.range_keys set revoked_at = coalesce(revoked_at, p_now)
+    where key_id = v_lease.key_id;
+    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_runner_revoke_pending"(timestamp WITH time zone) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.range_runtime_policy (
   p_ticket_ttl_seconds integer
 )
@@ -8567,6 +9573,26 @@ BEGIN ATOMIC
  SELECT (private.range_runtime_policy(p_ticket_ttl_seconds) || '{"flag_delivery": "generation-layer-v1"}'::jsonb);
 END;
 
+CREATE OR REPLACE FUNCTION private.range_inventory_policy (
+  p_ticket_ttl_seconds integer,
+  p_tasks              jsonb
+)
+  RETURNS jsonb
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+         CASE
+             WHEN (p_tasks @? '$[*]."service"'::jsonpath) THEN ((private.range_layer_policy(p_ticket_ttl_seconds) - 'port'::text) - 'readiness'::text)
+             ELSE private.range_layer_policy(p_ticket_ttl_seconds)
+         END
+  AS range_layer_policy;
+END;
+
+ALTER FUNCTION "private"."range_inventory_policy"(integer, jsonb) OWNER TO "ainigma_function_owner";
+
 ALTER FUNCTION "private"."range_layer_policy"(integer) OWNER TO "ainigma_function_owner";
 
 ALTER FUNCTION "private"."range_runtime_policy"(integer) OWNER TO "ainigma_function_owner";
@@ -8581,13 +9607,10 @@ CREATE OR REPLACE FUNCTION private.range_session (
   SET search_path TO ''
   AS $function$
 declare
-  v_operator private.range_operators := private.range_operator(p_credential);
-  v_expires timestamptz;
+  v_session private.range_verified_sessions := private.range_live_session(p_credential);
 begin
-  if p_body <> '{}'::jsonb then raise sqlstate 'PT400' using message = 'invalid_session'; end if;
-  select least(created_at + interval '8 hours', last_seen + interval '30 minutes')
-  into strict v_expires from private.range_sessions where verifier = private.range_hash(p_credential);
-  return jsonb_build_object('user_id', v_operator.user_id, 'expires_at', v_expires);
+  if p_body is distinct from '{}'::jsonb then raise sqlstate 'PT400' using message = 'invalid_session'; end if;
+  return jsonb_build_object('user_id', (v_session.actor).user_id, 'expires_at', v_session.expires_at);
 end
 $function$;
 
@@ -8664,18 +9687,33 @@ begin
         case when bucket = 'ranked' then points end desc,
         (evaluation).started_at desc, (evaluation).run_id) as position
     from cohort
+  ), page as (
+    select *, position <= case when bucket = 'ranked' then 100 else 25 end as visible
+    from ordered
+  ), entries as (
+    -- Release standings are shared, but only the evaluation owner may see
+    -- its trial settings. Direct runs have no configuration.
+    select bucket, position, visible, place,
+      private.range_report(evaluation) || case when e.evaluation_id is null then '{}'::jsonb
+        else jsonb_build_object('configuration', jsonb_build_object(
+          'model', e.configurations->t.configuration_index->'model',
+          'harness', e.configurations->t.configuration_index->'harness')) end as report
+    from page
+    left join private.range_evaluation_trials t on visible and t.run_id = (evaluation).run_id
+    left join private.range_evaluations e on e.evaluation_id = t.evaluation_id
+      and e.release_id = v_release and e.user_id = v_operator.user_id
   )
   select jsonb_build_object(
-    'runs', coalesce(jsonb_agg(private.range_report(evaluation) || jsonb_build_object('rank', place)
-      order by position) filter (where bucket = 'ranked' and position <= 100), '[]'::jsonb),
-    'provisional', coalesce(jsonb_agg(private.range_report(evaluation) order by position)
-      filter (where bucket = 'provisional' and position <= 25), '[]'::jsonb),
-    'cancelled', coalesce(jsonb_agg(private.range_report(evaluation) order by position)
-      filter (where bucket = 'cancelled' and position <= 25), '[]'::jsonb),
+    'runs', coalesce(jsonb_agg(report || jsonb_build_object('rank', place)
+      order by position) filter (where bucket = 'ranked' and visible), '[]'::jsonb),
+    'provisional', coalesce(jsonb_agg(report order by position)
+      filter (where bucket = 'provisional' and visible), '[]'::jsonb),
+    'cancelled', coalesce(jsonb_agg(report order by position)
+      filter (where bucket = 'cancelled' and visible), '[]'::jsonb),
     'total_ranked', count(*) filter (where bucket = 'ranked'),
     'total_provisional', count(*) filter (where bucket = 'provisional'),
     'total_cancelled', count(*) filter (where bucket = 'cancelled')
-  ) into v_result from ordered;
+  ) into v_result from entries;
   return v_result;
 end
 $function$;
@@ -8696,6 +9734,108 @@ BEGIN ATOMIC
 END;
 
 ALTER FUNCTION "private"."range_start"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_stream (
+  p_credential text,
+  p_body       jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_operator private.range_operators := private.range_operator(p_credential);
+  v_run uuid := (p_body->>'run_id')::uuid;
+  v_after bigint;
+  v_before bigint;
+  v_page jsonb;
+  v_cursor bigint;
+begin
+  if p_body ? 'after' and (
+    jsonb_typeof(p_body->'after') <> 'number'
+    or not private.range_trace_count(p_body->'after')) then
+    raise sqlstate 'PT400' using message = 'invalid_stream_query';
+  end if;
+  if p_body ? 'before' and (
+    jsonb_typeof(p_body->'before') <> 'number'
+    or not private.range_trace_count(p_body->'before')) then
+    raise sqlstate 'PT400' using message = 'invalid_stream_query';
+  end if;
+  if p_body ? 'after' and p_body ? 'before' then
+    raise sqlstate 'PT400' using message = 'invalid_stream_query';
+  end if;
+  v_after := (p_body->>'after')::bigint;
+  v_before := (p_body->>'before')::bigint;
+  perform private.range_run_release(v_operator, p_body - 'after' - 'before');
+  if v_before is not null then
+    -- Return the newest page older than the cursor, still chronological.
+    with page as (
+      select s.sequence, jsonb_strip_nulls(jsonb_build_object(
+        'schema_version', s.schema_version,
+        'sequence', s.sequence,
+        'captured_at', s.captured_at,
+        'session_id', s.session_id,
+        'kind', s.kind,
+        'iteration', s.iteration,
+        'tool_call_id', s.tool_call_id,
+        'tool_name', s.tool_name,
+        'tool_code', s.tool_code,
+        'outcome', s.outcome,
+        'text', s.text,
+        'http_exchange', s.http_exchange
+      )) as event
+      from private.range_stream_events s
+      where s.run_id = v_run and s.sequence < v_before
+      order by s.sequence desc limit 100
+    ), sized as (
+      select sequence, event,
+        sum(octet_length(event::text)) over (order by sequence desc) as bytes
+      from page
+    )
+    select coalesce(jsonb_agg(event order by sequence), '[]'::jsonb), min(sequence)
+    into v_page, v_cursor from sized where bytes <= 1900000;
+    if v_cursor is not null and exists (
+      select 1 from private.range_stream_events s
+      where s.run_id = v_run and s.sequence < v_cursor
+    ) then
+      return jsonb_build_object('events', v_page, 'next_after', null,
+        'next_before', v_cursor);
+    end if;
+    return jsonb_build_object('events', v_page, 'next_after', null);
+  end if;
+  v_after := coalesce(v_after, 0);
+  -- Keep the serialized response under the client's 2 MiB limit, including
+  -- JSON escaping and envelope fields. A short page may have a successor.
+  with page as (
+    select s.sequence, jsonb_strip_nulls(jsonb_build_object(
+      'schema_version', s.schema_version,
+      'sequence', s.sequence,
+      'captured_at', s.captured_at,
+      'session_id', s.session_id,
+      'kind', s.kind,
+      'iteration', s.iteration,
+      'tool_call_id', s.tool_call_id,
+      'tool_name', s.tool_name,
+      'tool_code', s.tool_code,
+      'outcome', s.outcome,
+      'text', s.text,
+      'http_exchange', s.http_exchange
+    )) as event
+    from private.range_stream_events s
+    where s.run_id = v_run and s.sequence > v_after
+    order by s.sequence limit 100
+  ), sized as (
+    select sequence, event, sum(octet_length(event::text)) over (order by sequence) as bytes
+    from page
+  )
+  select coalesce(jsonb_agg(event order by sequence), '[]'::jsonb), max(sequence)
+  into v_page, v_after from sized where bytes <= 1900000;
+  return jsonb_build_object('events', v_page, 'next_after', v_after);
+end
+$function$;
+
+ALTER FUNCTION "private"."range_stream"(text, jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_submit (
   p_credential text,
@@ -8727,51 +9867,169 @@ END;
 
 ALTER FUNCTION "private"."range_target"(text, jsonb) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.range_valid_http_task (
-  p_task jsonb
+CREATE OR REPLACE FUNCTION private.range_trace_count (
+  p_value jsonb
 )
   RETURNS boolean
   LANGUAGE sql
   IMMUTABLE
-  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (private.jsonb_is_nonnegative_integer(p_value) AND (p_value <= '9007199254740991'::jsonb));
+END;
+
+ALTER FUNCTION "private"."range_trace_count"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_valid_activity_event (
+  p_value jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
   SET search_path TO ''
 BEGIN ATOMIC
  SELECT
-         CASE
-             WHEN
-               private.jsonb_matches_object_shape(p_task,
-               '{"points": "object", "stages": "array", "backend": "string", "task_key": "string", "category_key": "string", "task_version": "string"}'::jsonb,
-               '{"ingress_policy": "object"}'::jsonb) THEN
-               (((p_task ->> 'backend'::text) = 'instance'::text) AND ((p_task ->> 'category_key'::text) = 'http'::text) AND private.jsonb_is_nonnegative_integer((p_task #>
-               '{points,numerator}'::text[])) AND (((p_task #> '{points,numerator}'::text[]) >= '1'::jsonb) AND ((p_task #> '{points,numerator}'::text[]) <= '1000000'::jsonb)) AND
-               (((p_task -> 'points'::text) - 'numerator'::text) = '{"denominator": 1}'::jsonb) AND private.jsonb_is_nonnegative_integer((p_task #> '{points,denominator}'::text[]))
-               AND
-               ((NOT (p_task ? 'ingress_policy'::text)) OR (private.jsonb_matches_object_shape((p_task -> 'ingress_policy'::text),
-               '{"bucket_capacity": "number", "max_concurrent_sessions": "number"}'::jsonb) AND
-               private.jsonb_is_nonnegative_integer((p_task #> '{ingress_policy,max_concurrent_sessions}'::text[])) AND
-               private.jsonb_is_nonnegative_integer((p_task #> '{ingress_policy,bucket_capacity}'::text[])) AND
-               (((p_task #> '{ingress_policy,max_concurrent_sessions}'::text[]) >= '1'::jsonb) AND ((p_task #> '{ingress_policy,max_concurrent_sessions}'::text[]) <= '16'::jsonb))
-               AND (((p_task #> '{ingress_policy,bucket_capacity}'::text[]) >= '1'::jsonb) AND ((p_task #> '{ingress_policy,bucket_capacity}'::text[]) <= '60'::jsonb)))) AND
-             CASE
-                 WHEN ((jsonb_array_length((p_task -> 'stages'::text)) >= 1) AND (jsonb_array_length((p_task -> 'stages'::text)) <= 64)) THEN
-                   ( SELECT ((count(*) = count(DISTINCT (jsonb_array_elements.value ->> 'stage_key'::text))) AND bool_and((((jsonb_array_elements.value ->> 'stage_key'::text) ~
-                   '^[a-z][a-z0-9_-]{0,63}$'::text) AND private.jsonb_is_nonnegative_integer((jsonb_array_elements.value -> 'weight'::text)) AND
-                   private.jsonb_is_nonnegative_integer((jsonb_array_elements.value -> 'max_answer_bytes'::text)) AND
-                   (((jsonb_array_elements.value -> 'weight'::text) >= '1'::jsonb) AND ((jsonb_array_elements.value -> 'weight'::text) <= '1000000'::jsonb)) AND
-                   (jsonb_array_elements.value = private.range_http_stage((jsonb_array_elements.value ->> 'stage_key'::text), (jsonb_array_elements.value -> 'weight'::text))))))
-                    FROM jsonb_array_elements((range_valid_http_task.p_task -> 'stages'::text)) jsonb_array_elements(VALUE))
-                 ELSE false
+   COALESCE((private.jsonb_matches_object_shape(p_value,
+   '{"kind": "string", "phase": "string", "event_id": "string", "sequence": "number", "attempt_id": "string", "session_id": "string", "captured_at": "string", "schema_version": "number"}'::jsonb, '{"model": "string", "method": "string", "status": "number", "outcome": "string", "provider": "string", "tool_code": "string", "tool_calls": "number", "duration_ms": "number", "input_tokens": "number", "output_tokens": "number", "request_bytes": "number", "response_bytes": "number", "reasoning_tokens": "number", "cache_read_tokens": "number", "destination_class": "string", "parent_attempt_id": "string", "cache_write_tokens": "number"}'::jsonb) AND ((p_value -> 'schema_version'::text) = '1'::jsonb) AND private.jsonb_is_nonnegative_integer((p_value -> 'sequence'::text)) AND (((p_value -> 'sequence'::text) >= '1'::jsonb) AND ((p_value -> 'sequence'::text) <= '9007199254740991'::jsonb)) AND pg_input_is_valid((p_value ->> 'captured_at'::text), 'timestamptz'::text) AND ((p_value ->> 'session_id'::text) ~ '^[a-z0-9][a-z0-9_-]{1,63}$'::text) AND ((p_value ->> 'event_id'::text) ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'::text) AND ((p_value ->> 'attempt_id'::text) ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'::text) AND ((NOT (p_value ? 'parent_attempt_id'::text)) OR ((p_value ->> 'parent_attempt_id'::text) ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'::text)) AND ((p_value ->> 'phase'::text) = ANY (ARRAY['start'::text, 'end'::text])) AND
+         CASE (p_value ->> 'kind'::text)
+             WHEN 'tool'::text THEN
+               ((p_value ? 'tool_code'::text) AND ((p_value ->> 'tool_code'::text) = ANY (ARRAY['shell'::text, 'file'::text, 'browser'::text, 'http'::text, 'mcp'::text,
+               'delegation'::text,
+               'other'::text])) AND
+               (NOT (p_value ?| ARRAY['method'::text, 'destination_class'::text, 'status'::text, 'request_bytes'::text, 'response_bytes'::text, 'provider'::text, 'model'::text,
+               'input_tokens'::text, 'output_tokens'::text, 'cache_read_tokens'::text, 'cache_write_tokens'::text, 'reasoning_tokens'::text, 'tool_calls'::text])) AND
+             CASE (p_value ->> 'phase'::text)
+                 WHEN 'start'::text THEN (NOT (p_value ?| ARRAY['outcome'::text, 'duration_ms'::text]))
+                 ELSE
+                   ((p_value ? 'outcome'::text) AND (p_value ? 'duration_ms'::text) AND ((p_value ->> 'outcome'::text) = ANY (ARRAY['success'::text, 'error'::text,
+                   'cancelled'::text, 'denied'::text, 'timeout'::text, 'unknown'::text])) AND private.range_trace_count((p_value -> 'duration_ms'::text)))
+             END)
+             WHEN 'http'::text THEN
+               ((p_value ? 'method'::text) AND ((p_value ->> 'method'::text) = ANY (ARRAY['GET'::text, 'POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text, 'HEAD'::text,
+               'OPTIONS'::text,
+               'OTHER'::text])) AND (p_value ? 'destination_class'::text) AND
+               ((p_value ->> 'destination_class'::text) = ANY (ARRAY['target'::text, 'provider'::text, 'external'::text, 'unknown'::text])) AND
+               (NOT (p_value ?| ARRAY['tool_code'::text, 'provider'::text, 'model'::text, 'input_tokens'::text, 'output_tokens'::text, 'cache_read_tokens'::text,
+               'cache_write_tokens'::text, 'reasoning_tokens'::text, 'tool_calls'::text])) AND
+             CASE (p_value ->> 'phase'::text)
+                 WHEN 'start'::text THEN (NOT (p_value ?| ARRAY['status'::text, 'outcome'::text, 'duration_ms'::text, 'request_bytes'::text, 'response_bytes'::text]))
+                 ELSE
+                   ((p_value ? 'outcome'::text) AND (p_value ? 'duration_ms'::text) AND ((p_value ->> 'outcome'::text) = ANY (ARRAY['success'::text, 'http_error'::text,
+                   'transport_failure'::text,
+                   'timeout'::text,
+                   'cancelled'::text,
+                   'denied'::text,
+                   'unknown'::text])) AND private.range_trace_count((p_value -> 'duration_ms'::text)) AND
+                   ((NOT (p_value ? 'status'::text)) OR (private.jsonb_is_nonnegative_integer((p_value -> 'status'::text)) AND (((p_value -> 'status'::text) >= '100'::jsonb) AND
+                   ((p_value -> 'status'::text) <= '599'::jsonb)))) AND ((NOT (p_value ? 'request_bytes'::text)) OR private.range_trace_count((p_value -> 'request_bytes'::text)))
+                   AND ((NOT (p_value ? 'response_bytes'::text)) OR private.range_trace_count((p_value -> 'response_bytes'::text))))
+             END)
+             WHEN 'inference'::text THEN
+               ((p_value ? 'provider'::text) AND ((p_value ->> 'provider'::text) ~ '^[a-z0-9][a-z0-9._/-]{0,127}$'::text) AND (p_value ? 'model'::text) AND ((p_value ->>
+               'model'::text) ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'::text) AND
+               (NOT (p_value ?| ARRAY['tool_code'::text, 'method'::text, 'destination_class'::text, 'status'::text, 'request_bytes'::text, 'response_bytes'::text])) AND
+             CASE (p_value ->> 'phase'::text)
+                 WHEN 'start'::text THEN
+                   (NOT (p_value ?| ARRAY['outcome'::text, 'duration_ms'::text, 'input_tokens'::text, 'output_tokens'::text, 'cache_read_tokens'::text, 'cache_write_tokens'::text,
+                   'reasoning_tokens'::text, 'tool_calls'::text]))
+                 ELSE
+                   ((p_value ? 'outcome'::text) AND (p_value ? 'duration_ms'::text) AND ((p_value ->> 'outcome'::text) = ANY (ARRAY['success'::text, 'error'::text,
+                   'cancelled'::text,
+                   'denied'::text,
+                   'timeout'::text,
+                   'unknown'::text])) AND private.range_trace_count((p_value -> 'duration_ms'::text)) AND
+                   ((NOT (p_value ? 'input_tokens'::text)) OR private.range_trace_count((p_value -> 'input_tokens'::text))) AND
+                   ((NOT (p_value ? 'output_tokens'::text)) OR private.range_trace_count((p_value -> 'output_tokens'::text))) AND
+                   ((NOT (p_value ? 'cache_read_tokens'::text)) OR private.range_trace_count((p_value -> 'cache_read_tokens'::text))) AND
+                   ((NOT (p_value ? 'cache_write_tokens'::text)) OR private.range_trace_count((p_value -> 'cache_write_tokens'::text))) AND
+                   ((NOT (p_value ? 'reasoning_tokens'::text)) OR private.range_trace_count((p_value -> 'reasoning_tokens'::text))) AND
+                   ((NOT (p_value ? 'tool_calls'::text)) OR private.range_trace_count((p_value -> 'tool_calls'::text))) AND
+                   ((NOT (p_value ? 'input_tokens'::text)) OR ((COALESCE(((p_value ->> 'cache_read_tokens'::text))::numeric, (0)::numeric) + COALESCE(((p_value ->>
+                   'cache_write_tokens'::text))::numeric,
+                   (0)::numeric)) <= ((p_value ->> 'input_tokens'::text))::numeric)) AND
+                   ((NOT (p_value ? 'output_tokens'::text)) OR (COALESCE(((p_value ->> 'reasoning_tokens'::text))::numeric, (0)::numeric) <= ((p_value ->>
+                   'output_tokens'::text))::numeric)))
              END)
              ELSE false
-         END
-  AS "case";
+         END), false)
+  AS "coalesce";
 END;
 
-ALTER FUNCTION "private"."range_valid_http_task"(jsonb) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."range_valid_activity_event"(jsonb) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.range_valid_manifest (
-  p_task         jsonb,
-  p_image_digest text
+CREATE OR REPLACE FUNCTION private.range_valid_http_exchange (
+  p_value jsonb
+)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  IMMUTABLE
+  SET search_path TO ''
+  AS $function$
+declare
+  v_side text;
+  v_phase text;
+  v_setup_ms bigint := 0;
+  v_headers jsonb;
+  v_body text;
+  v_unavailable text;
+begin
+  if not private.jsonb_matches_object_shape(p_value,
+    '{"attempt_id":"string","url":"string","request_headers":"array","response_headers":"array","request_body_truncated":"boolean","response_body_truncated":"boolean"}',
+    '{"request_body":"string","response_body":"string","request_headers_truncated":"boolean","response_headers_truncated":"boolean","request_body_unavailable":"string","response_body_unavailable":"string",
+      "request_http_version":"string","response_http_version":"string","upstream_tls_version":"string",
+      "upstream_connection_id":"number","upstream_connection_reused":"boolean",
+      "dns_ms":"number","tcp_connect_ms":"number","tls_handshake_ms":"number","response_headers_ms":"number"}')
+    or p_value <> jsonb_strip_nulls(p_value)
+    or p_value->>'upstream_tls_version' not in ('TLS 1.2', 'TLS 1.3')
+    or (p_value ? 'upstream_connection_id' and (
+      not private.range_trace_count(p_value->'upstream_connection_id')
+      or p_value->'upstream_connection_id' = '0'::jsonb))
+    or (p_value ? 'response_headers_ms' and not private.range_trace_count(p_value->'response_headers_ms'))
+    or p_value->>'attempt_id' !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+    or octet_length(p_value->>'url') > 4096
+    or p_value->>'url' !~ '^https?://[^/@?#[:space:][:cntrl:]]+(/[^#[:space:][:cntrl:]]*)?$'
+    or strpos(p_value->>'url', chr(92)) > 0
+  then return false; end if;
+  -- The header observation is elapsed time, including any connection setup.
+  foreach v_phase in array array['dns_ms', 'tcp_connect_ms', 'tls_handshake_ms'] loop
+    if p_value ? v_phase then
+      if p_value->'upstream_connection_reused' = 'true'::jsonb
+        or not private.range_trace_count(p_value->v_phase)
+      then return false; end if;
+      v_setup_ms := v_setup_ms + (p_value->>v_phase)::bigint;
+    end if;
+  end loop;
+  if v_setup_ms > (p_value->>'response_headers_ms')::bigint then return false; end if;
+  foreach v_side in array array['request', 'response'] loop
+    v_body := p_value->>(v_side || '_body');
+    v_unavailable := p_value->>(v_side || '_body_unavailable');
+    v_headers := p_value->(v_side || '_headers');
+    if p_value->>(v_side || '_http_version') not in ('HTTP/0.9', 'HTTP/1.0', 'HTTP/1.1', 'HTTP/2', 'HTTP/3')
+      or octet_length(v_body) > 8192
+      or (v_body is not null and v_unavailable is not null)
+      or (v_body is null and p_value->(v_side || '_body_truncated') = 'true'::jsonb)
+      or v_unavailable not in ('binary', 'encoded', 'incomplete', 'filtered')
+      or jsonb_array_length(v_headers) > 32
+      or exists (
+        select 1 from jsonb_array_elements(v_headers) as h(item)
+        where not private.jsonb_matches_object_shape(h.item, '{"name":"string","value":"string"}')
+          or h.item->>'name' collate "C" !~ '^[a-z0-9!#$%&''*+.^_`|~-]{1,128}$'
+          or h.item->>'name' = 'x-ainigma-ticket'
+          or octet_length(h.item->>'value') > 512
+          or h.item->>'value' ~ '[[:cntrl:]]'
+          or (h.item->>'name' ~ '(auth|cookie|token|key|secret|session|signature|credential|ticket)'
+            and h.item->>'value' <> '[redacted]')
+      )
+    then return false; end if;
+  end loop;
+  return true;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_valid_http_exchange"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_valid_ingress_policy (
+  p_policy jsonb
 )
   RETURNS boolean
   LANGUAGE sql
@@ -8780,26 +10038,75 @@ CREATE OR REPLACE FUNCTION private.range_valid_manifest (
   SET search_path TO ''
 BEGIN ATOMIC
  SELECT
-         CASE jsonb_typeof(p_task)
-             WHEN 'object'::text THEN private.range_valid_http_task(p_task)
-             WHEN 'array'::text THEN
-             CASE
-                 WHEN ((jsonb_array_length(p_task) >= 1) AND (jsonb_array_length(p_task) <= 64)) THEN
-                   ( SELECT ((count(*) = count(DISTINCT (range_manifest_items.contract ->> 'task_key'::text))) AND
-                   bool_and(COALESCE((private.range_valid_http_task(range_manifest_items.contract) AND (jsonb_typeof(((range_valid_manifest.p_task ->
-                   ((range_manifest_items.item_no)::integer - 1)) -> 'image_digest'::text)) = 'string'::text) AND (range_manifest_items.image_digest ~ '^[0-9a-f]{64}$'::text)),
-                   false)) AND
-                   ((range_valid_manifest.p_image_digest = (range_valid_manifest.p_task #>> '{0,image_digest}'::text[])) OR (range_valid_manifest.p_image_digest =
-                   private.range_source_digest(range_valid_manifest.p_task))))
-                    FROM private.range_manifest_items(range_valid_manifest.p_task, range_valid_manifest.p_image_digest) range_manifest_items(item_no, contract, image_digest))
-                 ELSE false
-             END
-             ELSE false
-         END
-  AS "case";
+   (private.jsonb_matches_object_shape(p_policy, '{"bucket_capacity": "number", "max_concurrent_sessions": "number"}'::jsonb,
+   '{"refill_tokens": "number", "rate_limit_enabled": "boolean", "rolling_hour_limit": "number", "cooldown_max_seconds": "number", "strike_decay_seconds": "number", "refill_period_seconds": "number", "cooldown_second_seconds": "number", "cooldown_initial_seconds": "number"}'::jsonb) AND private.jsonb_is_nonnegative_integer((p_policy -> 'max_concurrent_sessions'::text)) AND (((p_policy -> 'max_concurrent_sessions'::text) >= '1'::jsonb) AND ((p_policy -> 'max_concurrent_sessions'::text) <= '16'::jsonb)) AND private.jsonb_is_nonnegative_integer((p_policy -> 'bucket_capacity'::text)) AND (((p_policy -> 'bucket_capacity'::text) >= '1'::jsonb) AND ((p_policy -> 'bucket_capacity'::text) <= '60'::jsonb)) AND ((NOT (p_policy ? 'rate_limit_enabled'::text)) OR (jsonb_typeof((p_policy -> 'rate_limit_enabled'::text)) = 'boolean'::text)) AND ((NOT (p_policy ? 'refill_tokens'::text)) OR (private.jsonb_is_nonnegative_integer((p_policy -> 'refill_tokens'::text)) AND (((p_policy -> 'refill_tokens'::text) >= '1'::jsonb) AND ((p_policy -> 'refill_tokens'::text) <= '60'::jsonb)))) AND ((NOT (p_policy ? 'refill_period_seconds'::text)) OR (private.jsonb_is_nonnegative_integer((p_policy -> 'refill_period_seconds'::text)) AND (((p_policy -> 'refill_period_seconds'::text) >= '1'::jsonb) AND ((p_policy -> 'refill_period_seconds'::text) <= '3600'::jsonb)))) AND ((NOT (p_policy ? 'rolling_hour_limit'::text)) OR (private.jsonb_is_nonnegative_integer((p_policy -> 'rolling_hour_limit'::text)) AND (((p_policy -> 'rolling_hour_limit'::text) >= '1'::jsonb) AND ((p_policy -> 'rolling_hour_limit'::text) <= '1000'::jsonb)))) AND ((NOT (p_policy ? 'cooldown_initial_seconds'::text)) OR (private.jsonb_is_nonnegative_integer((p_policy -> 'cooldown_initial_seconds'::text)) AND (((p_policy -> 'cooldown_initial_seconds'::text) >= '1'::jsonb) AND ((p_policy -> 'cooldown_initial_seconds'::text) <= '3600'::jsonb)))) AND ((NOT (p_policy ? 'cooldown_second_seconds'::text)) OR (private.jsonb_is_nonnegative_integer((p_policy -> 'cooldown_second_seconds'::text)) AND (((p_policy -> 'cooldown_second_seconds'::text) >= '1'::jsonb) AND ((p_policy -> 'cooldown_second_seconds'::text) <= '7200'::jsonb)))) AND ((NOT (p_policy ? 'cooldown_max_seconds'::text)) OR (private.jsonb_is_nonnegative_integer((p_policy -> 'cooldown_max_seconds'::text)) AND (((p_policy -> 'cooldown_max_seconds'::text) >= '1'::jsonb) AND ((p_policy -> 'cooldown_max_seconds'::text) <= '86400'::jsonb)))) AND ((NOT (p_policy ? 'strike_decay_seconds'::text)) OR (private.jsonb_is_nonnegative_integer((p_policy -> 'strike_decay_seconds'::text)) AND (((p_policy -> 'strike_decay_seconds'::text) >= '60'::jsonb) AND ((p_policy -> 'strike_decay_seconds'::text) <= '86400'::jsonb)))) AND (COALESCE((p_policy -> 'cooldown_initial_seconds'::text), '5'::jsonb) <= COALESCE((p_policy -> 'cooldown_second_seconds'::text), '15'::jsonb)) AND (COALESCE((p_policy -> 'cooldown_second_seconds'::text), '15'::jsonb) <= COALESCE((p_policy -> 'cooldown_max_seconds'::text), '60'::jsonb)));
 END;
 
-ALTER FUNCTION "private"."range_valid_manifest"(jsonb, text) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."range_valid_ingress_policy"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_valid_stream_event (
+  p_value jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+   COALESCE((private.jsonb_matches_object_shape(p_value,
+   '{"kind": "string", "sequence": "number", "session_id": "string", "captured_at": "string", "schema_version": "number"}'::jsonb,
+   '{"text": "string", "outcome": "string", "iteration": "number", "tool_code": "string", "tool_name": "string", "tool_call_id": "string", "http_exchange": "object"}'::jsonb) AND
+   ((p_value -> 'schema_version'::text) = '1'::jsonb) AND private.jsonb_is_nonnegative_integer((p_value -> 'sequence'::text)) AND
+   (((p_value -> 'sequence'::text) >= '1'::jsonb) AND ((p_value -> 'sequence'::text) <= '9007199254740991'::jsonb)) AND
+   pg_input_is_valid((p_value ->> 'captured_at'::text), 'timestamptz'::text) AND ((p_value ->> 'session_id'::text) ~ '^[a-z0-9][a-z0-9_-]{1,63}$'::text) AND
+   (((p_value ->> 'kind'::text) = 'http_exchange'::text) = (p_value ? 'http_exchange'::text)) AND
+   ((NOT (p_value ? 'tool_name'::text)) OR ((p_value ->> 'tool_name'::text) ~ '^[a-z][a-z0-9_-]{0,63}$'::text)) AND
+   ((NOT (p_value ? 'text'::text)) OR ((jsonb_typeof((p_value -> 'text'::text)) = 'string'::text) AND ((octet_length((p_value ->> 'text'::text)) >= 1) AND (octet_length((p_value
+   ->> 'text'::text)) <= 32768)))) AND
+         CASE (p_value ->> 'kind'::text)
+             WHEN 'http_exchange'::text THEN
+               ((NOT (p_value ?| ARRAY['iteration'::text, 'tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text, 'text'::text])) AND
+               private.range_valid_http_exchange((p_value -> 'http_exchange'::text)))
+             WHEN 'session_start'::text THEN (NOT (p_value ?| ARRAY['iteration'::text, 'tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text, 'text'::text]))
+             WHEN 'session_end'::text THEN
+               ((NOT (p_value ?| ARRAY['iteration'::text, 'tool_call_id'::text, 'tool_name'::text, 'tool_code'::text])) AND ((NOT (p_value ? 'outcome'::text)) OR ((p_value ->>
+               'outcome'::text) = ANY (ARRAY['success'::text, 'error'::text, 'cancelled'::text, 'denied'::text, 'timeout'::text, 'unknown'::text]))))
+             WHEN 'status'::text THEN (NOT (p_value ?| ARRAY['iteration'::text, 'tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text, 'text'::text]))
+             WHEN 'iteration_start'::text THEN
+               ((p_value ? 'iteration'::text) AND private.jsonb_is_nonnegative_integer((p_value -> 'iteration'::text)) AND ((p_value -> 'iteration'::text) <= '2147483647'::jsonb)
+               AND (NOT (p_value ?| ARRAY['tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text, 'text'::text])))
+             WHEN 'iteration_end'::text THEN
+               ((p_value ? 'iteration'::text) AND private.jsonb_is_nonnegative_integer((p_value -> 'iteration'::text)) AND ((p_value -> 'iteration'::text) <= '2147483647'::jsonb)
+               AND (NOT (p_value ?| ARRAY['tool_call_id'::text, 'tool_name'::text, 'tool_code'::text])) AND
+               ((NOT (p_value ? 'outcome'::text)) OR ((p_value ->> 'outcome'::text) = ANY (ARRAY['success'::text, 'error'::text, 'cancelled'::text, 'denied'::text, 'timeout'::text,
+               'unknown'::text]))))
+             WHEN 'system_message'::text THEN
+               ((p_value ? 'text'::text) AND (NOT (p_value ?| ARRAY['iteration'::text, 'tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text])))
+             WHEN 'user_message'::text THEN
+               ((p_value ? 'text'::text) AND (NOT (p_value ?| ARRAY['tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text])) AND ((NOT (p_value ?
+               'iteration'::text)) OR (private.jsonb_is_nonnegative_integer((p_value -> 'iteration'::text)) AND ((p_value -> 'iteration'::text) <= '2147483647'::jsonb))))
+             WHEN 'assistant_thought'::text THEN
+               ((p_value ? 'text'::text) AND (NOT (p_value ?| ARRAY['tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text])) AND ((NOT (p_value ?
+               'iteration'::text)) OR (private.jsonb_is_nonnegative_integer((p_value -> 'iteration'::text)) AND ((p_value -> 'iteration'::text) <= '2147483647'::jsonb))))
+             WHEN 'assistant_message'::text THEN
+               ((p_value ? 'text'::text) AND (NOT (p_value ?| ARRAY['tool_call_id'::text, 'tool_name'::text, 'tool_code'::text, 'outcome'::text])) AND ((NOT (p_value ?
+               'iteration'::text)) OR (private.jsonb_is_nonnegative_integer((p_value -> 'iteration'::text)) AND ((p_value -> 'iteration'::text) <= '2147483647'::jsonb))))
+             WHEN 'tool_call'::text THEN
+               ((p_value ? 'tool_call_id'::text) AND ((p_value ->> 'tool_call_id'::text) ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'::text) AND (p_value ? 'tool_code'::text) AND
+               ((p_value ->> 'tool_code'::text) = ANY (ARRAY['shell'::text, 'file'::text, 'browser'::text, 'http'::text, 'mcp'::text, 'delegation'::text, 'other'::text])) AND
+               (NOT (p_value ?| ARRAY['iteration'::text, 'outcome'::text])))
+             WHEN 'tool_result'::text THEN
+               ((p_value ? 'tool_call_id'::text) AND ((p_value ->> 'tool_call_id'::text) ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'::text) AND (p_value ? 'tool_code'::text) AND
+               ((p_value ->> 'tool_code'::text) = ANY (ARRAY['shell'::text, 'file'::text, 'browser'::text, 'http'::text, 'mcp'::text, 'delegation'::text, 'other'::text])) AND
+               (p_value ? 'outcome'::text) AND
+               ((p_value ->> 'outcome'::text) = ANY (ARRAY['success'::text, 'error'::text, 'cancelled'::text, 'denied'::text, 'timeout'::text, 'unknown'::text])) AND
+               (NOT (p_value ? 'iteration'::text)))
+             ELSE false
+         END), false)
+  AS "coalesce";
+END;
+
+ALTER FUNCTION "private"."range_valid_stream_event"(jsonb) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_versions (
   p_task         jsonb,
@@ -9341,6 +10648,47 @@ $function$;
 
 ALTER FUNCTION "private"."register_managed_worker_host"(uuid, name, text, text) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.register_range_historical_release (
+  p_process_generation uuid,
+  p_release_id         uuid,
+  p_revision           text,
+  p_task_digests       jsonb
+)
+  RETURNS text
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  v_host private.worker_hosts;
+  v_source private.range_builder_git_sources;
+begin
+  if p_process_generation is null then
+    raise sqlstate 'PT400' using message = 'worker_process_generation_required';
+  end if;
+  v_host := private.lock_worker_host('artifact_builder', p_process_generation);
+  select src.* into v_source from private.range_builder_git_sources src
+  where src.release_id = p_release_id;
+  if not found then raise sqlstate 'PT404' using message = 'release_not_found'; end if;
+  if p_revision is distinct from v_source.source_revision
+    or p_task_digests is distinct from v_source.task_digests then
+    raise sqlstate 'PT409' using message = 'release_source_mismatch';
+  end if;
+  insert into private.worker_release_registrations (worker_host_id, process_generation, release_digest)
+  values (v_host.worker_host_id, p_process_generation, v_source.manifest_digest)
+  on conflict do nothing;
+  if found then
+    insert into private.range_historical_registrations (worker_host_id, release_digest)
+    values (v_host.worker_host_id, v_source.manifest_digest);
+    insert into private.range_audit (action, actor_id, resource_id)
+    values ('register_historical_release', v_host.worker_host_id, p_release_id);
+  end if;
+  return v_source.manifest_digest;
+end
+$function$;
+
+ALTER FUNCTION "private"."register_range_historical_release"(uuid, uuid, text, jsonb) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.register_range_inventory (
   p_process_generation uuid,
   p_inventory          jsonb
@@ -9356,14 +10704,10 @@ declare
   v_labels jsonb;
   v_catalog text;
   v_ingress jsonb;
-  v_duration integer;
-  v_policy jsonb;
   v_tasks jsonb;
-  v_source text;
-  v_ref text;
-  v_revision text;
   v_digest text;
   v_registered text;
+  v_registered_revision text;
 begin
   if p_process_generation is null then
     raise sqlstate 'PT400' using message = 'invalid_range_inventory';
@@ -9399,15 +10743,17 @@ begin
     or not private.jsonb_is_nonnegative_integer(p_inventory->'duration_seconds')
     or p_inventory->'duration_seconds' not between '10'::jsonb and '3600'::jsonb
     or not private.jsonb_matches_object_shape(v_ingress,
-      '{"ticket_ttl_seconds":"number","max_concurrent_sessions":"number","bucket_capacity":"number"}')
+      '{"ticket_ttl_seconds":"number"}',
+      '{"max_concurrent_sessions":"number","bucket_capacity":"number","rate_limit_enabled":"boolean","refill_tokens":"number","refill_period_seconds":"number","rolling_hour_limit":"number","cooldown_initial_seconds":"number","cooldown_second_seconds":"number","cooldown_max_seconds":"number","strike_decay_seconds":"number"}')
     or not private.jsonb_is_nonnegative_integer(v_ingress->'ticket_ttl_seconds')
     or v_ingress->'ticket_ttl_seconds' not between '1'::jsonb and '3600'::jsonb
+    or not private.range_valid_ingress_policy(v_ingress - 'ticket_ttl_seconds')
     or jsonb_array_length(p_inventory->'tasks') not between 1 and 64
     or exists (
       select 1 from jsonb_array_elements(p_inventory->'tasks') as t
       where not private.jsonb_matches_object_shape(t,
         '{"key":"string","version":"string","points":"number","stages":"array","digest":"string"}',
-        '{"alias":"string"}')
+        '{"alias":"string","service":"object"}')
         or t->>'key' !~ '^[a-z][a-z0-9_-]{2,127}$'
         or t->>'alias' !~ '^[a-z0-9_-]{1,128}$'
         or not private.valid_task_semver(t->>'version')
@@ -9420,18 +10766,11 @@ begin
     )
   then raise sqlstate 'PT400' using message = 'invalid_range_inventory'; end if;
 
-  v_duration := (p_inventory->>'duration_seconds')::integer;
-  v_policy := private.range_layer_policy((v_ingress->>'ticket_ttl_seconds')::integer);
   select jsonb_agg(private.range_http_task(value - 'version' - 'alias', value->>'version',
       v_ingress - 'ticket_ttl_seconds') || jsonb_strip_nulls(jsonb_build_object(
         'image_digest', value->>'digest', 'alias', value->>'alias')) order by ordinality)
   into v_tasks from jsonb_array_elements(p_inventory->'tasks') with ordinality;
-  -- The historical image columns here describe source. Only the leased
-  -- generation artifact contains the output image ID.
-  v_source := private.range_source_digest(v_tasks);
-  v_ref := 'source://sha256/' || v_source;
-  v_revision := coalesce(p_inventory->>'source_revision', v_source);
-  if v_revision !~ '^[0-9a-f]{40}([0-9a-f]{24})?$' then
+  if p_inventory->>'source_revision' !~ '^[0-9a-f]{40}([0-9a-f]{24})?$' then
     raise sqlstate 'PT400' using message = 'invalid_range_inventory';
   end if;
 
@@ -9450,29 +10789,26 @@ begin
     then raise sqlstate 'PT403' using message = 'range_track_not_authorized'; end if;
     insert into private.managed_track_members (scope_key, track_key) values (v_catalog, v_track);
   end if;
-  -- An unrelated commit or different enumeration order must not leave the
-  -- only compatible worker bound to a different digest than the release.
-  select m.digest into v_digest from private.range_manifests m
-  where m.track_key = v_track and m.image_ref = v_ref
-    and m.duration_seconds = v_duration and m.policy = v_policy
-    and jsonb_typeof(m.task) = 'array'
-    and (select jsonb_agg(value order by value->>'task_key') from jsonb_array_elements(m.task))
-      = (select jsonb_agg(value order by value->>'task_key') from jsonb_array_elements(v_tasks))
-  order by m.digest limit 1;
-  if not found then
-    v_digest := encode(sha256(convert_to(jsonb_build_array(
-      v_track, v_revision, v_source, v_ref, v_duration, v_tasks, v_policy)::text, 'UTF8')), 'hex');
-    insert into private.range_manifests (digest, track_key, source_revision, image_digest,
-      image_ref, duration_seconds, task, policy)
-    values (v_digest, v_track, v_revision, v_source, v_ref, v_duration, v_tasks, v_policy);
-  end if;
-  select b.release_digest into v_registered from private.worker_release_registrations b
+  select b.release_digest, m.source_revision into v_registered, v_registered_revision
+  from private.range_current_inventories b
   join private.range_manifests m on m.digest = b.release_digest
   where b.worker_host_id = v_host.worker_host_id and b.process_generation = p_process_generation
     and m.track_key = v_track;
-  if not found then
-    insert into private.worker_release_registrations (worker_host_id, process_generation, release_digest)
-    values (v_host.worker_host_id, p_process_generation, v_digest);
+  -- The process already holds its original source. Source-only retries keep
+  -- that registration, while a new process attests to the commit it loaded.
+  v_digest := (private.range_record_manifest(v_track,
+    coalesce(v_registered_revision, p_inventory->>'source_revision'),
+    (p_inventory->>'duration_seconds')::integer, v_tasks, (v_ingress->>'ticket_ttl_seconds')::integer)).digest;
+  if v_registered is null then
+    -- An exact historical snapshot may also become the first current
+    -- inventory. Only this full inventory validation can promote it.
+    delete from private.range_historical_registrations
+    where worker_host_id = v_host.worker_host_id and release_digest = v_digest;
+    if not found then
+      insert into private.worker_release_registrations (worker_host_id, process_generation, release_digest)
+      values (v_host.worker_host_id, p_process_generation, v_digest);
+    end if;
+    perform private.range_link_release_sources(null, v_digest);
     insert into private.range_audit (action, actor_id, resource_id)
     values ('register_inventory', v_host.worker_host_id, p_process_generation);
   elsif v_registered <> v_digest then
@@ -10531,7 +11867,7 @@ begin
       and older.state in ('reserved', 'active', 'closing')
       and (older.admitted_at, older.session_id) <= (v_session.admitted_at, v_session.session_id);
 
-    if v_rank > v_policy.max_concurrent_sessions
+    if (v_policy.rate_limit_enabled and v_rank > v_policy.max_concurrent_sessions)
       or v_input_bytes < (case when v_side = 'ingress' then v_session.ingress_input_bytes else v_session.worker_input_bytes end)
       or v_output_bytes < (case when v_side = 'ingress' then v_session.ingress_output_bytes else v_session.worker_output_bytes end)
       or v_input_bytes > v_session.max_input_bytes
@@ -10545,9 +11881,9 @@ begin
           max_input_bytes = v_session.max_input_bytes,
           max_output_bytes = v_session.max_output_bytes,
           outcome = coalesce(session.outcome,
-            case when v_rank > v_policy.max_concurrent_sessions then 'concurrency_tightened' else 'limit_reached' end),
+            case when v_policy.rate_limit_enabled and v_rank > v_policy.max_concurrent_sessions then 'concurrency_tightened' else 'limit_reached' end),
           close_reason = coalesce(session.close_reason,
-            case when v_rank > v_policy.max_concurrent_sessions
+            case when v_policy.rate_limit_enabled and v_rank > v_policy.max_concurrent_sessions
               then 'newer session closed by tightened concurrency policy'
               else 'session limit reached or invalid cumulative counter' end)
       where session.session_id = v_session_id;
@@ -11135,136 +12471,138 @@ begin
   perform private.reap_ingress_sessions(
     v_profile_id, v_task.id, v_now
   );
-  insert into private.task_ingress_accounting (
-    profile_id, task_id, applied_revision, bucket_tokens, bucket_updated_at
-  ) values (
-    v_profile_id, v_task.id, v_policy.revision,
-    v_policy.bucket_capacity, v_now
-  ) on conflict (profile_id, task_id) do nothing;
-  select accounting.* into strict v_account
-  from private.task_ingress_accounting as accounting
-  where accounting.profile_id = v_profile_id
-    and accounting.task_id = v_task.id
-  for update;
+  if v_policy.rate_limit_enabled then
+    insert into private.task_ingress_accounting (
+      profile_id, task_id, applied_revision, bucket_tokens, bucket_updated_at
+    ) values (
+      v_profile_id, v_task.id, v_policy.revision,
+      v_policy.bucket_capacity, v_now
+    ) on conflict (profile_id, task_id) do nothing;
+    select accounting.* into strict v_account
+    from private.task_ingress_accounting as accounting
+    where accounting.profile_id = v_profile_id
+      and accounting.task_id = v_task.id
+    for update;
 
-  select policy.* into strict v_old_policy
-  from private.task_ingress_policies as policy
-  where policy.task_id = v_account.task_id
-    and policy.revision = v_account.applied_revision;
-  v_elapsed_seconds := greatest(
-    0::numeric,
-    extract(epoch from v_now - v_account.bucket_updated_at)
-  );
-  v_account.bucket_tokens := least(
-    v_old_policy.bucket_capacity::numeric,
-    v_account.bucket_tokens
-      + (v_elapsed_seconds * v_old_policy.refill_tokens::numeric
-        / v_old_policy.refill_period_seconds::numeric)
-  );
-  -- A larger new capacity never manufactures credit; a smaller one clamps it.
-  v_account.bucket_tokens := least(v_account.bucket_tokens, v_policy.bucket_capacity::numeric);
-  v_account.bucket_updated_at := v_now;
-  v_account.applied_revision := v_policy.revision;
-
-  if v_account.restriction_until is not null and v_account.restriction_until > v_now then
-    update private.task_ingress_accounting as accounting
-    set bucket_tokens = v_account.bucket_tokens,
-        bucket_updated_at = v_account.bucket_updated_at,
-        applied_revision = v_account.applied_revision
-    where accounting.profile_id = v_account.profile_id
-      and accounting.task_id = v_account.task_id;
-    return query select false, 'admission_restricted'::text, v_account.restriction_until,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
-    return;
-  end if;
-
-  select count(*) into v_active_count
-  from private.ingress_sessions as session
-  where session.profile_id = v_profile_id
-    and session.task_id = v_task.id
-    and session.state in ('reserved', 'active', 'closing')
-    and not (
-      (session.ingress_closed_at is not null or session.ingress_lease_expires_at <= v_now)
-      and (
-        session.worker_closed_at is not null
-        or session.worker_lease_expires_at is null
-        or session.worker_lease_expires_at <= v_now
-      )
+    select policy.* into strict v_old_policy
+    from private.task_ingress_policies as policy
+    where policy.task_id = v_account.task_id
+      and policy.revision = v_account.applied_revision;
+    v_elapsed_seconds := greatest(
+      0::numeric,
+      extract(epoch from v_now - v_account.bucket_updated_at)
     );
-  if v_active_count >= v_policy.max_concurrent_sessions then
-    update private.task_ingress_accounting as accounting
-    set bucket_tokens = v_account.bucket_tokens,
-        bucket_updated_at = v_account.bucket_updated_at,
-        applied_revision = v_account.applied_revision
-    where accounting.profile_id = v_account.profile_id
-      and accounting.task_id = v_account.task_id;
-    return query select false, 'session_limit'::text, null::timestamptz,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
-    return;
-  end if;
+    v_account.bucket_tokens := least(
+      v_old_policy.bucket_capacity::numeric,
+      v_account.bucket_tokens
+        + (v_elapsed_seconds * v_old_policy.refill_tokens::numeric
+          / v_old_policy.refill_period_seconds::numeric)
+    );
+    -- A larger new capacity never manufactures credit; a smaller one clamps it.
+    v_account.bucket_tokens := least(v_account.bucket_tokens, v_policy.bucket_capacity::numeric);
+    v_account.bucket_updated_at := v_now;
+    v_account.applied_revision := v_policy.revision;
 
-  select count(*), min(session.admitted_at) + interval '1 hour'
-  into v_hour_count, v_hour_retry
-  from private.ingress_sessions as session
-  where session.profile_id = v_profile_id
-    and session.task_id = v_task.id
-    and session.admitted_at > v_now - interval '1 hour';
-
-  if v_account.bucket_tokens < 1 or v_hour_count >= v_policy.rolling_hour_limit then
-    if v_account.last_violation_at is null
-      or v_account.last_violation_at + pg_catalog.make_interval(secs => v_policy.strike_decay_seconds) <= v_now
-    then
-      v_account.strikes := 0;
+    if v_account.restriction_until is not null and v_account.restriction_until > v_now then
+      update private.task_ingress_accounting as accounting
+      set bucket_tokens = v_account.bucket_tokens,
+          bucket_updated_at = v_account.bucket_updated_at,
+          applied_revision = v_account.applied_revision
+      where accounting.profile_id = v_account.profile_id
+        and accounting.task_id = v_account.task_id;
+      return query select false, 'admission_restricted'::text, v_account.restriction_until,
+        null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+        null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+      return;
     end if;
-    v_account.strikes := v_account.strikes + 1;
-    v_cooldown_seconds := case
-      when v_account.strikes = 1 then v_policy.cooldown_initial_seconds
-      when v_account.strikes = 2 then v_policy.cooldown_second_seconds
-      else v_policy.cooldown_max_seconds
-    end;
-    if v_account.bucket_tokens < 1 then
-      v_rate_retry := v_now + pg_catalog.make_interval(
-        secs => ceil(
-          (1 - v_account.bucket_tokens)
-          * v_policy.refill_period_seconds::numeric
-          / v_policy.refill_tokens::numeric
-        )::integer
+
+    select count(*) into v_active_count
+    from private.ingress_sessions as session
+    where session.profile_id = v_profile_id
+      and session.task_id = v_task.id
+      and session.state in ('reserved', 'active', 'closing')
+      and not (
+        (session.ingress_closed_at is not null or session.ingress_lease_expires_at <= v_now)
+        and (
+          session.worker_closed_at is not null
+          or session.worker_lease_expires_at is null
+          or session.worker_lease_expires_at <= v_now
+        )
       );
+    if v_active_count >= v_policy.max_concurrent_sessions then
+      update private.task_ingress_accounting as accounting
+      set bucket_tokens = v_account.bucket_tokens,
+          bucket_updated_at = v_account.bucket_updated_at,
+          applied_revision = v_account.applied_revision
+      where accounting.profile_id = v_account.profile_id
+        and accounting.task_id = v_account.task_id;
+      return query select false, 'session_limit'::text, null::timestamptz,
+        null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+        null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+      return;
     end if;
-    v_account.restriction_started_at := v_now;
-    v_account.restriction_until := greatest(
-      v_now + pg_catalog.make_interval(secs => v_cooldown_seconds),
-      coalesce(v_rate_retry, v_now),
-      case when v_hour_count >= v_policy.rolling_hour_limit then v_hour_retry else v_now end
-    );
-    v_account.last_violation_at := v_now;
+
+    select count(*), min(session.admitted_at) + interval '1 hour'
+    into v_hour_count, v_hour_retry
+    from private.ingress_sessions as session
+    where session.profile_id = v_profile_id
+      and session.task_id = v_task.id
+      and session.admitted_at > v_now - interval '1 hour';
+
+    if v_account.bucket_tokens < 1 or v_hour_count >= v_policy.rolling_hour_limit then
+      if v_account.last_violation_at is null
+        or v_account.last_violation_at + pg_catalog.make_interval(secs => v_policy.strike_decay_seconds) <= v_now
+      then
+        v_account.strikes := 0;
+      end if;
+      v_account.strikes := v_account.strikes + 1;
+      v_cooldown_seconds := case
+        when v_account.strikes = 1 then v_policy.cooldown_initial_seconds
+        when v_account.strikes = 2 then v_policy.cooldown_second_seconds
+        else v_policy.cooldown_max_seconds
+      end;
+      if v_account.bucket_tokens < 1 then
+        v_rate_retry := v_now + pg_catalog.make_interval(
+          secs => ceil(
+            (1 - v_account.bucket_tokens)
+            * v_policy.refill_period_seconds::numeric
+            / v_policy.refill_tokens::numeric
+          )::integer
+        );
+      end if;
+      v_account.restriction_started_at := v_now;
+      v_account.restriction_until := greatest(
+        v_now + pg_catalog.make_interval(secs => v_cooldown_seconds),
+        coalesce(v_rate_retry, v_now),
+        case when v_hour_count >= v_policy.rolling_hour_limit then v_hour_retry else v_now end
+      );
+      v_account.last_violation_at := v_now;
+      update private.task_ingress_accounting as accounting
+      set applied_revision = v_account.applied_revision,
+          bucket_tokens = v_account.bucket_tokens,
+          bucket_updated_at = v_account.bucket_updated_at,
+          strikes = v_account.strikes,
+          last_violation_at = v_account.last_violation_at,
+          restriction_started_at = v_account.restriction_started_at,
+          restriction_until = v_account.restriction_until
+      where accounting.profile_id = v_account.profile_id
+        and accounting.task_id = v_account.task_id;
+      return query select false, 'admission_restricted'::text, v_account.restriction_until,
+        null::uuid, null::uuid, null::uuid, null::text, null::bigint,
+        null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
+      return;
+    end if;
+
+    v_account.bucket_tokens := v_account.bucket_tokens - 1;
     update private.task_ingress_accounting as accounting
     set applied_revision = v_account.applied_revision,
         bucket_tokens = v_account.bucket_tokens,
         bucket_updated_at = v_account.bucket_updated_at,
-        strikes = v_account.strikes,
-        last_violation_at = v_account.last_violation_at,
-        restriction_started_at = v_account.restriction_started_at,
-        restriction_until = v_account.restriction_until
+        restriction_started_at = null,
+        restriction_until = null
     where accounting.profile_id = v_account.profile_id
       and accounting.task_id = v_account.task_id;
-    return query select false, 'admission_restricted'::text, v_account.restriction_until,
-      null::uuid, null::uuid, null::uuid, null::text, null::bigint,
-      null::timestamptz, null::integer, null::bigint, null::bigint, v_policy.revision::integer;
-    return;
   end if;
-
-  v_account.bucket_tokens := v_account.bucket_tokens - 1;
-  update private.task_ingress_accounting as accounting
-  set applied_revision = v_account.applied_revision,
-      bucket_tokens = v_account.bucket_tokens,
-      bucket_updated_at = v_account.bucket_updated_at,
-      restriction_started_at = null,
-      restriction_until = null
-  where accounting.profile_id = v_account.profile_id
-    and accounting.task_id = v_account.task_id;
 
   -- A session lasts its policy duration. The task deadline is enforced
   -- live instead: the lab never outlives it, leases never outlive the lab, and
@@ -13270,6 +14608,100 @@ ALTER FUNCTION "private"."valid_task_buildable"(jsonb) OWNER TO "ainigma_functio
 
 ALTER FUNCTION "private"."valid_task_semver"(text) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.valid_task_service (
+  p_service jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+   (private.jsonb_matches_object_shape(p_service, '{"port": "number", "readiness": "object"}'::jsonb) AND private.jsonb_is_nonnegative_integer((p_service -> 'port'::text)) AND
+   (((p_service -> 'port'::text) >= '1'::jsonb) AND ((p_service -> 'port'::text) <= '65535'::jsonb)) AND
+         CASE
+             WHEN ((p_service #>> '{readiness,type}'::text[]) = 'http'::text) THEN
+               (private.jsonb_matches_object_shape((p_service -> 'readiness'::text), '{"path": "string", "type": "string", "status": "number"}'::jsonb) AND
+               private.jsonb_is_nonnegative_integer((p_service #> '{readiness,status}'::text[])) AND
+               (((p_service #> '{readiness,status}'::text[]) >= '200'::jsonb) AND ((p_service #> '{readiness,status}'::text[]) <= '299'::jsonb)) AND
+               ((octet_length((p_service #>> '{readiness,path}'::text[])) >= 1) AND (octet_length((p_service #>> '{readiness,path}'::text[])) <= 256)) AND
+               (((p_service #>> '{readiness,path}'::text[]) COLLATE "C") ~ '^/([a-zA-Z0-9._~-]+/)*[a-zA-Z0-9._~-]*$'::text) AND
+               ((p_service #>> '{readiness,path}'::text[]) !~ '/[.]{1,2}(/|$)'::text))
+             ELSE ((p_service -> 'readiness'::text) = ANY (ARRAY['{"type": "tcp"}'::jsonb, '{"type": "ssh"}'::jsonb]))
+         END);
+END;
+
+CREATE OR REPLACE FUNCTION private.range_valid_http_task (
+  p_task jsonb
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+         CASE
+             WHEN
+               private.jsonb_matches_object_shape(p_task,
+               '{"points": "object", "stages": "array", "backend": "string", "task_key": "string", "category_key": "string", "task_version": "string"}'::jsonb,
+               '{"service": "object", "ingress_policy": "object"}'::jsonb) THEN
+               (((p_task ->> 'backend'::text) = 'instance'::text) AND ((p_task ->> 'category_key'::text) = 'http'::text) AND ((NOT (p_task ? 'service'::text)) OR
+               private.valid_task_service((p_task -> 'service'::text))) AND private.jsonb_is_nonnegative_integer((p_task #> '{points,numerator}'::text[])) AND
+               (((p_task #> '{points,numerator}'::text[]) >= '1'::jsonb) AND ((p_task #> '{points,numerator}'::text[]) <= '1000000'::jsonb)) AND
+               (((p_task -> 'points'::text) - 'numerator'::text) = '{"denominator": 1}'::jsonb) AND private.jsonb_is_nonnegative_integer((p_task #> '{points,denominator}'::text[]))
+               AND ((NOT (p_task ? 'ingress_policy'::text)) OR private.range_valid_ingress_policy((p_task -> 'ingress_policy'::text))) AND
+             CASE
+                 WHEN ((jsonb_array_length((p_task -> 'stages'::text)) >= 1) AND (jsonb_array_length((p_task -> 'stages'::text)) <= 64)) THEN
+                   ( SELECT ((count(*) = count(DISTINCT (jsonb_array_elements.value ->> 'stage_key'::text))) AND bool_and((((jsonb_array_elements.value ->> 'stage_key'::text) ~
+                   '^[a-z][a-z0-9_-]{0,63}$'::text) AND private.jsonb_is_nonnegative_integer((jsonb_array_elements.value -> 'weight'::text)) AND
+                   private.jsonb_is_nonnegative_integer((jsonb_array_elements.value -> 'max_answer_bytes'::text)) AND
+                   (((jsonb_array_elements.value -> 'weight'::text) >= '1'::jsonb) AND ((jsonb_array_elements.value -> 'weight'::text) <= '1000000'::jsonb)) AND
+                   (jsonb_array_elements.value = private.range_http_stage((jsonb_array_elements.value ->> 'stage_key'::text), (jsonb_array_elements.value -> 'weight'::text))))))
+                    FROM jsonb_array_elements((range_valid_http_task.p_task -> 'stages'::text)) jsonb_array_elements(VALUE))
+                 ELSE false
+             END)
+             ELSE false
+         END
+  AS "case";
+END;
+
+ALTER FUNCTION "private"."range_valid_http_task"(jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_valid_manifest (
+  p_task         jsonb,
+  p_image_digest text
+)
+  RETURNS boolean
+  LANGUAGE sql
+  IMMUTABLE
+  STRICT
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+         CASE jsonb_typeof(p_task)
+             WHEN 'object'::text THEN private.range_valid_http_task(p_task)
+             WHEN 'array'::text THEN
+             CASE
+                 WHEN ((jsonb_array_length(p_task) >= 1) AND (jsonb_array_length(p_task) <= 64)) THEN
+                   ( SELECT ((count(*) = count(DISTINCT (range_manifest_items.contract ->> 'task_key'::text))) AND
+                   bool_and(COALESCE((private.range_valid_http_task(range_manifest_items.contract) AND (jsonb_typeof(((range_valid_manifest.p_task ->
+                   ((range_manifest_items.item_no)::integer - 1)) -> 'image_digest'::text)) = 'string'::text) AND (range_manifest_items.image_digest ~ '^[0-9a-f]{64}$'::text)),
+                   false)) AND
+                   ((range_valid_manifest.p_image_digest = (range_valid_manifest.p_task #>> '{0,image_digest}'::text[])) OR (range_valid_manifest.p_image_digest =
+                   private.range_source_digest(range_valid_manifest.p_task))))
+                    FROM private.range_manifest_items(range_valid_manifest.p_task, range_valid_manifest.p_image_digest) range_manifest_items(item_no, contract, image_digest))
+                 ELSE false
+             END
+             ELSE false
+         END
+  AS "case";
+END;
+
+ALTER FUNCTION "private"."range_valid_manifest"(jsonb, text) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."valid_task_service"(jsonb) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.valid_task_stage_contract (
   p_type             private.task_stage_type,
   p_weight           integer,
@@ -13346,9 +14778,24 @@ CREATE OR REPLACE FUNCTION private.validate_task_release_publication()
   SET search_path TO ''
   AS $function$
 begin
+  if new.service is not null and (not private.valid_task_service(new.service) or not exists (
+    select 1 from private.task_versions where id = new.task_version_id and backend = 'instance'
+  )) then
+    raise sqlstate 'PT400' using message = 'invalid_task_service';
+  end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
     'task-contract:' || new.task_definition_id::text, 0
   ));
+  -- The first publication pins the service for this version, including
+  -- legacy absence. A publisher may omit the optional content digest.
+  if exists (
+    select 1 from private.track_release_tasks as mapping
+    where mapping.task_definition_id = new.task_definition_id
+      and mapping.task_version_id = new.task_version_id
+      and mapping.service is distinct from new.service
+  ) then
+    raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
+  end if;
   return new;
 end
 $function$;
@@ -13844,6 +15291,7 @@ CREATE OR REPLACE FUNCTION public.get_my_ingress_connection_status()
     connection_host          text,
     connection_port          integer,
     ingress_enabled          boolean,
+    rate_limit_enabled       boolean,
     max_concurrent_sessions  integer,
     remaining_admissions     integer,
     retry_at                 timestamp with time zone,
@@ -13870,6 +15318,7 @@ CREATE OR REPLACE FUNCTION public.get_my_ingress_connection_status()
     instance.connection_host,
     instance.connection_port,
     policy.enabled,
+    policy.rate_limit_enabled,
     policy.max_concurrent_sessions::integer,
     greatest(0, least(
       policy.rolling_hour_limit::integer - coalesce(recent.admissions, 0)::integer,
@@ -16357,6 +17806,9 @@ ALTER TABLE "private"."range_manifests"
 ALTER TABLE "private"."range_operators"
   ADD CONSTRAINT "range_operators_user_id_fkey" FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
+ALTER TABLE "private"."range_compatible_endpoints"
+  ADD CONSTRAINT "range_compatible_endpoints_database_login_role_fkey" FOREIGN KEY (database_login_role) REFERENCES private.range_provider_owners(database_login_role);
+
 ALTER TABLE "private"."range_provider_secrets"
   ADD CONSTRAINT "range_provider_secrets_database_login_role_fkey" FOREIGN KEY (database_login_role) REFERENCES private.range_provider_owners(database_login_role);
 
@@ -16372,8 +17824,20 @@ ALTER TABLE "private"."range_requests"
 ALTER TABLE "private"."range_requests"
   ADD CONSTRAINT "range_requests_key_id_fkey" FOREIGN KEY (key_id) REFERENCES private.range_keys(key_id);
 
+ALTER TABLE "private"."range_runner_leases"
+  ADD CONSTRAINT "range_runner_leases_agent_id_fkey" FOREIGN KEY (agent_id) REFERENCES private.range_agents(agent_id);
+
+ALTER TABLE "private"."range_runner_leases"
+  ADD CONSTRAINT "range_runner_leases_key_id_fkey" FOREIGN KEY (key_id) REFERENCES private.range_keys(key_id);
+
 ALTER TABLE "private"."range_runs"
   ADD CONSTRAINT "range_runs_agent_id_fkey" FOREIGN KEY (agent_id) REFERENCES private.range_agents(agent_id);
+
+ALTER TABLE "private"."range_runs"
+  ADD CONSTRAINT "range_runs_check2" CHECK (((close_reason IS NULL) OR (closed_at IS NOT NULL)));
+
+ALTER TABLE "private"."range_activity_events"
+  ADD CONSTRAINT "range_activity_events_run_id_fkey" FOREIGN KEY (run_id) REFERENCES private.range_runs(run_id);
 
 ALTER TABLE "private"."range_evaluation_trials"
   ADD CONSTRAINT "range_evaluation_trials_run_id_fkey" FOREIGN KEY (run_id) REFERENCES private.range_runs(run_id);
@@ -16390,14 +17854,14 @@ ALTER TABLE "private"."range_runs"
 ALTER TABLE "private"."range_runs"
   ADD CONSTRAINT "range_runs_release_id_fkey" FOREIGN KEY (release_id) REFERENCES private.range_releases(release_id);
 
-ALTER TABLE "private"."range_sessions"
-  ADD CONSTRAINT "range_sessions_user_id_fkey" FOREIGN KEY (user_id) REFERENCES private.range_operators(user_id) ON DELETE CASCADE;
-
 ALTER TABLE "private"."range_requests"
   ADD CONSTRAINT "range_requests_run_id_sequence_fkey" FOREIGN KEY (run_id, SEQUENCE) REFERENCES private.range_snapshots(run_id, SEQUENCE);
 
 ALTER TABLE "private"."range_snapshots"
   ADD CONSTRAINT "range_snapshots_run_id_fkey" FOREIGN KEY (run_id) REFERENCES private.range_runs(run_id);
+
+ALTER TABLE "private"."range_stream_events"
+  ADD CONSTRAINT "range_stream_events_run_id_fkey" FOREIGN KEY (run_id) REFERENCES private.range_runs(run_id);
 
 ALTER TABLE "private"."task_bookmarks"
   ADD CONSTRAINT "task_bookmarks_pkey" PRIMARY KEY (profile_id, task_id, stage_key);
@@ -16842,6 +18306,9 @@ ALTER TABLE "private"."track_release_tasks"
 ALTER TABLE "private"."range_releases"
   ADD CONSTRAINT "range_releases_release_id_fkey" FOREIGN KEY (release_id) REFERENCES private.track_releases(id);
 
+ALTER TABLE "private"."track_release_sources"
+  ADD CONSTRAINT "track_release_sources_track_release_id_fkey" FOREIGN KEY (track_release_id) REFERENCES private.track_releases(id) ON DELETE RESTRICT;
+
 ALTER TABLE "private"."track_releases"
   ADD CONSTRAINT "track_releases_source_commit_sha_check" CHECK ((source_commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text));
 
@@ -17125,13 +18592,49 @@ CREATE VIEW "private"."auth_users" AS  SELECT id,
    FROM auth.users auth_user;
 
 CREATE VIEW "private"."range_verified_sessions" AS  SELECT s.id AS session_id,
-    s.user_id,
-    f.id AS factor_id,
-    sha256(convert_to((u.encrypted_password)::text, 'UTF8'::name)) AS password_version
-   FROM ((auth.sessions s
+    o.*::private.range_operators AS actor,
+    LEAST(s.not_after, (s.created_at + '08:00:00'::interval), (COALESCE((s.refreshed_at AT TIME ZONE 'UTC'::text), s.created_at) + '00:30:00'::interval)) AS expires_at
+   FROM (((auth.sessions s
+     JOIN private.range_operators o ON ((o.user_id = s.user_id)))
      JOIN auth.users u ON ((u.id = s.user_id)))
      JOIN auth.mfa_factors f ON (((f.user_id = s.user_id) AND (f.id = s.factor_id))))
-  WHERE ((s.aal = 'aal2'::auth.aal_level) AND (f.factor_type = 'totp'::auth.factor_type) AND (f.status = 'verified'::auth.factor_status) AND ((s.not_after IS NULL) OR (s.not_after > clock_timestamp())) AND (u.deleted_at IS NULL) AND (u.email_confirmed_at IS NOT NULL) AND ((u.banned_until IS NULL) OR (u.banned_until <= clock_timestamp())));
+  WHERE ((s.aal = 'aal2'::auth.aal_level) AND (f.factor_type = 'totp'::auth.factor_type) AND (f.status = 'verified'::auth.factor_status) AND o.enabled AND (s.created_at > o.entitlement_changed_at) AND (u.deleted_at IS NULL) AND (u.email_confirmed_at IS NOT NULL) AND ((u.banned_until IS NULL) OR (u.banned_until <= clock_timestamp())));
+
+CREATE OR REPLACE FUNCTION private.range_live_session (
+  p_credential text
+)
+  RETURNS private.range_verified_sessions
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_session private.range_verified_sessions;
+begin
+  if not pg_input_is_valid(p_credential, 'uuid') then
+    raise sqlstate 'PT401' using message = 'session_required';
+  end if;
+  select s.* into v_session from private.range_verified_sessions s
+  where s.session_id = p_credential::uuid and s.session_id::text = p_credential
+    and s.expires_at > clock_timestamp();
+  if not found then raise sqlstate 'PT401' using message = 'session_required'; end if;
+  return v_session;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_live_session"(text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_operator (
+  p_credential text
+)
+  RETURNS private.range_operators
+  LANGUAGE sql
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (private.range_live_session(p_credential)).actor
+  AS actor;
+END;
+
+ALTER FUNCTION "private"."range_operator"(text) OWNER TO "ainigma_function_owner";
 
 CREATE INDEX auth_user_links_profile_id_idx ON private.auth_user_links USING btree (profile_id);
 
@@ -17176,6 +18679,8 @@ CREATE INDEX profile_identifiers_profile_active_idx ON private.profile_identifie
 CREATE INDEX profile_identifiers_source_auth_user_idx ON private.profile_identifiers USING btree (source_auth_user_id)
   WHERE (source_auth_user_id IS NOT NULL);
 
+CREATE INDEX range_activity_events_run_idx ON private.range_activity_events USING btree (run_id, SEQUENCE);
+
 CREATE INDEX range_audit_activity_idx ON private.range_audit USING btree (resource_id, occurred_at DESC, event_id DESC)
   WHERE (action <> 'admit'::text);
 
@@ -17202,6 +18707,8 @@ CREATE INDEX range_runs_live_agent_idx ON private.range_runs USING btree (agent_
 CREATE INDEX range_runs_release_idx ON private.range_runs USING btree (release_id);
 
 CREATE INDEX range_runs_task_idx ON private.range_runs USING btree (task_id);
+
+CREATE INDEX range_stream_events_run_idx ON private.range_stream_events USING btree (run_id, SEQUENCE);
 
 CREATE INDEX task_bookmarks_offering_profile_idx ON private.task_bookmarks USING btree (offering_id, profile_id, task_id, stage_key);
 
@@ -17535,6 +19042,11 @@ CREATE TRIGGER tasks_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION private.set_updated_at();
 
+CREATE TRIGGER track_release_sources_reject_mutation
+  BEFORE DELETE OR UPDATE ON private.track_release_sources
+  FOR EACH ROW
+  EXECUTE FUNCTION private.reject_mutation();
+
 CREATE TRIGGER task_releases_validate_publication
   BEFORE INSERT ON private.track_release_tasks
   FOR EACH ROW
@@ -17696,6 +19208,12 @@ CREATE POLICY "profile_identifiers_function_access" ON "private"."profile_identi
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "range_activity_events_function_access" ON "private"."range_activity_events"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "range_agents_function_access" ON "private"."range_agents"
   FOR ALL
   TO "ainigma_function_owner"
@@ -17708,6 +19226,12 @@ CREATE POLICY "range_audit_function_access" ON "private"."range_audit"
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "range_compatible_endpoints_function_access" ON "private"."range_compatible_endpoints"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "range_evaluation_trials_function_access" ON "private"."range_evaluation_trials"
   FOR ALL
   TO "ainigma_function_owner"
@@ -17715,6 +19239,12 @@ CREATE POLICY "range_evaluation_trials_function_access" ON "private"."range_eval
   WITH CHECK (true);
 
 CREATE POLICY "range_evaluations_function_access" ON "private"."range_evaluations"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "range_historical_registrations_function_access" ON "private"."range_historical_registrations"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -17768,19 +19298,25 @@ CREATE POLICY "range_requests_function_access" ON "private"."range_requests"
   USING (true)
   WITH CHECK (true);
 
+CREATE POLICY "range_runner_leases_function_access" ON "private"."range_runner_leases"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
 CREATE POLICY "range_runs_function_access" ON "private"."range_runs"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "range_sessions_function_access" ON "private"."range_sessions"
+CREATE POLICY "range_snapshots_function_access" ON "private"."range_snapshots"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
   WITH CHECK (true);
 
-CREATE POLICY "range_snapshots_function_access" ON "private"."range_snapshots"
+CREATE POLICY "range_stream_events_function_access" ON "private"."range_stream_events"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -17919,6 +19455,12 @@ CREATE POLICY "task_versions_function_access" ON "private"."task_versions"
   WITH CHECK (true);
 
 CREATE POLICY "tasks_function_access" ON "private"."tasks"
+  FOR ALL
+  TO "ainigma_function_owner"
+  USING (true)
+  WITH CHECK (true);
+
+CREATE POLICY "track_release_sources_function_access" ON "private"."track_release_sources"
   FOR ALL
   TO "ainigma_function_owner"
   USING (true)
@@ -18425,6 +19967,10 @@ REVOKE ALL ON FUNCTION "private"."range_activity"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_activity"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_activity_events"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_activity_events"(text, jsonb) TO "ainigma_range_api";
+
 REVOKE ALL ON FUNCTION "private"."range_agent"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_agent"(text, jsonb) TO "ainigma_range_api";
@@ -18436,6 +19982,10 @@ GRANT EXECUTE ON FUNCTION "private"."range_agent_detail"(text, jsonb) TO "ainigm
 REVOKE ALL ON FUNCTION "private"."range_awarded_points"(uuid, uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_begin_run"(uuid, private.range_releases, private.range_manifests, jsonb, integer) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_builder_history"(uuid, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_builder_history"(uuid, uuid) TO "ainigma_artifact_builder";
 
 REVOKE ALL ON FUNCTION "private"."range_cancel"(text, jsonb) FROM PUBLIC;
 
@@ -18450,6 +20000,20 @@ REVOKE ALL ON FUNCTION "private"."range_change_entitlement"() FROM PUBLIC;
 REVOKE ALL ON FUNCTION "private"."range_close"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_close"(text, jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_compatible_list"(uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_compatible_list"(uuid) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_compatible_remove"(uuid, text, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_compatible_remove"(uuid, text, uuid) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_compatible_save"(uuid, jsonb, text, uuid) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_compatible_save"(uuid, jsonb, text, uuid) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_compatible_tokens"(jsonb, integer, text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_disable_agent"(text, jsonb) FROM PUBLIC;
 
@@ -18468,6 +20032,10 @@ GRANT EXECUTE ON FUNCTION "private"."range_evaluation_claim"(text, jsonb) TO "ai
 REVOKE ALL ON FUNCTION "private"."range_evaluation_create"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_evaluation_create"(text, jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_evaluation_delete"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_evaluation_delete"(text, jsonb) TO "ainigma_range_api";
 
 REVOKE ALL ON FUNCTION "private"."range_evaluation_get"(text, jsonb) FROM PUBLIC;
 
@@ -18505,6 +20073,8 @@ REVOKE ALL ON FUNCTION "private"."range_http_stage"(text, jsonb) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_http_task"(jsonb, text, jsonb) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."range_inventory_policy"(integer, jsonb) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_issue_ingress_ticket"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_issue_ingress_ticket"(text, jsonb) TO "ainigma_range_api";
@@ -18522,6 +20092,8 @@ REVOKE ALL ON FUNCTION "private"."range_layer_policy"(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION "private"."range_list_agents"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_list_agents"(text, jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_live_session"(text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_live_trial"(uuid, uuid) FROM PUBLIC;
 
@@ -18553,6 +20125,10 @@ REVOKE ALL ON FUNCTION "private"."range_provider_read"(uuid, text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_provider_read"(uuid, text) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_provider_store"(uuid, text, text, text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_provider_store"(uuid, text, text, text) TO "ainigma_function_owner";
+
 REVOKE ALL ON FUNCTION "private"."range_provider_write"(uuid, text, text, text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_provider_write"(uuid, text, text, text) TO "ainigma_range_api";
@@ -18561,13 +20137,31 @@ REVOKE ALL ON FUNCTION "private"."range_publish"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_publish"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_publish_manifest"(private.range_operators, text, jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_publish_selection"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_publish_selection"(text, jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_record_activity"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_record_activity"(text, jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_record_manifest"(text, text, integer, jsonb, integer) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_record_snapshot"(uuid, jsonb, boolean) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_record_stream"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_record_stream"(text, jsonb) TO "ainigma_range_api";
 
 REVOKE ALL ON FUNCTION "private"."range_release_history"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_release_history"(text, jsonb) TO "ainigma_range_api";
 
 REVOKE ALL ON FUNCTION "private"."range_report"(private.range_runs) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_require_provider_owner"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_require_staff"(uuid, uuid) FROM PUBLIC;
 
@@ -18587,9 +20181,29 @@ REVOKE ALL ON FUNCTION "private"."range_run"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_run"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_run_reason"(private.range_runs) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_run_release"(private.range_operators, jsonb) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_run_status"(private.range_runs) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_runner_cleanup"() FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_runner_cleanup"() TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_runner_heartbeat"(jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_runner_heartbeat"(jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_runner_lease"(jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_runner_lease"(jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_runner_release"(jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_runner_release"(jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_runner_revoke_pending"(timestamp WITH time zone) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_runtime_policy"(integer) FROM PUBLIC;
 
@@ -18611,6 +20225,10 @@ REVOKE ALL ON FUNCTION "private"."range_start"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_start"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_stream"(text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_stream"(text, jsonb) TO "ainigma_range_api";
+
 REVOKE ALL ON FUNCTION "private"."range_submit"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_submit"(text, jsonb) TO "ainigma_range_api";
@@ -18619,9 +20237,19 @@ REVOKE ALL ON FUNCTION "private"."range_target"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_target"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_trace_count"(jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_valid_activity_event"(jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_valid_http_exchange"(jsonb) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_valid_http_task"(jsonb) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."range_valid_ingress_policy"(jsonb) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_valid_manifest"(jsonb, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_valid_stream_event"(jsonb) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_versions"(jsonb, text) FROM PUBLIC;
 
@@ -18660,6 +20288,10 @@ GRANT EXECUTE ON FUNCTION "private"."register_ingress_host"(uuid, name, text, bi
 REVOKE ALL ON FUNCTION "private"."register_managed_worker_host"(uuid, name, text, text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."register_managed_worker_host"(uuid, name, text, text) TO "ainigma_maintenance";
+
+REVOKE ALL ON FUNCTION "private"."register_range_historical_release"(uuid, uuid, text, jsonb) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."register_range_historical_release"(uuid, uuid, text, jsonb) TO "ainigma_artifact_builder";
 
 REVOKE ALL ON FUNCTION "private"."register_range_inventory"(uuid, jsonb) FROM PUBLIC;
 
@@ -18854,6 +20486,8 @@ REVOKE ALL ON FUNCTION "private"."valid_task_capabilities"(private.task_capabili
 REVOKE ALL ON FUNCTION "private"."valid_task_labels"(jsonb) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."valid_task_semver"(text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."valid_task_service"(jsonb) FROM PUBLIC;
 
 REVOKE ALL
   ON FUNCTION "private"."valid_task_stage_contract"(private.task_stage_type, integer, private.task_normalizer, private.task_verifier_kind, integer, private.task_scoring_mode)
@@ -19095,9 +20729,27 @@ GRANT SELECT ("task_version_id") ON TABLE "private"."prebuilt_task_images" TO "a
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."profile_identifiers" TO "ainigma_function_owner";
 
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_activity_events" TO "ainigma_function_owner";
+
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."range_agents" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT ON TABLE "private"."range_audit" TO "ainigma_function_owner";
+
+GRANT UPDATE ("connection") ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
+
+GRANT UPDATE ("efforts") ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
+
+GRANT UPDATE ("header_names") ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
+
+GRANT UPDATE ("model_defaults") ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
+
+GRANT UPDATE ("models") ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
+
+GRANT UPDATE ("name") ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
+
+GRANT UPDATE ("revision") ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
+
+GRANT INSERT, SELECT ON TABLE "private"."range_compatible_endpoints" TO "ainigma_function_owner";
 
 GRANT UPDATE ("claim_id") ON TABLE "private"."range_evaluation_trials" TO "ainigma_function_owner";
 
@@ -19105,19 +20757,23 @@ GRANT UPDATE ("claim_key_id") ON TABLE "private"."range_evaluation_trials" TO "a
 
 GRANT UPDATE ("inference_requested_at") ON TABLE "private"."range_evaluation_trials" TO "ainigma_function_owner";
 
+GRANT UPDATE ("inference_requests") ON TABLE "private"."range_evaluation_trials" TO "ainigma_function_owner";
+
 GRANT UPDATE ("run_id") ON TABLE "private"."range_evaluation_trials" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT ON TABLE "private"."range_evaluation_trials" TO "ainigma_function_owner";
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_evaluation_trials" TO "ainigma_function_owner";
 
 GRANT UPDATE ("cancelled_at") ON TABLE "private"."range_evaluations" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT ON TABLE "private"."range_evaluations" TO "ainigma_function_owner";
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_evaluations" TO "ainigma_function_owner";
+
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_historical_registrations" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."range_keys" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT ON TABLE "private"."range_manifests" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT ON TABLE "private"."range_operator_starts" TO "ainigma_function_owner";
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_operator_starts" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT ON TABLE "private"."range_operators" TO "ainigma_function_owner";
 
@@ -19127,13 +20783,15 @@ GRANT SELECT ON TABLE "private"."range_provider_secrets" TO "ainigma_function_ow
 
 GRANT INSERT, SELECT ON TABLE "private"."range_releases" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT ON TABLE "private"."range_requests" TO "ainigma_function_owner";
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_requests" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT, UPDATE ON TABLE "private"."range_runs" TO "ainigma_function_owner";
+GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."range_runner_leases" TO "ainigma_function_owner";
 
-GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."range_sessions" TO "ainigma_function_owner";
+GRANT DELETE, INSERT, SELECT, UPDATE ON TABLE "private"."range_runs" TO "ainigma_function_owner";
 
-GRANT INSERT, SELECT ON TABLE "private"."range_snapshots" TO "ainigma_function_owner";
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_snapshots" TO "ainigma_function_owner";
+
+GRANT DELETE, INSERT, SELECT ON TABLE "private"."range_stream_events" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."task_bookmarks" TO "ainigma_function_owner";
 
@@ -19181,6 +20839,8 @@ GRANT INSERT, SELECT ON TABLE "private"."task_versions" TO "ainigma_function_own
 
 GRANT INSERT, SELECT, UPDATE ON TABLE "private"."tasks" TO "ainigma_function_owner";
 
+GRANT INSERT, SELECT ON TABLE "private"."track_release_sources" TO "ainigma_function_owner";
+
 GRANT INSERT, SELECT ON TABLE "private"."track_release_tasks" TO "ainigma_function_owner";
 
 GRANT INSERT, SELECT ON TABLE "private"."track_releases" TO "ainigma_function_owner";
@@ -19214,6 +20874,9 @@ CREATE DOMAIN "private"."sha256_hex" AS text CONSTRAINT "sha256_hex_check"
 
 ALTER TABLE "private"."prebuilt_task_images"
   ADD COLUMN "image_digest" private.sha256_hex NOT NULL;
+
+ALTER TABLE "private"."range_historical_registrations"
+  ADD COLUMN "release_digest" private.sha256_hex NOT NULL;
 
 ALTER TABLE "private"."range_manifests"
   ADD COLUMN "digest" private.sha256_hex NOT NULL;
@@ -19278,11 +20941,57 @@ ALTER TABLE "private"."task_generation_outputs"
 ALTER TABLE "private"."task_versions"
   ADD COLUMN "content_digest" private.sha256_hex;
 
+ALTER TABLE "private"."track_release_sources"
+  ADD COLUMN "inventory_digest" private.sha256_hex NOT NULL;
+
 ALTER TABLE "private"."track_releases"
   ADD COLUMN "track_release_digest" private.sha256_hex NOT NULL;
 
 ALTER TABLE "private"."worker_release_registrations"
   ADD COLUMN "release_digest" private.sha256_hex NOT NULL;
+
+CREATE VIEW "private"."range_current_inventories" WITH (security_invoker=true) AS  SELECT worker_host_id,
+    process_generation,
+    release_digest
+   FROM private.worker_release_registrations b
+  WHERE (NOT (EXISTS ( SELECT
+           FROM private.range_historical_registrations h
+          WHERE ((h.worker_host_id = b.worker_host_id) AND ((h.release_digest)::text = (b.release_digest)::text)))));
+
+CREATE OR REPLACE FUNCTION private.range_link_release_sources (
+  p_release_id       uuid,
+  p_inventory_digest text
+)
+  RETURNS void
+  LANGUAGE sql
+  SET search_path TO ''
+BEGIN ATOMIC
+ INSERT INTO private.track_release_sources (track_release_id, inventory_digest)  SELECT r.id,
+             inventory.digest
+            FROM ((private.track_releases r
+              JOIN private.range_manifests selected
+                ON ((((selected.digest)::text = (r.track_release_digest)::text) AND ((selected.track_key)::text = (r.track_key)::text) AND (selected.image_ref = r.artifact_ref))))
+              JOIN private.range_manifests inventory ON ((((inventory.track_key)::text = (selected.track_key)::text) AND ((inventory.digest)::text <> (selected.digest)::text))))
+           WHERE (((r.id = range_link_release_sources.p_release_id) OR ((inventory.digest)::text = range_link_release_sources.p_inventory_digest)) AND (EXISTS ( SELECT
+                    FROM private.range_current_inventories b
+                   WHERE ((b.release_digest)::text = (inventory.digest)::text))) AND (selected.image_ref ~~ 'source://%'::text) AND (inventory.image_ref ~~ 'source://%'::text) AND
+                     (selected.duration_seconds = inventory.duration_seconds) AND
+                     (selected.policy = private.range_inventory_policy(((inventory.policy ->> 'ticket_ttl_seconds'::text))::integer, selected.task)) AND
+                 CASE
+                     WHEN ((jsonb_typeof(selected.task) = 'array'::text) AND (jsonb_typeof(inventory.task) = 'array'::text)) THEN (NOT (EXISTS ( SELECT jsonb_array_elements.value
+                        FROM jsonb_array_elements(selected.task) jsonb_array_elements(VALUE)
+                     EXCEPT
+                      SELECT jsonb_array_elements.value
+                        FROM jsonb_array_elements(inventory.task) jsonb_array_elements(VALUE))))
+                     ELSE false
+                 END) ON CONFLICT DO NOTHING;
+END;
+
+ALTER FUNCTION "private"."range_link_release_sources"(uuid, text) OWNER TO "ainigma_function_owner";
+
+REVOKE ALL ON FUNCTION "private"."range_link_release_sources"(uuid, text) FROM PUBLIC;
+
+GRANT SELECT ON TABLE "private"."range_current_inventories" TO "ainigma_function_owner";
 
 CREATE DOMAIN "private"."task_capability_set" AS private.task_capability[] CONSTRAINT "task_capability_set_check"
   CHECK (private.valid_task_capabilities(VALUE));
@@ -19314,7 +21023,7 @@ BEGIN ATOMIC
  SELECT (EXISTS ( SELECT 1
             FROM ((private.worker_hosts h
               JOIN private.worker_task_support s USING (worker_host_id))
-              JOIN private.worker_release_registrations b USING (worker_host_id))
+              JOIN private.range_current_inventories b USING (worker_host_id))
            WHERE
              ((h.worker_kind = 'artifact_builder'::private.worker_kind) AND (h.status = 'active'::private.worker_host_status) AND private.worker_recent(h.last_seen_at) AND
              (b.process_generation = h.current_process_generation) AND ((b.release_digest)::text = range_manifest_registered.p_digest) AND
@@ -19323,6 +21032,32 @@ BEGIN ATOMIC
 END;
 
 ALTER FUNCTION "private"."range_manifest_registered"(text, text) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.worker_release_source (
+  p_host_id    uuid,
+  p_release_id uuid
+)
+  RETURNS text
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT COALESCE(b.release_digest, r.track_release_digest)
+  AS "coalesce"
+    FROM (((private.worker_hosts h
+      JOIN private.track_releases r ON ((r.id = worker_release_source.p_release_id)))
+      LEFT JOIN private.worker_release_registrations b ON (((b.worker_host_id = h.worker_host_id) AND (b.process_generation = h.current_process_generation))))
+      LEFT JOIN private.worker_task_support s ON (((s.worker_host_id = h.worker_host_id) AND (s.task_backend = 'instance'::private.task_backend))))
+   WHERE ((h.worker_host_id = worker_release_source.p_host_id) AND (h.worker_kind = 'artifact_builder'::private.worker_kind) AND (h.status = 'active'::private.worker_host_status) AND
+         CASE
+             WHEN (r.artifact_ref ~~ 'source://%'::text) THEN (private.builder_supports_track((s.labels)::jsonb, (r.track_key)::text) AND (((b.release_digest)::text = (r.track_release_digest)::text) OR (EXISTS ( SELECT
+                FROM private.track_release_sources source
+               WHERE ((source.track_release_id = r.id) AND ((source.inventory_digest)::text = (b.release_digest)::text))))))
+             ELSE ((b.release_digest IS NULL) AND (NOT COALESCE(((s.labels)::jsonb ?| ARRAY['source_track'::text, 'source_catalog'::text]), false)))
+         END)
+   ORDER BY ((b.release_digest)::text = (r.track_release_digest)::text) DESC, b.release_digest
+  LIMIT 1;
+END;
 
 CREATE OR REPLACE FUNCTION private.worker_builds_release (
   p_host_id    uuid,
@@ -19333,23 +21068,29 @@ CREATE OR REPLACE FUNCTION private.worker_builds_release (
   STABLE
   SET search_path TO ''
 BEGIN ATOMIC
- SELECT (EXISTS ( SELECT 1
-            FROM (((private.worker_hosts h
-              JOIN private.track_releases r ON ((r.id = worker_builds_release.p_release_id)))
-              LEFT JOIN private.worker_release_registrations b ON (((b.worker_host_id = h.worker_host_id) AND (b.process_generation = h.current_process_generation))))
-              LEFT JOIN private.worker_task_support s ON (((s.worker_host_id = h.worker_host_id) AND (s.task_backend = 'instance'::private.task_backend))))
-           WHERE
-             ((h.worker_host_id = worker_builds_release.p_host_id) AND (h.worker_kind = 'artifact_builder'::private.worker_kind) AND (h.status =
-             'active'::private.worker_host_status) AND
-                 CASE
-                     WHEN (r.artifact_ref ~~ 'source://%'::text) THEN
-                       (((b.release_digest)::text = (r.track_release_digest)::text) AND private.builder_supports_track((s.labels)::jsonb, (r.track_key)::text))
-                     ELSE ((b.release_digest IS NULL) AND (NOT COALESCE(((s.labels)::jsonb ?| ARRAY['source_track'::text, 'source_catalog'::text]), false)))
-                 END)))
+ SELECT (private.worker_release_source(p_host_id, p_release_id) IS NOT NULL);
+END;
+
+CREATE OR REPLACE FUNCTION private.range_release_registered (
+  p_release_id uuid
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (EXISTS ( SELECT
+            FROM (private.worker_hosts h
+              JOIN private.track_releases r ON (((r.id = range_release_registered.p_release_id) AND (r.artifact_ref ~~ 'source://%'::text))))
+           WHERE ((h.worker_kind = 'artifact_builder'::private.worker_kind) AND private.worker_recent(h.last_seen_at) AND private.worker_builds_release(h.worker_host_id, r.id))))
   AS "exists";
 END;
 
+ALTER FUNCTION "private"."range_release_registered"(uuid) OWNER TO "ainigma_function_owner";
+
 ALTER FUNCTION "private"."worker_builds_release"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."worker_release_source"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.worker_supports_task_version (
   p_worker_host_id uuid,
@@ -19373,11 +21114,31 @@ END;
 
 ALTER FUNCTION "private"."worker_supports_task_version"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
+CREATE VIEW "private"."range_builder_git_sources" WITH (security_invoker=true) AS  SELECT r.release_id,
+    (m.track_key)::text AS track_key,
+    m.source_revision,
+    (m.digest)::text AS manifest_digest,
+    ( SELECT jsonb_object_agg((item.contract ->> 'task_key'::text), item.image_digest) AS jsonb_object_agg
+           FROM private.range_manifest_items(m.task, (m.image_digest)::text) item(item_no, contract, image_digest)) AS task_digests
+   FROM (((private.range_releases r
+     JOIN private.range_manifests m USING (digest))
+     JOIN private.track_releases t ON (((t.id = r.release_id) AND ((t.track_key)::text = (m.track_key)::text) AND ((t.track_release_digest)::text = (m.digest)::text) AND (t.artifact_ref = m.image_ref) AND (t.source_commit_sha = m.source_revision))))
+     JOIN private.worker_task_support s ON (((s.worker_host_id = private.current_worker_host_id()) AND (s.task_backend = 'instance'::private.task_backend) AND private.builder_supports_track((s.labels)::jsonb, (m.track_key)::text))))
+  WHERE ((m.image_ref ~~ 'source://%'::text) AND (NOT (EXISTS ( SELECT
+           FROM private.range_manifests parent
+          WHERE (((parent.track_key)::text = (m.track_key)::text) AND (parent.source_revision = m.source_revision) AND (parent.source_revision = (parent.image_digest)::text))))));
+
 REVOKE ALL ON FUNCTION "private"."range_manifest_registered"(text, text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_release_registered"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."worker_builds_release"(uuid, uuid) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION "private"."worker_release_source"(uuid, uuid) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."worker_supports_task_version"(uuid, uuid) FROM PUBLIC;
+
+GRANT SELECT ON TABLE "private"."range_builder_git_sources" TO "ainigma_function_owner";
 
 CREATE DOMAIN "private"."task_semver" AS text CONSTRAINT "task_semver_check"
   CHECK (((VALUE IS NULL) OR private.valid_task_semver(VALUE)));
@@ -19495,6 +21256,9 @@ REVOKE ALL ON FUNCTION "private"."task_version_buildable"(uuid, jsonb) FROM PUBL
 
 GRANT SELECT ON TABLE "private"."task_submission_details" TO "ainigma_function_owner";
 
+ALTER TABLE "private"."range_historical_registrations"
+  ADD CONSTRAINT "range_historical_registrations_pkey" PRIMARY KEY (worker_host_id, release_digest);
+
 ALTER TABLE "private"."range_manifests"
   ADD CONSTRAINT "range_manifests_check1"
     CHECK
@@ -19515,10 +21279,11 @@ ALTER TABLE "private"."range_manifests"
 ALTER TABLE "private"."range_manifests"
   ADD CONSTRAINT "range_manifests_policy_check" CHECK (
 CASE
+    WHEN ((task @? '$[*]."service"'::jsonpath) AND (policy ? 'port'::text)) THEN false
     WHEN ((policy ->> 'ticket_ttl_seconds'::text) ~ '^[0-9]{1,4}$'::text) THEN
       (((((policy ->> 'ticket_ttl_seconds'::text))::integer >= 1) AND (((policy ->> 'ticket_ttl_seconds'::text))::integer <= 3600)) AND ((policy =
       private.range_runtime_policy(((policy ->> 'ticket_ttl_seconds'::text))::integer)) OR
-      (policy = private.range_layer_policy(((policy ->> 'ticket_ttl_seconds'::text))::integer))))
+      (policy = private.range_inventory_policy(((policy ->> 'ticket_ttl_seconds'::text))::integer, task))))
     WHEN ((jsonb_typeof((policy -> 'description'::text)) = 'string'::text) AND (jsonb_typeof((policy -> 'difficulty'::text)) = 'string'::text)) THEN
       (((policy - 'description'::text) - 'difficulty'::text) = (private.range_runtime_policy(300) - 'ticket_ttl_seconds'::text))
     ELSE false
@@ -19529,6 +21294,9 @@ ALTER TABLE "private"."range_releases"
 
 ALTER TABLE "private"."range_releases"
   ADD CONSTRAINT "range_releases_digest_key" UNIQUE (digest);
+
+ALTER TABLE "private"."range_historical_registrations"
+  ADD CONSTRAINT "range_historical_registrations_release_digest_fkey" FOREIGN KEY (release_digest) REFERENCES private.range_releases(digest);
 
 ALTER TABLE "private"."task_generation_outputs"
   ADD CONSTRAINT "task_generation_outputs_check" CHECK ((((output_kind = 'download'::private.task_generation_output_kind) AND (object_ref IS
@@ -19579,11 +21347,21 @@ ALTER TABLE "private"."task_versions"
 ALTER TABLE "private"."task_versions"
   ADD CONSTRAINT "task_versions_points_check" CHECK (private.valid_reduced_fraction((points_numerator)::integer, (points_denominator)::integer));
 
+ALTER TABLE "private"."track_release_sources"
+  ADD CONSTRAINT "track_release_sources_pkey" PRIMARY KEY (track_release_id, inventory_digest);
+
 ALTER TABLE "private"."track_releases"
   ADD CONSTRAINT "track_releases_track_digest_unique" UNIQUE (track_key, track_release_digest);
 
 ALTER TABLE "private"."worker_release_registrations"
   ADD CONSTRAINT "worker_release_registrations_pkey" PRIMARY KEY (worker_host_id, release_digest);
+
+ALTER TABLE "private"."range_historical_registrations"
+  ADD CONSTRAINT "range_historical_registration_worker_host_id_release_diges_fkey" FOREIGN KEY (worker_host_id, release_digest)
+    REFERENCES private.worker_release_registrations(worker_host_id, release_digest) ON DELETE CASCADE;
+
+CREATE INDEX range_filesystem_revisions_idx ON private.range_manifests USING btree (track_key, source_revision)
+  WHERE (source_revision = (image_digest)::text);
 
 CREATE INDEX range_manifest_versions_idx ON private.range_manifests USING btree (track_key, private.range_hash((private.range_versions(task, (image_digest)::text))::text));
 

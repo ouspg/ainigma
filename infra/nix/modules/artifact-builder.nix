@@ -3,12 +3,11 @@
   lib,
   pkgs,
   artifactBuilderPackage ? null,
-  artifactBuilderContract ? null,
-  artifactBuilderSource ? null,
   ...
 }:
 let
   cfg = config.ainigma.artifactBuilder;
+  usesSops = cfg.sopsFile != null;
   sandbox = config.systemd.services.ainigma-sandbox-worker;
   # Rootless Podman re-executes every invocation for this user into the
   # per-user pause-process namespaces, which are created once by whichever unit
@@ -48,18 +47,23 @@ in
     };
     contract = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
-      default = artifactBuilderContract;
+      default = null;
       description = "Path to a single track TOML. Set null to discover range tracks under source.";
     };
     source = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
-      default = artifactBuilderSource;
+      default = null;
       description = "Source root for build directories. Range mode reads current and published Git revisions from a local checkout, or loads */challenge.toml from an immutable source tree.";
     };
     sopsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
       description = "Host-recipient SOPS file with builder database, Storage, and verifier credentials.";
+    };
+    environmentFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Runtime systemd EnvironmentFile supplied instead of a SOPS file.";
     };
   };
 
@@ -73,8 +77,12 @@ in
         message = "ainigma.artifactBuilder requires the colocated Podman sandbox worker";
       }
       {
-        assertion = cfg.package != null && cfg.source != null && cfg.sopsFile != null;
-        message = "ainigma.artifactBuilder requires a package, build source, and SOPS file";
+        assertion = cfg.package != null && cfg.source != null;
+        message = "ainigma.artifactBuilder requires a package and build source";
+      }
+      {
+        assertion = usesSops != (cfg.environmentFile != null);
+        message = "Set exactly one of ainigma.artifactBuilder.sopsFile and environmentFile";
       }
     ];
 
@@ -82,7 +90,7 @@ in
       "d ${podmanTmpDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -"
     ];
 
-    sops.secrets =
+    sops.secrets = lib.mkIf usesSops (
       lib.mapAttrs'
         (
           name: key:
@@ -102,9 +110,10 @@ in
           supabase-url = "SUPABASE_URL";
           publishable-key = "SUPABASE_PUBLISHABLE_KEY";
           storage-token = "AINIGMA_ARTIFACT_STORAGE_TOKEN";
-        });
+        })
+    );
 
-    sops.templates."ainigma-artifact-builder.env" = {
+    sops.templates."ainigma-artifact-builder.env" = lib.mkIf usesSops {
       owner = "ainigma-sandbox-worker";
       group = "ainigma-challenge";
       mode = "0400";
@@ -123,15 +132,11 @@ in
     systemd.services.ainigma-artifact-builder = {
       description = "Ainigma task artifact builder";
       wantedBy = [ "multi-user.target" ];
-      requires = [
-        "ainigma-sandbox-worker.service"
-        "sops-install-secrets.service"
-      ];
+      requires = [ "ainigma-sandbox-worker.service" ] ++ lib.optional usesSops "sops-install-secrets.service";
       after = [
         "network-online.target"
         "ainigma-sandbox-worker.service"
-        "sops-install-secrets.service"
-      ];
+      ] ++ lib.optional usesSops "sops-install-secrets.service";
       wants = [ "network-online.target" ];
       environment = {
         # A Nix source path stays in the store, where podman can see it.
@@ -152,7 +157,8 @@ in
       };
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/ainigma-artifact-builder";
-        EnvironmentFile = config.sops.templates."ainigma-artifact-builder.env".path;
+        EnvironmentFile =
+          if usesSops then config.sops.templates."ainigma-artifact-builder.env".path else cfg.environmentFile;
         User = "ainigma-sandbox-worker";
         Group = "ainigma-challenge";
         StateDirectory = "ainigma-artifact-builder";

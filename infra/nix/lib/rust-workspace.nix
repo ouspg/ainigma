@@ -18,76 +18,64 @@
     (root + "/tracks/software-hardware-security/track.toml")
     (root + "/crates/ainigma-artifact-builder/src/snapshots/ainigma_artifact_builder__contract__tests__repository_track_contract_snapshot.snap")
   ];
-
-  # Workspace-wide source for the shared dependency build and checks: manifests,
-  # lock file, offline sqlx data, test fixtures and crate sources.
-  rustSource = lib.fileset.toSource {
-    root = root;
-    fileset = lib.fileset.unions [
-      (lib.fileset.difference
-        (craneLib.fileset.commonCargoSources root)
-        (root + "/crates/ainigma"))
-      (root + "/.sqlx")
-      (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
-      artifactBuilderTestInputs
-      rangeChatGuide
-      rangeHttpTrace
-    ];
-  };
+  externalAccessInputs = lib.fileset.unions [
+    (root + "/.sqlx")
+    (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
+  ];
 
   # Cargo loads every explicitly listed workspace member's manifest even when
   # building one package. Keep those manifests, but only the selected package's
   # sources (and its local path dependencies) in each final worker build.
-  workspaceManifests = lib.fileset.difference
-    (craneLib.fileset.cargoTomlAndLock root)
-    (root + "/crates/ainigma");
-  # Cargo validates every member's declared targets, including examples, even
-  # when that member is not selected by --package. Derive their entrypoints from
-  # the manifests so adding a target cannot silently break another worker.
   workspaceMembers =
     (builtins.fromTOML (builtins.readFile (root + "/Cargo.toml"))).workspace.members;
-  workspaceTargetRoots = lib.fileset.unions (lib.concatMap (member:
+  workspaceManifests = lib.fileset.unions (
+    [ (root + "/Cargo.toml") (root + "/Cargo.lock") ]
+    ++ map (member: root + "/${member}/Cargo.toml") workspaceMembers
+  );
+  memberSources = member:
     let
-      memberRoot = root + "/${member}";
-      manifest = builtins.fromTOML (builtins.readFile (memberRoot + "/Cargo.toml"));
-      declaredTargets = directory: targets:
-        map (target: memberRoot + "/${target.path or "${directory}/${target.name}.rs"}") targets;
+      crateRoot = root + "/${member}";
+      sources = craneLib.fileset.rust crateRoot;
     in
-      lib.filter builtins.pathExists [
-        (memberRoot + "/src/lib.rs")
-        (memberRoot + "/src/main.rs")
-      ]
-      ++ lib.optional (manifest ? lib && manifest.lib ? path)
-        (memberRoot + "/${manifest.lib.path}")
-      ++ declaredTargets "src/bin" (manifest.bin or [])
-      ++ declaredTargets "examples" (manifest.example or [])
-      ++ declaredTargets "tests" (manifest.test or [])
-      ++ declaredTargets "benches" (manifest.bench or [])
-  ) workspaceMembers);
-  crateSources = crate:
-    let
-      crateRoot = root + "/crates/${crate}";
-      sources = craneLib.fileset.commonCargoSources crateRoot;
-    in
-      if crate == "ainigma-artifact-builder" then
+      if member == "crates/ainigma-artifact-builder" then
         lib.fileset.difference sources (lib.fileset.maybeMissing (crateRoot + "/assignments"))
       else
         sources;
-  workerSource = crate: lib.fileset.toSource {
+  rustSource = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions (
-      [ workspaceManifests workspaceTargetRoots (crateSources crate) ]
-      ++ lib.optional (builtins.elem crate [ "ainigma-artifact-builder" "ainigma-sandbox-worker" ])
-        (crateSources "ainigma-task-service")
-      ++ lib.optional (crate == "ainigma-artifact-builder") artifactBuilderTestInputs
-      ++ lib.optional (crate == "ainigma-range-api") rangeChatGuide
-      ++ lib.optional (builtins.elem crate [ "ainigma-range-api" "ainigma-range-proxy" ]) rangeHttpTrace
-      ++ lib.optional (crate == "ainigma-sandbox-worker")
-        (crateSources "ainigma-ingress-worker")
-      ++ lib.optional (crate == "ainigma-external-access-worker")
-        (root + "/.sqlx")
-      ++ lib.optional (crate == "ainigma-external-access-worker")
-        (root + "/crates/ainigma-external-access-worker/src/tests/fixtures/platform.json")
+      [ workspaceManifests externalAccessInputs artifactBuilderTestInputs rangeChatGuide rangeHttpTrace ]
+      ++ map memberSources workspaceMembers
+    );
+  };
+
+  ingressSrc = root + "/crates/ainigma-ingress-worker/src";
+  ingressLibrary = lib.fileset.difference
+    (craneLib.fileset.rust ingressSrc)
+    (ingressSrc + "/main.rs");
+  rangeSrc = root + "/crates/ainigma-range-api/src";
+  gatewaySource = rangeSrc + "/gateway.rs";
+  binarySources = worker:
+    let
+      sources = memberSources "crates/${worker}";
+    in
+      if worker == "ainigma-range-gateway" then
+        lib.fileset.unions [ gatewaySource (rangeSrc + "/lib.rs") ]
+      else if worker == "ainigma-range-api" then
+        lib.fileset.difference sources gatewaySource
+      else
+        sources;
+  workerSource = worker: lib.fileset.toSource {
+    inherit root;
+    fileset = lib.fileset.unions (
+      [ workspaceManifests (binarySources worker) ]
+      ++ lib.optional (builtins.elem worker [ "ainigma-artifact-builder" "ainigma-sandbox-worker" ])
+        (craneLib.fileset.rust (root + "/crates/ainigma-task-service/src"))
+      ++ lib.optional (worker == "ainigma-artifact-builder") artifactBuilderTestInputs
+      ++ lib.optional (worker == "ainigma-range-api") rangeChatGuide
+      ++ lib.optional (builtins.elem worker [ "ainigma-range-api" "ainigma-range-proxy" ]) rangeHttpTrace
+      ++ lib.optional (worker == "ainigma-sandbox-worker") ingressLibrary
+      ++ lib.optional (worker == "ainigma-external-access-worker") externalAccessInputs
     );
   };
 
@@ -129,15 +117,33 @@
   pinnedRustc =
     (builtins.fromTOML (builtins.readFile (root + "/rust-toolchain.toml"))).toolchain.channel;
 in {
-  mkWorker = crate: extraArgs:
+  inherit dependencies;
+
+  mkWorker = worker: extraArgs:
+    let
+      crate = if worker == "ainigma-range-gateway" then "ainigma-range-api" else worker;
+      splitRange = crate == "ainigma-range-api";
+      otherBin = if worker == crate then "gateway.rs" else "main.rs";
+    in
     craneLib.buildPackage (
       commonArgs
       // {
-        src = workerSource crate;
+        src = workerSource worker;
         cargoArtifacts = dependencies;
-        cargoExtraArgs = "--locked --package ${crate}";
+        # Cargo validates unrelated members' targets, including examples. Reuse
+        # Crane's generated entrypoints, preserving real library dependencies.
+        # Never supply a placeholder for the binary being built.
+        postPatch = ''
+          rsync -r --ignore-existing --exclude='/${crate}/' \
+            --include='*/' --include='*.rs' --exclude='*' \
+            ${dependencies.src}/crates/ crates/
+        '' + lib.optionalString splitRange ''
+          cp ${dependencies.src}/crates/${crate}/src/${otherBin} crates/${crate}/src/
+        '';
+        cargoExtraArgs = "--locked --package ${crate}" + lib.optionalString splitRange " --bin ${worker}";
+        cargoTestExtraArgs = lib.optionalString (worker == "ainigma-range-api") "--lib";
         nativeCheckInputs = lib.optional (crate == "ainigma-artifact-builder") pkgs.gitMinimal;
-        pname = crate;
+        pname = worker;
         version = crateVersion crate;
       }
       // extraArgs

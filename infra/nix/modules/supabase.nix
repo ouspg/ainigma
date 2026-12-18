@@ -11,11 +11,12 @@
   # Persistent state lives on the attached Cinder volume.
   persistentMount = "/var/lib/ainigma";
   stateDirectory = "${persistentMount}/supabase";
-  envFile = "/run/secrets/supabase.env";
+  envFile = cfg.environmentFile;
+  encrypted = cfg.encryptedEnvironment != null;
 
   # Supabase is a headless API/auth backend; the web app users log into is a
   # separate origin. These values are also used when generating a fresh state
-  # directory; the active /run/secrets/supabase.env remains the service source.
+  # directory. The runtime environment file remains the service source.
   publicUrl = cfg.publicUrl;
   siteUrl =
     if cfg.siteUrl == null
@@ -58,6 +59,15 @@
       exit 1
     fi
 
+    umask 077
+    ${lib.optionalString encrypted ''
+      if [ -e ${cfg.encryptedEnvironment} ] || [ -e ${stateDirectory}/volumes/db/data/PG_VERSION ]; then
+        echo "Existing deployment. Restore the original encrypted environment." >&2
+        exit 1
+      fi
+      export TMPDIR=/run
+      test "$(stat -fc %T /run)" = tmpfs
+    ''}
     temporary_directory=$(mktemp -d)
     trap 'rm -rf "$temporary_directory"' EXIT
 
@@ -78,11 +88,18 @@
         .env
     )
 
-    install -m 0600 "$temporary_directory/.env" ${stateDirectory}/.env.new
-    mv ${stateDirectory}/.env.new ${stateDirectory}/.env
-
-    echo "Generated ${stateDirectory}/.env"
-    echo "Set the public URLs and authentication settings, then start supabase.service."
+    ${if encrypted then ''
+      install -d -m 0700 ${builtins.dirOf cfg.encryptedEnvironment}
+      ${pkgs.systemd}/bin/systemd-creds encrypt --with-key=host --name=supabase.env \
+        "$temporary_directory/.env" "$temporary_directory/credential"
+      # Exclusive creation also guards a concurrent initializer.
+      (set -C; cat "$temporary_directory/credential" > ${cfg.encryptedEnvironment})
+    '' else ''
+      install -m 0600 "$temporary_directory/.env" ${stateDirectory}/.env.new
+      mv ${stateDirectory}/.env.new ${stateDirectory}/.env
+      echo "Generated ${stateDirectory}/.env"
+      echo "Set the public URLs and authentication settings, then start supabase.service."
+    ''}
   '';
 in {
   options.ainigma.supabase = {
@@ -90,6 +107,22 @@ in {
       type = lib.types.bool;
       default = true;
       description = "Whether to run the Supabase service.";
+    };
+    bootstrap = lib.mkEnableOption "Supabase initialization on a host without a runtime environment";
+    environmentFile = lib.mkOption {
+      type = lib.types.str;
+      default = "/run/secrets/supabase.env";
+      description = "Root-only runtime Supabase Compose environment.";
+    };
+    environmentService = lib.mkOption {
+      type = lib.types.str;
+      default = "sops-install-secrets.service";
+      description = "Unit that provides the runtime environment before Compose starts.";
+    };
+    encryptedEnvironment = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "When set, the initializer writes a host-encrypted systemd credential here.";
     };
 
     publicUrl = lib.mkOption {
@@ -111,7 +144,7 @@ in {
     };
   };
 
-  config = {
+  config = lib.mkIf (cfg.enable || cfg.bootstrap) {
     assertions = [
       {
         assertion = lib.versionAtLeast podmanCompose.version podmanComposeMinimumVersion;
@@ -127,10 +160,7 @@ in {
 
     environment.etc."ainigma/supabase".source = supabaseDocker;
 
-    environment.systemPackages = [
-      initializeSupabase
-      podmanCompose
-    ];
+    environment.systemPackages = [podmanCompose initializeSupabase];
 
     systemd.tmpfiles.rules = [
       "d ${stateDirectory} 0700 root root -"
@@ -150,9 +180,9 @@ in {
       wantedBy = ["multi-user.target"];
       after = [
         "network-online.target"
-        "sops-install-secrets.service"
+        cfg.environmentService
       ];
-      requires = ["sops-install-secrets.service"];
+      requires = [cfg.environmentService];
       wants = ["network-online.target"];
       restartTriggers = [supabaseDocker];
       unitConfig = {

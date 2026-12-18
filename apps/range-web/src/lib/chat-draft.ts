@@ -1,7 +1,13 @@
 import { chatTool, type components } from "@ainigma/range-client";
 import type { View } from "./format.ts";
 import type { ChatChoices, ChatOption, Resolved } from "./chat-intents.ts";
-import { toolCallingLabel } from "./evaluation-plan.ts";
+import {
+  defaultHarnessTools,
+  harnessTools,
+  toolCallingLabel,
+  validHarnessTools,
+  type HarnessTool,
+} from "./evaluation-plan.ts";
 
 type Catalog = components["schemas"]["Catalog"];
 type Field = keyof ChatChoices;
@@ -56,7 +62,8 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
       providers: item.provider_ids,
     }));
   let selected = empty;
-  let previous: Selected | undefined;
+  let selectedTools: readonly HarnessTool[] = [...defaultHarnessTools];
+  let previous: { selected: Selected; tools: readonly HarnessTool[] } | undefined;
   const model = () => models.find((item) => item.ref === selected.model);
   function choices(): ChatChoices & { tool_calling: readonly ChatOption[] } {
     const current = model();
@@ -73,7 +80,7 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
     const chosen = choices()[field].find((item) => item.ref === ref);
     if (!chosen) return;
     if (selected[field] !== ref) {
-      previous = selected;
+      previous = { selected, tools: selectedTools };
       selected = { ...selected, [field]: ref };
       if (field === "model") {
         const current = model();
@@ -91,15 +98,33 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
     }
     return chosen.label;
   }
+  function setTool(tool: HarnessTool, enabled: boolean) {
+    const chosen = new Set(selectedTools);
+    if (enabled) chosen.add(tool);
+    else chosen.delete(tool);
+    const next = harnessTools.filter((item) => chosen.has(item));
+    if (
+      next.length === selectedTools.length &&
+      next.every((item, index) => item === selectedTools[index])
+    )
+      return;
+    previous = { selected, tools: selectedTools };
+    selectedTools = next;
+  }
   function undo() {
     if (!previous) return;
-    selected = previous;
+    selected = previous.selected;
+    selectedTools = previous.tools;
     previous = undefined;
   }
   return {
     choices,
     choose,
+    setTool,
     undo,
+    get tools() {
+      return selectedTools;
+    },
     get selected() {
       return selected;
     },
@@ -114,6 +139,7 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
         harness: harnesses.find((item) => item.ref === selected.harness)?.id,
         effort: current?.efforts.find((item) => item.ref === selected.effort)?.label,
         tool_calling: current?.toolCalling.find((item) => item.ref === selected.tool_calling)?.mode,
+        tools: [...selectedTools],
       };
     },
     supports({
@@ -122,8 +148,10 @@ export function createDraft(catalog: Pick<Catalog, "providers" | "harnesses">) {
       harness,
       effort,
       tool_calling,
+      tools,
     }: components["schemas"]["EvaluationConfiguration"]) {
       return (
+        validHarnessTools(tools ?? defaultHarnessTools) &&
         harnesses.some((item) => item.id === harness && item.providers.includes(provider)) &&
         models.some(
           (item) =>

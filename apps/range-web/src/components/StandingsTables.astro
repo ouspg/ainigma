@@ -1,7 +1,7 @@
 ---
 import Benchmark from "./Benchmark.astro";
 import RunComparison from "./RunComparison.astro";
-import { standingColumns } from "../lib/run-evidence.ts";
+import { standingColumns, standingConfigurationColumns } from "../lib/run-evidence.ts";
 
 const groups = [
   { id: "standings", title: "Ranked runs", region: "Release standings", ranked: true },
@@ -26,7 +26,7 @@ const groups = [
             <tr>
               {ranked && <th scope="col">Task rank</th>}
               <th scope="col">Benchmark</th>
-              <th scope="col">Agent</th>
+              {standingConfigurationColumns.map(([label]) => <th scope="col">{label}</th>)}
               {standingColumns.map(([label]) => <th scope="col">{label}</th>)}
               <th scope="col">Task ID</th>
               <th scope="col">Run ID</th>

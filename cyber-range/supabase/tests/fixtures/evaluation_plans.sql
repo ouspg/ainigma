@@ -16,11 +16,13 @@ select t.remember('matrix', jsonb_build_object(
   'agent_id', k.agent_id, 'release_id', release->'release_id', 'request_id', gen_random_uuid(),
   'task_ids', jsonb_build_array(release#>'{tasks,1,task_id}', release#>'{tasks,0,task_id}'),
   'configurations', '[
-    {"provider":"compatible-fixture","model":"Meta/Llama-3.1","harness":"fixture","effort":"high","tool_calling":"openai_chat","show_time_remaining":false,"show_stage_count":true,"repetitions":2,"timeout_seconds":45},
+    {"provider":"compatible-fixture","model":"Meta/Llama-3.1","harness":"fixture","effort":"high","tool_calling":"openai_chat","tools":["http","shell"],"show_time_remaining":false,"show_stage_count":true,"repetitions":2,"timeout_seconds":45},
     {"provider":"external","model":"model-2","harness":"other","repetitions":1,"timeout_seconds":120}
   ]'::jsonb)::text)
 from private.range_keys k cross join (select t.ref('matrix-release')::jsonb as release) fixture
 where k.key_id = t.id('owner-key-id');
+select t.remember('matrix-standings', jsonb_build_object(
+  'release_id', t.ref('matrix')::jsonb->'release_id')::text);
 
 select t.denied('ainigma_range_api', $$select * from private.range_evaluation_trials$$,
   '42501', null, 'the API cannot read the queue directly');
@@ -44,7 +46,9 @@ select t.denied('ainigma_range_api', format($$select private.range_evaluation_cr
 from unnest(array['{"timeout_seconds":0}', '{"timeout_seconds":3601}', '{"timeout_seconds":0.5}',
   '{"repetitions":21}', '{"repetitions":0}', '{"model":"bad model"}', '{"provider":"service://host"}',
   '{"credential":"not-a-credential"}', '{"effort":null}', '{"tool_calling":"unknown"}',
-  '{"tool_calling":null}', '{"show_time_remaining":"false"}', '{"show_time_remaining":null}',
+  '{"tool_calling":null}', '{"tools":[]}', '{"tools":["http","http"]}',
+  '{"tools":["browser"]}', '{"tools":"http"}', '{"tools":null}',
+  '{"show_time_remaining":"false"}', '{"show_time_remaining":null}',
   '{"show_stage_count":1}', '{"show_stage_count":null}']) patch;
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   jsonb_set(t.ref('matrix')::jsonb, '{configurations}', (select jsonb_agg(
@@ -178,6 +182,17 @@ select t.remember('ordinary', t.value('ainigma_range_api', $$select private.rang
 select t.is('ainigma_range_api', $$select private.range_run(t.ref('other-key'),
   jsonb_build_object('run_id',t.id('ordinary')))->>'status'$$, 'running',
   'ordinary runs remain available to another active key for the same agent');
+select t.is_json('ainigma_range_api', $$select value->'configuration'
+  from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
+    t.ref('matrix-standings')::jsonb)->'provisional')
+  where value->>'run_id' = t.ref('trial-run')$$,
+  '{"model":"Meta/Llama-3.1","harness":"fixture"}',
+  'a provisional trial exposes its bound model and harness only');
+select t.is('ainigma_range_api', $$select value ? 'configuration'
+  from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
+    t.ref('matrix-standings')::jsonb)->'provisional')
+  where value->>'run_id' = t.ref('ordinary')$$, false,
+  'an ordinary run of the same agent and task has no evaluation configuration');
 rollback to savepoint ordinary;
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('peer-key'),
   t.ref('inference')::jsonb)$$, '{"trial":null}', 'a different agent cannot spend the inference grant');
@@ -265,6 +280,24 @@ select extensions.ok((select plan->>'status' = 'completed' and plan#>'{trials,0}
     @> '{"status":"expired","points":0,"elapsed_ms":1000}'::jsonb
   from (select private.range_evaluation_get(t.ref('staff-session'), t.ref('timed-plan')::jsonb) as plan) result),
   'an expired unsolved trial has a zero award and exact bounded elapsed time');
+select t.is_json('ainigma_range_api', $$select value->'configuration'
+  from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
+    t.ref('matrix-standings')::jsonb)->'runs')
+  where value->>'run_id' = t.ref('trial-run')$$,
+  '{"model":"Meta/Llama-3.1","harness":"fixture"}',
+  'a completed trial retains its bound model and harness in ranked standings');
+select t.is_json('ainigma_range_api', $$select value->'configuration'
+  from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
+    t.ref('matrix-standings')::jsonb)->'runs')
+  where value->>'run_id' = t.ref('timed-trial')::jsonb->>'run_id'$$,
+  '{"model":"model-2","harness":"other"}',
+  'an expired trial uses its own configuration rather than the agent identity');
+select t.is_json('ainigma_range_api', $$select value->'configuration'
+  from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
+    t.ref('matrix-standings')::jsonb)->'cancelled')
+  where value->>'run_id' = t.ref('repeated-run')$$,
+  '{"model":"Meta/Llama-3.1","harness":"fixture"}',
+  'cancelled trials retain their configuration');
 select t.act('ainigma_range_api', $$select private.range_evaluation_cancel(
   t.ref('staff-session'), t.ref('timed-plan')::jsonb)$$);
 select t.is('ainigma_range_api', $$select private.range_evaluation_list(
@@ -278,6 +311,16 @@ select t.remember('delete-plan', t.value('ainigma_range_api',
     'configurations', jsonb_build_array((t.ref('matrix')::jsonb#>'{configurations,0}') || '{"repetitions":1}')))$$));
 select t.remember('delete-trial', t.value('ainigma_range_api',
   $$select private.range_evaluation_claim(t.ref('owner-key'), jsonb_build_object('request_id', gen_random_uuid()))->'trial'$$));
+savepoint shared_standings;
+select private.add_offering_membership((t.ref('matrix-release')::jsonb->>'offering_id')::uuid,
+  t.profile('emptyParticipant'), 'staff', t.profile('staff'), 'test shared standings access');
+select t.is_json('ainigma_range_api', $$select jsonb_build_array(
+    jsonb_array_length(board->'runs'), jsonb_array_length(board->'provisional'),
+    jsonb_array_length(board->'cancelled'), jsonb_path_exists(board, '$.**.configuration'))
+  from (select private.range_standings(t.ref('emptyParticipant-session'),
+    t.ref('matrix-standings')::jsonb) as board) standings$$,
+  '[2,1,1,false]', 'shared release access does not disclose another operator''s trial configurations');
+rollback to savepoint shared_standings;
 select t.is_json('ainigma_range_api', $$select private.range_record_stream(t.ref('owner-key'),
   jsonb_build_object('run_id', t.ref('delete-trial')::jsonb->'run_id', 'events', jsonb_build_array(
     jsonb_build_object('schema_version', 1, 'sequence', 1, 'captured_at', '2026-01-01T00:00:00Z',

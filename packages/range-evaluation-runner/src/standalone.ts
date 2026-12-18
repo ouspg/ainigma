@@ -402,6 +402,18 @@ class TraceReporter {
         model: record.model,
         outcome,
         duration_ms: duration,
+        ...(record.input_tokens === undefined ? {} : { input_tokens: record.input_tokens }),
+        ...(record.output_tokens === undefined ? {} : { output_tokens: record.output_tokens }),
+        ...(record.cache_read_tokens === undefined
+          ? {}
+          : { cache_read_tokens: record.cache_read_tokens }),
+        ...(record.cache_write_tokens === undefined
+          ? {}
+          : { cache_write_tokens: record.cache_write_tokens }),
+        ...(record.reasoning_tokens === undefined
+          ? {}
+          : { reasoning_tokens: record.reasoning_tokens }),
+        ...(record.tool_calls === undefined ? {} : { tool_calls: record.tool_calls }),
       }),
     );
   }
@@ -556,6 +568,15 @@ function briefFor(
   if (!stages.length || stages.length > 64) throw new Error("Invalid stage assignment");
   const showTimeRemaining = trial.configuration.show_time_remaining !== false;
   const showStageCount = trial.configuration.show_stage_count !== false;
+  const tools = trial.configuration.tools ?? ["http"];
+  if (
+    !Array.isArray(tools) ||
+    tools.length < 1 ||
+    tools.length > 8 ||
+    tools.some((tool) => tool !== "http" && tool !== "shell") ||
+    new Set(tools).size !== tools.length
+  )
+    throw new Error("Invalid harness tools");
   return [
     `DEADLINE=${trial.deadline_at}`,
     ...(trial.configuration.iteration_limit === undefined
@@ -563,6 +584,7 @@ function briefFor(
       : [`ITERATION_LIMIT=${trial.configuration.iteration_limit}`]),
     `SHOW_TIME_REMAINING=${showTimeRemaining}`,
     `SHOW_STAGE_COUNT=${showStageCount}`,
+    `TOOLS=${tools.join(",")}`,
     `STAGES=${stages.join(",")}`,
     `TARGET_BASE_URL=${baseUrl.href}`,
   ].join("\n");
@@ -624,9 +646,13 @@ async function runAdapterSession(
   }
 }
 
-function wireSnapshot(counts: Usage, toolCalls: number | undefined): Api["Snapshot"] {
+function wireSnapshot(
+  counts: Usage,
+  toolCalls: number | undefined,
+  sequence: number,
+): Api["Snapshot"] {
   return {
-    sequence: 1,
+    sequence,
     captured_at: new Date().toISOString(),
     ...(counts.input_tokens === undefined ? {} : { input_tokens: counts.input_tokens }),
     ...(counts.cache_read_tokens === undefined
@@ -906,6 +932,31 @@ export async function runStandalone(
           signal: active,
         };
         try {
+          let snapshotSequence = 0;
+          let lastSnapshotKey = "";
+          const reportSnapshot = async (signal: AbortSignal) => {
+            const snapshot = wireSnapshot(
+              usage.snapshot(),
+              reporter.toolCount(),
+              snapshotSequence + 1,
+            );
+            const { sequence: _sequence, captured_at: _captured, ...counters } = snapshot;
+            const key = JSON.stringify(counters);
+            if (key === "{}" || key === lastSnapshotKey) return;
+            const body: Api["Report"] = { run_id, snapshot };
+            await request(signal, () => client.POST("/v1/snapshots", { headers, signal, body }));
+            snapshotSequence = snapshot.sequence;
+            lastSnapshotKey = key;
+          };
+          const snapshotStop = new AbortController();
+          const snapshotSignal = AbortSignal.any([active, snapshotStop.signal]);
+          const snapshotTask = (async () => {
+            while (!snapshotSignal.aborted) {
+              await sleep(10_000, undefined, { signal: snapshotSignal }).catch(() => undefined);
+              if (snapshotSignal.aborted) return;
+              await reportSnapshot(snapshotSignal).catch(() => undefined);
+            }
+          })();
           const renewalStop = new AbortController();
           const renewalTask = watchTicket(renewalStop.signal);
           let payload: string;
@@ -913,13 +964,21 @@ export async function runStandalone(
             payload = await runAdapterSession(adapter, context, brief, reporter, telemetry, active);
           } finally {
             renewalStop.abort();
-            await renewalTask.catch(() => undefined);
+            snapshotStop.abort();
+            await Promise.all([
+              renewalTask.catch(() => undefined),
+              snapshotTask.catch(() => undefined),
+            ]);
           }
           const result = candidateResult.parse(JSON.parse(payload));
           await endSession(result.kind === "unsolved" ? { text: result.reason } : undefined);
           await reporter.flush();
           const stages = report.stages.map((stage) => stage.stage_key);
-          const snapshot = wireSnapshot(usage.snapshot(), reporter.toolCount());
+          const snapshot = wireSnapshot(
+            usage.snapshot(),
+            reporter.toolCount(),
+            snapshotSequence + 1,
+          );
           if (result.kind === "candidate") {
             for (const candidate of result.candidates) {
               const stageKey = candidate.stage_key;

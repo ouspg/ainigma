@@ -13,10 +13,8 @@ let
 in
 {
   imports = [
-    ../modules/base.nix
     ../modules/challenge-workers.nix
     ../modules/artifact-builder.nix
-    ../modules/sops.nix
   ];
 
   networking.hostName = "ainigma-worker";
@@ -24,18 +22,10 @@ in
   # through the front host's port-22 OpenStack security-group rule.
   networking.firewall.allowedTCPPorts = [ 22 ];
 
-  # Suspended until the private course build repository is a flake input
-  # (`artifactBuilderSource` in flake.nix): without it the production worker
-  # configuration cannot be evaluated, so every nixos-upgrade run would fail.
-  # Remove this override to resume automatic upgrades.
-  system.autoUpgrade.enable = lib.mkForce false;
-
   # The ingress and sandbox worker have separate database identities.
   ainigma.challengeWorkers = {
     enable = true;
     admissionEnabled = deploymentEnvironment == "production";
-    # Task images serve on 1337 (`socat
-    # TCP-LISTEN:1337` in
     guestPort = 1337;
     ingressSopsFile =
       if deploymentEnvironment == "staging" then
@@ -61,6 +51,7 @@ in
   # An encrypted credential file from the Pulumi sync activates the builder.
   ainigma.artifactBuilder = {
     enable = artifactBuilderSecretsReady;
+    contract = ../../../tracks/software-hardware-security/track.toml;
     sopsFile = if artifactBuilderSecretsReady then artifactBuilderSecretFile else null;
   };
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createDraft, dispatch } from "./chat-draft.ts";
 import { resolveChat } from "./chat-intents.ts";
+import type { HarnessTool } from "./evaluation-plan.ts";
 
 function setup() {
   const model = {
@@ -114,6 +115,7 @@ describe("operator setup draft", () => {
       harness: "one",
       effort: "high",
       tool_calling: "openai_chat",
+      tools: ["http"],
     });
     const previous = draft.selected;
     const beta = ref(draft, "Shared (Beta)");
@@ -134,8 +136,40 @@ describe("operator setup draft", () => {
       harness: "one",
       effort: "high",
       tool_calling: "openai_chat",
+      tools: ["http"],
     });
     expect(draft.canUndo).toBe(false);
+  });
+
+  it("configures harness tools independently and restores them on undo", () => {
+    const draft = setup();
+    expect(draft.tools).toEqual(["http"]);
+    draft.setTool("shell", true);
+    expect(draft.tools).toEqual(["http", "shell"]);
+    expect(draft.settings.tools).toEqual(["http", "shell"]);
+    const chosen = draft.selected;
+    draft.setTool("http", false);
+    expect(draft.tools).toEqual(["shell"]);
+    expect(draft.settings.tools).toEqual(["shell"]);
+    draft.undo();
+    expect(draft.selected).toEqual(chosen);
+    expect(draft.tools).toEqual(["http", "shell"]);
+    draft.setTool("http", false);
+    draft.setTool("shell", false);
+    expect(draft.tools).toEqual([]);
+    for (const tools of [[], ["http", "http"], ["browser"]] as unknown as HarnessTool[][]) {
+      expect(
+        draft.supports({
+          provider: "alpha",
+          model: "shared",
+          harness: "one",
+          tool_calling: "openai_chat",
+          tools,
+          repetitions: 1,
+          timeout_seconds: 10,
+        }),
+      ).toBe(false);
+    }
   });
 
   it("rejects cross-field, stale and cross-tab references and mismatched tools", () => {
@@ -230,5 +264,14 @@ describe("operator setup draft", () => {
 
     draft.choose("harness", ref(draft, "Custom"));
     expect(draft.settings.harness).toBe("custom");
+    draft.setTool("shell", true);
+    expect(draft.settings).toMatchObject({
+      provider: "chatgpt",
+      model: "test-model",
+      harness: "custom",
+      effort: "medium",
+      tool_calling: "openai_chat",
+      tools: ["http", "shell"],
+    });
   });
 });

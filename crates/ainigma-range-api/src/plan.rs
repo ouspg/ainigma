@@ -5,7 +5,11 @@ mod stream;
 
 use diagnostics::{Diagnostics, parse_error};
 
-use std::{collections::HashSet, sync::LazyLock, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::LazyLock,
+    time::Duration,
+};
 
 use reqwest::{
     Client, RequestBuilder, Response, StatusCode,
@@ -20,6 +24,7 @@ use crate::{
     compatible::Completion,
     model::JsonObject,
     subscription::Access,
+    tool_calling::{InferenceMessage, InferenceRole, InferenceTool},
 };
 
 const CODEX_VERSION: &str = "0.171.0";
@@ -402,6 +407,95 @@ fn input(
     Ok(body)
 }
 
+fn chat_input(
+    access: &Access,
+    model: &str,
+    effort: Option<&str>,
+    messages: &[InferenceMessage],
+    tools: &[InferenceTool],
+) -> Result<Value, Error> {
+    if !token(model, 64, b"._-") || effort.is_some_and(|e| !valid_effort(e)) {
+        return Err(Error::InvalidInput);
+    }
+    // The chat contract has the same bounded conversation shape as the public
+    // evaluation inference endpoint.
+    crate::evaluation::EvaluationInference {
+        run_id: uuid::Uuid::nil(),
+        prompt: None,
+        messages: Some(messages.to_vec()),
+        tools: Some(tools.to_vec()),
+    }
+    .validate()
+    .map_err(|_| Error::InvalidInput)?;
+    let codex = matches!(access, Access::Codex { .. });
+    let mut instructions = Vec::new();
+    let mut input = Vec::new();
+    for message in messages {
+        match message.role {
+            InferenceRole::System => {
+                instructions.push(message.content.as_deref().ok_or(Error::InvalidInput)?)
+            }
+            InferenceRole::User => {
+                let text = message.content.as_deref().ok_or(Error::InvalidInput)?;
+                input.push(if codex {
+                    json!({"role":"user","content":[{"type":"input_text","text":text}]})
+                } else {
+                    json!({"role":"user","content":text})
+                });
+            }
+            InferenceRole::Assistant => {
+                if let Some(text) = message.content.as_deref() {
+                    input.push(if codex {
+                        json!({"role":"assistant","content":[{"type":"output_text","text":text}]})
+                    } else {
+                        json!({"role":"assistant","content":text})
+                    });
+                }
+                for call in message.tool_calls.iter().flatten() {
+                    input.push(json!({
+                        "type":"function_call",
+                        "call_id":call.id,
+                        "name":call.name,
+                        "arguments":call.arguments.to_string(),
+                    }));
+                }
+            }
+            InferenceRole::Tool => {
+                let id = message.tool_call_id.as_deref().ok_or(Error::InvalidInput)?;
+                let content = message.content.as_deref().ok_or(Error::InvalidInput)?;
+                input.push(json!({
+                    "type":"function_call_output",
+                    "call_id":id,
+                    "output":content,
+                }));
+            }
+        }
+    }
+    let mut body = json!({
+        "model": model,
+        "input": input,
+        "tools": tools.iter().map(|tool| json!({
+            "type":"function",
+            "name":tool.name,
+            "description":tool.description,
+            "parameters":tool.input_schema,
+        })).collect::<Vec<_>>(),
+        "store": false,
+        "stream": true,
+    });
+    if !instructions.is_empty() || codex {
+        body["instructions"] = json!(if instructions.is_empty() {
+            "Follow the request and its specified response format.".to_owned()
+        } else {
+            instructions.join("\n\n")
+        });
+    }
+    if let Some(effort) = effort {
+        body["reasoning"] = json!({"effort": effort});
+    }
+    Ok(body)
+}
+
 /// Recheck the live catalog using the same account grant for every turn.
 /// The caller supplies the decision schema and decodes the concrete decision.
 pub async fn complete(
@@ -430,6 +524,47 @@ pub async fn complete(
         consume(reply, EVENTS, diagnostics, |chunk| stream.feed(chunk)).await?;
         stream
             .finish(model, effort, schema.is_some())
+            .inspect_err(|_| {
+                tracing::warn!(
+                    stage = "responses",
+                    reason = "invalid_completion",
+                    "plan response rejected"
+                )
+            })
+    })
+    .await
+    .map_err(|_| Error::InferenceFailed)?
+}
+
+/// One tool-capable Responses turn using the same account grant. Canonical
+/// messages and MCP-shaped tool definitions are rechecked and translated to
+/// Responses input items and function tools.
+pub async fn complete_chat(
+    access: &Access,
+    model: &str,
+    effort: Option<&str>,
+    messages: &[InferenceMessage],
+    tools: &[InferenceTool],
+) -> Result<Completion, Error> {
+    tokio::time::timeout(TURN, async {
+        let body = chat_input(access, model, effort, messages, tools)?;
+        validate_selection(&models(access).await?, model, effort).inspect_err(|_| {
+            tracing::warn!(
+                stage = "selection",
+                reason = "model_or_effort_unavailable",
+                "plan selection failed"
+            )
+        })?;
+        let reply = request(access, Some(&body))?
+            .send()
+            .await
+            .map_err(|err| transport("responses", err))?;
+        let diagnostics = Diagnostics { access, prompt: "" };
+        let mut stream = stream::Stream::new(diagnostics);
+        consume(reply, EVENTS, diagnostics, |chunk| stream.feed(chunk)).await?;
+        let allowed: BTreeSet<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+        stream
+            .finish_chat(model, effort, &allowed)
             .inspect_err(|_| {
                 tracing::warn!(
                     stage = "responses",

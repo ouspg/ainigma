@@ -5,7 +5,14 @@ import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { totp } from "../../../supabase/tests/fixtures/totp.mjs";
-import { loginOperator, publishFixture, rangeOrigin, readAccount, taskId } from "./range-http.mjs";
+import {
+  loginOperator,
+  publishFixture,
+  rangeOrigin,
+  readAccount,
+  SECONDARY_FIXTURE_TRACK,
+  taskId,
+} from "./range-http.mjs";
 
 async function browserWait(page, check, label, timeoutMs = 15_000, checkArg) {
   const deadline = performance.now() + timeoutMs;
@@ -88,6 +95,10 @@ await test(
     const account = await readAccount();
     const release = await publishFixture(operator);
     const task_id = taskId(release, "fixture-answer");
+    const { manifests } = await operator("challenges");
+    const secondary = manifests.find(({ track_key }) => track_key === SECONDARY_FIXTURE_TRACK);
+    assert.ok(secondary, "Missing secondary fixture track");
+    await operator("publish", { manifest_digest: secondary.manifest_digest });
     const { agent_id } = await operator("agents", { name: "runner-" + randomUUID() });
     const key = (await operator("keys", { agent_id })).key;
     const browser = await openBrowser();
@@ -121,29 +132,79 @@ await test(
         },
       ],
     });
-    const results = [];
-    for (let index = 0; index < 2; index++) {
-      const result = await runRunner(key);
+    const first = await runRunner(key);
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(`${rangeOrigin()}/#evaluations/${queued.evaluation_id}`);
+    await browserWait(
+      page,
+      () => {
+        const signin = document.getElementById("signin");
+        const fields = document.querySelector("#login fieldset");
+        return (
+          !!signin && !signin.hidden && fields instanceof HTMLFieldSetElement && !fields.disabled
+        );
+      },
+      "operator sign-in form",
+    );
+    await page.evaluate(
+      ({ email, password, code }) => {
+        const value = (id, next) => {
+          const field = document.getElementById(id);
+          if (!(field instanceof HTMLInputElement)) throw new Error("Missing login input");
+          field.value = next;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        value("email", email);
+        value("password", password);
+        value("totp", code);
+        document.getElementById("login")?.requestSubmit();
+      },
+      {
+        email: account.credentials.email,
+        password: account.credentials.password,
+        code: totp(account.secret),
+      },
+    );
+
+    // Let the real live poll add the second run while the first link has focus.
+    const firstRun = page.locator(`#evaluation-results a[href="#run/${first.run_id}"]`);
+    await firstRun.focus();
+    const second = await runRunner(key);
+    await page
+      .locator(`#evaluation-results a[href="#run/${second.run_id}"]`)
+      .waitFor({ timeout: 20_000 });
+    assert.ok(
+      await firstRun.evaluate((link) => document.activeElement === link),
+      "Live updates dropped run link focus",
+    );
+    const results = [first, second];
+    for (const result of results) {
       assert.equal(result.evaluation_id, queued.evaluation_id);
       assert.deepEqual(
         [result.outcome, result.points, result.solved],
         ["completed", 100, true],
         "Runner did not score the fixture answer",
       );
-      results.push(result);
     }
     assert.equal(await runRunner(key), null, "Evaluation left queued trials behind");
     assert.equal(new Set(results.map(({ run_id }) => run_id)).size, 2);
 
     const standings = await operator(`standings/${release.release_id}`);
     const rankedRuns = new Map(standings.runs.map((run) => [run.run_id, run]));
-    for (const result of results) {
+    for (const [index, result] of results.entries()) {
       const standing = rankedRuns.get(result.run_id);
       assert.ok(standing, "Completed E2E run is absent from live standings");
       assert.deepEqual(
         [standing.release_id, standing.task_id, standing.status, standing.points],
         [release.release_id, task_id, "completed", result.points],
       );
+      assert.equal(standing.agent_id, agent_id);
+      assert.deepEqual(standing.configuration, {
+        model: ["test-model", "test-model-2"][index],
+        harness: "ainigma-acp-v2",
+      });
       assert.ok(Number.isSafeInteger(standing.rank), "Live standings did not assign a rank");
     }
 
@@ -206,45 +267,22 @@ await test(
       );
     }
 
-    const context = await browser.newContext({ serviceWorkers: "block" });
-    const page = await context.newPage();
-    page.setDefaultTimeout(10_000);
-    await page.goto(`${rangeOrigin()}/#run/${results[0].run_id}`);
-    await browserWait(
-      page,
-      () => {
-        const signin = document.getElementById("signin");
-        const fields = document.querySelector("#login fieldset");
-        return (
-          !!signin && !signin.hidden && fields instanceof HTMLFieldSetElement && !fields.disabled
-        );
-      },
-      "operator sign-in form",
-    );
-    await page.evaluate(
-      ({ email, password, code }) => {
-        const value = (id, next) => {
-          const field = document.getElementById(id);
-          if (!(field instanceof HTMLInputElement)) throw new Error("Missing login input");
-          field.value = next;
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-        };
-        value("email", email);
-        value("password", password);
-        value("totp", code);
-        document.getElementById("login")?.requestSubmit();
-      },
-      {
-        email: account.credentials.email,
-        password: account.credentials.password,
-        code: totp(account.secret),
-      },
-    );
+    await firstRun.press("Enter");
     await browserWait(
       page,
       () =>
         !document.getElementById("workspace")?.hidden &&
-        !document.getElementById("run-result")?.hidden &&
+        !document.getElementById("run-result")?.hidden,
+      "run detail",
+    );
+    for (const id of ["run-stream-details", "run-telemetry-details"]) {
+      const details = page.locator(`#${id}`);
+      assert.equal(await details.getAttribute("open"), null, `${id} must start collapsed`);
+      await details.locator("summary").click();
+    }
+    await browserWait(
+      page,
+      () =>
         document.querySelectorAll("#run-stream-events li").length > 0 &&
         document.querySelectorAll("#run-telemetry-events li").length > 0,
       "run detail stream and telemetry",
@@ -278,18 +316,44 @@ await test(
     assert.match(telemetryText, /HTTP request/);
     assert.match(telemetryText, /200/);
     assert.match(telemetryText, /Tool call/);
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 700 });
+    for (const id of ["run-stream-events", "run-telemetry-events"]) {
+      const list = page.locator(`#${id}`);
+      assert.ok(
+        await list.evaluate((el) => el.clientHeight > 0 && el.clientHeight < innerHeight),
+        `${id} must be bounded`,
+      );
+      await list.focus();
+      await page.keyboard.press("End");
+      await browserWait(
+        page,
+        (id) => document.getElementById(id).scrollTop > 0,
+        `keyboard scrolling in ${id}`,
+        3000,
+        id,
+      );
+    }
+    await page.setViewportSize(viewport);
 
     await page.evaluate(() => {
-      window.location.hash = "#scoreboard";
+      window.location.hash = "";
     });
     await browserWait(
       page,
       () => {
         const releaseSelect = document.getElementById("board-release");
-        return releaseSelect instanceof HTMLSelectElement && releaseSelect.options.length > 0;
+        return (
+          !document.getElementById("view-scoreboard")?.hidden &&
+          releaseSelect instanceof HTMLSelectElement &&
+          releaseSelect.options.length > 0
+        );
       },
       "published releases in the live scoreboard",
     );
+    const standingsResponse = (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/v1/standings/${release.release_id}`;
     await page.evaluate((releaseId) => {
       const releaseSelect = document.getElementById("board-release");
       if (!(releaseSelect instanceof HTMLSelectElement))
@@ -313,6 +377,9 @@ await test(
       text: document.getElementById("view-scoreboard")?.textContent ?? "",
       rows: [...document.querySelectorAll("#board-results tr[data-run]")].map((row) => ({
         id: row.getAttribute("data-run"),
+        headers: [...(row.closest("table")?.tHead?.rows[0].cells ?? [])].map(
+          (header) => header.textContent?.trim() ?? "",
+        ),
         cells: [...row.cells].map((cell) => cell.textContent?.trim() ?? ""),
         evidence: row.querySelector('a[href^="#run/"]')?.getAttribute("href"),
       })),
@@ -321,12 +388,107 @@ await test(
       const standing = rankedRuns.get(result.run_id);
       const row = scoreboard.rows.find((entry) => entry.id === result.run_id);
       assert.ok(row, "Live scoreboard is missing a completed E2E run");
-      assert.equal(row.cells[0], String(standing.rank));
-      assert.equal(row.cells[2], "100 / 100");
-      assert.equal(row.cells[4], "Completed");
+      assert.deepEqual(row.headers.slice(0, 4), ["Rank", "Model", "Harness", "Points"]);
+      assert.ok(!row.headers.includes("Agent"));
+      assert.deepEqual(row.cells.slice(0, 4), [
+        String(standing.rank),
+        standing.configuration.model,
+        standing.configuration.harness,
+        "100 / 100",
+      ]);
+      assert.equal(row.cells[row.headers.indexOf("Status")], "Completed");
+      assert.ok(!scoreboard.text.includes(standing.agent_name));
       assert.equal(row.evidence, `#run/${result.run_id}`);
     }
     assert.ok(!/Sample data|sample preview|paper-lantern|marble-grid/i.test(scoreboard.text));
+
+    const launcher = page.locator("#topbar #chat-open");
+    assert.ok(await launcher.isVisible(), "Chat launcher must be in the console header");
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.locator(`#board-results a[href="#run/${results[0].run_id}"]`).click({ trial: true });
+    await page.setViewportSize(viewport);
+
+    const statusLabels = (data, assignment) =>
+      [
+        ["Ranked", data.runs, data.total_ranked],
+        ["Running", data.provisional, data.total_provisional],
+        ["Cancelled", data.cancelled, data.total_cancelled],
+      ].map(([label, rows, total]) => {
+        if (!assignment) return `${label} (${total})`;
+        const filtered = rows.filter((row) => row.task_id === assignment).length;
+        return `${label} (${filtered}${total > rows.length ? "+" : ""})`;
+      });
+    const statusButtons = page.locator("#board-states button");
+    assert.deepEqual(await statusButtons.allTextContents(), statusLabels(standings, ""));
+    const assignment = taskId(release, "workflow-first");
+    await page.locator("#board-task").selectOption(assignment);
+    const expectedLabels = statusLabels(standings, assignment);
+    assert.deepEqual(await statusButtons.allTextContents(), expectedLabels);
+    const standingsLink = page.locator("#board-standings");
+    assert.equal(await standingsLink.getAttribute("href"), `#standings/${release.release_id}`);
+    await page.getByRole("button", { name: expectedLabels[2], exact: true }).click();
+    const refresh = page.waitForResponse(standingsResponse);
+    await page.locator("#board-refresh").click();
+    const refreshedLabels = statusLabels(await (await refresh).json(), assignment);
+    await browserWait(
+      page,
+      ({ releaseId, assignment, selectedLabel }) =>
+        document.getElementById("board-release")?.value === releaseId &&
+        document.getElementById("board-task")?.value === assignment &&
+        document.querySelector('#board-states button[aria-pressed="true"]')?.textContent ===
+          selectedLabel,
+      "refreshed release, assignment and status selection",
+      20_000,
+      { releaseId: release.release_id, assignment, selectedLabel: refreshedLabels[2] },
+    );
+    assert.deepEqual(await statusButtons.allTextContents(), refreshedLabels);
+    assert.equal(await standingsLink.getAttribute("href"), `#standings/${release.release_id}`);
+    await standingsLink.click();
+    await browserWait(
+      page,
+      (releaseId) =>
+        window.location.hash === `#standings/${releaseId}` &&
+        !document.getElementById("view-standings")?.hidden &&
+        document.getElementById("release-id")?.value === releaseId,
+      "standings for the selected release",
+      10_000,
+      release.release_id,
+    );
+    const standingsHeaders = await page.locator("#standings-table thead th").allTextContents();
+    assert.deepEqual(standingsHeaders.slice(0, 5), [
+      "Task rank",
+      "Benchmark",
+      "Model",
+      "Harness",
+      "Points",
+    ]);
+    assert.ok(!standingsHeaders.includes("Agent"));
+    for (const result of results) {
+      const standing = rankedRuns.get(result.run_id);
+      const row = page.locator("#standings-rows tr").filter({
+        has: page.locator(`a[href="#run/${result.run_id}"]`),
+      });
+      await row.waitFor();
+      const cells = await row.locator("td").allTextContents();
+      assert.deepEqual(cells.slice(2, 4), [
+        standing.configuration.model,
+        standing.configuration.harness,
+      ]);
+      assert.ok(!cells.includes(standing.agent_name));
+    }
+    await page.locator("#compare-first").selectOption(first.run_id);
+    await page.locator("#compare-second").selectOption(second.run_id);
+    const comparison = page.locator("#comparison-rows tr");
+    assert.deepEqual(await comparison.nth(0).locator("th, td").allTextContents(), [
+      "Model",
+      "test-model",
+      "test-model-2",
+    ]);
+    assert.deepEqual(await comparison.nth(1).locator("th, td").allTextContents(), [
+      "Harness",
+      "ainigma-acp-v2",
+      "ainigma-acp-v2",
+    ]);
 
     await page.evaluate((hash) => {
       window.location.hash = hash;

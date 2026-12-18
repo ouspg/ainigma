@@ -2,6 +2,7 @@ import type { components, createRangeClient } from "@ainigma/range-client";
 import { apiError, type Read } from "./operations.ts";
 import {
   scoreboardGroups,
+  scoreboardResults,
   validateScoreboard,
   type ResultGroup,
   type ScoreboardRelease,
@@ -11,8 +12,8 @@ import {
 } from "./scoreboard.ts";
 import { element, message, required, routeLink } from "./dom.ts";
 import { releaseLabel } from "./history.ts";
-import { count, duration, hitRate, runStatus } from "./format.ts";
-import { points } from "./run-evidence.ts";
+import { count } from "./format.ts";
+import { standingColumns, standingConfigurationColumns } from "./run-evidence.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
 type ReleaseHistory = components["schemas"]["ReleaseHistory"];
@@ -24,17 +25,7 @@ const states = [
 ] as const;
 
 const columns = [
-  ["Points", (run: ScoreboardRun) => `${points(run.points)} / ${points(run.max_points)}`],
-  [
-    "Stages solved",
-    (run: ScoreboardRun) =>
-      `${count(run.stages.filter((stage) => stage.solved).length)} / ${count(run.stages.length)}`,
-  ],
-  ["Status", (run: ScoreboardRun) => runStatus[run.status]],
-  ["Elapsed", (run: ScoreboardRun) => duration(run.elapsed_ms)],
-  ["Input tokens", (run: ScoreboardRun) => count(run.input_tokens)],
-  ["Output tokens", (run: ScoreboardRun) => count(run.output_tokens)],
-  ["Cache hit", (run: ScoreboardRun) => hitRate(run.cache_hit_percent, run.input_tokens)],
+  ...standingColumns,
   ["HTTP requests", (run: ScoreboardRun) => count(run.http_requests)],
   ["Tool calls", (run: ScoreboardRun) => count(run.tool_calls)],
 ] as const;
@@ -57,42 +48,60 @@ function taskTable(task: ScoreboardTask, runs: readonly ScoreboardRun[], group: 
     runs.length === 1 ? "run" : "runs"
   }`;
   const table = document.createElement("table");
+  // The narrow-screen layout changes display properties on the table elements.
+  table.setAttribute("role", "table");
   table.setAttribute("aria-label", assignment(task) + " · " + resultLabel(group));
-  const header = table.createTHead().insertRow();
+  const head = table.createTHead();
+  head.setAttribute("role", "rowgroup");
+  const header = head.insertRow();
+  header.setAttribute("role", "row");
   const labels = [
     ...(group === "ranked" ? ["Rank"] : []),
-    "Agent",
+    ...standingConfigurationColumns.map(([label]) => label),
     ...columns.map(([label]) => label),
     "Run",
   ];
   for (const label of labels) {
     const cell = document.createElement("th");
     cell.scope = "col";
+    cell.setAttribute("role", "columnheader");
     cell.textContent = label;
     if (label === "Rank") cell.className = "board-rank";
+    if (label === "Model" || label === "Harness") cell.className = "board-configuration";
     header.append(cell);
   }
   const body = table.createTBody();
+  body.setAttribute("role", "rowgroup");
   for (const run of runs) {
     const row = body.insertRow();
+    row.setAttribute("role", "row");
     row.dataset["run"] = run.run_id;
     if (group === "ranked") {
       const rank = row.insertCell();
       rank.className = "board-rank";
       rank.textContent = count(run.rank);
+      rank.setAttribute("role", "cell");
     }
-    const agent = document.createElement("th");
-    agent.scope = "row";
-    agent.append(routeLink(`#agents/${run.agent_id}`, run.agent_name));
-    row.append(agent);
+    for (const [label, value] of standingConfigurationColumns) {
+      const cell = document.createElement(label === "Model" ? "th" : "td");
+      if (label === "Model") cell.scope = "row";
+      cell.setAttribute("role", label === "Model" ? "rowheader" : "cell");
+      cell.className = "board-configuration";
+      cell.dataset["label"] = label;
+      cell.textContent = value(run);
+      row.append(cell);
+    }
     for (const [label, value] of columns) {
       const cell = row.insertCell();
+      cell.setAttribute("role", "cell");
       cell.dataset["label"] = label;
       cell.textContent = value(run);
     }
     const evidence = routeLink(`#run/${run.run_id}`, "Evidence");
-    evidence.setAttribute("aria-label", `Open run evidence for ${run.agent_name}`);
-    row.insertCell().append(evidence);
+    evidence.setAttribute("aria-label", `Evidence for run ${run.run_id}`);
+    const cell = row.insertCell();
+    cell.setAttribute("role", "cell");
+    cell.append(evidence);
   }
   section.append(heading, meta, table);
   return section;
@@ -104,15 +113,15 @@ export function setupScoreboard(api: Client, read: Read) {
   const browse = element("board-browse");
   const older = required("board-older", HTMLButtonElement);
   const refresh = required("board-refresh", HTMLButtonElement);
+  const liveStandings = required("board-standings", HTMLAnchorElement);
   const results = element("board-results");
   let releases: ScoreboardRelease[] = [];
+  let retainedRelease: ScoreboardRelease | undefined;
   let standings: ScoreboardStandings | undefined;
   let nextAfter: string | undefined;
   let result: ResultGroup = "ranked";
   let loadingReleases: AbortController | undefined;
   let loadingStandings: AbortController | undefined;
-  let releaseVersion = 0;
-  let releaseReady = false;
 
   const buttons = states.map(([state, label]) => {
     const button = document.createElement("button");
@@ -126,73 +135,90 @@ export function setupScoreboard(api: Client, read: Read) {
   });
 
   function currentRelease() {
-    return releases.find((entry) => entry.release_id === release.value);
+    return (
+      releases.find((entry) => entry.release_id === release.value) ??
+      (retainedRelease?.release_id === release.value ? retainedRelease : undefined)
+    );
   }
 
-  function selectTask() {
+  function selectRelease(preferred: string) {
+    const available = retainedRelease ? [...releases, retainedRelease] : releases;
+    release.replaceChildren(
+      ...available.map(
+        (entry, index) => new Option(releaseLabel(entry, index === 0), entry.release_id),
+      ),
+    );
+    if (available.some((entry) => entry.release_id === preferred)) release.value = preferred;
+  }
+
+  function selectTask(preferred = "") {
     const selected = currentRelease();
     task.replaceChildren(
       new Option("All assignments", ""),
       ...(selected?.tasks.map((entry) => new Option(assignment(entry), entry.task_id)) ?? []),
     );
+    if (selected?.tasks.some((entry) => entry.task_id === preferred)) task.value = preferred;
   }
 
   function render() {
     const selected = currentRelease();
-    if (!selected || !standings) return;
-    const total =
-      result === "ranked"
-        ? standings.total_ranked
-        : result === "provisional"
-          ? standings.total_provisional
-          : standings.total_cancelled;
+    const groups = standings && scoreboardResults(standings, task.value);
     for (const { state, label, button } of buttons) {
-      const stateTotal =
-        state === "ranked"
-          ? standings.total_ranked
-          : state === "provisional"
-            ? standings.total_provisional
-            : standings.total_cancelled;
-      button.textContent = `${label} (${count(stateTotal)})`;
       button.setAttribute("aria-pressed", String(result === state));
+      if (!selected || !groups) {
+        button.textContent = label;
+        button.removeAttribute("title");
+        continue;
+      }
+      const { rows, releaseTotal, bounded } = groups[state];
+      const lowerBound = task.value !== "" && bounded;
+      const stateCount = count(task.value ? rows.length : releaseTotal);
+      button.textContent = `${label} (${stateCount}${lowerBound ? "+" : ""})`;
+      if (lowerBound) button.title = "More runs may be available for this assignment.";
+      else button.removeAttribute("title");
     }
-    const groups = scoreboardGroups(selected, standings, { result, taskId: task.value });
-    const visible = groups.reduce((sum, group) => sum + group.runs.length, 0);
-    const totalNote =
-      total >
-      (result === "ranked"
-        ? standings.runs.length
-        : result === "provisional"
-          ? standings.provisional.length
-          : standings.cancelled.length)
-        ? ` The API reports ${count(total)} ${resultLabel(result)} runs across this release; the returned list is bounded.`
-        : "";
+    if (!selected || !groups) return;
+    const { rows, releaseTotal, bounded } = groups[result];
+    const assignments = scoreboardGroups(selected, rows);
+    const visible = rows.length;
+    const totalNote = bounded
+      ? ` Only some of the ${count(releaseTotal)} ${resultLabel(result)} runs in this release are shown.`
+      : "";
     element("board-summary").textContent = `Showing ${count(visible)} ${
       visible === 1 ? "run" : "runs"
     }${task.value ? " for the selected assignment" : " across this release"}.${totalNote}`;
-    results.replaceChildren(...groups.map((group) => taskTable(group.task, group.runs, result)));
-    if (!groups.length) {
+    results.replaceChildren(
+      ...assignments.map((group) => taskTable(group.task, group.runs, result)),
+    );
+    if (!assignments.length) {
       const empty = document.createElement("p");
       empty.className = "hint";
-      empty.textContent = `No ${resultLabel(result)} runs are recorded for this selection.`;
+      empty.textContent = `No ${resultLabel(result)} runs ${bounded ? "were returned" : "are recorded"} for this selection.`;
       results.append(empty);
     }
   }
 
-  async function loadStandings(releaseId: string) {
-    const selected = releases.find((entry) => entry.release_id === releaseId);
-    if (!selected) return;
-    loadingStandings?.abort();
-    const controller = new AbortController();
-    loadingStandings = controller;
-    const version = ++releaseVersion;
+  function resetResults() {
     standings = undefined;
     results.replaceChildren();
     element("board-summary").textContent = "";
-    for (const { button, label } of buttons) {
-      button.textContent = label;
-      button.removeAttribute("aria-pressed");
-    }
+    render();
+  }
+
+  function syncOlder() {
+    older.disabled = loadingReleases !== undefined || loadingStandings !== undefined;
+  }
+
+  async function loadStandings() {
+    const selected = currentRelease();
+    if (!selected) return;
+    const releaseId = selected.release_id;
+    loadingStandings?.abort();
+    const controller = new AbortController();
+    loadingStandings = controller;
+    syncOlder();
+    resetResults();
+    liveStandings.href = `#standings/${releaseId}`;
     message("board-message", "Loading standings…");
     try {
       const reply = await read(
@@ -203,8 +229,18 @@ export function setupScoreboard(api: Client, read: Read) {
           }),
         controller.signal,
       );
-      if (!reply || controller.signal.aborted || version !== releaseVersion) return;
+      if (controller.signal.aborted) return;
+      if (!reply) return;
       if (!reply.data) {
+        const unavailable = reply.response.status === 403 || reply.response.status === 404;
+        if (unavailable) liveStandings.href = "#standings";
+        if (unavailable && retainedRelease?.release_id === releaseId) {
+          retainedRelease = undefined;
+          selectRelease("");
+          selectTask();
+          void loadStandings();
+          return;
+        }
         message(
           "board-message",
           apiError(reply, "No standings are available for this release."),
@@ -214,40 +250,41 @@ export function setupScoreboard(api: Client, read: Read) {
       }
       validateScoreboard(selected, reply.data);
       standings = reply.data;
-      releaseReady = true;
       message("board-message", "");
       browse.hidden = false;
       render();
     } catch {
-      if (!controller.signal.aborted && version === releaseVersion)
+      if (!controller.signal.aborted) {
+        resetResults();
         message(
           "board-message",
           "Scoreboard data is unavailable or inconsistent. Refresh to try again.",
           "error",
         );
+      }
     } finally {
       if (loadingStandings === controller) loadingStandings = undefined;
+      syncOlder();
     }
   }
 
   async function loadReleases(after?: string) {
+    const previousRelease = currentRelease();
+    const previousTask = task.value;
     if (after) {
-      if (!nextAfter || after !== nextAfter) return;
+      if (!nextAfter || after !== nextAfter || loadingReleases || loadingStandings) return;
     } else {
       loadingReleases?.abort();
       loadingStandings?.abort();
-      releases = [];
-      standings = undefined;
+      loadingStandings = undefined;
+      resetResults();
       nextAfter = undefined;
-      releaseReady = false;
       older.hidden = true;
-      release.replaceChildren();
-      task.replaceChildren();
-      results.replaceChildren();
       browse.hidden = true;
     }
     const controller = new AbortController();
     loadingReleases = controller;
+    syncOlder();
     message("board-message", after ? "Loading older releases…" : "Loading published releases…");
     try {
       const reply = await read(
@@ -260,24 +297,28 @@ export function setupScoreboard(api: Client, read: Read) {
       );
       if (!reply || controller.signal.aborted) return;
       if (!reply.data) {
+        if (reply.response.status === 403) clear();
         message("board-message", apiError(reply, "Published releases are unavailable."), "error");
         return;
       }
       const data: ReleaseHistory = reply.data;
-      const existing = new Set(releases.map((entry) => entry.release_id));
-      const added = data.releases.filter((entry) => !existing.has(entry.release_id));
-      releases.push(...added);
       nextAfter = data.next_after ?? undefined;
+      if (after) {
+        const existing = new Set(releases.map((entry) => entry.release_id));
+        releases.push(...data.releases.filter((entry) => !existing.has(entry.release_id)));
+      } else {
+        releases = data.releases;
+        // A selected immutable release may be beyond the newest page. Its standings
+        // request checks access again while the ordinary history cursor stays intact.
+        retainedRelease = nextAfter ? previousRelease : undefined;
+      }
+      if (releases.some((entry) => entry.release_id === retainedRelease?.release_id))
+        retainedRelease = undefined;
       older.hidden = nextAfter === undefined;
-      const selectedRelease = release.value;
-      release.replaceChildren(
-        ...releases.map(
-          (entry, index) => new Option(releaseLabel(entry, index === 0), entry.release_id),
-        ),
-      );
-      if (selectedRelease && releases.some((entry) => entry.release_id === selectedRelease))
-        release.value = selectedRelease;
+      selectRelease(previousRelease?.release_id ?? "");
       if (!releases.length) {
+        liveStandings.href = "#standings";
+        task.replaceChildren();
         message("board-message", "No published releases are available.");
         return;
       }
@@ -286,9 +327,9 @@ export function setupScoreboard(api: Client, read: Read) {
         browse.hidden = false;
         return;
       }
-      selectTask();
+      selectTask(previousTask);
       browse.hidden = false;
-      void loadStandings(release.value);
+      void loadStandings();
     } catch {
       if (!controller.signal.aborted)
         message(
@@ -298,13 +339,16 @@ export function setupScoreboard(api: Client, read: Read) {
         );
     } finally {
       if (loadingReleases === controller) loadingReleases = undefined;
+      syncOlder();
     }
   }
 
   release.addEventListener("change", () => {
+    loadingReleases?.abort();
+    loadingReleases = undefined;
     result = "ranked";
     selectTask();
-    void loadStandings(release.value);
+    void loadStandings();
   });
   task.addEventListener("change", render);
   older.addEventListener("click", () => {
@@ -316,23 +360,17 @@ export function setupScoreboard(api: Client, read: Read) {
     loadingReleases?.abort();
     loadingStandings?.abort();
     loadingReleases = loadingStandings = undefined;
-    releaseVersion += 1;
     releases = [];
-    standings = undefined;
+    retainedRelease = undefined;
     nextAfter = undefined;
-    releaseReady = false;
     result = "ranked";
     browse.hidden = true;
     release.replaceChildren();
     task.replaceChildren();
-    results.replaceChildren();
     older.hidden = true;
-    for (const { button, label } of buttons) {
-      button.textContent = label;
-      button.removeAttribute("aria-pressed");
-    }
-    element("board-states").replaceChildren(...buttons.map(({ button }) => button));
-    element("board-summary").textContent = "";
+    syncOlder();
+    resetResults();
+    liveStandings.href = "#standings";
     message("board-message", "");
   }
 
@@ -341,9 +379,15 @@ export function setupScoreboard(api: Client, read: Read) {
       window.location.hash = `#run/${runId}`;
       return;
     }
-    if (!releaseReady && !loadingReleases) void loadReleases();
-    else if (standings) render();
-    browse.hidden = false;
+    if (standings) {
+      if (loadingReleases) {
+        loadingReleases.abort();
+        loadingReleases = undefined;
+        syncOlder();
+        message("board-message", "");
+      }
+      render();
+    } else void loadReleases();
   }
 
   return { open, clear };

@@ -29,6 +29,43 @@ import { followingMessage, retryingMessage } from "./run-follow.ts";
 type Client = ReturnType<typeof createRangeClient>;
 type Request = components["schemas"]["EvaluationRequest"];
 
+function refreshDetailSection(container: HTMLElement, children: HTMLElement[]) {
+  if (
+    children.length === container.childNodes.length &&
+    children.every((node, index) => node.isEqualNode(container.childNodes.item(index)))
+  )
+    return;
+
+  const focused = document.activeElement;
+  const href =
+    focused instanceof HTMLAnchorElement && container.contains(focused)
+      ? focused.getAttribute("href")
+      : null;
+  const tableSelector = ".table-wrap[data-configuration]";
+  const scrolls = new Map(
+    Array.from(container.querySelectorAll<HTMLElement>(tableSelector), (table) => [
+      table.dataset["configuration"],
+      { left: table.scrollLeft, top: table.scrollTop, focused: table === focused },
+    ]),
+  );
+
+  container.replaceChildren(...children);
+
+  for (const table of container.querySelectorAll<HTMLElement>(tableSelector)) {
+    const scroll = scrolls.get(table.dataset["configuration"]);
+    if (!scroll) continue;
+    table.scrollLeft = scroll.left;
+    table.scrollTop = scroll.top;
+    if (scroll.focused && document.activeElement === document.body)
+      table.focus({ preventScroll: true });
+  }
+  if (href !== null && document.activeElement === document.body) {
+    Array.from(container.querySelectorAll<HTMLAnchorElement>("a[href]"))
+      .find((link) => link.getAttribute("href") === href)
+      ?.focus({ preventScroll: true });
+  }
+}
+
 function liveTrialItem(trial: LiveTrialView) {
   const item = document.createElement("li");
   item.className = "evaluation-live-trial";
@@ -272,7 +309,7 @@ export function setupEvaluations(
     );
     if (summaryKey !== nextSummary) {
       summaryKey = nextSummary;
-      liveSummaries.replaceChildren(...groups.map(liveConfiguration));
+      refreshDetailSection(liveSummaries, groups.map(liveConfiguration));
     }
   }
 
@@ -297,8 +334,8 @@ export function setupEvaluations(
 
   function showDetail(data: Evaluation) {
     detailData = data;
-    element("evaluation-record").replaceChildren(...evaluationRecord(data));
-    results.replaceChildren(...evaluationResults(data));
+    refreshDetailSection(element("evaluation-record"), evaluationRecord(data));
+    refreshDetailSection(results, evaluationResults(data));
     cancellable = data.status === "queued" || data.status === "running";
     deletable = true;
     result.hidden = false;

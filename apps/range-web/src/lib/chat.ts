@@ -227,31 +227,30 @@ export function setupChat(
     }
   }
 
+  function setExpanded(expanded: boolean) {
+    panel.hidden = !expanded;
+    open.setAttribute("aria-expanded", String(expanded));
+    open.setAttribute("aria-label", expanded ? "Hide chat" : "Open chat");
+    configure(false);
+  }
+
   function minimize() {
     cancel();
-    panel.hidden = true;
-    open.hidden = false;
-    open.setAttribute("aria-expanded", "false");
-    configure(false);
+    setExpanded(false);
     if (signedIn()) open.focus({ preventScroll: true });
   }
 
   function reset() {
-    panel.hidden = true;
-    open.hidden = false;
-    open.setAttribute("aria-expanded", "false");
-    configure(false);
+    setExpanded(false);
     clearThread();
     setOptions("unavailable");
   }
 
   open.addEventListener("click", () => {
     if (!signedIn()) return;
-    panel.hidden = false;
-    open.hidden = true;
-    open.setAttribute("aria-expanded", "true");
+    if (!panel.hidden) return minimize();
+    setExpanded(true);
     if (draft === empty) loadOptions();
-    configure(false);
     modelLabel();
   });
   settings.addEventListener("click", () => {

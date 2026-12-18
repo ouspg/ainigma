@@ -431,6 +431,247 @@ fn completed(text: &str) -> Value {
     }})
 }
 
+fn fixture_chat() -> (Vec<InferenceMessage>, Vec<InferenceTool>) {
+    let messages = [
+        json!({"role":"system","content":"Instructions"}),
+        json!({"role":"user","content":"Hi"}),
+        json!({
+            "role":"assistant",
+            "content":"Checking",
+            "tool_calls":[{"id":"call_1","name":"http","arguments":{"method":"GET","path":"/"}}]
+        }),
+        json!({"role":"tool","tool_call_id":"call_1","content":"HTTP 200"}),
+    ]
+    .into_iter()
+    .map(|value| serde_json::from_value(value).unwrap())
+    .collect();
+    let tools = [json!({
+        "name":"http",
+        "description":"Fetch the assigned target.",
+        "inputSchema":{"type":"object","properties":{"method":{"type":"string"}}}
+    })]
+    .into_iter()
+    .map(|value| serde_json::from_value(value).unwrap())
+    .collect();
+    (messages, tools)
+}
+
+#[test]
+fn chat_input_translates_messages_and_tools_for_both_grants() {
+    let (messages, tools) = fixture_chat();
+    let tool_json = json!([{
+        "type":"function",
+        "name":"http",
+        "description":"Fetch the assigned target.",
+        "parameters":{"type":"object","properties":{"method":{"type":"string"}}}
+    }]);
+    let body = chat_input(&grant(), "fixture", Some("low"), &messages, &tools)
+        .ok()
+        .unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "model":"fixture",
+            "instructions":"Instructions",
+            "input":[
+                {"role":"user","content":"Hi"},
+                {"role":"assistant","content":"Checking"},
+                {
+                    "type":"function_call","call_id":"call_1","name":"http",
+                    "arguments":"{\"method\":\"GET\",\"path\":\"/\"}"
+                },
+                {"type":"function_call_output","call_id":"call_1","output":"HTTP 200"}
+            ],
+            "tools":tool_json,
+            "store":false,
+            "stream":true,
+            "reasoning":{"effort":"low"}
+        })
+    );
+    let body = chat_input(&codex_grant(), "fixture", None, &messages, &tools)
+        .ok()
+        .unwrap();
+    assert_eq!(body["instructions"], "Instructions");
+    assert_eq!(
+        body["input"][0],
+        json!({"role":"user","content":[{"type":"input_text","text":"Hi"}]})
+    );
+    assert_eq!(
+        body["input"][1],
+        json!({"role":"assistant","content":[{"type":"output_text","text":"Checking"}]})
+    );
+    assert_eq!(body["input"][2]["type"], "function_call");
+    assert_eq!(body["tools"], tool_json);
+    assert!(body.get("reasoning").is_none());
+
+    for (mutated_messages, mutated_tools) in [
+        (Vec::new(), tools.clone()),
+        (messages.clone(), Vec::new()),
+        (
+            messages.clone(),
+            [tools[0].clone(), tools[0].clone()].to_vec(),
+        ),
+        (messages[..3].to_vec(), tools.clone()),
+    ] {
+        assert_eq!(
+            chat_input(
+                &grant(),
+                "fixture",
+                Some("low"),
+                &mutated_messages,
+                &mutated_tools
+            )
+            .err(),
+            Some(Error::InvalidInput)
+        );
+    }
+    assert_eq!(
+        chat_input(&grant(), "fixture", Some("low\n"), &messages, &tools).err(),
+        Some(Error::InvalidInput)
+    );
+    assert_eq!(
+        chat_input(&grant(), "bad:model", Some("low"), &messages, &tools).err(),
+        Some(Error::InvalidInput)
+    );
+}
+
+fn chat_completed(text: Option<&str>, calls: Value) -> Value {
+    let mut output = vec![json!({"type":"reasoning","summary":[{"text":"private"}]})];
+    if let Some(text) = text {
+        output.push(json!({
+            "type":"message","role":"assistant","status":"completed",
+            "content":[{"type":"output_text","text":text}]
+        }));
+    }
+    if let Some(calls) = calls.as_array() {
+        output.extend(calls.iter().cloned());
+    }
+    json!({"type":"response.completed","response":{
+        "status":"completed","model":"fixture","reasoning":{"effort":"low"},
+        "output":output,
+        "usage":{
+            "input_tokens":40,"output_tokens":12,
+            "input_tokens_details":{"cached_tokens":9,"cache_write_tokens":0},
+            "output_tokens_details":{"reasoning_tokens":3}
+        }
+    }})
+}
+
+fn chat_call(id: &str, name: &str, arguments: &str) -> Value {
+    json!({
+        "type":"function_call","id":"fc_1","call_id":id,"name":name,
+        "arguments":arguments,"status":"completed"
+    })
+}
+
+#[test]
+fn chat_completion_returns_validated_tool_calls_and_usage() {
+    use std::collections::BTreeSet;
+
+    let access = grant();
+    let allowed: BTreeSet<&str> = ["http"].into_iter().collect();
+    let call = chat_call("call_1", "http", r#"{"method":"GET","path":"/"}"#);
+    let mut stream = stream::Stream::new(Diagnostics {
+        access: &access,
+        prompt: "",
+    });
+    stream
+        .feed(sse(&chat_completed(Some("Checking."), json!([call]))).as_bytes())
+        .unwrap();
+    let result = stream
+        .finish_chat("fixture", Some("low"), &allowed)
+        .ok()
+        .unwrap();
+    assert_eq!(result.text, "Checking.");
+    assert_eq!(result.input_tokens, Some(40));
+    assert_eq!(result.output_tokens, Some(12));
+    assert_eq!(result.cache_read_tokens, Some(9));
+    assert_eq!(result.cache_write_tokens, Some(0));
+    assert_eq!(result.reasoning_tokens, Some(3));
+    let calls = result.tool_calls.unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].id, "call_1");
+    assert_eq!(calls[0].name, "http");
+    assert_eq!(calls[0].arguments["path"], json!("/"));
+
+    let mut stream = stream::Stream::new(Diagnostics {
+        access: &access,
+        prompt: "",
+    });
+    stream
+        .feed(
+            sse(&chat_completed(
+                None,
+                json!([chat_call("call_2", "http", "")]),
+            ))
+            .as_bytes(),
+        )
+        .unwrap();
+    let calls = stream
+        .finish_chat("fixture", Some("low"), &allowed)
+        .ok()
+        .unwrap()
+        .tool_calls
+        .unwrap();
+    assert_eq!(calls[0].arguments, json!({}));
+}
+
+#[test]
+fn chat_completion_rejects_invalid_or_unallowed_tool_calls() {
+    use std::collections::BTreeSet;
+
+    let access = grant();
+    let allowed: BTreeSet<&str> = ["http"].into_iter().collect();
+    let decode = |event: &Value| {
+        let mut stream = stream::Stream::new(Diagnostics {
+            access: &access,
+            prompt: "",
+        });
+        stream.feed(sse(event).as_bytes())?;
+        stream.finish_chat("fixture", Some("low"), &allowed)
+    };
+
+    let ok_call = chat_call("call_1", "http", "{}");
+    let mut not_tool_free = stream::Stream::new(Diagnostics {
+        access: &access,
+        prompt: "",
+    });
+    not_tool_free
+        .feed(sse(&chat_completed(Some("ok"), json!([ok_call]))).as_bytes())
+        .unwrap();
+    assert_eq!(
+        not_tool_free.finish("fixture", Some("low"), false).err(),
+        Some(Error::InferenceFailed)
+    );
+
+    for calls in [
+        json!([chat_call("call_1", "other", "{}")]),
+        json!([chat_call("call_1", "http", "[]")]),
+        json!([chat_call("call_1", "http", "private")]),
+        json!([chat_call("bad id", "http", "{}")]),
+        json!([chat_call("fixture-grant", "http", "{}")]),
+        json!([chat_call("call_1", "http", r#"{"echo":"fixture-grant"}"#)]),
+        json!([ok_call, ok_call]),
+        json!(
+            (0..9)
+                .map(|i| chat_call(&format!("call_{i}"), "http", "{}"))
+                .collect::<Vec<_>>()
+        ),
+        json!([{ "type":"function_call","call_id":"call_1","name":"http","arguments":"{}","status":"in_progress" }]),
+    ] {
+        let event = chat_completed(Some("ok"), calls);
+        assert_eq!(decode(&event).err(), Some(Error::InferenceFailed));
+    }
+    assert_eq!(
+        decode(&chat_completed(Some("fixture-grant"), json!([]))).err(),
+        Some(Error::InferenceFailed)
+    );
+    assert_eq!(
+        decode(&chat_completed(None, json!([]))).err(),
+        Some(Error::InferenceFailed)
+    );
+}
+
 fn sse(event: &Value) -> String {
     format!("data: {event}\n\n")
 }

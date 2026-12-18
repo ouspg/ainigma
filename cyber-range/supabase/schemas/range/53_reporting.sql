@@ -220,18 +220,33 @@ begin
         case when bucket = 'ranked' then points end desc,
         (evaluation).started_at desc, (evaluation).run_id) as position
     from cohort
+  ), page as (
+    select *, position <= case when bucket = 'ranked' then 100 else 25 end as visible
+    from ordered
+  ), entries as (
+    -- Release standings are shared, but only the evaluation owner may see
+    -- its trial settings. Direct runs have no configuration.
+    select bucket, position, visible, place,
+      private.range_report(evaluation) || case when e.evaluation_id is null then '{}'::jsonb
+        else jsonb_build_object('configuration', jsonb_build_object(
+          'model', e.configurations->t.configuration_index->'model',
+          'harness', e.configurations->t.configuration_index->'harness')) end as report
+    from page
+    left join private.range_evaluation_trials t on visible and t.run_id = (evaluation).run_id
+    left join private.range_evaluations e on e.evaluation_id = t.evaluation_id
+      and e.release_id = v_release and e.user_id = v_operator.user_id
   )
   select jsonb_build_object(
-    'runs', coalesce(jsonb_agg(private.range_report(evaluation) || jsonb_build_object('rank', place)
-      order by position) filter (where bucket = 'ranked' and position <= 100), '[]'::jsonb),
-    'provisional', coalesce(jsonb_agg(private.range_report(evaluation) order by position)
-      filter (where bucket = 'provisional' and position <= 25), '[]'::jsonb),
-    'cancelled', coalesce(jsonb_agg(private.range_report(evaluation) order by position)
-      filter (where bucket = 'cancelled' and position <= 25), '[]'::jsonb),
+    'runs', coalesce(jsonb_agg(report || jsonb_build_object('rank', place)
+      order by position) filter (where bucket = 'ranked' and visible), '[]'::jsonb),
+    'provisional', coalesce(jsonb_agg(report order by position)
+      filter (where bucket = 'provisional' and visible), '[]'::jsonb),
+    'cancelled', coalesce(jsonb_agg(report order by position)
+      filter (where bucket = 'cancelled' and visible), '[]'::jsonb),
     'total_ranked', count(*) filter (where bucket = 'ranked'),
     'total_provisional', count(*) filter (where bucket = 'provisional'),
     'total_cancelled', count(*) filter (where bucket = 'cancelled')
-  ) into v_result from ordered;
+  ) into v_result from entries;
   return v_result;
 end
 $function$;

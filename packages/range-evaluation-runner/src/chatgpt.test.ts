@@ -252,4 +252,78 @@ describe("private plan pipe", () => {
       vi.useRealTimers();
     }
   });
+
+  it("sends canonical chat messages and tools and preserves validated tool calls", async () => {
+    const request = {
+      messages: [
+        { role: "system" as const, content: "System instructions" },
+        { role: "user" as const, content: "Audit the target." },
+      ],
+      tools: [
+        {
+          name: "http",
+          description: "Send an HTTP request.",
+          inputSchema: {
+            type: "object",
+            properties: { method: { type: "string" } },
+          },
+        },
+      ],
+    };
+    const reply = {
+      text: "Checking.",
+      tool_calls: [{ id: "call_1", name: "http", arguments: { method: "GET", path: "/" } }],
+      usage: { input_tokens: 12, output_tokens: 3, tool_calls: 1 },
+    };
+    await plan.reply(reply);
+    const provider = chatgpt(model);
+    expect(provider).toHaveProperty("chat");
+    await expect(provider.chat!(request, active())).resolves.toStrictEqual(reply);
+    expect((await plan.calls()).map((turn) => turn.request)).toEqual([
+      {
+        action: "chat",
+        model,
+        messages: request.messages,
+        tools: request.tools,
+      },
+    ]);
+  });
+
+  it("rejects malformed chat requests and inconsistent tool call accounting", async () => {
+    const request = {
+      messages: [{ role: "user" as const, content: "Audit the target." }],
+      tools: [
+        {
+          name: "http",
+          description: "Send an HTTP request.",
+          inputSchema: { type: "object" },
+        },
+      ],
+    };
+    // Create the fixture binary without logging any request.
+    await plan.script("process.exit(1)");
+    for (const invalid of [
+      { messages: [], tools: request.tools },
+      { messages: request.messages, tools: [] },
+      { messages: [{ role: "assistant" }], tools: request.tools },
+    ]) {
+      await expect(
+        // @ts-expect-error The provider boundary also receives untyped JavaScript inputs.
+        chatgpt(model).chat!(invalid, active()),
+      ).rejects.toThrow(failed);
+    }
+    expect(await readdir(dir)).toEqual(["ainigma-range-api"]);
+
+    const call = { id: "call_1", name: "http", arguments: {} };
+    for (const invalid of [
+      { text: "ok", tool_calls: [call], usage: { tool_calls: 0 } },
+      { text: "ok", tool_calls: [call], usage: {} },
+      { text: "", usage: { tool_calls: 0 } },
+      { text: "", tool_calls: [{ ...call, id: "bad id" }], usage: { tool_calls: 1 } },
+      { text: "", tool_calls: [{ ...call, arguments: "bad" }], usage: { tool_calls: 1 } },
+    ]) {
+      await plan.reply(invalid);
+      await expect(chatgpt(model).chat!(request, active())).rejects.toThrow(failed);
+    }
+  });
 });

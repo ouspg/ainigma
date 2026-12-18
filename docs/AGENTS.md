@@ -21,7 +21,7 @@ Write like a technical writer: use the fewest words needed to convey concrete in
 - Nimbus provides content, navigation, search, version, and agent-facing
   plumbing. The visible layouts, components, routes, and styles under `src/`
   are project-owned source.
-- Use `nimbus-docs add <slug>` for components that exist in the Nimbus
+- From the repository root use `./ainigma dev exec -C docs nimbus-docs add <slug>` for components in the Nimbus
   registry so dependencies and `nimbus.json` stay accurate.
 - Keep the site readable without JavaScript. Small enhancements such as search,
   theme switching, and disclosure state are acceptable.
@@ -37,5 +37,5 @@ Write like a technical writer: use the fewest words needed to convey concrete in
   collections in one checkout.
 - The local Astro server is assumed to already be running. Do not start, stop,
   or restart it unless the user asks.
-- Run `vp run test:docs`, `vp run check:docs`, and `vp run build:docs`
+- Run `./ainigma dev test docs`, `./ainigma dev check docs`, and `./ainigma dev build docs`
   from the repository root before handoff.

@@ -43,43 +43,28 @@ Use parallel subagents for independent implementation tasks.
 The primary agent owns integration and final verification.
 Never silently substitute a requested model
 
-<!--VITE PLUS START-->
+## Development commands
 
-# Using Vite+, the Unified Toolchain for the Web
+Use **`./ainigma dev` from the repository root** for all local development, including subagent work. It selects the pinned environment and manages build caches. Do not invoke Nix, Cargo, Vite+, npm, test runners or linters directly, even inside a development shell. Translate older examples in package READMEs to the CLI.
 
-This project is using Vite+, a unified toolchain built on top of Vite, Rolldown, Vitest, tsdown, Oxlint, Oxfmt, and Vite Task. Vite+ wraps runtime management, package management, and frontend tooling in a single global CLI called `vp`. Vite+ is distinct from Vite, and it invokes Vite through `vp dev` and `vp build`. Run `vp help` to print a list of commands and `vp <command> --help` for information about a specific command.
+- Start with `./ainigma dev help`. Run `./ainigma dev install` on a new checkout, after pulling changes or when dependencies change. Use `./ainigma dev doctor` to diagnose setup and cache use.
+- Run the narrowest relevant checks while editing. Before handoff, check, lint and test the affected workspaces and build changed applications. For cross-workspace changes use `./ainigma dev check`, `./ainigma dev lint`, `./ainigma dev test` and `./ainigma dev build`. Database and end-to-end suites are separate.
+- Use `./ainigma dev run SCRIPT [ARG...]` for existing package scripts or Vite+ tasks. For tools without a named command use `./ainigma dev exec [-C DIR] TOOL [ARG...]`. Keep recurring workflows in the CLI so everyone uses the same flags and caches.
 
-Docs are local at `node_modules/vite-plus/docs` or online at https://viteplus.dev/llms.txt for the latest shortcut.
+| Work                      | Examples                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Rust                      | `./ainigma dev check rust`, `./ainigma dev lint rust ainigma-range-api`, `./ainigma dev test rust ainigma-range-api standings` |
+| JavaScript and TypeScript | `./ainigma dev check js apps/range-web`, `./ainigma dev lint js apps/range-web`, `./ainigma dev test js`                       |
+| Astro                     | `./ainigma dev check range-web`, `./ainigma dev test teaching`, `./ainigma dev build docs`                                     |
+| Pulumi                    | `./ainigma dev check pulumi`, `./ainigma dev test pulumi`. Preserve the package’s own test runner.                             |
+| Range contracts           | `./ainigma dev generate openapi`, `./ainigma dev generate client`, `./ainigma dev check client`                                |
+| CLI and cache policy      | `./ainigma dev lint cli`, `./ainigma dev test cli`                                                                             |
 
-## Built-in Commands vs Scripts
+### Build caches and releases
 
-`vp <name>` runs a built-in command. `vp run <name>` runs a `package.json` script or a `vite.config.ts` task. Scripts cannot overwrite built-ins, so `vp dev` and `vp run dev` may do different things. Check `package.json` and `vite.config.ts` first, and run `vp run <name>` when the project defines a script or task with that name.
-
-## Tool Versions
-
-Run `vp toolchain` to show versions and relationships in the active Vite+
-release. Add a tool name to select part of the graph. For example, run
-`vp toolchain vite`. Use `--global` to ignore the local `vite-plus` package. Use
-`vp why <package>` to show the package-manager dependency graph.
-
-## Review Checklist
-
-- [ ] Run `vp install` after pulling remote changes and before getting started.
-- [ ] Run `vp check` and `vp test` to format, lint, type check and test changes.
-- [ ] Check if there are `vite.config.ts` tasks or `package.json` scripts necessary for validation, run via `vp run <script>`.
-- [ ] If setup, runtime, or package-manager behavior looks wrong, run `vp env doctor` and include its output when asking for help.
-
-<!--VITE PLUS END-->
-
-Vite Plus applies to every TypeScript and JavaScript workspace, including `infra/pulumi`. Run Pulumi's package-specific and integration tests through `vp run`; do not migrate their existing runner solely for toolchain uniformity.
-
-## Rust
-
-Reproducible Rust builds, checks and deployments run through the flake with crane. One dependency derivation per system is shared by every crate and keyed only by the manifests, `Cargo.lock` and the toolchain, so crate source edits never rebuild the dependency graph.
-
-- Use `nix develop` (or direnv) for the local edit loop. It points `CARGO_TARGET_DIR` outside the repository and never redirect it back into the checkout. Whenever you run code, run it with `nix develop`
-- In the final release, `nix build .#packages.<system>.<worker>` and `nix build .#checks.<system>.{clippy,fmt,rust-toolchain}` are the supported commands. Do not add a second Rust build path, such as `rustPlatform.buildRustPackage`. The only exception is the headless dev stack in `infra/dev`, whose container cargo build serves local iteration and never produces deployed binaries.
-- The Rust toolchain follows the `nixpkgs-unstable` input; deployment and runtime packages stay on the pinned stable channel. `rust-toolchain.toml` mirrors that toolchain, and the `rust-toolchain` check fails when the two drift apart.
+- Reuse the managed Cargo cache across commands and workers. Astro builds use separate output directories per checkout and site. Do not override build directories, bypass cache locks, clean between runs or put build outputs in the checkout. Use `./ainigma dev gc` for explicit maintenance. See [local development](infra/dev/README.md) for limits and paths.
+- Build release outputs through `./ainigma dev build nix packages.<system>.<worker>` and `./ainigma dev build nix checks.<system>.{clippy,fmt,rust-toolchain}`. Keep the flake’s single shared crane dependency derivation per system. The headless stack’s container builds are only for local iteration.
+- Rust follows the `nixpkgs-unstable` input. Keep `rust-toolchain.toml` in sync and deployment and runtime packages on the pinned stable channel.
 
 ## Local server for Astro
 
@@ -92,6 +77,6 @@ When operating with learner facing web and Astro, see `apps/web/AGENTS.md`.
 Supabase database management is based on schemas.
 
 - See https://supabase.com/docs/guides/local-development/declarative-database-schemas
-- NEVER manually add new migrations when working with Supabase. Only modify the existing schema files. Migrations are generated by the Supabe CLI.
+- Edit the declarative schema files. Never handwrite migrations. Generate them with `./ainigma dev run supabase:schema:sync` or `./ainigma dev run range:supabase:schema:sync`.
 - There are two Supabase projects. Ainigma (`supabase/`) loads core and teaching. The cyber range (`cyber-range/supabase/`) reads `supabase/schemas/core/` directly and has its own database and migrations. Teaching and range may reference core. Core stays independent of both. See `supabase/schemas/README.md`.
-- Edit shared SQL in `supabase/schemas/core/`. A core change needs a CLI-generated migration in both projects. Verify with `vp run supabase:test` and `vp run range:supabase:test`. Generate the range roles with `vp run supabase:sync-range`. Range resets run without seed data. Tests create their fixtures inside transactions and roll them back.
+- Edit shared SQL in `supabase/schemas/core/`. A core change needs a CLI-generated migration in both projects. Verify with `./ainigma dev test db` and `./ainigma dev test range-db`. Generate the range roles with `./ainigma dev run supabase:sync-range`. Range resets run without seed data. Tests create their fixtures inside transactions and roll them back.

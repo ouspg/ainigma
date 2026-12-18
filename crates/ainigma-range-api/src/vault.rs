@@ -18,6 +18,7 @@ use crate::{
     model::JsonObject,
     plan,
     subscription::{self, AccessError, MAX_PROFILE, PROVIDER as CHATGPT, Subscription},
+    tool_calling::{InferenceMessage, InferenceTool},
 };
 
 const MAX_FRAME: usize = 256 * 1024;
@@ -103,6 +104,15 @@ enum Request {
         #[serde(default, deserialize_with = "crate::model::present")]
         schema: Option<Value>,
     },
+    Chat {
+        model: String,
+        #[serde(default, deserialize_with = "crate::model::present")]
+        effort: Option<String>,
+        #[serde(deserialize_with = "crate::model::objects")]
+        messages: Vec<InferenceMessage>,
+        #[serde(deserialize_with = "crate::model::objects")]
+        tools: Vec<InferenceTool>,
+    },
     PrepareCodex {
         model: String,
         #[serde(default, deserialize_with = "crate::model::present")]
@@ -141,6 +151,16 @@ async fn run(grant: subscription::Access, request: Request) -> Result<Value, pla
                 plan::complete(&grant, &model, effort.as_deref(), &prompt, schema.as_ref()).await?;
             Ok(plan_reply(result))
         }
+        Request::Chat {
+            model,
+            effort,
+            messages,
+            tools,
+        } => {
+            let result =
+                plan::complete_chat(&grant, &model, effort.as_deref(), &messages, &tools).await?;
+            Ok(chat_reply(result))
+        }
         Request::PrepareCodex { model, effort } => {
             plan::validate_selection(&plan::models(&grant).await?, &model, effort.as_deref())?;
             let mut auth = json!({"access_token":grant.token().expose_secret()});
@@ -165,6 +185,29 @@ fn plan_reply(completion: compatible::Completion) -> Value {
     .filter_map(|(name, count)| count.map(|n| (name.to_owned(), Value::from(n))))
     .collect::<serde_json::Map<_, _>>();
     json!({"text":completion.text,"usage":usage})
+}
+
+fn chat_reply(completion: compatible::Completion) -> Value {
+    let calls = completion.tool_calls.unwrap_or_default();
+    let usage = [
+        ("input_tokens", completion.input_tokens),
+        ("output_tokens", completion.output_tokens),
+        ("cache_read_tokens", completion.cache_read_tokens),
+        ("cache_write_tokens", completion.cache_write_tokens),
+        ("reasoning_tokens", completion.reasoning_tokens),
+        ("tool_calls", Some(calls.len() as u64)),
+    ]
+    .into_iter()
+    .filter_map(|(name, count)| count.map(|n| (name.to_owned(), Value::from(n))))
+    .collect::<serde_json::Map<_, _>>();
+    let mut reply = json!({"text":completion.text,"usage":usage});
+    if let Some(thinking) = completion.thinking {
+        reply["thinking"] = json!(thinking);
+    }
+    if !calls.is_empty() {
+        reply["tool_calls"] = json!(calls);
+    }
+    reply
 }
 
 async fn exchange(owner: Uuid, input: &[u8]) -> Result<Vec<u8>, &'static str> {
@@ -318,6 +361,38 @@ mod tests {
         assert_eq!(
             reply,
             json!({"text":"answer","usage":{"input_tokens":20,"cache_read_tokens":0,"cache_write_tokens":3,"tool_calls":0}})
+        );
+    }
+
+    #[test]
+    fn chat_reply_preserves_tool_calls_and_counts_them() {
+        let reply = chat_reply(compatible::Completion {
+            text: "Checking".into(),
+            thinking: Some("Considering".into()),
+            input_tokens: Some(20),
+            output_tokens: Some(4),
+            reasoning_tokens: Some(1),
+            cache_read_tokens: Some(5),
+            cache_write_tokens: None,
+            tool_calls: Some(vec![crate::tool_calling::InferenceToolCall {
+                id: "call_1".into(),
+                name: "http".into(),
+                arguments: json!({"method":"GET","path":"/"}),
+            }]),
+        });
+        assert_eq!(
+            reply,
+            json!({
+                "text":"Checking",
+                "thinking":"Considering",
+                "tool_calls":[{
+                    "id":"call_1","name":"http","arguments":{"method":"GET","path":"/"}
+                }],
+                "usage":{
+                    "input_tokens":20,"output_tokens":4,"cache_read_tokens":5,
+                    "reasoning_tokens":1,"tool_calls":1
+                }
+            })
         );
     }
     #[test]

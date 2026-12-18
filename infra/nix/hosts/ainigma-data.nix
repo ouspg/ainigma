@@ -10,10 +10,8 @@ let
 in
 {
   imports = [
-    ../modules/base.nix
     ../modules/external-access-worker.nix
     ../modules/supabase.nix
-    ../modules/sops.nix
   ];
 
   networking.hostName = "ainigma-data";
@@ -35,6 +33,7 @@ in
 
   ainigma.supabase = {
     enable = supabaseEnvironmentReady;
+    bootstrap = !supabaseEnvironmentReady;
     publicUrl =
       if environment == "staging"
       then "https://api.staging.ainigma.ouspg.org"

@@ -10,7 +10,7 @@ use axum::{
         DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State, rejection::PathRejection,
     },
     handler::Handler,
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -137,7 +137,7 @@ pub fn api() -> (Router<App>, openapi::OpenApi) {
             publish, publish_selection, agent, list_agents, agent_detail, disable_agent,
             issue_key, rotate_key, revoke_key, activity, cancel_run, standings, benchmark,
             challenges, releases, assign_run, evidence, run_stream, run_telemetry,
-            create_evaluation, list_evaluations, evaluation_detail, cancel_evaluation,
+            evaluation_policy, create_evaluation, list_evaluations, evaluation_detail, cancel_evaluation,
             delete_evaluation,
         ],
         Agent => [
@@ -699,6 +699,25 @@ async fn assign_run(
     .await
 }
 
+/// Current admission limits and configured runner capacity for evaluation plans.
+#[utoipa::path(get, path = "/v1/evaluations/policy", responses((status = 200, description = "Success", body = EvaluationPolicy), Error))]
+async fn evaluation_policy(
+    State(app): State<App>,
+    Operator(token): Operator,
+) -> Result<Json<EvaluationPolicy>, Error> {
+    live_operator(&app.db, &token).await?;
+    let DbJson(JsonObject(policy)) = timeout(
+        Duration::from_secs(5),
+        sqlx::query_scalar("select private.range_evaluation_policy()").fetch_one(&app.db),
+    )
+    .await
+    .map_err(|_| Error::Unavailable)??;
+    Ok(Json(EvaluationPolicy {
+        runner_slots: app.runner_slots,
+        ..policy
+    }))
+}
+
 /// Queue one immutable plan. No trial clock starts before the agent claims it.
 #[utoipa::path(post, path = "/v1/evaluations", request_body = EvaluationRequest, responses((status = 200, description = "Success", body = EvaluationId), Error))]
 async fn create_evaluation(
@@ -872,15 +891,23 @@ async fn evaluation_inference(
     .map(Json)
 }
 
-/// Lease one queued evaluation agent to the authenticated trusted runner.
-#[utoipa::path(post, path = "/v1/runner/lease", responses((status = 200, description = "Success", body = RunnerLeaseResponse), Error))]
+/// Claim a trial atomically. Reuse the same request UUID after a lost response.
+#[utoipa::path(post, path = "/v1/runner/lease", params(("x-runner-request-id" = Uuid, Header)), responses((status = 200, description = "Success", body = RunnerLeaseResponse), Error))]
 async fn runner_lease(
     State(app): State<App>,
     _: Runner,
+    headers: HeaderMap,
 ) -> Result<Json<RunnerLeaseResponse>, Error> {
+    let request_id =
+        canonical_uuid(auth::single(&headers, "x-runner-request-id")?.ok_or(Error::InvalidInput)?)?;
+    let key = auth::runner_key(
+        app.runner_token.as_deref().ok_or(Error::Forbidden)?,
+        request_id,
+    )?;
     admit(
         &app,
-        sqlx::query_scalar("select private.range_runner_lease($1)").bind(DbJson(json!({}))),
+        sqlx::query_scalar("select private.range_runner_lease($1)")
+            .bind(DbJson(json!({"agent_key":key}))),
     )
     .await
 }

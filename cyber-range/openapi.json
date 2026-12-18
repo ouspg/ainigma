@@ -2282,6 +2282,130 @@
         ]
       }
     },
+    "/v1/evaluations/policy": {
+      "get": {
+        "summary": "Current admission limits and configured runner capacity for evaluation plans.",
+        "operationId": "evaluation_policy",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "refresh": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/evaluations/{evaluation_id}": {
       "get": {
         "operationId": "evaluation_detail",
@@ -3755,8 +3879,19 @@
     },
     "/v1/runner/lease": {
       "post": {
-        "summary": "Lease one queued evaluation agent to the authenticated trusted runner.",
+        "summary": "Claim a trial atomically. Reuse the same request UUID after a lost response.",
         "operationId": "runner_lease",
+        "parameters": [
+          {
+            "name": "x-runner-request-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -7475,7 +7610,6 @@
           "iteration_limit": {
             "type": "integer",
             "format": "int32",
-            "maximum": 1000000,
             "minimum": 1
           },
           "model": {
@@ -7487,7 +7621,6 @@
           "repetitions": {
             "type": "integer",
             "format": "int32",
-            "maximum": 20,
             "minimum": 1
           },
           "show_stage_count": {
@@ -7523,6 +7656,8 @@
           "release_id",
           "created_at",
           "status",
+          "max_parallel_challenges",
+          "max_parallel_repetitions",
           "configurations",
           "trials",
           "averages"
@@ -7552,6 +7687,12 @@
           "evaluation_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "max_parallel_challenges": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_parallel_repetitions": {
+            "$ref": "#/components/schemas/PolicyLimit"
           },
           "release_id": {
             "type": "string",
@@ -7629,6 +7770,45 @@
         },
         "additionalProperties": false
       },
+      "EvaluationPolicy": {
+        "type": "object",
+        "required": [
+          "max_configurations",
+          "max_tasks",
+          "max_repetitions",
+          "max_iteration_limit",
+          "max_trials",
+          "max_active_runs",
+          "runner_slots"
+        ],
+        "properties": {
+          "max_active_runs": {
+            "$ref": "#/components/schemas/PolicyLimit",
+            "description": "Per-agent capacity shared by ordinary runs and evaluation trials."
+          },
+          "max_configurations": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_iteration_limit": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_repetitions": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_tasks": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_trials": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "runner_slots": {
+            "$ref": "#/components/schemas/PolicyLimit",
+            "description": "Configured concurrent trial slots across all managed runners.",
+            "readOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
       "EvaluationRequest": {
         "type": "object",
         "required": ["request_id", "release_id", "agent_id", "task_ids", "configurations"],
@@ -7642,8 +7822,19 @@
             "items": {
               "$ref": "#/components/schemas/EvaluationConfiguration"
             },
-            "maxItems": 8,
             "minItems": 1
+          },
+          "max_parallel_challenges": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Distinct challenges that may run together in this plan. Defaults to one.",
+            "minimum": 1
+          },
+          "max_parallel_repetitions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Concurrent repetitions of one configuration per challenge. Defaults to one.",
+            "minimum": 1
           },
           "release_id": {
             "type": "string",
@@ -7659,7 +7850,6 @@
               "type": "string",
               "format": "uuid"
             },
-            "maxItems": 64,
             "minItems": 1
           }
         },
@@ -7677,6 +7867,8 @@
           "release_id",
           "created_at",
           "status",
+          "max_parallel_challenges",
+          "max_parallel_repetitions",
           "trial_count",
           "finished_count"
         ],
@@ -7697,6 +7889,12 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "max_parallel_challenges": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_parallel_repetitions": {
+            "$ref": "#/components/schemas/PolicyLimit"
           },
           "release_id": {
             "type": "string",
@@ -8224,6 +8422,12 @@
       "Outcome": {
         "type": "string",
         "enum": ["completed", "cancelled"]
+      },
+      "PolicyLimit": {
+        "type": "integer",
+        "format": "int64",
+        "maximum": 4294967295,
+        "minimum": 1
       },
       "Provisioned": {
         "type": "object",
@@ -8881,7 +9085,7 @@
       },
       "RunnerLeaseGrant": {
         "type": "object",
-        "required": ["lease_id", "agent_id", "agent_key", "expires_at"],
+        "required": ["lease_id", "agent_id", "agent_key", "trial", "expires_at"],
         "properties": {
           "agent_id": {
             "type": "string",
@@ -8899,6 +9103,9 @@
           "lease_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "trial": {
+            "$ref": "#/components/schemas/AssignedTrial"
           }
         },
         "additionalProperties": false

@@ -1,29 +1,55 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { components } from "@ainigma/range-client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { StandaloneResult } from "./standalone.ts";
-import { runRunnerService } from "./service.ts";
+import { runnerConcurrency, runRunnerService } from "./service.ts";
 
+type Trial = components["schemas"]["AssignedTrial"];
 const token = randomBytes(32).toString("hex");
-const agentKey = "ra_" + randomBytes(32).toString("hex");
-const leaseId = randomUUID();
 const agentId = randomUUID();
-const result: StandaloneResult = {
-  evaluation_id: randomUUID(),
-  run_id: randomUUID(),
-  outcome: "completed",
-  points: 100,
-  solved: true,
-};
 
 function expiry(ms = 120_000) {
   return new Date(Date.now() + ms).toISOString();
 }
 
-function lease() {
-  return { lease_id: leaseId, agent_id: agentId, agent_key: agentKey, expires_at: expiry() };
+function lease(lifetimeMs = 120_000) {
+  const started = Date.now();
+  return {
+    lease_id: randomUUID(),
+    agent_id: agentId,
+    agent_key: "ra_" + randomBytes(32).toString("hex"),
+    expires_at: expiry(lifetimeMs),
+    trial: {
+      evaluation_id: randomUUID(),
+      run_id: randomUUID(),
+      task_id: randomUUID(),
+      task_key: "fixture-http",
+      release_id: randomUUID(),
+      started_at: new Date(started).toISOString(),
+      deadline_at: new Date(started + 60_000).toISOString(),
+      configuration: {
+        provider: "chatgpt",
+        model: "test-model",
+        harness: "ainigma-acp-v2",
+        repetitions: 1,
+        timeout_seconds: 60,
+      },
+    },
+  };
 }
 
-type Handler = (path: string, body: unknown) => unknown;
+function result(trial: Trial): StandaloneResult {
+  return {
+    evaluation_id: trial.evaluation_id,
+    run_id: trial.run_id,
+    outcome: "completed",
+    points: 100,
+    solved: true,
+  };
+}
+
+type Handler = (path: string, body: unknown, request: Request) => unknown;
 
 function api(handler: Handler) {
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -33,7 +59,7 @@ function api(handler: Handler) {
       throw new Error("Auth mismatch");
     const text = request.method === "POST" ? await request.text() : "";
     const body = text ? JSON.parse(text) : undefined;
-    const reply = await handler(url.pathname, body);
+    const reply = await handler(url.pathname, body, request);
     if (reply instanceof Response) return reply;
     return Response.json(reply);
   });
@@ -42,59 +68,40 @@ function api(handler: Handler) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("runner lease service", () => {
-  it("polls empty queues without reporting errors or running work", async () => {
+  it("polls empty queues with fresh request IDs without running work", async () => {
     const controller = new AbortController();
-    let leases = 0;
-    api((path) => {
+    const ids: (string | null)[] = [];
+    api((path, _body, request) => {
       if (path !== "/v1/runner/lease") throw new Error("Unexpected path " + path);
-      leases++;
-      if (leases === 3) controller.abort();
+      ids.push(request.headers.get("x-runner-request-id"));
+      if (ids.length === 3) controller.abort();
       return { lease: null };
     });
-    const run = vi.fn(async () => result);
+    const run = vi.fn(async () => result(lease().trial));
     const onError = vi.fn();
-    await runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
-      run,
-      onError,
-    });
-    expect(leases).toBe(3);
+    await runRunnerService({ token, signal: controller.signal, intervalMs: 1, run, onError });
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) expect(id).toMatch(/^[a-f0-9-]{36}$/);
     expect(run).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it("runs one leased trial, renews the lease while working and releases it", async () => {
+  it("renews one assigned trial beyond its original expiry and then releases it", async () => {
     const controller = new AbortController();
-    const calls: string[] = [];
-    let leases = 0;
-    let heartbeats = 0;
-    let released = false;
+    const grant = lease(1_500);
+    const calls: [string, unknown][] = [];
     api((path, body) => {
-      calls.push(path);
-      if (path === "/v1/runner/lease") {
-        leases++;
-        return { lease: leases === 1 ? lease() : null };
-      }
-      if (path === "/v1/runner/heartbeat") {
-        expect(body).toEqual({ lease_id: leaseId });
-        heartbeats++;
-        return { valid: true, expires_at: expiry() };
-      }
-      if (path === "/v1/runner/release") {
-        expect(body).toEqual({ lease_id: leaseId });
-        released = true;
-        return { released: true };
-      }
+      calls.push([path, body]);
+      if (path === "/v1/runner/lease") return { lease: grant };
+      if (path === "/v1/runner/heartbeat") return { valid: true, expires_at: expiry() };
+      if (path === "/v1/runner/release") return { released: true };
       throw new Error("Unexpected path " + path);
     });
-    const run = vi.fn(async (_key: string, signal: AbortSignal) => {
-      expect(signal.aborted).toBe(false);
-      await new Promise((resolve) => setTimeout(resolve, 1_150));
-      return result;
+    const run = vi.fn(async (_key: string, trial: Trial, signal: AbortSignal) => {
+      await sleep(1_700, undefined, { signal });
+      return result(trial);
     });
-    const onResult = vi.fn((_value: StandaloneResult) => controller.abort());
+    const onResult = vi.fn(() => controller.abort());
     await runRunnerService({
       token,
       signal: controller.signal,
@@ -102,91 +109,280 @@ describe("runner lease service", () => {
       heartbeatMs: 1_000,
       run,
       onResult,
+      onError: () => controller.abort(),
     });
-    expect(run).toHaveBeenCalledExactlyOnceWith(agentKey, expect.any(AbortSignal));
-    expect(heartbeats).toBeGreaterThanOrEqual(1);
-    expect(released).toBe(true);
-    expect(onResult).toHaveBeenCalledExactlyOnceWith(result);
-    expect(calls.indexOf("/v1/runner/heartbeat")).toBeLessThan(calls.indexOf("/v1/runner/release"));
-  }, 5_000);
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      grant.agent_key,
+      grant.trial,
+      expect.any(AbortSignal),
+    );
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(result(grant.trial));
+    expect(calls).toEqual([
+      ["/v1/runner/lease", undefined],
+      ["/v1/runner/heartbeat", { lease_id: grant.lease_id }],
+      ["/v1/runner/release", { lease_id: grant.lease_id }],
+    ]);
+  });
 
-  it("aborts an active run when the lease becomes invalid and still releases it", async () => {
+  it("keeps a confirmed result when a heartbeat observes closure during teardown", async () => {
     const controller = new AbortController();
-    let aborted = false;
-    let released = false;
+    const grant = lease();
+    const onResult = vi.fn();
+    const onError = vi.fn();
     api((path) => {
-      if (path === "/v1/runner/lease") return { lease: lease() };
+      if (path === "/v1/runner/lease") return { lease: grant };
       if (path === "/v1/runner/heartbeat") return { valid: false, expires_at: null };
       if (path === "/v1/runner/release") {
-        released = true;
+        controller.abort();
         return { released: true };
       }
       throw new Error("Unexpected path " + path);
-    });
-    const run = vi.fn(async (_key: string, signal: AbortSignal) => {
-      return new Promise<StandaloneResult | null>((resolve) => {
-        signal.addEventListener(
-          "abort",
-          () => {
-            aborted = true;
-            controller.abort();
-            resolve(null);
-          },
-          { once: true },
-        );
-      });
     });
     await runRunnerService({
       token,
       signal: controller.signal,
       intervalMs: 1,
       heartbeatMs: 1_000,
-      run,
+      async run(_key, trial, signal) {
+        const confirmed = result(trial);
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return confirmed;
+      },
+      onResult,
+      onError,
     });
-    expect(aborted).toBe(true);
-    expect(released).toBe(true);
-  }, 5_000);
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(result(grant.trial));
+    expect(onError).not.toHaveBeenCalled();
+  });
 
-  it("reports transient lease failures and backs off until aborted", async () => {
+  it("bounds same-agent work, replaces a revoked slot and shuts down its peers independently", async () => {
     const controller = new AbortController();
-    let calls = 0;
-    api(() => {
-      calls++;
-      return new Response(JSON.stringify({ error: "unavailable" }), {
-        status: 503,
-        headers: { "content-type": "application/json", "retry-after": "2" },
-      });
+    const revoked = lease();
+    const peer = lease();
+    const replacement = lease();
+    const grants = [revoked, peer, replacement];
+    const requestIds: (string | null)[] = [];
+    const released: unknown[] = [];
+    const started: [string, string][] = [];
+    const replacementStarted = Promise.withResolvers<void>();
+    let peerAborted = false;
+    let active = 0;
+    let peak = 0;
+    let replacedAfterRelease = false;
+    api((path, body, request) => {
+      if (path === "/v1/runner/lease") {
+        requestIds.push(request.headers.get("x-runner-request-id"));
+        if (requestIds.length === 3) replacedAfterRelease = released.length === 1;
+        return { lease: grants.shift() ?? null };
+      }
+      if (path === "/v1/runner/heartbeat")
+        return (body as { lease_id: string }).lease_id === revoked.lease_id
+          ? { valid: false, expires_at: null }
+          : { valid: true, expires_at: expiry() };
+      if (path === "/v1/runner/release") {
+        released.push(body);
+        return { released: true };
+      }
+      throw new Error("Unexpected path " + path);
     });
-    const onError = vi.fn(() => {
-      if (onError.mock.calls.length === 2) controller.abort();
+
+    const onError = vi.fn();
+    const onResult = vi.fn(() => controller.abort());
+    await runRunnerService({
+      token,
+      concurrency: 2,
+      signal: controller.signal,
+      intervalMs: 1,
+      heartbeatMs: 1_000,
+      async run(key, trial, signal) {
+        started.push([key, trial.run_id]);
+        peak = Math.max(peak, ++active);
+        try {
+          if (key === peer.agent_key) {
+            await replacementStarted.promise;
+            peerAborted = signal.aborted;
+            return result(trial);
+          }
+          if (key === replacement.agent_key) replacementStarted.resolve();
+          await sleep(4_000, undefined, { signal });
+          throw new Error("Expected slot cancellation");
+        } finally {
+          active--;
+        }
+      },
+      onError,
+      onResult,
+    });
+    expect(peak).toBe(2);
+    expect(active).toBe(0);
+    expect(new Set(requestIds).size).toBe(3);
+    expect(started).toEqual([revoked, peer, replacement].map((g) => [g.agent_key, g.trial.run_id]));
+    expect(replacedAfterRelease).toBe(true);
+    expect(peerAborted).toBe(false);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(result(peer.trial));
+    expect(released).toHaveLength(3);
+    for (const { lease_id } of [revoked, peer, replacement])
+      expect(released).toContainEqual({ lease_id });
+  });
+
+  it("aborts at the last confirmed expiry and drains a stalled heartbeat before release", async () => {
+    const controller = new AbortController();
+    const grant = lease(1_500);
+    let heartbeatAborted = false;
+    let drained = false;
+    api(async (path, _body, request) => {
+      if (path === "/v1/runner/lease") return { lease: grant };
+      if (path === "/v1/runner/heartbeat") {
+        try {
+          await sleep(4_000, undefined, { signal: request.signal });
+          return { valid: true, expires_at: expiry() };
+        } finally {
+          heartbeatAborted = request.signal.aborted;
+        }
+      }
+      if (path === "/v1/runner/release") {
+        drained = heartbeatAborted;
+        controller.abort();
+        return { released: true };
+      }
+      throw new Error("Unexpected path " + path);
+    });
+    const onResult = vi.fn();
+    await runRunnerService({
+      token,
+      signal: controller.signal,
+      intervalMs: 1,
+      heartbeatMs: 1_000,
+      async run(_key, trial, signal) {
+        await sleep(3_000, undefined, { signal });
+        return result(trial);
+      },
+      onResult,
+    });
+    expect(drained).toBe(true);
+    expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it.each(["expired", "shutdown"] as const)(
+    "releases a grant without starting work after %s",
+    async (reason) => {
+      const controller = new AbortController();
+      const grant = lease(reason === "expired" ? -100 : 120_000);
+      const released: unknown[] = [];
+      api((path, body) => {
+        if (path === "/v1/runner/lease") {
+          if (reason === "shutdown") controller.abort();
+          return { lease: grant };
+        }
+        if (path === "/v1/runner/release") {
+          released.push(body);
+          controller.abort();
+          return { released: true };
+        }
+        throw new Error("Unexpected path " + path);
+      });
+      const run = vi.fn(async () => result(grant.trial));
+      await runRunnerService({ token, signal: controller.signal, intervalMs: 1, run });
+      expect(run).not.toHaveBeenCalled();
+      expect(released).toEqual([{ lease_id: grant.lease_id }]);
+    },
+  );
+
+  it("replays uncertain claims and releases with their original identities", async () => {
+    const controller = new AbortController();
+    const grant = lease();
+    const ids: (string | null)[] = [];
+    const releases: unknown[] = [];
+    api((path, body, request) => {
+      if (path === "/v1/runner/lease") {
+        ids.push(request.headers.get("x-runner-request-id"));
+        if (ids.length === 1 || ids.length === 3) throw new TypeError("Lost response");
+        return { lease: ids.length === 2 ? null : grant };
+      }
+      if (path === "/v1/runner/release") {
+        releases.push(body);
+        if (releases.length === 1) throw new TypeError("Lost response");
+        return { released: true };
+      }
+      throw new Error("Unexpected path " + path);
+    });
+    const run = vi.fn(async () => result(grant.trial));
+    const onError = vi.fn();
+    await runRunnerService({
+      token,
+      signal: controller.signal,
+      intervalMs: 1,
+      run,
+      onResult: () => controller.abort(),
+      onError,
+    });
+    expect(ids).toHaveLength(4);
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[2]).toBe(ids[3]);
+    expect(ids[0]).not.toBe(ids[2]);
+    expect(run).toHaveBeenCalledOnce();
+    expect(releases).toEqual([{ lease_id: grant.lease_id }, { lease_id: grant.lease_id }]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports a denied release even during shutdown", async () => {
+    const controller = new AbortController();
+    const grant = lease();
+    const onError = vi.fn();
+    api((path) => {
+      if (path === "/v1/runner/lease") return { lease: grant };
+      if (path === "/v1/runner/release")
+        return Response.json({ error: "forbidden" }, { status: 403 });
+      throw new Error("Unexpected path " + path);
     });
     await runRunnerService({
       token,
       signal: controller.signal,
       intervalMs: 1,
-      run: vi.fn(async () => result),
+      run: async () => result(grant.trial),
+      onResult: () => controller.abort(),
       onError,
     });
-    expect(calls).toBeGreaterThanOrEqual(2);
-    expect(onError).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledExactlyOnceWith("release");
+  });
+
+  it("bounds retries for uncertain responses and rejects grants missing the assignment", async () => {
+    const controller = new AbortController();
+    const ids: (string | null)[] = [];
+    api((_path, _body, request) => {
+      ids.push(request.headers.get("x-runner-request-id"));
+      return { lease: { ...lease(), trial: undefined } };
+    });
+    const onError = vi.fn(() => controller.abort());
+    const run = vi.fn(async () => result(lease().trial));
+    await runRunnerService({ token, signal: controller.signal, intervalMs: 1, run, onError });
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("rejects invalid configuration before contacting the API", async () => {
     const signal = new AbortController().signal;
-    await expect(
-      runRunnerService({ token: "short", signal, intervalMs: 1, run: async () => null }),
-    ).rejects.toThrow("Invalid runner token");
-    await expect(
-      runRunnerService({ token, signal, intervalMs: 0, run: async () => null }),
-    ).rejects.toThrow("Invalid poll interval");
-    await expect(
-      runRunnerService({
-        token,
-        signal,
-        intervalMs: 1,
-        heartbeatMs: 10,
-        run: async () => null,
-      }),
-    ).rejects.toThrow("Invalid heartbeat interval");
+    const options = { token, signal, intervalMs: 1, run: async () => result(lease().trial) };
+    await expect(runRunnerService({ ...options, token: "short" })).rejects.toThrow(
+      "Invalid runner token",
+    );
+    await expect(runRunnerService({ ...options, intervalMs: 0 })).rejects.toThrow(
+      "Invalid poll interval",
+    );
+    await expect(runRunnerService({ ...options, heartbeatMs: 10 })).rejects.toThrow(
+      "Invalid heartbeat interval",
+    );
+    await expect(runRunnerService({ ...options, concurrency: 9 })).rejects.toThrow(
+      "Invalid runner concurrency",
+    );
+    expect(runnerConcurrency()).toBe(1);
+    expect(runnerConcurrency("8")).toBe(8);
+    for (const invalid of ["", "0", "09", "1.5", "2e0", " 2", "0x2", "-1", "9", Infinity, NaN])
+      expect(() => runnerConcurrency(invalid)).toThrow("Invalid runner concurrency");
   });
 });

@@ -79,9 +79,8 @@ export interface StandalonePodmanOptions {
   readonly network?: string;
 }
 
-export interface StandaloneOptions {
+interface TrialOptions {
   readonly key: string;
-  readonly requestId: string;
   /** Generic local ACP launcher overrides, kept for `runner-cli` compatibility. */
   readonly harnesses?: Readonly<Record<string, HarnessLauncher>>;
   /** Full adapter overrides, including extensions and harness-specific behavior. */
@@ -95,6 +94,10 @@ export interface StandaloneOptions {
   readonly proxy?: ProxyOptions | false;
   /** Execute the harness in an isolated Podman container behind the sidecar. */
   readonly podman?: StandalonePodmanOptions;
+}
+
+export interface StandaloneOptions extends TrialOptions {
+  readonly requestId: string;
 }
 
 const defaultHarnessEntry = fileURLToPath(new URL("./custom-harness.ts", import.meta.url));
@@ -602,7 +605,7 @@ function briefFor(
   ].join("\n");
 }
 
-function gatewayCa(options: StandaloneOptions): Buffer {
+function gatewayCa(options: TrialOptions): Buffer {
   if (options.ca !== undefined) return options.ca;
   try {
     return readFileSync("/certificate.pem");
@@ -705,6 +708,25 @@ export async function runStandalone(
     }),
   );
   if (!trial) return null;
+  return executeTrial(options, session, trial, parent);
+}
+
+/** Service leases already own a started trial. Never claim a second one with its key. */
+export function runAssignedTrial(
+  options: TrialOptions,
+  trial: Api["AssignedTrial"],
+  parent: AbortSignal,
+): Promise<StandaloneResult> {
+  return executeTrial(options, agentSession(options.key), trial, parent);
+}
+
+async function executeTrial(
+  options: TrialOptions,
+  session: ReturnType<typeof agentSession>,
+  trial: Api["AssignedTrial"],
+  parent: AbortSignal,
+): Promise<StandaloneResult> {
+  const { client, headers } = session;
   const { evaluation_id, run_id, task_key, started_at, deadline_at } = trial;
   const configuration = trial.configuration;
   if (
@@ -713,8 +735,7 @@ export async function runStandalone(
     configuration.timeout_seconds <= 0 ||
     (configuration.iteration_limit !== undefined &&
       (!Number.isSafeInteger(configuration.iteration_limit) ||
-        configuration.iteration_limit < 1 ||
-        configuration.iteration_limit > 1_000_000)) ||
+        configuration.iteration_limit < 1)) ||
     Date.parse(deadline_at) - Date.parse(started_at) !== configuration.timeout_seconds * 1000
   ) {
     throw new Error("Invalid claimed assignment");

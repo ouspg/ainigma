@@ -20,6 +20,18 @@
   gap: 0.3rem;
 }
 
+#evaluation-parallel-limit {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+#evaluation-start input[readonly] {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--muted);
+  cursor: default;
+}
+
 .evaluation-tools {
   margin: 0;
   padding: 0;

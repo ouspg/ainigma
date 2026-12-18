@@ -213,10 +213,9 @@ function parseBrief(brief: string) {
   const iterationLimitRaw = briefLine(brief, "ITERATION_LIMIT");
   let iteration_limit: number | undefined;
   if (iterationLimitRaw !== undefined && iterationLimitRaw !== "") {
-    if (!/^[1-9][0-9]{0,6}$/.test(iterationLimitRaw)) throw new Error("Invalid iteration limit");
+    if (!/^[1-9][0-9]*$/.test(iterationLimitRaw)) throw new Error("Invalid iteration limit");
     iteration_limit = Number(iterationLimitRaw);
-    if (!Number.isSafeInteger(iteration_limit) || iteration_limit > 1_000_000)
-      throw new Error("Invalid iteration limit");
+    if (!Number.isSafeInteger(iteration_limit)) throw new Error("Invalid iteration limit");
   }
   const show_time_remaining = visibilityFlag(brief, "SHOW_TIME_REMAINING");
   const show_stage_count = visibilityFlag(brief, "SHOW_STAGE_COUNT");

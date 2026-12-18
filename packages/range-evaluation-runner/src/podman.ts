@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createServer, connect, type Server, type Socket } from "node:net";
@@ -135,8 +136,7 @@ export async function podmanCommand(
 }
 
 export async function createPodmanNetwork(binary: string): Promise<PodmanNetwork> {
-  const suffix = Math.random().toString(16).slice(2, 10);
-  const name = `ainigma-run-${suffix}`;
+  const name = `ainigma-run-${randomUUID()}`;
   if (!validPodmanName(name)) throw new Error("Invalid Podman network name");
   await podmanCommand(binary, ["network", "create", "--internal", name]);
   return {

@@ -350,6 +350,7 @@ stack() {
         if [[ $stack == docs ]]; then command=(vp run dev:docs); ready=(--service-type=exec); fi
         if [[ $stack == range ]]; then
           source infra/dev/range-owner.sh
+          if [[ -v RANGE_RUNNER_CONCURRENCY ]]; then ready+=(--setenv=RANGE_RUNNER_CONCURRENCY); fi
         fi
         systemd-run --user --collect --unit="$unit" --working-directory="$root" "${ready[@]}" \
           -p TimeoutStopSec=100 --setenv=PATH --setenv="RANGE_CATALOG_OWNER=${RANGE_CATALOG_OWNER:-}" \

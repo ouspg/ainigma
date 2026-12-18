@@ -314,11 +314,11 @@ CREATE TABLE "private"."range_evaluation_trials" (
   CONSTRAINT "range_evaluation_trials_check2" CHECK (((inference_requested_at IS NULL) OR (run_id IS NOT NULL))),
   CONSTRAINT "range_evaluation_trials_check3" CHECK (((inference_requests = 0) OR (run_id IS NOT NULL))),
   CONSTRAINT "range_evaluation_trials_check" CHECK (((run_id IS NULL) = (claim_id IS NULL))),
-  CONSTRAINT "range_evaluation_trials_configuration_index_check" CHECK (((configuration_index >= 0) AND (configuration_index <= 7))),
+  CONSTRAINT "range_evaluation_trials_configuration_index_check" CHECK ((configuration_index >= 0)),
   CONSTRAINT "range_evaluation_trials_evaluation_id_configuration_index_t_key" UNIQUE (evaluation_id, configuration_index, task_id, repetition),
   CONSTRAINT "range_evaluation_trials_inference_requests_check" CHECK ((inference_requests >= 0)),
   CONSTRAINT "range_evaluation_trials_pkey" PRIMARY KEY (trial_id),
-  CONSTRAINT "range_evaluation_trials_repetition_check" CHECK (((repetition >= 1) AND (repetition <= 20))),
+  CONSTRAINT "range_evaluation_trials_repetition_check" CHECK ((repetition > 0)),
   CONSTRAINT "range_evaluation_trials_run_id_key" UNIQUE (run_id)
 );
 
@@ -329,18 +329,22 @@ ALTER TABLE "private"."range_evaluation_trials"
   FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE "private"."range_evaluations" (
-  "evaluation_id"       uuid                     NOT NULL DEFAULT gen_random_uuid(),
-  "user_id"             uuid                     NOT NULL,
-  "entitlement_version" bigint                   NOT NULL,
-  "request_id"          uuid                     NOT NULL,
-  "fingerprint"         bytea                    NOT NULL,
-  "agent_id"            uuid                     NOT NULL,
-  "release_id"          uuid                     NOT NULL,
-  "configurations"      jsonb                    NOT NULL,
-  "created_at"          timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
-  "cancelled_at"        timestamp with time zone,
-  CONSTRAINT "range_evaluations_configurations_check" CHECK (((jsonb_array_length(configurations) >= 1) AND (jsonb_array_length(configurations) <= 8))),
+  "evaluation_id"            uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "user_id"                  uuid                     NOT NULL,
+  "entitlement_version"      bigint                   NOT NULL,
+  "request_id"               uuid                     NOT NULL,
+  "fingerprint"              bytea                    NOT NULL,
+  "agent_id"                 uuid                     NOT NULL,
+  "release_id"               uuid                     NOT NULL,
+  "configurations"           jsonb                    NOT NULL,
+  "created_at"               timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+  "cancelled_at"             timestamp with time zone,
+  "max_parallel_challenges"  integer                  NOT NULL DEFAULT 1,
+  "max_parallel_repetitions" integer                  NOT NULL DEFAULT 1,
+  CONSTRAINT "range_evaluations_configurations_check" CHECK ((jsonb_array_length(configurations) > 0)),
   CONSTRAINT "range_evaluations_evaluation_id_agent_id_key" UNIQUE (evaluation_id, agent_id),
+  CONSTRAINT "range_evaluations_max_parallel_challenges_check" CHECK ((max_parallel_challenges > 0)),
+  CONSTRAINT "range_evaluations_max_parallel_repetitions_check" CHECK ((max_parallel_repetitions > 0)),
   CONSTRAINT "range_evaluations_pkey" PRIMARY KEY (evaluation_id),
   CONSTRAINT "range_evaluations_user_id_request_id_key" UNIQUE (user_id, request_id)
 );
@@ -485,7 +489,6 @@ CREATE TABLE "private"."range_runner_leases" (
   "key_id"     uuid                     NOT NULL,
   "created_at" timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   "expires_at" timestamp with time zone NOT NULL,
-  CONSTRAINT "range_runner_leases_agent_id_key" UNIQUE (agent_id),
   CONSTRAINT "range_runner_leases_check" CHECK ((expires_at > created_at)),
   CONSTRAINT "range_runner_leases_key_id_key" UNIQUE (key_id),
   CONSTRAINT "range_runner_leases_pkey" PRIMARY KEY (lease_id)
@@ -3316,6 +3319,7 @@ declare
   v_capacity private.task_instance_capacity%rowtype;
   v_reserved_units bigint;
   v_provisioning_count bigint;
+  v_managed boolean;
   v_deadline timestamptz;
   v_terminal_reason text;
   v_now timestamptz;
@@ -3424,8 +3428,8 @@ begin
   if not private.worker_supports_task_version(v_worker_host_id, v_generation.task_version_id) then
     raise sqlstate 'PT409' using message = 'worker_task_compatibility_mismatch';
   end if;
-  if exists (select from private.managed_participants m where m.profile_id = v_generation.profile_id)
-    and not private.worker_route_ready(v_worker_host_id)
+  v_managed := exists (select from private.managed_participants m where m.profile_id = v_generation.profile_id);
+  if v_managed and not private.worker_route_ready(v_worker_host_id)
   then raise sqlstate 'PT409' using message = 'worker_route_unavailable'; end if;
   if exists (select 1 from private.task_instances as instance
     where instance.profile_id = v_generation.profile_id
@@ -3472,8 +3476,11 @@ begin
     return;
   end if;
   v_now := clock_timestamp();
-  v_expires_at := least(v_now + pg_catalog.make_interval(secs => v_capacity.max_lifetime_seconds),
-    v_now + pg_catalog.make_interval(secs => v_capacity.max_absolute_lifetime_seconds), v_deadline);
+  -- Managed instances cannot renew their lifetime. Reserve through the
+  -- participant deadline, subject to the same absolute cap as renewable labs.
+  v_expires_at := least(v_deadline, v_now + pg_catalog.make_interval(secs =>
+    case when v_managed then v_capacity.max_absolute_lifetime_seconds
+         else v_capacity.max_lifetime_seconds end));
   if v_expires_at <= v_now then raise sqlstate 'PT409' using message = 'instance_execution_window_closed'; end if;
   select version.* into v_task_version from private.task_versions as version
   where version.id = v_generation.task_version_id;
@@ -6862,6 +6869,32 @@ $function$;
 
 ALTER FUNCTION "private"."range_agent_detail"(text, jsonb) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.range_assign_trial (
+  p_trial   private.range_evaluation_trials,
+  p_key_id  uuid,
+  p_request uuid
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_assigned jsonb;
+begin
+  update private.range_evaluation_trials
+    set run_id = p_trial.run_id, claim_id = p_request, claim_key_id = p_key_id
+  where trial_id = p_trial.trial_id and run_id is null;
+  if not found then raise exception 'trial already assigned'; end if;
+  insert into private.range_audit (action, actor_id, resource_id)
+  values ('start', p_key_id, p_trial.run_id);
+  v_assigned := private.range_live_trial(p_trial.agent_id, p_trial.run_id);
+  if v_assigned is null then raise sqlstate 'PT410' using message = 'run_closed'; end if;
+  return v_assigned;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_assign_trial"(private.range_evaluation_trials, uuid, uuid) OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.range_begin_run (
   p_agent_id        uuid,
   p_release         private.range_releases,
@@ -6875,29 +6908,21 @@ CREATE OR REPLACE FUNCTION private.range_begin_run (
   AS $function$
 declare
   v_run private.range_runs;
-  v_version uuid;
+  v_blocker text;
 begin
-  if (select count(*) from private.range_runs where agent_id = p_agent_id and status = 'running') >= 4
+  if not private.range_agent_has_capacity(p_agent_id)
   then raise sqlstate 'PT429' using message = 'active_run_limit'; end if;
   if p_body->>'task_id' is null and (p_body ? 'task_id' or p_manifest.task->1 is not null) then
     raise sqlstate 'PT400' using message = 'task_required';
   end if;
-  select t.id, t.task_version_id into v_run.task_id, v_version from private.tasks t
-  where t.id = coalesce((p_body->>'task_id')::uuid, p_release.task_id)
-    and t.offering_id = p_release.offering_id and t.track_release_id = p_release.release_id
-    and t.availability = 'enabled';
-  if not found then raise sqlstate 'PT404' using message = 'task_not_found'; end if;
-  if not private.range_release_registered(p_release.release_id) then
-    raise sqlstate 'PT409' using message = 'builder_registration_required';
-  end if;
-  if not exists (
-    select from private.worker_hosts h
-    left join private.managed_worker_hosts scope using (worker_host_id)
-    where (h.offering_id = p_release.offering_id or private.managed_track_allowed(scope.track_key, p_manifest.track_key))
-      and private.worker_supports_task_version(h.worker_host_id, v_version)
-      and private.worker_route_ready(h.worker_host_id)
-  ) then
-    raise sqlstate 'PT503' using message = 'range_workers_unavailable';
+  v_run.task_id := coalesce((p_body->>'task_id')::uuid, p_release.task_id);
+  v_blocker := private.range_task_blocker(p_release.release_id, v_run.task_id);
+  if v_blocker is not null then
+    case v_blocker
+      when 'task_not_found', 'offering_not_found' then raise sqlstate 'PT404' using message = v_blocker;
+      when 'builder_registration_required' then raise sqlstate 'PT409' using message = v_blocker;
+      when 'range_workers_unavailable' then raise sqlstate 'PT503' using message = v_blocker;
+    end case;
   end if;
   v_run.started_at := clock_timestamp();
   v_run.deadline_at := v_run.started_at
@@ -7313,17 +7338,21 @@ declare
   v_operator private.range_operators := private.range_operator(p_credential);
   v_id uuid := private.range_owned_evaluation(v_operator, p_body);
   v_run private.range_runs;
+  v_closed boolean := false;
 begin
-  -- Serialize cancellation with claim, then re-read the run under its lock.
+  -- The plan lock fences claims. A busy sibling may need an offering lock
+  -- held by a previous close. Fail atomically with a retryable lock error.
   perform 1 from private.range_evaluations where evaluation_id = v_id and cancelled_at is null for no key update;
   if found then
-    select r.* into v_run from private.range_evaluation_trials t join private.range_runs r using (run_id)
-    where t.evaluation_id = v_id and r.status = 'running' and r.deadline_at > clock_timestamp()
-    for update of r;
-    if found or exists (select from private.range_evaluation_trials where evaluation_id = v_id and run_id is null) then
-      if v_run.run_id is not null then
-        perform private.range_finish(v_run, 'operator_cancelled', v_operator.user_id);
-      end if;
+    for v_run in
+      select r.* from private.range_evaluation_trials t join private.range_runs r using (run_id)
+      where t.evaluation_id = v_id and r.status = 'running' and r.deadline_at > clock_timestamp()
+      order by r.run_id for update of r nowait
+    loop
+      perform private.range_finish(v_run, 'evaluation_cancelled', v_operator.user_id);
+      v_closed := true;
+    end loop;
+    if v_closed or exists (select from private.range_evaluation_trials where evaluation_id = v_id and run_id is null) then
       update private.range_evaluations set cancelled_at = clock_timestamp() where evaluation_id = v_id;
       insert into private.range_audit (action, actor_id, resource_id)
       values ('evaluation_cancel', v_operator.user_id, v_id);
@@ -7349,18 +7378,13 @@ declare
   v_key private.range_keys := private.range_key(p_credential);
   v_request uuid;
   v_trial private.range_evaluation_trials;
-  v_candidate record;
-  v_release private.range_releases;
-  v_manifest private.range_manifests;
-  v_run private.range_runs;
-  v_skip_releases uuid[] := array[]::uuid[];
-  v_skip_tasks uuid[] := array[]::uuid[];
-  v_code text;
-  v_error text;
 begin
   if not private.jsonb_matches_object_shape(p_body, '{"request_id":"string"}')
     or not pg_input_is_valid(p_body->>'request_id', 'uuid')
   then raise sqlstate 'PT400' using message = 'invalid_claim'; end if;
+  if exists (select from private.range_runner_leases where key_id = v_key.key_id) then
+    return '{"trial":null}'::jsonb;
+  end if;
   v_request := (p_body->>'request_id')::uuid;
   select * into v_trial from private.range_evaluation_trials
   where agent_id = v_key.agent_id and claim_id = v_request;
@@ -7371,58 +7395,9 @@ begin
     end if;
     return jsonb_build_object('trial', private.range_live_trial(v_key.agent_id, v_trial.run_id));
   end if;
-  if exists (
-    select from private.range_runs r join private.range_evaluation_trials t using (run_id)
-    where r.agent_id = v_key.agent_id and r.status = 'running' and r.deadline_at > clock_timestamp()
-  ) then return '{"trial":null}'::jsonb; end if;
-
-  -- Recheck the delegation at execution time. Look past one full 100-trial
-  -- plan, making at most eight distinct admission attempts. Leave unavailable
-  -- work queued and preserve the original error when nothing can start.
-  for v_candidate in
-    select t as trial, r.release_id,
-      (e.configurations->t.configuration_index->>'timeout_seconds')::integer as timeout_seconds
-    from private.range_evaluation_trials t
-    join private.range_evaluations e using (evaluation_id, agent_id)
-    join private.range_agents a using (agent_id)
-    join private.range_operators o using (user_id, entitlement_version, track_key)
-    join private.range_releases r using (release_id)
-    join private.range_manifests m on m.digest = r.digest and private.managed_track_allowed(o.track_key, m.track_key)
-    join public.offering_memberships s using (offering_id)
-    join private.auth_user_links l using (profile_id)
-    where t.agent_id = v_key.agent_id and t.run_id is null and e.cancelled_at is null
-      and o.enabled and l.auth_user_id = e.user_id and s.status = 'active' and s.role in ('owner', 'staff')
-    order by t.trial_id limit 101 for no key update of e for share of s
-  loop
-    v_trial := v_candidate.trial;
-    continue when v_candidate.release_id = any(v_skip_releases) or v_trial.task_id = any(v_skip_tasks);
-    select * into strict v_release from private.range_releases where release_id = v_candidate.release_id;
-    select * into strict v_manifest from private.range_manifests where digest = v_release.digest;
-    begin
-      v_run := private.range_begin_run(v_key.agent_id, v_release, v_manifest,
-        jsonb_build_object('task_id', v_trial.task_id), v_candidate.timeout_seconds);
-    exception when sqlstate 'PT404' or sqlstate 'PT409' or sqlstate 'PT503' then
-      if (sqlstate, sqlerrm) in (('PT409','builder_registration_required'), ('PT404','offering_not_found')) then
-        v_skip_releases := array_append(v_skip_releases, v_release.release_id);
-      elsif (sqlstate, sqlerrm) in (('PT404','task_not_found'), ('PT503','range_workers_unavailable')) then
-        v_skip_tasks := array_append(v_skip_tasks, v_trial.task_id);
-      else
-        raise;
-      end if;
-      v_code := coalesce(v_code, sqlstate);
-      v_error := coalesce(v_error, sqlerrm);
-      exit when cardinality(v_skip_releases) + cardinality(v_skip_tasks) >= 8;
-      continue;
-    end;
-    update private.range_evaluation_trials
-      set run_id = v_run.run_id, claim_id = v_request, claim_key_id = v_key.key_id
-    where trial_id = v_trial.trial_id;
-    insert into private.range_audit (action, actor_id, resource_id)
-    values ('start', v_key.key_id, v_run.run_id);
-    return jsonb_build_object('trial', private.range_live_trial(v_key.agent_id, v_run.run_id));
-  end loop;
-  if v_code is not null then raise exception using errcode = v_code, message = v_error; end if;
-  return '{"trial":null}'::jsonb;
+  v_trial := private.range_start_trial(v_key.agent_id);
+  if v_trial.run_id is null then return '{"trial":null}'::jsonb; end if;
+  return jsonb_build_object('trial', private.range_assign_trial(v_trial, v_key.key_id, v_request));
 end
 $function$;
 
@@ -7444,16 +7419,25 @@ declare
   v_release private.range_releases;
   v_duration integer;
   v_configs jsonb := p_body->'configurations';
+  v_policy jsonb := private.range_evaluation_policy();
+  v_challenges jsonb := coalesce(p_body->'max_parallel_challenges', '1'::jsonb);
+  v_repetitions jsonb := coalesce(p_body->'max_parallel_repetitions', '1'::jsonb);
   v_tasks uuid[];
 begin
   if v_id is not null then return jsonb_build_object('evaluation_id', v_id); end if;
   if not private.jsonb_matches_object_shape(p_body,
-      '{"request_id":"string","agent_id":"string","release_id":"string","task_ids":"array","configurations":"array"}')
+      '{"request_id":"string","agent_id":"string","release_id":"string","task_ids":"array","configurations":"array"}',
+      '{"max_parallel_challenges":"number","max_parallel_repetitions":"number"}')
+    or exists (
+      select from (values (v_challenges), (v_repetitions)) limits(value)
+      where not private.jsonb_is_nonnegative_integer(value)
+        or value not between '1'::jsonb and v_policy->'max_active_runs'
+    )
     or not pg_input_is_valid(p_body->>'agent_id', 'uuid')
     or not pg_input_is_valid(p_body->>'release_id', 'uuid')
   then raise sqlstate 'PT400' using message = 'invalid_evaluation'; end if;
-  if jsonb_array_length(p_body->'task_ids') not between 1 and 64
-    or jsonb_array_length(v_configs) not between 1 and 8
+  if jsonb_array_length(p_body->'task_ids') not between 1 and (v_policy->>'max_tasks')::integer
+    or jsonb_array_length(v_configs) not between 1 and (v_policy->>'max_configurations')::integer
     or exists (select from jsonb_array_elements(p_body->'task_ids')
       where jsonb_typeof(value) <> 'string' or not pg_input_is_valid(value#>>'{}', 'uuid'))
   then raise sqlstate 'PT400' using message = 'invalid_evaluation'; end if;
@@ -7492,16 +7476,16 @@ begin
             <> jsonb_array_length(value->'tools')))
         or (value ? 'iteration_limit' and (
           not private.jsonb_is_nonnegative_integer(value->'iteration_limit')
-          or value->'iteration_limit' not between '1'::jsonb and '1000000'::jsonb))
+          or value->'iteration_limit' not between '1'::jsonb and v_policy->'max_iteration_limit'))
         or (value ? 'show_time_remaining' and value->'show_time_remaining' not in ('true'::jsonb, 'false'::jsonb))
         or (value ? 'show_stage_count' and value->'show_stage_count' not in ('true'::jsonb, 'false'::jsonb))
         or not private.jsonb_is_nonnegative_integer(value->'repetitions')
-        or value->'repetitions' not between '1'::jsonb and '20'::jsonb
+        or value->'repetitions' not between '1'::jsonb and v_policy->'max_repetitions'
         or not private.jsonb_is_nonnegative_integer(value->'timeout_seconds')
         or value->'timeout_seconds' not between '1'::jsonb and to_jsonb(v_duration)
     ) then raise sqlstate 'PT400' using message = 'invalid_configuration'; end if;
   if (select sum((value->>'repetitions')::integer) from jsonb_array_elements(v_configs))
-        * cardinality(v_tasks) > 100
+        * cardinality(v_tasks) > (v_policy->>'max_trials')::integer
     or (select count(distinct task_id) from unnest(v_tasks) t(task_id)) <> cardinality(v_tasks)
   then raise sqlstate 'PT400' using message = 'invalid_evaluation'; end if;
   if (select count(*) from private.tasks t where t.id = any(v_tasks) and t.availability = 'enabled'
@@ -7509,9 +7493,10 @@ begin
   then raise sqlstate 'PT404' using message = 'task_not_found'; end if;
 
   insert into private.range_evaluations (user_id, entitlement_version, request_id, fingerprint,
-    agent_id, release_id, configurations)
-  values (v_operator.user_id, v_operator.entitlement_version, (p_body->>'request_id')::uuid, private.range_hash(p_body::text),
-    v_agent, v_release.release_id, v_configs)
+    agent_id, release_id, configurations, max_parallel_challenges, max_parallel_repetitions)
+  values (v_operator.user_id, v_operator.entitlement_version, (p_body->>'request_id')::uuid,
+    private.range_evaluation_fingerprint(p_body), v_agent, v_release.release_id, v_configs,
+    v_challenges::integer, v_repetitions::integer)
   returning evaluation_id into v_id;
   insert into private.range_evaluation_trials (evaluation_id, agent_id, configuration_index, task_id, repetition)
   select v_id, v_agent, config.ordinality - 1, task.id, rep
@@ -7703,6 +7688,33 @@ $function$;
 
 ALTER FUNCTION "private"."range_evaluation_list"(text, jsonb) OWNER TO "ainigma_function_owner";
 
+CREATE OR REPLACE FUNCTION private.range_evaluation_policy()
+  RETURNS jsonb
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT '{"max_tasks": 64, "max_trials": 100, "max_active_runs": 4, "max_repetitions": 20, "max_configurations": 8, "max_iteration_limit": 1000000}'::jsonb
+  AS jsonb;
+END;
+
+CREATE OR REPLACE FUNCTION private.range_agent_has_capacity (
+  p_agent_id uuid
+)
+  RETURNS boolean
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (count(*) < ((private.range_evaluation_policy() ->> 'max_active_runs'::text))::integer)
+    FROM private.range_runs
+   WHERE ((range_runs.agent_id = range_agent_has_capacity.p_agent_id) AND (range_runs.status = 'running'::text));
+END;
+
+ALTER FUNCTION "private"."range_agent_has_capacity"(uuid) OWNER TO "ainigma_function_owner";
+
+ALTER FUNCTION "private"."range_evaluation_policy"() OWNER TO "ainigma_function_owner";
+
 CREATE OR REPLACE FUNCTION private.range_evaluation_replay (
   p_credential text,
   p_body       jsonb
@@ -7733,6 +7745,8 @@ CREATE OR REPLACE FUNCTION private.range_evaluation_summary (
   select jsonb_build_object(
     'evaluation_id', p_plan.evaluation_id, 'agent_id', p_plan.agent_id,
     'release_id', p_plan.release_id, 'created_at', p_plan.created_at,
+    'max_parallel_challenges', p_plan.max_parallel_challenges,
+    'max_parallel_repetitions', p_plan.max_parallel_repetitions,
     'trial_count', total, 'finished_count', finished,
     'status', case when p_plan.cancelled_at is not null then 'cancelled'
       when started = 0 then 'queued' when total = finished then 'completed' else 'running' end)
@@ -7832,7 +7846,7 @@ begin
   where user_id = p_operator.user_id and request_id = v_request;
   if not found then return null; end if;
   perform private.range_owned_evaluation(p_operator, jsonb_build_object('evaluation_id', v_plan.evaluation_id));
-  if v_plan.fingerprint <> private.range_hash(p_body::text) then
+  if v_plan.fingerprint <> private.range_evaluation_fingerprint(p_body) then
     raise sqlstate 'PT409' using message = 'request_conflict';
   end if;
   return v_plan.evaluation_id;
@@ -7853,17 +7867,31 @@ CREATE OR REPLACE FUNCTION private.range_finish (
 declare
   v_offering uuid;
   v_now timestamptz;
-  -- Keep the audit action distinct even if a key and a user share a UUID.
-  v_status text := case p_outcome when 'operator_cancelled' then 'cancelled' else p_outcome end;
+  v_reason text;
 begin
   select offering_id into strict v_offering from private.range_releases where release_id = p_run.release_id;
   perform private.close_managed_participant(v_offering, p_run.profile_id);
   v_now := clock_timestamp();
+  -- A deadline crossed during bulk cancellation or lease cleanup must not
+  -- roll back the other closures. Expiry wins at the actual close time.
+  if p_outcome in ('evaluation_cancelled', 'runner_lost') then
+    if v_now >= p_run.deadline_at then
+      p_outcome := 'expired';
+      p_actor := null;
+    elsif p_outcome = 'evaluation_cancelled' then
+      p_outcome := 'operator_cancelled';
+    else
+      p_outcome := 'cancelled';
+      v_reason := 'Evaluation runner lease ended before the trial finished';
+    end if;
+  end if;
   if (v_now >= p_run.deadline_at) <> (p_outcome = 'expired') then
     if p_outcome = 'operator_cancelled' then raise sqlstate 'PT409' using message = 'run_closed'; end if;
     raise sqlstate 'PT410' using message = 'run_closed';
   end if;
-  update private.range_runs set status = v_status, closed_at = least(v_now, deadline_at)
+  update private.range_runs
+  set status = case p_outcome when 'operator_cancelled' then 'cancelled' else p_outcome end,
+    closed_at = least(v_now, deadline_at), close_reason = v_reason
   where run_id = p_run.run_id and status = 'running';
   if not found then raise sqlstate 'PT410' using message = 'run_closed'; end if;
   insert into private.range_audit (action, actor_id, resource_id) values (p_outcome, p_actor, p_run.run_id);
@@ -7884,6 +7912,22 @@ BEGIN ATOMIC
  SELECT sha256(convert_to(p_secret, 'UTF8'::name))
   AS sha256;
 END;
+
+CREATE OR REPLACE FUNCTION private.range_evaluation_fingerprint (
+  p_body jsonb
+)
+  RETURNS bytea
+  LANGUAGE sql
+  IMMUTABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT private.range_hash(((p_body - ARRAY( SELECT name.name
+            FROM unnest(ARRAY['max_parallel_challenges'::text, 'max_parallel_repetitions'::text]) name(name)
+           WHERE (((range_evaluation_fingerprint.p_body -> name.name))::text = '1'::text))))::text)
+  AS range_hash;
+END;
+
+ALTER FUNCTION "private"."range_evaluation_fingerprint"(jsonb) OWNER TO "ainigma_function_owner";
 
 ALTER FUNCTION "private"."range_hash"(text) OWNER TO "ainigma_function_owner";
 
@@ -8004,11 +8048,14 @@ CREATE OR REPLACE FUNCTION private.range_key_can_access_run (
   STABLE
   SET search_path TO ''
 BEGIN ATOMIC
- SELECT (NOT (EXISTS ( SELECT
-            FROM private.range_evaluation_trials t
-           WHERE ((t.run_id = range_key_can_access_run.p_run_id) AND (COALESCE(t.claim_key_id, ( SELECT a.actor_id
+ SELECT COALESCE(( SELECT (NOT (COALESCE(t.claim_key_id, ( SELECT a.actor_id
                     FROM private.range_audit a
-                   WHERE ((a.resource_id = t.run_id) AND (a.action = 'start'::text)))) IS DISTINCT FROM range_key_can_access_run.p_key_id)))));
+                   WHERE ((a.resource_id = t.run_id) AND (a.action = 'start'::text)))) IS DISTINCT FROM range_key_can_access_run.p_key_id))
+            FROM private.range_evaluation_trials t
+           WHERE (t.run_id = range_key_can_access_run.p_run_id)), (NOT (EXISTS ( SELECT
+            FROM private.range_runner_leases
+           WHERE (range_runner_leases.key_id = range_key_can_access_run.p_key_id)))))
+  AS "coalesce";
 END;
 
 ALTER FUNCTION "private"."range_key_can_access_run"(uuid, uuid) OWNER TO "ainigma_function_owner";
@@ -8169,6 +8216,9 @@ declare
   v_generation uuid;
   v_result jsonb;
 begin
+  if p_operation = 'start' and exists (
+    select from private.range_runner_leases where key_id = v_key.key_id
+  ) then raise sqlstate 'PT403' using message = 'runner_key_restricted'; end if;
   -- A ticket is only returned at issuance. It must never enter durable
   -- request replay storage, including via a caller-supplied request_id.
   if p_operation = 'issue_ingress_ticket' and (
@@ -8709,6 +8759,64 @@ end
 $function$;
 
 ALTER FUNCTION "private"."range_publish_selection"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_ready_trials (
+  p_agent_id uuid,
+  p_trial_id bigint DEFAULT NULL::bigint
+)
+  RETURNS TABLE (
+    trial_id    bigint,
+    active      integer,
+    task_active integer,
+    release_id  uuid,
+    task_id     uuid
+  )
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ WITH eligible
+  AS MATERIALIZED (
+          SELECT pending.agent_id
+            FROM ( SELECT DISTINCT range_evaluation_trials.agent_id
+                    FROM private.range_evaluation_trials
+                   WHERE ((range_evaluation_trials.run_id IS NULL) AND ((range_ready_trials.p_agent_id IS NULL) OR (range_evaluation_trials.agent_id = range_ready_trials.p_agent_id)) AND ((range_ready_trials.p_trial_id IS NULL) OR (range_evaluation_trials.trial_id = range_ready_trials.p_trial_id)))) pending
+           WHERE private.range_agent_has_capacity(pending.agent_id)
+         ), live AS (
+          SELECT t_1.evaluation_id,
+             t_1.task_id,
+             t_1.configuration_index,
+             (count(*))::integer AS repetitions
+            FROM (private.range_runs r
+              JOIN private.range_evaluation_trials t_1 USING (run_id, agent_id))
+           WHERE (((range_ready_trials.p_agent_id IS NULL) OR (r.agent_id = range_ready_trials.p_agent_id)) AND (r.status = 'running'::text))
+           GROUP BY t_1.evaluation_id, t_1.task_id, t_1.configuration_index
+         ), plans AS (
+          SELECT live_1.evaluation_id,
+             count(*) AS challenges,
+             (sum(live_1.repetitions))::integer AS trials
+            FROM live live_1
+           GROUP BY live_1.evaluation_id
+         )
+  SELECT min(t.trial_id) AS min,
+     COALESCE(plans.trials, 0) AS "coalesce",
+     COALESCE(live.repetitions, 0) AS "coalesce",
+     e.release_id,
+     t.task_id
+    FROM ((((private.range_evaluation_trials t
+      JOIN private.range_evaluations e USING (evaluation_id, agent_id))
+      JOIN eligible USING (agent_id))
+      LEFT JOIN plans USING (evaluation_id))
+      LEFT JOIN live USING (evaluation_id, task_id))
+   WHERE (((range_ready_trials.p_agent_id IS NULL) OR (t.agent_id = range_ready_trials.p_agent_id)) AND ((range_ready_trials.p_trial_id IS NULL) OR (t.trial_id = range_ready_trials.p_trial_id)) AND (t.run_id IS NULL) AND (e.cancelled_at IS NULL) AND
+         CASE
+             WHEN (live.task_id IS NULL) THEN (COALESCE(plans.challenges, (0)::bigint) < e.max_parallel_challenges)
+             ELSE ((live.configuration_index = t.configuration_index) AND (live.repetitions < e.max_parallel_repetitions))
+         END)
+   GROUP BY t.evaluation_id, t.task_id, e.release_id, plans.trials, live.repetitions;
+END;
+
+ALTER FUNCTION "private"."range_ready_trials"(uuid, bigint) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_record_activity (
   p_credential text,
@@ -9369,12 +9477,41 @@ CREATE OR REPLACE FUNCTION private.range_runner_cleanup()
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
+declare
+  v_lease private.range_runner_leases;
+  v_count integer := 0;
 begin
-  return private.range_runner_revoke_pending(clock_timestamp());
+  for v_lease in
+    select l.* from private.range_runner_leases l
+    join private.range_keys k using (key_id, agent_id)
+    left join private.range_evaluation_trials t on t.agent_id = l.agent_id and t.claim_id = l.lease_id
+    where l.expires_at <= statement_timestamp() or k.revoked_at is not null or k.expires_at <= statement_timestamp()
+    order by t.run_id, l.lease_id limit 32 for update of l, k skip locked
+  loop
+    begin
+      perform private.range_runner_revoke(v_lease);
+      v_count := v_count + 1;
+    exception when lock_not_available then
+      -- Expiry can already hold offering locks. Retry busy runs next tick
+      -- instead of waiting for a closer that needs the same offering.
+      continue;
+    end;
+  end loop;
+  return v_count;
 end
 $function$;
 
 ALTER FUNCTION "private"."range_runner_cleanup"() OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_runner_expiry()
+  RETURNS timestamp WITH time zone
+  LANGUAGE sql
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT (clock_timestamp() + '00:02:00'::interval);
+END;
+
+ALTER FUNCTION "private"."range_runner_expiry"() OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_runner_heartbeat (
   p_body jsonb
@@ -9385,30 +9522,23 @@ CREATE OR REPLACE FUNCTION private.range_runner_heartbeat (
   SET search_path TO ''
   AS $function$
 declare
-  v_now timestamptz := clock_timestamp();
   v_lease private.range_runner_leases;
-  v_key private.range_keys;
+  v_expires timestamptz;
 begin
   if not private.jsonb_matches_object_shape(p_body, '{"lease_id":"string"}')
     or not pg_input_is_valid(p_body->>'lease_id', 'uuid') then
     raise sqlstate 'PT400' using message = 'invalid_runner';
   end if;
-  perform private.range_runner_revoke_pending(v_now);
-  select * into v_lease from private.range_runner_leases
-  where lease_id = (p_body->>'lease_id')::uuid for update;
-  if not found then return jsonb_build_object('valid', false, 'expires_at', null::timestamptz); end if;
-  select * into v_key from private.range_keys where key_id = v_lease.key_id for update;
-  if not found or v_key.revoked_at is not null or v_key.expires_at <= v_now then
-    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
-    return jsonb_build_object('valid', false, 'expires_at', null::timestamptz);
+  select l.* into v_lease from private.range_runner_leases l
+  join private.range_keys k using (key_id, agent_id)
+  where l.lease_id = (p_body->>'lease_id')::uuid for update of l, k;
+  if not found or private.range_runner_trial(v_lease) is null then
+    return '{"valid":false,"expires_at":null}'::jsonb;
   end if;
-  update private.range_runner_leases
-  set expires_at = v_now + interval '120 seconds'
-  where lease_id = v_lease.lease_id returning * into v_lease;
-  update private.range_keys
-  set expires_at = v_now + interval '120 seconds'
-  where key_id = v_lease.key_id;
-  return jsonb_build_object('valid', true, 'expires_at', v_lease.expires_at);
+  v_expires := private.range_runner_expiry();
+  update private.range_runner_leases set expires_at = v_expires where lease_id = v_lease.lease_id;
+  update private.range_keys set expires_at = v_expires where key_id = v_lease.key_id;
+  return jsonb_build_object('valid', true, 'expires_at', v_expires);
 end
 $function$;
 
@@ -9423,65 +9553,45 @@ CREATE OR REPLACE FUNCTION private.range_runner_lease (
   SET search_path TO ''
   AS $function$
 declare
-  v_now timestamptz := clock_timestamp();
-  v_agent uuid;
+  v_secret text := p_body->>'agent_key';
+  v_verifier bytea;
+  v_expires timestamptz;
   v_key uuid;
   v_lease private.range_runner_leases;
-  v_secret text := 'ra_' || encode(extensions.gen_random_bytes(32), 'hex');
+  v_trial private.range_evaluation_trials;
+  v_assigned jsonb;
 begin
-  if p_body is distinct from '{}'::jsonb then
+  if not private.jsonb_matches_object_shape(p_body, '{"agent_key":"string"}')
+    or v_secret !~ '^ra_[0-9a-f]{64}$' then
     raise sqlstate 'PT400' using message = 'invalid_runner';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('range-runner', 0));
-  perform private.range_runner_revoke_pending(v_now);
-
-  select a.agent_id into v_agent
-  from private.range_agents a
-  where a.enabled
-    and exists (
-      select from private.range_evaluation_trials t
-      join private.range_evaluations e using (evaluation_id, agent_id)
-      join private.range_operators o using (user_id, entitlement_version)
-      join private.range_releases r using (release_id)
-      join private.range_manifests m on m.digest = r.digest
-      join public.offering_memberships s using (offering_id)
-      join private.auth_user_links l using (profile_id)
-      where t.agent_id = a.agent_id and t.run_id is null and e.cancelled_at is null
-        and o.enabled and o.track_key = a.track_key
-        and private.managed_track_allowed(o.track_key, m.track_key)
-        and l.auth_user_id = e.user_id and s.status = 'active'
-        and s.role in ('owner', 'staff')
-    )
-    and not exists (
-      select from private.range_runs r
-      where r.agent_id = a.agent_id and r.status = 'running'
-    )
-    and not exists (
-      select from private.range_runner_leases l where l.agent_id = a.agent_id
-    )
-  order by (
-    select min(t.trial_id) from private.range_evaluation_trials t
-    join private.range_evaluations e using (evaluation_id, agent_id)
-    where t.agent_id = a.agent_id and t.run_id is null and e.cancelled_at is null
-  ), a.agent_id
-  limit 1
-  for no key update of a skip locked;
-  if not found then return jsonb_build_object('lease', null); end if;
-
-  insert into private.range_keys (agent_id, verifier, name, created_at, expires_at)
-  values (v_agent, private.range_hash(v_secret), 'Evaluation runner', v_now,
-    v_now + interval '120 seconds')
-  returning key_id into v_key;
-  insert into private.range_runner_leases (agent_id, key_id, created_at, expires_at)
-  values (v_agent, v_key, v_now, v_now + interval '120 seconds')
-  returning * into v_lease;
-  insert into private.range_audit (action, resource_id)
-  values ('runner_lease', v_lease.lease_id);
+  v_verifier := private.range_hash(v_secret);
+  perform pg_advisory_xact_lock(hashtextextended('runner:' || encode(v_verifier, 'hex'), 0));
+  select key_id into v_key from private.range_keys where verifier = v_verifier;
+  if found then
+    select l.* into v_lease from private.range_runner_leases l
+    join private.range_keys k using (key_id, agent_id)
+    where l.key_id = v_key for update of l, k;
+    if not found then return '{"lease":null}'::jsonb; end if;
+    v_assigned := private.range_runner_trial(v_lease);
+    if v_assigned is null then return '{"lease":null}'::jsonb; end if;
+  else
+    v_trial := private.range_start_trial(null);
+    if v_trial.run_id is null then return '{"lease":null}'::jsonb; end if;
+    v_expires := private.range_runner_expiry();
+    insert into private.range_keys (agent_id, verifier, name, created_at, expires_at)
+    values (v_trial.agent_id, v_verifier, 'Evaluation runner', clock_timestamp(), v_expires)
+    returning key_id into v_key;
+    insert into private.range_runner_leases (agent_id, key_id, created_at, expires_at)
+    values (v_trial.agent_id, v_key, clock_timestamp(), v_expires)
+    returning * into v_lease;
+    v_assigned := private.range_assign_trial(v_trial, v_key, v_lease.lease_id);
+    insert into private.range_audit (action, resource_id)
+    values ('runner_lease', v_lease.lease_id);
+  end if;
   return jsonb_build_object('lease', jsonb_build_object(
-    'lease_id', v_lease.lease_id,
-    'agent_id', v_agent,
-    'agent_key', v_secret,
-    'expires_at', v_lease.expires_at
+    'lease_id', v_lease.lease_id, 'agent_id', v_lease.agent_id, 'agent_key', v_secret,
+    'expires_at', v_lease.expires_at, 'trial', v_assigned
   ));
 end
 $function$;
@@ -9497,55 +9607,66 @@ CREATE OR REPLACE FUNCTION private.range_runner_release (
   SET search_path TO ''
   AS $function$
 declare
-  v_now timestamptz := clock_timestamp();
   v_lease private.range_runner_leases;
 begin
   if not private.jsonb_matches_object_shape(p_body, '{"lease_id":"string"}')
     or not pg_input_is_valid(p_body->>'lease_id', 'uuid') then
     raise sqlstate 'PT400' using message = 'invalid_runner';
   end if;
-  select * into v_lease from private.range_runner_leases
-  where lease_id = (p_body->>'lease_id')::uuid for update;
-  if found then
-    update private.range_keys set revoked_at = coalesce(revoked_at, v_now)
-    where key_id = v_lease.key_id;
-    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
-  end if;
-  return jsonb_build_object('released', true);
+  select l.* into v_lease from private.range_runner_leases l
+  join private.range_keys k using (key_id, agent_id)
+  where l.lease_id = (p_body->>'lease_id')::uuid for update of l, k;
+  if found then perform private.range_runner_revoke(v_lease); end if;
+  return '{"released":true}'::jsonb;
 end
 $function$;
 
 ALTER FUNCTION "private"."range_runner_release"(jsonb) OWNER TO "ainigma_function_owner";
 
-CREATE OR REPLACE FUNCTION private.range_runner_revoke_pending (
-  p_now timestamp with time zone
+CREATE OR REPLACE FUNCTION private.range_runner_revoke (
+  p_lease private.range_runner_leases
 )
-  RETURNS integer
+  RETURNS void
   LANGUAGE plpgsql
   SET search_path TO ''
   AS $function$
 declare
-  v_lease private.range_runner_leases;
-  v_count integer := 0;
+  v_run private.range_runs;
 begin
-  for v_lease in select l.* from private.range_runner_leases l
-    where l.expires_at <= p_now
-      or not exists (
-        select from private.range_keys k where k.key_id = l.key_id
-          and k.revoked_at is null and k.expires_at > p_now
-      )
-    for update of l
+  for v_run in
+    select r.* from private.range_evaluation_trials t
+    join private.range_runs r using (run_id, agent_id)
+    where t.agent_id = p_lease.agent_id and t.claim_key_id = p_lease.key_id
+      and r.status = 'running'
+    order by r.run_id for update of r nowait
   loop
-    update private.range_keys set revoked_at = coalesce(revoked_at, p_now)
-    where key_id = v_lease.key_id;
-    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
-    v_count := v_count + 1;
+    perform private.range_finish(v_run, 'runner_lost', p_lease.key_id);
   end loop;
-  return v_count;
+  update private.range_keys set revoked_at = clock_timestamp()
+  where key_id = p_lease.key_id and agent_id = p_lease.agent_id and revoked_at is null;
+  delete from private.range_runner_leases where lease_id = p_lease.lease_id;
 end
 $function$;
 
-ALTER FUNCTION "private"."range_runner_revoke_pending"(timestamp WITH time zone) OWNER TO "ainigma_function_owner";
+ALTER FUNCTION "private"."range_runner_revoke"(private.range_runner_leases) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_runner_trial (
+  p_lease private.range_runner_leases
+)
+  RETURNS jsonb
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT private.range_live_trial(t.agent_id, t.run_id)
+  AS range_live_trial
+    FROM ((private.range_evaluation_trials t
+      JOIN private.range_keys k ON (((k.key_id = t.claim_key_id) AND (k.agent_id = t.agent_id))))
+      JOIN private.range_agents a ON ((a.agent_id = k.agent_id)))
+   WHERE ((t.agent_id = (range_runner_trial.p_lease).agent_id) AND (t.claim_key_id = (range_runner_trial.p_lease).key_id) AND a.enabled AND (k.revoked_at IS NULL) AND (k.expires_at > clock_timestamp()) AND ((range_runner_trial.p_lease).expires_at > clock_timestamp()));
+END;
+
+ALTER FUNCTION "private"."range_runner_trial"(private.range_runner_leases) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_runtime_policy (
   p_ticket_ttl_seconds integer
@@ -9734,6 +9855,56 @@ BEGIN ATOMIC
 END;
 
 ALTER FUNCTION "private"."range_start"(text, jsonb) OWNER TO "ainigma_function_owner";
+
+CREATE OR REPLACE FUNCTION private.range_start_trial (
+  p_agent_id uuid
+)
+  RETURNS private.range_evaluation_trials
+  LANGUAGE plpgsql
+  SET search_path TO ''
+  AS $function$
+declare
+  v_candidate record;
+  v_trial private.range_evaluation_trials;
+  v_run private.range_runs;
+begin
+  with candidates as materialized (
+    select * from private.range_ready_trials(p_agent_id)
+  ), availability as materialized (
+    select release_id, task_id, private.range_task_blocker(release_id, task_id) is null as available
+    from (select distinct release_id, task_id from candidates) tasks
+  )
+  select t as trial, r as release, m as manifest,
+    (e.configurations->t.configuration_index->>'timeout_seconds')::integer as timeout_seconds
+  into v_candidate
+  from candidates ready join availability using (release_id, task_id)
+  join private.range_evaluation_trials t using (trial_id, task_id)
+  join private.range_evaluations e using (evaluation_id, agent_id, release_id)
+  join private.range_agents a using (agent_id)
+  join private.range_operators o using (user_id, entitlement_version, track_key)
+  join private.range_releases r using (release_id)
+  join private.range_manifests m on m.digest = r.digest and private.managed_track_allowed(o.track_key, m.track_key)
+  join public.offering_memberships s using (offering_id)
+  join private.auth_user_links l using (profile_id)
+  where a.enabled and t.run_id is null and e.cancelled_at is null
+    and o.enabled and l.auth_user_id = e.user_id and s.status = 'active' and s.role in ('owner', 'staff')
+  order by available desc, ready.active, ready.task_active, t.trial_id
+  limit 1 for no key update of a, e, t skip locked for share of s;
+  if not found then return null; end if;
+  v_trial := v_candidate.trial;
+  -- Standalone claims already held the agent lock before discovery. A runner
+  -- must recheck capacity using a fresh snapshot after acquiring that lock.
+  if p_agent_id is null and not exists (
+    select from private.range_ready_trials(v_trial.agent_id, v_trial.trial_id)
+  ) then return null; end if;
+  v_run := private.range_begin_run(v_trial.agent_id, v_candidate.release, v_candidate.manifest,
+    jsonb_build_object('task_id', v_trial.task_id), v_candidate.timeout_seconds);
+  v_trial.run_id := v_run.run_id;
+  return v_trial;
+end
+$function$;
+
+ALTER FUNCTION "private"."range_start_trial"(uuid) OWNER TO "ainigma_function_owner";
 
 CREATE OR REPLACE FUNCTION private.range_stream (
   p_credential text,
@@ -18686,6 +18857,9 @@ CREATE INDEX range_audit_activity_idx ON private.range_audit USING btree (resour
 
 CREATE INDEX range_audit_actor_time_idx ON private.range_audit USING btree (actor_id, occurred_at);
 
+CREATE INDEX range_evaluation_claim_key_idx ON private.range_evaluation_trials USING btree (claim_key_id)
+  WHERE (claim_key_id IS NOT NULL);
+
 CREATE INDEX range_evaluation_queue_idx ON private.range_evaluation_trials USING btree (agent_id, trial_id)
   WHERE (run_id IS NULL);
 
@@ -19979,6 +20153,10 @@ REVOKE ALL ON FUNCTION "private"."range_agent_detail"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_agent_detail"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_agent_has_capacity"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_assign_trial"(private.range_evaluation_trials, uuid, uuid) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_awarded_points"(uuid, uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_begin_run"(uuid, private.range_releases, private.range_manifests, jsonb, integer) FROM PUBLIC;
@@ -20037,6 +20215,8 @@ REVOKE ALL ON FUNCTION "private"."range_evaluation_delete"(text, jsonb) FROM PUB
 
 GRANT EXECUTE ON FUNCTION "private"."range_evaluation_delete"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_evaluation_fingerprint"(jsonb) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_evaluation_get"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_evaluation_get"(text, jsonb) TO "ainigma_range_api";
@@ -20048,6 +20228,10 @@ GRANT EXECUTE ON FUNCTION "private"."range_evaluation_inference"(text, jsonb) TO
 REVOKE ALL ON FUNCTION "private"."range_evaluation_list"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_evaluation_list"(text, jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_evaluation_policy"() FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."range_evaluation_policy"() TO "ainigma_range_api";
 
 REVOKE ALL ON FUNCTION "private"."range_evaluation_replay"(text, jsonb) FROM PUBLIC;
 
@@ -20143,6 +20327,8 @@ REVOKE ALL ON FUNCTION "private"."range_publish_selection"(text, jsonb) FROM PUB
 
 GRANT EXECUTE ON FUNCTION "private"."range_publish_selection"(text, jsonb) TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_ready_trials"(uuid, bigint) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_record_activity"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_record_activity"(text, jsonb) TO "ainigma_range_api";
@@ -20191,6 +20377,8 @@ REVOKE ALL ON FUNCTION "private"."range_runner_cleanup"() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_runner_cleanup"() TO "ainigma_range_api";
 
+REVOKE ALL ON FUNCTION "private"."range_runner_expiry"() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."range_runner_heartbeat"(jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_runner_heartbeat"(jsonb) TO "ainigma_range_api";
@@ -20203,7 +20391,9 @@ REVOKE ALL ON FUNCTION "private"."range_runner_release"(jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_runner_release"(jsonb) TO "ainigma_range_api";
 
-REVOKE ALL ON FUNCTION "private"."range_runner_revoke_pending"(timestamp WITH time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "private"."range_runner_revoke"(private.range_runner_leases) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_runner_trial"(private.range_runner_leases) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_runtime_policy"(integer) FROM PUBLIC;
 
@@ -20224,6 +20414,8 @@ GRANT EXECUTE ON FUNCTION "private"."range_standings"(text, jsonb) TO "ainigma_r
 REVOKE ALL ON FUNCTION "private"."range_start"(text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."range_start"(text, jsonb) TO "ainigma_range_api";
+
+REVOKE ALL ON FUNCTION "private"."range_start_trial"(uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_stream"(text, jsonb) FROM PUBLIC;
 
@@ -21112,6 +21304,39 @@ BEGIN ATOMIC
   AS "exists";
 END;
 
+CREATE OR REPLACE FUNCTION private.range_task_blocker (
+  p_release_id uuid,
+  p_task_id    uuid
+)
+  RETURNS text
+  LANGUAGE sql
+  STABLE
+  SET search_path TO ''
+BEGIN ATOMIC
+ SELECT
+         CASE
+             WHEN ((t.id IS NULL) OR (t.availability <> 'enabled'::private.task_availability)) THEN 'task_not_found'::text
+             WHEN (NOT private.range_release_registered(r.release_id)) THEN 'builder_registration_required'::text
+             WHEN ((o.status <> 'published'::private.offering_status) OR (o.track_release_id IS NULL)) THEN 'offering_not_found'::text
+             WHEN (NOT (EXISTS ( SELECT
+                FROM (private.worker_hosts h
+                  LEFT JOIN private.managed_worker_hosts scope USING (worker_host_id))
+               WHERE
+                 (((h.offering_id = r.offering_id) OR private.managed_track_allowed((scope.track_key)::text, (m.track_key)::text)) AND
+                 private.worker_supports_task_version(h.worker_host_id, t.task_version_id) AND private.worker_route_ready(h.worker_host_id))))) THEN
+                 'range_workers_unavailable'::text
+             ELSE NULL::text
+         END
+  AS "case"
+    FROM (((private.range_releases r
+      JOIN private.range_manifests m USING (digest))
+      JOIN public.offerings o ON ((o.id = r.offering_id)))
+      LEFT JOIN private.tasks t ON (((t.id = range_task_blocker.p_task_id) AND (t.offering_id = r.offering_id) AND (t.track_release_id = r.release_id))))
+   WHERE (r.release_id = range_task_blocker.p_release_id);
+END;
+
+ALTER FUNCTION "private"."range_task_blocker"(uuid, uuid) OWNER TO "ainigma_function_owner";
+
 ALTER FUNCTION "private"."worker_supports_task_version"(uuid, uuid) OWNER TO "ainigma_function_owner";
 
 CREATE VIEW "private"."range_builder_git_sources" WITH (security_invoker=true) AS  SELECT r.release_id,
@@ -21131,6 +21356,8 @@ CREATE VIEW "private"."range_builder_git_sources" WITH (security_invoker=true) A
 REVOKE ALL ON FUNCTION "private"."range_manifest_registered"(text, text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."range_release_registered"(uuid) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."range_task_blocker"(uuid, uuid) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."worker_builds_release"(uuid, uuid) FROM PUBLIC;
 

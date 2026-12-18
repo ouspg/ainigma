@@ -1,148 +1,146 @@
--- Trusted runner leases bind one ephemeral agent key to a queued evaluation
--- agent. The API authenticates the runner host; the database owns lease
--- ownership and short-lived key lifecycle.
-create table private.range_runner_leases (
-  lease_id uuid primary key default gen_random_uuid(),
-  agent_id uuid not null unique references private.range_agents (agent_id),
-  key_id uuid not null unique references private.range_keys (key_id),
-  created_at timestamptz not null default clock_timestamp(),
-  expires_at timestamptz not null,
-  check (expires_at > created_at)
-);
+-- The API authenticates the runner host and derives a secret for each
+-- idempotency key. Only its verifier persists, including after revocation.
+create function private.range_runner_trial(p_lease private.range_runner_leases)
+returns jsonb language sql stable set search_path = ''
+begin atomic
+  select private.range_live_trial(t.agent_id, t.run_id)
+  from private.range_evaluation_trials t
+  join private.range_keys k on k.key_id = t.claim_key_id and k.agent_id = t.agent_id
+  join private.range_agents a on a.agent_id = k.agent_id
+  where t.agent_id = p_lease.agent_id and t.claim_key_id = p_lease.key_id
+    and a.enabled and k.revoked_at is null and k.expires_at > clock_timestamp()
+    and p_lease.expires_at > clock_timestamp();
+end;
 
-create function private.range_runner_revoke_pending(p_now timestamptz)
-returns integer language plpgsql set search_path = ''
+-- Caller locks the lease and its key before locking a run. Releasing a
+-- failed runner must not strand its participant or affect another lease.
+create function private.range_runner_revoke(p_lease private.range_runner_leases)
+returns void language plpgsql set search_path = ''
+as $function$
+declare
+  v_run private.range_runs;
+begin
+  for v_run in
+    select r.* from private.range_evaluation_trials t
+    join private.range_runs r using (run_id, agent_id)
+    where t.agent_id = p_lease.agent_id and t.claim_key_id = p_lease.key_id
+      and r.status = 'running'
+    order by r.run_id for update of r nowait
+  loop
+    perform private.range_finish(v_run, 'runner_lost', p_lease.key_id);
+  end loop;
+  update private.range_keys set revoked_at = clock_timestamp()
+  where key_id = p_lease.key_id and agent_id = p_lease.agent_id and revoked_at is null;
+  delete from private.range_runner_leases where lease_id = p_lease.lease_id;
+end
+$function$;
+
+-- The expiry loop drains bounded batches. Use the same run order as plan
+-- cancellation and leave a concurrent heartbeat or release to its owner.
+create function private.range_runner_cleanup()
+returns integer language plpgsql security definer set search_path = ''
 as $function$
 declare
   v_lease private.range_runner_leases;
   v_count integer := 0;
 begin
-  for v_lease in select l.* from private.range_runner_leases l
-    where l.expires_at <= p_now
-      or not exists (
-        select from private.range_keys k where k.key_id = l.key_id
-          and k.revoked_at is null and k.expires_at > p_now
-      )
-    for update of l
+  for v_lease in
+    select l.* from private.range_runner_leases l
+    join private.range_keys k using (key_id, agent_id)
+    left join private.range_evaluation_trials t on t.agent_id = l.agent_id and t.claim_id = l.lease_id
+    where l.expires_at <= statement_timestamp() or k.revoked_at is not null or k.expires_at <= statement_timestamp()
+    order by t.run_id, l.lease_id limit 32 for update of l, k skip locked
   loop
-    update private.range_keys set revoked_at = coalesce(revoked_at, p_now)
-    where key_id = v_lease.key_id;
-    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
-    v_count := v_count + 1;
+    begin
+      perform private.range_runner_revoke(v_lease);
+      v_count := v_count + 1;
+    exception when lock_not_available then
+      -- Expiry can already hold offering locks. Retry busy runs next tick
+      -- instead of waiting for a closer that needs the same offering.
+      continue;
+    end;
   end loop;
   return v_count;
 end
 $function$;
 
--- Periodic cleanup entry for the API expiry loop. It revokes every expired or
--- otherwise invalidated runner key rather than waiting for another lease call.
-create function private.range_runner_cleanup()
-returns integer language plpgsql security definer set search_path = ''
-as $function$
-begin
-  return private.range_runner_revoke_pending(clock_timestamp());
-end
-$function$;
+-- Creation and renewal give the key and lease one identical deadline.
+create function private.range_runner_expiry()
+returns timestamptz language sql volatile set search_path = ''
+begin atomic
+  select clock_timestamp() + interval '120 seconds';
+end;
 
--- One queued trial per lease. The returned agent key is bound to the same
--- expiry as the lease and is only ever disclosed once in this response.
+-- Start, bind and lease one trial atomically. A retry may recover a live
+-- assignment but an old verifier can never consume more work.
 create function private.range_runner_lease(p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
 declare
-  v_now timestamptz := clock_timestamp();
-  v_agent uuid;
+  v_secret text := p_body->>'agent_key';
+  v_verifier bytea;
+  v_expires timestamptz;
   v_key uuid;
   v_lease private.range_runner_leases;
-  v_secret text := 'ra_' || encode(extensions.gen_random_bytes(32), 'hex');
+  v_trial private.range_evaluation_trials;
+  v_assigned jsonb;
 begin
-  if p_body is distinct from '{}'::jsonb then
+  if not private.jsonb_matches_object_shape(p_body, '{"agent_key":"string"}')
+    or v_secret !~ '^ra_[0-9a-f]{64}$' then
     raise sqlstate 'PT400' using message = 'invalid_runner';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('range-runner', 0));
-  perform private.range_runner_revoke_pending(v_now);
-
-  select a.agent_id into v_agent
-  from private.range_agents a
-  where a.enabled
-    and exists (
-      select from private.range_evaluation_trials t
-      join private.range_evaluations e using (evaluation_id, agent_id)
-      join private.range_operators o using (user_id, entitlement_version)
-      join private.range_releases r using (release_id)
-      join private.range_manifests m on m.digest = r.digest
-      join public.offering_memberships s using (offering_id)
-      join private.auth_user_links l using (profile_id)
-      where t.agent_id = a.agent_id and t.run_id is null and e.cancelled_at is null
-        and o.enabled and o.track_key = a.track_key
-        and private.managed_track_allowed(o.track_key, m.track_key)
-        and l.auth_user_id = e.user_id and s.status = 'active'
-        and s.role in ('owner', 'staff')
-    )
-    and not exists (
-      select from private.range_runs r
-      where r.agent_id = a.agent_id and r.status = 'running'
-    )
-    and not exists (
-      select from private.range_runner_leases l where l.agent_id = a.agent_id
-    )
-  order by (
-    select min(t.trial_id) from private.range_evaluation_trials t
-    join private.range_evaluations e using (evaluation_id, agent_id)
-    where t.agent_id = a.agent_id and t.run_id is null and e.cancelled_at is null
-  ), a.agent_id
-  limit 1
-  for no key update of a skip locked;
-  if not found then return jsonb_build_object('lease', null); end if;
-
-  insert into private.range_keys (agent_id, verifier, name, created_at, expires_at)
-  values (v_agent, private.range_hash(v_secret), 'Evaluation runner', v_now,
-    v_now + interval '120 seconds')
-  returning key_id into v_key;
-  insert into private.range_runner_leases (agent_id, key_id, created_at, expires_at)
-  values (v_agent, v_key, v_now, v_now + interval '120 seconds')
-  returning * into v_lease;
-  insert into private.range_audit (action, resource_id)
-  values ('runner_lease', v_lease.lease_id);
+  v_verifier := private.range_hash(v_secret);
+  perform pg_advisory_xact_lock(hashtextextended('runner:' || encode(v_verifier, 'hex'), 0));
+  select key_id into v_key from private.range_keys where verifier = v_verifier;
+  if found then
+    select l.* into v_lease from private.range_runner_leases l
+    join private.range_keys k using (key_id, agent_id)
+    where l.key_id = v_key for update of l, k;
+    if not found then return '{"lease":null}'::jsonb; end if;
+    v_assigned := private.range_runner_trial(v_lease);
+    if v_assigned is null then return '{"lease":null}'::jsonb; end if;
+  else
+    v_trial := private.range_start_trial(null);
+    if v_trial.run_id is null then return '{"lease":null}'::jsonb; end if;
+    v_expires := private.range_runner_expiry();
+    insert into private.range_keys (agent_id, verifier, name, created_at, expires_at)
+    values (v_trial.agent_id, v_verifier, 'Evaluation runner', clock_timestamp(), v_expires)
+    returning key_id into v_key;
+    insert into private.range_runner_leases (agent_id, key_id, created_at, expires_at)
+    values (v_trial.agent_id, v_key, clock_timestamp(), v_expires)
+    returning * into v_lease;
+    v_assigned := private.range_assign_trial(v_trial, v_key, v_lease.lease_id);
+    insert into private.range_audit (action, resource_id)
+    values ('runner_lease', v_lease.lease_id);
+  end if;
   return jsonb_build_object('lease', jsonb_build_object(
-    'lease_id', v_lease.lease_id,
-    'agent_id', v_agent,
-    'agent_key', v_secret,
-    'expires_at', v_lease.expires_at
+    'lease_id', v_lease.lease_id, 'agent_id', v_lease.agent_id, 'agent_key', v_secret,
+    'expires_at', v_lease.expires_at, 'trial', v_assigned
   ));
 end
 $function$;
 
--- Extend a live lease while its trial runs. A missing, revoked or expired
--- lease returns invalid so the runner stops using the credential.
 create function private.range_runner_heartbeat(p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
 declare
-  v_now timestamptz := clock_timestamp();
   v_lease private.range_runner_leases;
-  v_key private.range_keys;
+  v_expires timestamptz;
 begin
   if not private.jsonb_matches_object_shape(p_body, '{"lease_id":"string"}')
     or not pg_input_is_valid(p_body->>'lease_id', 'uuid') then
     raise sqlstate 'PT400' using message = 'invalid_runner';
   end if;
-  perform private.range_runner_revoke_pending(v_now);
-  select * into v_lease from private.range_runner_leases
-  where lease_id = (p_body->>'lease_id')::uuid for update;
-  if not found then return jsonb_build_object('valid', false, 'expires_at', null::timestamptz); end if;
-  select * into v_key from private.range_keys where key_id = v_lease.key_id for update;
-  if not found or v_key.revoked_at is not null or v_key.expires_at <= v_now then
-    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
-    return jsonb_build_object('valid', false, 'expires_at', null::timestamptz);
+  select l.* into v_lease from private.range_runner_leases l
+  join private.range_keys k using (key_id, agent_id)
+  where l.lease_id = (p_body->>'lease_id')::uuid for update of l, k;
+  if not found or private.range_runner_trial(v_lease) is null then
+    return '{"valid":false,"expires_at":null}'::jsonb;
   end if;
-  update private.range_runner_leases
-  set expires_at = v_now + interval '120 seconds'
-  where lease_id = v_lease.lease_id returning * into v_lease;
-  update private.range_keys
-  set expires_at = v_now + interval '120 seconds'
-  where key_id = v_lease.key_id;
-  return jsonb_build_object('valid', true, 'expires_at', v_lease.expires_at);
+  v_expires := private.range_runner_expiry();
+  update private.range_runner_leases set expires_at = v_expires where lease_id = v_lease.lease_id;
+  update private.range_keys set expires_at = v_expires where key_id = v_lease.key_id;
+  return jsonb_build_object('valid', true, 'expires_at', v_expires);
 end
 $function$;
 
@@ -150,20 +148,16 @@ create function private.range_runner_release(p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
 declare
-  v_now timestamptz := clock_timestamp();
   v_lease private.range_runner_leases;
 begin
   if not private.jsonb_matches_object_shape(p_body, '{"lease_id":"string"}')
     or not pg_input_is_valid(p_body->>'lease_id', 'uuid') then
     raise sqlstate 'PT400' using message = 'invalid_runner';
   end if;
-  select * into v_lease from private.range_runner_leases
-  where lease_id = (p_body->>'lease_id')::uuid for update;
-  if found then
-    update private.range_keys set revoked_at = coalesce(revoked_at, v_now)
-    where key_id = v_lease.key_id;
-    delete from private.range_runner_leases where lease_id = v_lease.lease_id;
-  end if;
-  return jsonb_build_object('released', true);
+  select l.* into v_lease from private.range_runner_leases l
+  join private.range_keys k using (key_id, agent_id)
+  where l.lease_id = (p_body->>'lease_id')::uuid for update of l, k;
+  if found then perform private.range_runner_revoke(v_lease); end if;
+  return '{"released":true}'::jsonb;
 end
 $function$;

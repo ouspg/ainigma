@@ -236,6 +236,8 @@ services:
       RANGE_CATALOG_FILE:
       RANGE_ACP_HARNESS_AVAILABLE:
       RANGE_CODEX_AVAILABLE:
+      # This stack starts a single runner service on the host.
+      RANGE_RUNNER_SLOTS: ${RANGE_RUNNER_CONCURRENCY:-1}
       RANGE_RUNNER_TOKEN: ${RANGE_RUNNER_TOKEN:-}
     volumes:
       - bin:/opt/ainigma/bin:ro

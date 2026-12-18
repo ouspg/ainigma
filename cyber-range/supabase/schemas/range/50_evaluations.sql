@@ -288,6 +288,17 @@ create table private.range_keys (
 );
 create index range_keys_agent_idx on private.range_keys (agent_id, created_at desc nulls last, key_id desc);
 
+-- A runner key is scoped to its assigned trial for the entire lease. Removing
+-- a lease and revoking its key always happen in the same transaction.
+create table private.range_runner_leases (
+  lease_id uuid primary key default gen_random_uuid(),
+  agent_id uuid not null references private.range_agents (agent_id),
+  key_id uuid not null unique references private.range_keys (key_id),
+  created_at timestamptz not null default clock_timestamp(),
+  expires_at timestamptz not null,
+  check (expires_at > created_at)
+);
+
 create table private.range_runs (
   run_id uuid primary key default gen_random_uuid(),
   release_id uuid not null references private.range_releases (release_id),

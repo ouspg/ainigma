@@ -1,4 +1,9 @@
 -- Share the Auth, builder, worker and ingress fixtures from range_lifecycle.
+create function t.lease_request() returns jsonb language sql volatile set search_path = ''
+begin atomic
+  select jsonb_build_object('agent_key', 'ra_' || encode(extensions.gen_random_bytes(32), 'hex'));
+end;
+grant execute on function t.lease_request() to ainigma_range_api;
 savepoint evaluation_plans;
 select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('replacement-process'))$$);
 select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('replacement-process'))$$);
@@ -58,6 +63,126 @@ select t.denied('ainigma_range_api', $$select private.range_evaluation_create(t.
 select t.denied('ainigma_range_api', $$select private.range_evaluation_replay(t.ref('staff-session'),
   t.ref('matrix')::jsonb)$$, 'PT404', 'evaluation_not_found', 'replay cannot create an unseen plan');
 
+select t.denied('ainigma_range_api', format($$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('matrix')::jsonb || jsonb_build_object(%L, %L::jsonb))$$,
+  field, value), 'PT400', 'invalid_evaluation', 'reject ' || field || ' = ' || value)
+from unnest(array['max_parallel_challenges', 'max_parallel_repetitions']) field
+cross join unnest(array['0','-1','1.5','"2"','null',
+  ((private.range_evaluation_policy()->>'max_active_runs')::integer + 1)::text]) value;
+
+-- A plan with repeated tasks must skip busy challenges, even across runner replicas.
+savepoint parallel;
+select t.remember('parallel-plan', t.value('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('matrix')::jsonb || '{"max_parallel_challenges":2}')$$));
+select t.is('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
+  t.ref('parallel-plan')::jsonb)->>'max_parallel_challenges'$$, '2', 'the plan keeps its chosen limit');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('matrix')::jsonb)$$, 'PT409', 'request_conflict',
+  'a creation retry cannot change parallelism');
+select t.remember('parallel-a', t.value('ainigma_range_api',
+  $$select private.range_runner_lease(t.lease_request())->'lease'$$));
+select t.remember('parallel-b', t.value('ainigma_range_api',
+  $$select private.range_runner_lease(t.lease_request())->'lease'$$));
+select extensions.ok(
+  t.ref('parallel-a')::jsonb#>'{trial,task_id}' = t.ref('matrix')::jsonb#>'{task_ids,0}'
+  and t.ref('parallel-b')::jsonb#>'{trial,task_id}' = t.ref('matrix')::jsonb#>'{task_ids,1}'
+  and t.ref('parallel-a')::jsonb->>'agent_key' <> t.ref('parallel-b')::jsonb->>'agent_key',
+  'two leases on one agent run distinct challenges with independent credentials');
+select t.denied('ainigma_range_api', $$select private.range_run(t.ref('parallel-a')::jsonb->>'agent_key',
+  jsonb_build_object('run_id', t.ref('parallel-b')::jsonb#>'{trial,run_id}'))$$,
+  'PT404', 'run_not_found', 'a runner cannot read the other trial');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
+  jsonb_build_object('request_id', gen_random_uuid()))$$, '{"trial":null}',
+  'the standalone agent respects the same plan limit as the service');
+select t.remember('sibling', t.value('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('matrix')::jsonb || jsonb_build_object('request_id', gen_random_uuid()))$$));
+select t.remember('sibling-run', t.value('ainigma_range_api', $$select private.range_evaluation_claim(
+  t.ref('owner-key'), jsonb_build_object('request_id', gen_random_uuid()))#>>'{trial,run_id}'$$));
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
+  '{"lease":null}', 'another evaluation runs concurrently but is itself sequential by default');
+savepoint shared_capacity;
+select t.act('ainigma_range_api', $$select private.range_start(t.ref('owner-key'),
+  jsonb_build_object('request_id',gen_random_uuid(),'release_id', t.ref('matrix')::jsonb->'release_id',
+    'task_id', t.ref('matrix')::jsonb#>'{task_ids,0}'))$$);
+select t.act('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('matrix')::jsonb || jsonb_build_object('request_id', gen_random_uuid()))$$);
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
+  '{"lease":null}', 'an ordinary run consumes the last slot across all plans and runner hosts');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
+  jsonb_build_object('request_id', gen_random_uuid()))$$, '{"trial":null}',
+  'standalone claims share the agent capacity limit');
+rollback to savepoint shared_capacity;
+select t.act('ainigma_range_api', $$select private.range_evaluation_cancel(t.ref('staff-session'),
+  t.ref('parallel-plan')::jsonb)$$);
+select extensions.is((select count(*) from private.range_runs r join private.range_evaluation_trials t using (run_id)
+  where t.evaluation_id = (t.ref('parallel-plan')::jsonb->>'evaluation_id')::uuid and r.status = 'cancelled'),
+  2::bigint, 'cancellation closes every live trial in the plan');
+select extensions.is((select status::text from private.range_runs where run_id = t.id('sibling-run')),
+  'running', 'cancelling a plan leaves the sibling evaluation running');
+select t.is_json('ainigma_range_api', $$select private.range_runner_heartbeat(jsonb_build_object(
+  'lease_id', t.ref('parallel-a')::jsonb->'lease_id'))$$,
+  '{"valid":false,"expires_at":null}', 'cancelled trials cannot renew their lease');
+rollback to savepoint parallel;
+
+savepoint mixed_parallelism;
+select t.remember('mixed-request', (t.ref('matrix')::jsonb || jsonb_build_object(
+  'max_parallel_challenges', cap, 'max_parallel_repetitions', cap))::text)
+from (select private.range_evaluation_policy()->'max_active_runs' as cap) policy;
+select t.remember('mixed-plan', t.value('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('mixed-request')::jsonb)$$));
+select t.is_json('ainigma_range_api', $$select jsonb_build_array(plan->'max_parallel_challenges',
+  plan->'max_parallel_repetitions') from (select private.range_evaluation_get(
+    t.ref('staff-session'), t.ref('mixed-plan')::jsonb) as plan) result$$,
+  jsonb_build_array(cap, cap), 'both limits accept and retain the policy maximum')
+from (select private.range_evaluation_policy()->'max_active_runs' as cap) policy;
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_replay(t.ref('staff-session'),
+  t.ref('mixed-request')::jsonb)$$, t.ref('mixed-plan')::jsonb, 'replay keeps the chosen limits');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_replay(t.ref('staff-session'),
+  t.ref('mixed-request')::jsonb - 'max_parallel_repetitions')$$, 'PT409', 'request_conflict',
+  'replay rejects changing the repetition limit');
+select t.is('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())#>>'{lease,trial,task_id}'$$,
+  t.ref('matrix')::jsonb#>>'{task_ids,0}', 'the first lease starts the first challenge');
+select t.is('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
+  jsonb_build_object('request_id', gen_random_uuid()))#>>'{trial,task_id}'$$,
+  t.ref('matrix')::jsonb#>>'{task_ids,1}', 'a distinct challenge starts ahead of a repeat');
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())#>'{lease,trial,configuration}'$$,
+  t.ref('matrix')::jsonb#>'{configurations,0}', 'a repetition of a running configuration can overlap');
+savepoint ordinary_slot;
+select t.act('ainigma_range_api', $$select private.range_start(t.ref('owner-key'),
+  jsonb_build_object('request_id',gen_random_uuid(),'release_id', t.ref('matrix')::jsonb->'release_id',
+    'task_id', t.ref('matrix')::jsonb#>'{task_ids,0}'))$$);
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
+  '{"lease":null}', 'repetitions share the agent slots used by distinct challenges and ordinary runs');
+rollback to savepoint ordinary_slot;
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())#>'{lease,trial,configuration}'$$,
+  t.ref('matrix')::jsonb#>'{configurations,0}', 'a repeat can use the last agent slot when it is available');
+rollback to savepoint mixed_parallelism;
+
+savepoint repetition_limit;
+select t.act('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
+  jsonb_set(t.ref('matrix')::jsonb, '{configurations,0,repetitions}', '3') || jsonb_build_object(
+    'task_ids', jsonb_build_array(t.ref('matrix')::jsonb#>'{task_ids,0}'), 'max_parallel_repetitions', 2))$$);
+select t.remember('repeat-' || i, t.value('ainigma_range_api', $$select private.range_evaluation_claim(
+  t.ref('owner-key'), jsonb_build_object('request_id', gen_random_uuid()))#>>'{trial,run_id}'$$))
+from generate_series(1, 2) i;
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
+  '{"lease":null}', 'a third repetition waits when the repetition limit is two');
+select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.id('repeat-1'), 'request_id', gen_random_uuid(), 'outcome', 'cancelled'))$$);
+select t.remember('repeat-3', t.value('ainigma_range_api', $$select private.range_evaluation_claim(
+  t.ref('owner-key'), jsonb_build_object('request_id', gen_random_uuid()))->'trial'$$));
+select extensions.is(t.ref('repeat-3')::jsonb->'configuration', (t.ref('matrix')::jsonb#>'{configurations,0}')
+  || '{"repetitions":3}'::jsonb, 'closing one repetition starts another while its sibling is still live');
+select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.id('repeat-2'), 'request_id', gen_random_uuid(), 'outcome', 'cancelled'))$$);
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
+  '{"lease":null}', 'a different configuration of the challenge waits for the last live repetition');
+select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), jsonb_build_object(
+  'run_id', t.ref('repeat-3')::jsonb->'run_id', 'request_id', gen_random_uuid(), 'outcome', 'cancelled'))$$);
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())#>'{lease,trial,configuration}'$$,
+  t.ref('matrix')::jsonb#>'{configurations,1}', 'the next configuration starts once the challenge is idle');
+rollback to savepoint repetition_limit;
+
 savepoint stale_release;
 select t.remember('old-plan', t.value('ainigma_range_api', $$select private.range_evaluation_create(
   t.ref('staff-session'), t.ref('matrix')::jsonb || jsonb_build_object(
@@ -68,11 +193,16 @@ select t.remember('old-plan', t.value('ainigma_range_api', $$select private.rang
 select t.denied('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
   jsonb_build_object('request_id',gen_random_uuid()))$$, 'PT409', 'builder_registration_required',
   'an unavailable release still reports its retryable admission error when alone');
+-- No fixed window of unavailable work may hide a runnable plan.
+select t.act('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
+  t.ref('matrix')::jsonb || jsonb_build_object('request_id', gen_random_uuid(), 'release_id', t.id('release'),
+    'task_ids', jsonb_build_array(t.ref('published')::jsonb->'task_id')))$$)
+from generate_series(1, 8);
 select t.act('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   t.ref('matrix')::jsonb)$$);
 select t.is('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
   jsonb_build_object('request_id',gen_random_uuid()))#>>'{trial,release_id}'$$,
-  t.ref('matrix')::jsonb->>'release_id', 'claims can look past a full unavailable 100-trial plan');
+  t.ref('matrix')::jsonb->>'release_id', 'claims look past multiple unavailable plans');
 select t.is('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
   t.ref('old-plan')::jsonb)->>'status'$$, 'queued', 'skipped work stays queued without consuming any deadline');
 rollback to savepoint stale_release;
@@ -84,6 +214,12 @@ select t.is_json('ainigma_range_api', $$select private.range_evaluation_create(t
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   jsonb_set(t.ref('matrix')::jsonb, '{configurations,1,timeout_seconds}', '1'))$$,
   'PT409', 'request_conflict', 'a queue retry cannot change a timeout');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
+  t.ref('matrix')::jsonb || '{"max_parallel_challenges":1,"max_parallel_repetitions":1}')$$, t.ref('plan-id')::jsonb,
+  'explicit defaults replay a request with omitted limits');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_replay(t.ref('staff-session'),
+  t.ref('matrix')::jsonb || '{"max_parallel_repetitions":1.0}')$$, 'PT409', 'request_conflict',
+  'only a valid integer default is equivalent to an omitted limit');
 savepoint disabled;
 select t.act('ainigma_range_api', $$select private.range_disable_agent(t.ref('staff-session'),
   jsonb_build_object('agent_id',t.ref('matrix')::jsonb->'agent_id'))$$);
@@ -126,6 +262,7 @@ select t.denied('ainigma_range_api', $$select private.range_evaluation_cancel(
   t.ref('emptyParticipant-session'), t.ref('plan-id')::jsonb)$$,
   'PT404', 'evaluation_not_found', 'other operators cannot cancel a plan by ID');
 select extensions.ok((select plan->>'status' = 'queued' and jsonb_array_length(plan->'trials') = 6
+  and plan @> '{"max_parallel_challenges":1,"max_parallel_repetitions":1}'::jsonb
   and plan->'configurations' = t.ref('matrix')::jsonb->'configurations'
   and plan#>'{trials,0}' @> '{"configuration_index":0,"task_key":"other-answer","repetition":1,"max_points":55,
     "status":"queued","run_id":null,"elapsed_ms":null,"points":null}'::jsonb
@@ -160,7 +297,7 @@ select extensions.ok((select deadline_at - started_at = interval '45 seconds'
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
   t.ref('claim')::jsonb)$$, t.ref('claimed')::jsonb, 'a lost claim response is recoverable without a second run');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
-  jsonb_build_object('request_id',gen_random_uuid()))$$, '{"trial":null}', 'only one evaluation trial can be live');
+  jsonb_build_object('request_id',gen_random_uuid()))$$, '{"trial":null}', 'a plan defaults to one live trial');
 select t.remember('inference', jsonb_build_object('run_id',t.id('trial-run'),'owner_id', t.user_id('staff'))::text);
 select t.remember('other-key', t.value('ainigma_range_api',
   $$select private.range_issue_key(t.ref('staff-session'),

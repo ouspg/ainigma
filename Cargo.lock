@@ -86,6 +86,7 @@ dependencies = [
  "base16ct",
  "base64 0.23.1",
  "getrandom 0.4.4",
+ "hmac",
  "hyper",
  "hyper-util",
  "jsonwebtoken",

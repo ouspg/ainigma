@@ -16,6 +16,8 @@ alter table private.range_agents enable row level security, force row level secu
 create policy range_agents_function_access on private.range_agents for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_keys enable row level security, force row level security;
 create policy range_keys_function_access on private.range_keys for all to ainigma_function_owner using (true) with check (true);
+alter table private.range_runner_leases enable row level security, force row level security;
+create policy range_runner_leases_function_access on private.range_runner_leases for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_runs enable row level security, force row level security;
 create policy range_runs_function_access on private.range_runs for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_operator_starts enable row level security, force row level security;
@@ -42,8 +44,6 @@ alter table private.range_provider_secrets enable row level security, force row 
 create policy range_provider_secrets_function_access on private.range_provider_secrets for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_compatible_endpoints enable row level security, force row level security;
 create policy range_compatible_endpoints_function_access on private.range_compatible_endpoints for all to ainigma_function_owner using (true) with check (true);
-alter table private.range_runner_leases enable row level security, force row level security;
-create policy range_runner_leases_function_access on private.range_runner_leases for all to ainigma_function_owner using (true) with check (true);
 
 revoke all on
   private.range_operators,
@@ -51,6 +51,7 @@ revoke all on
   private.range_releases,
   private.range_agents,
   private.range_keys,
+  private.range_runner_leases,
   private.range_runs,
   private.range_operator_starts,
   private.range_snapshots,
@@ -64,7 +65,6 @@ revoke all on
   private.range_provider_owners,
   private.range_provider_secrets,
   private.range_compatible_endpoints,
-  private.range_runner_leases,
   private.range_verified_sessions,
   private.range_current_inventories,
   private.range_builder_git_sources
@@ -116,6 +116,9 @@ alter function private.range_record_snapshot(uuid, jsonb, boolean) owner to aini
 alter function private.range_finish(private.range_runs, text, uuid) owner to ainigma_function_owner;
 alter function private.range_cancel(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_expire() owner to ainigma_function_owner;
+alter function private.range_evaluation_policy() owner to ainigma_function_owner;
+alter function private.range_agent_has_capacity(uuid) owner to ainigma_function_owner;
+alter function private.range_task_blocker(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_begin_run(uuid, private.range_releases, private.range_manifests, jsonb, integer) owner to ainigma_function_owner;
 alter function private.range_operator_start(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_mutate(text, jsonb, text) owner to ainigma_function_owner;
@@ -138,6 +141,7 @@ alter function private.range_agent_detail(text, jsonb) owner to ainigma_function
 alter function private.range_release_history(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evidence(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_key_can_access_run(uuid, uuid) owner to ainigma_function_owner;
+alter function private.range_evaluation_fingerprint(jsonb) owner to ainigma_function_owner;
 alter function private.range_find_evaluation(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_replay(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_create(text, jsonb) owner to ainigma_function_owner;
@@ -149,6 +153,9 @@ alter function private.range_evaluation_cancel(text, jsonb) owner to ainigma_fun
 alter function private.range_evaluation_delete(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_live_trial(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_evaluation_inference(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_ready_trials(uuid, bigint) owner to ainigma_function_owner;
+alter function private.range_start_trial(uuid) owner to ainigma_function_owner;
+alter function private.range_assign_trial(private.range_evaluation_trials, uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_evaluation_claim(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_require_provider_owner(uuid) owner to ainigma_function_owner;
 alter function private.range_provider_id(uuid, text) owner to ainigma_function_owner;
@@ -166,8 +173,10 @@ alter function private.range_compatible_list(uuid) owner to ainigma_function_own
 alter function private.range_compatible_tokens(jsonb, integer, text) owner to ainigma_function_owner;
 alter function private.range_compatible_save(uuid, jsonb, text, uuid) owner to ainigma_function_owner;
 alter function private.range_compatible_remove(uuid, text, uuid) owner to ainigma_function_owner;
-alter function private.range_runner_revoke_pending(timestamptz) owner to ainigma_function_owner;
+alter function private.range_runner_trial(private.range_runner_leases) owner to ainigma_function_owner;
+alter function private.range_runner_revoke(private.range_runner_leases) owner to ainigma_function_owner;
 alter function private.range_runner_cleanup() owner to ainigma_function_owner;
+alter function private.range_runner_expiry() owner to ainigma_function_owner;
 alter function private.range_runner_lease(jsonb) owner to ainigma_function_owner;
 alter function private.range_runner_heartbeat(jsonb) owner to ainigma_function_owner;
 alter function private.range_runner_release(jsonb) owner to ainigma_function_owner;
@@ -218,6 +227,9 @@ revoke all on function
   private.range_finish(private.range_runs, text, uuid),
   private.range_cancel(text, jsonb),
   private.range_expire(),
+  private.range_evaluation_policy(),
+  private.range_agent_has_capacity(uuid),
+  private.range_task_blocker(uuid, uuid),
   private.range_begin_run(uuid, private.range_releases, private.range_manifests, jsonb, integer),
   private.range_operator_start(text, jsonb),
   private.range_mutate(text, jsonb, text),
@@ -240,6 +252,7 @@ revoke all on function
   private.range_release_history(text, jsonb),
   private.range_evidence(text, jsonb),
   private.range_key_can_access_run(uuid, uuid),
+  private.range_evaluation_fingerprint(jsonb),
   private.range_find_evaluation(private.range_operators, jsonb),
   private.range_evaluation_replay(text, jsonb),
   private.range_evaluation_create(text, jsonb),
@@ -251,6 +264,9 @@ revoke all on function
   private.range_evaluation_delete(text, jsonb),
   private.range_live_trial(uuid, uuid),
   private.range_evaluation_inference(text, jsonb),
+  private.range_ready_trials(uuid, bigint),
+  private.range_start_trial(uuid),
+  private.range_assign_trial(private.range_evaluation_trials, uuid, uuid),
   private.range_evaluation_claim(text, jsonb),
   private.range_require_provider_owner(uuid),
   private.range_provider_id(uuid, text),
@@ -269,8 +285,10 @@ revoke all on function
   private.range_compatible_tokens(jsonb, integer, text),
   private.range_compatible_save(uuid, jsonb, text, uuid),
   private.range_compatible_remove(uuid, text, uuid),
-  private.range_runner_revoke_pending(timestamptz),
+  private.range_runner_trial(private.range_runner_leases),
+  private.range_runner_revoke(private.range_runner_leases),
   private.range_runner_cleanup(),
+  private.range_runner_expiry(),
   private.range_runner_lease(jsonb),
   private.range_runner_heartbeat(jsonb),
   private.range_runner_release(jsonb)

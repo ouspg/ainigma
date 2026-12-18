@@ -14,7 +14,7 @@ export const ingressTicketSchema = z
     (value) => Buffer.from(value.slice(5), "base64url").toString("base64url") === value.slice(5),
   )
   .brand<"IngressTicket">();
-const agentKey = z
+export const agentKeySchema = z
   .string()
   .regex(/^ra_[0-9a-f]{64}$/)
   .brand<"AgentKey">();
@@ -22,7 +22,7 @@ export const assignmentSchema = z
   .strictObject({
     release_id: id.brand<"ReleaseId">(),
     task_id: id.brand<"TaskId">(),
-    key: agentKey,
+    key: agentKeySchema,
     claimed: z
       .strictObject({
         run_id: id,
@@ -192,7 +192,7 @@ async function dispatch(
 }
 
 export function agentSession(key: string) {
-  if (!agentKey.safeParse(key).success) throw new EvaluationError("Invalid agent key");
+  if (!agentKeySchema.safeParse(key).success) throw new EvaluationError("Invalid agent key");
   // Stay on the configured loopback API. A trial never supplies a destination.
   const port = process.env["RANGE_AGENT_API_PORT"] ?? "55400";
   if (port !== "55400" && port !== "55411") throw new EvaluationError("Invalid range API port");

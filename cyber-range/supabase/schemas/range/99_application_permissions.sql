@@ -50,6 +50,7 @@ grant execute on function
   private.range_issue_key(text, jsonb),
   private.range_revoke_key(text, jsonb),
   private.range_operator_start(text, jsonb),
+  private.range_evaluation_policy(),
   private.range_evaluation_create(text, jsonb),
   private.range_evaluation_replay(text, jsonb),
   private.range_evaluation_list(text, jsonb),

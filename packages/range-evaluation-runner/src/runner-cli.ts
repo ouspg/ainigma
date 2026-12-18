@@ -7,9 +7,10 @@ import { z } from "zod";
 import { createCustomHarnessAdapter } from "./adapters/custom.ts";
 import { runClaimLoop } from "./loop.ts";
 import { resolveProxyBinary, type ProxyOptions, type ProxyRouteRule } from "./proxy.ts";
-import { runRunnerService } from "./service.ts";
+import { maxRunnerConcurrency, runnerConcurrency, runRunnerService } from "./service.ts";
 import {
   defaultAdapters,
+  runAssignedTrial,
   runStandalone,
   type HarnessLauncher,
   type StandalonePodmanOptions,
@@ -25,7 +26,7 @@ interface Arguments {
   noProxy?: boolean;
   podman?: StandalonePodmanOptions;
   watch: boolean;
-  service: boolean;
+  service?: { concurrency: number };
   pollIntervalMs: number;
 }
 
@@ -35,6 +36,7 @@ Environment:
   RANGE_AGENT_KEY          Agent key issued by an operator (required unless --service)
   RANGE_RUNNER_TOKEN       64-hex trusted runner token (required with --service)
   RANGE_RUNNER_API_PORT    Loopback range API port for --service (default RANGE_AGENT_API_PORT)
+  RANGE_RUNNER_CONCURRENCY Simultaneous --service trials per process (1-${maxRunnerConcurrency}, default 1)
   RANGE_AGENT_API_PORT     Loopback range API port, 55400 or 55411 (default 55400)
   RANGE_GATEWAY_CERT       Optional CA certificate path for the local target gateway
   RANGE_PROXY_BIN          Optional path to ainigma-range-proxy (auto-detected when installed)
@@ -222,11 +224,13 @@ function parseArguments(argv: readonly string[]): Arguments | "help" {
       harnesses,
       probe,
       watch: false,
-      service: false,
       pollIntervalMs,
     };
   if (service && watch) throw new Error("Conflicting runner modes");
   if (service && explicitClaimRequest) throw new Error("Invalid service claim option");
+  const concurrency = service ? runnerConcurrency(process.env["RANGE_RUNNER_CONCURRENCY"]) : 1;
+  if (concurrency > 1 && !podmanEnabled && proxyListen && !proxyListen.endsWith(":0"))
+    throw new Error("Parallel runner slots require an ephemeral host proxy port");
   if (noProxy && (proxyBin || proxyListen || providers.length || external.length))
     throw new Error("Conflicting proxy options");
   if (noProxy && podmanEnabled) throw new Error("Podman harness execution requires the proxy");
@@ -259,7 +263,7 @@ function parseArguments(argv: readonly string[]): Arguments | "help" {
     explicitClaimRequest,
     harnesses,
     watch,
-    service,
+    ...(service ? { service: { concurrency } } : {}),
     pollIntervalMs,
     ...(caFile === undefined ? {} : { ca: readFileSync(caFile) }),
     ...(proxy === undefined ? {} : { proxy }),
@@ -332,15 +336,15 @@ if (import.meta.main) {
       if (parsed.service) {
         await runRunnerService({
           token: token!,
+          concurrency: parsed.service.concurrency,
           intervalMs: parsed.pollIntervalMs,
           signal: controller.signal,
-          run: (key, signal) => runStandalone({ ...base, key, requestId: randomUUID() }, signal),
+          run: (key, trial, signal) => runAssignedTrial({ ...base, key }, trial, signal),
           onResult: (result) => {
             process.stdout.write(JSON.stringify(result) + "\n");
           },
-          onError: () => {
-            if (!controller.signal.aborted)
-              process.stderr.write("Evaluation runner iteration failed\n");
+          onError: (stage) => {
+            process.stderr.write(`Evaluation runner ${stage} failed\n`);
           },
         });
       } else if (parsed.watch) {

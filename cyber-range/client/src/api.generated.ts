@@ -261,6 +261,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/evaluations/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current admission limits and configured runner capacity for evaluation plans. */
+        get: operations["evaluation_policy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/evaluations/{evaluation_id}": {
         parameters: {
             query?: never;
@@ -454,7 +471,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Lease one queued evaluation agent to the authenticated trusted runner. */
+        /** Claim a trial atomically. Reuse the same request UUID after a lost response. */
         post: operations["runner_lease"];
         delete?: never;
         options?: never;
@@ -1179,6 +1196,8 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             evaluation_id: string;
+            max_parallel_challenges: components["schemas"]["PolicyLimit"];
+            max_parallel_repetitions: components["schemas"]["PolicyLimit"];
             /** Format: uuid */
             release_id: string;
             status: components["schemas"]["EvaluationStatus"];
@@ -1200,10 +1219,31 @@ export interface components {
             /** Format: uuid */
             next_after: string | null;
         };
+        EvaluationPolicy: {
+            /** @description Per-agent capacity shared by ordinary runs and evaluation trials. */
+            max_active_runs: components["schemas"]["PolicyLimit"];
+            max_configurations: components["schemas"]["PolicyLimit"];
+            max_iteration_limit: components["schemas"]["PolicyLimit"];
+            max_repetitions: components["schemas"]["PolicyLimit"];
+            max_tasks: components["schemas"]["PolicyLimit"];
+            max_trials: components["schemas"]["PolicyLimit"];
+            /** @description Configured concurrent trial slots across all managed runners. */
+            readonly runner_slots: components["schemas"]["PolicyLimit"];
+        };
         EvaluationRequest: {
             /** Format: uuid */
             agent_id: string;
             configurations: components["schemas"]["EvaluationConfiguration"][];
+            /**
+             * Format: int32
+             * @description Distinct challenges that may run together in this plan. Defaults to one.
+             */
+            max_parallel_challenges?: number;
+            /**
+             * Format: int32
+             * @description Concurrent repetitions of one configuration per challenge. Defaults to one.
+             */
+            max_parallel_repetitions?: number;
             /** Format: uuid */
             release_id: string;
             /** Format: uuid */
@@ -1221,6 +1261,8 @@ export interface components {
             evaluation_id: string;
             /** Format: int32 */
             finished_count: number;
+            max_parallel_challenges: components["schemas"]["PolicyLimit"];
+            max_parallel_repetitions: components["schemas"]["PolicyLimit"];
             /** Format: uuid */
             release_id: string;
             status: components["schemas"]["EvaluationStatus"];
@@ -1411,6 +1453,8 @@ export interface components {
         };
         /** @enum {string} */
         Outcome: "completed" | "cancelled";
+        /** Format: int64 */
+        PolicyLimit: number;
         Provisioned: {
             /** Format: uuid */
             generation_id: string;
@@ -1648,6 +1692,7 @@ export interface components {
             expires_at: string;
             /** Format: uuid */
             lease_id: string;
+            trial: components["schemas"]["AssignedTrial"];
         };
         RunnerLeaseRequest: {
             /** Format: uuid */
@@ -3872,6 +3917,116 @@ export interface operations {
             };
         };
     };
+    evaluation_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationPolicy"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
     evaluation_detail: {
         parameters: {
             query?: never;
@@ -5125,7 +5280,9 @@ export interface operations {
     runner_lease: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-runner-request-id": string;
+            };
             path?: never;
             cookie?: never;
         };

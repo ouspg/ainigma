@@ -1,12 +1,16 @@
+import { createRangeClient } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
 import { evaluationGroups } from "./evaluation-history.ts";
 import {
   configurationDescription,
+  evaluationTrialCapacity,
+  parallelismPolicyIssue,
   plannedConfigurations,
   sameConfiguration,
   snapshotConfiguration,
   trialCount,
   type Configuration,
+  type EvaluationPolicy,
   type HarnessTool,
 } from "./evaluation-plan.ts";
 
@@ -30,10 +34,92 @@ const first: Configuration = {
   timeout_seconds: 300,
 };
 const second: Configuration = { ...first, effort: "high", repetitions: 3 };
+const policy: EvaluationPolicy = {
+  max_configurations: 4,
+  max_tasks: 12,
+  max_repetitions: 5,
+  max_iteration_limit: 250,
+  max_trials: 30,
+  max_active_runs: 3,
+  runner_slots: 4,
+};
+
+describe("evaluation policy", () => {
+  it("rejects missing and malformed server limits through the range client", async () => {
+    const api = createRangeClient("http://localhost");
+    const read = (body: unknown) =>
+      api.GET("/v1/evaluations/policy", { fetch: async () => Response.json(body) });
+    await expect(read(policy)).resolves.toMatchObject({ data: policy });
+    const largestPool = { ...policy, runner_slots: 2 ** 32 - 1 };
+    await expect(read(largestPool)).resolves.toMatchObject({ data: largestPool });
+    await expect(read(null)).rejects.toThrow("Invalid range response");
+    for (const key of Object.keys(policy) as (keyof EvaluationPolicy)[]) {
+      const partial: Partial<EvaluationPolicy> = { ...policy };
+      delete partial[key];
+      await expect(read(partial)).rejects.toThrow("Invalid range response");
+      for (const value of ["2", 0, -1, 1.5, 2 ** 32]) {
+        await expect(read({ ...policy, [key]: value })).rejects.toThrow("Invalid range response");
+      }
+    }
+  });
+
+  it("requires whole positive values for both parallel limits", () => {
+    const maximum = policy.max_active_runs;
+    expect(parallelismPolicyIssue(policy, 1, 1)).toBe("");
+    expect(parallelismPolicyIssue(policy, maximum, 1)).toBe("");
+    expect(parallelismPolicyIssue(policy, 1, maximum)).toBe("");
+    for (const invalid of [NaN, -1, 0, 1.5, maximum + 1]) {
+      expect(parallelismPolicyIssue(policy, invalid, 1)).toContain("parallel challenges");
+      expect(parallelismPolicyIssue(policy, 1, invalid)).toContain(
+        "parallel repetitions per challenge",
+      );
+    }
+  });
+
+  it.each([
+    { runner_slots: 4, max_active_runs: 6 },
+    { runner_slots: 6, max_active_runs: 4 },
+  ])(
+    "limits combined parallelism with $runner_slots runner slots and a per-agent limit of $max_active_runs",
+    (limits) => {
+      const limitedPolicy = { ...policy, ...limits };
+      expect(evaluationTrialCapacity(limitedPolicy)).toBe(4);
+      expect(parallelismPolicyIssue(limitedPolicy, 2, 2)).toBe("");
+      expect(parallelismPolicyIssue(limitedPolicy, 2, 3)).toContain("4 trial slots");
+      expect(parallelismPolicyIssue(limitedPolicy, 3, 2)).toContain("4 trial slots");
+    },
+  );
+
+  it.each([
+    { runner_slots: 1, max_active_runs: 3 },
+    { runner_slots: 3, max_active_runs: 1 },
+  ])(
+    "permits only serial trials with $runner_slots runner slots and a per-agent limit of $max_active_runs",
+    (limits) => {
+      const limitedPolicy = { ...policy, ...limits };
+      expect(evaluationTrialCapacity(limitedPolicy)).toBe(1);
+      expect(parallelismPolicyIssue(limitedPolicy, 1, 1)).toBe("");
+      expect(parallelismPolicyIssue(limitedPolicy, 2, 1)).toContain("parallel challenges");
+      expect(parallelismPolicyIssue(limitedPolicy, 1, 2)).toContain(
+        "parallel repetitions per challenge",
+      );
+    },
+  );
+
+  it("rejects parallelism when trial capacity is unavailable", () => {
+    for (const limit of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      for (const key of ["runner_slots", "max_active_runs"]) {
+        const invalidPolicy = { ...policy, [key]: limit };
+        expect(evaluationTrialCapacity(invalidPolicy)).toBeUndefined();
+        expect(parallelismPolicyIssue(invalidPolicy, 1, 1)).toContain("capacity is unavailable");
+      }
+    }
+  });
+});
 
 describe("evaluation plan", () => {
   it("uses the current configuration when starting a single-setting plan", () => {
-    const current = snapshotConfiguration(settings, 2, 300, 3600);
+    const current = snapshotConfiguration(settings, policy, 2, 300, 3600);
     expect(current).toEqual(first);
     expect(current).not.toHaveProperty("effort");
     expect(plannedConfigurations([], current)).toEqual([first]);
@@ -48,30 +134,34 @@ describe("evaluation plan", () => {
   });
 
   it("requires complete settings and integral limits within the pinned release", () => {
-    expect(snapshotConfiguration({ ...settings, harness: undefined }, 1, 60, 300)).toBeUndefined();
     expect(
-      snapshotConfiguration({ ...settings, tool_calling: undefined }, 1, 60, 300),
+      snapshotConfiguration({ ...settings, harness: undefined }, policy, 1, 60, 300),
     ).toBeUndefined();
-    expect(snapshotConfiguration({ ...settings, tools: [] }, 1, 60, 300)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 0, 60, 300)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 21, 60, 300)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 1, 60.5, 300)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 1, 301, 300)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 1, 60, 300, 0)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 1, 60, 300, 1000001)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 1, 60, 300, 1.5)).toBeUndefined();
-    expect(snapshotConfiguration(settings, 20, 1, 300)).toMatchObject({
-      repetitions: 20,
+    expect(
+      snapshotConfiguration({ ...settings, tool_calling: undefined }, policy, 1, 60, 300),
+    ).toBeUndefined();
+    expect(snapshotConfiguration({ ...settings, tools: [] }, policy, 1, 60, 300)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 0, 60, 300)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 6, 60, 300)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 1, 60.5, 300)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 1, 301, 300)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 1, 60, 300, 0)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 1, 60, 300, 251)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 1, 60, 300, 1.5)).toBeUndefined();
+    expect(snapshotConfiguration(settings, policy, 5, 1, 300)).toMatchObject({
+      repetitions: 5,
       timeout_seconds: 1,
     });
-    expect(snapshotConfiguration(settings, 20, 1, 300, 50)).toMatchObject({
-      repetitions: 20,
+    expect(snapshotConfiguration(settings, policy, 5, 1, 300, 250)).toMatchObject({
+      repetitions: 5,
       timeout_seconds: 1,
-      iteration_limit: 50,
+      iteration_limit: 250,
       show_time_remaining: true,
       show_stage_count: true,
     });
-    expect(snapshotConfiguration(settings, 1, 60, 300, undefined, false, false)).toMatchObject({
+    expect(
+      snapshotConfiguration(settings, policy, 1, 60, 300, undefined, false, false),
+    ).toMatchObject({
       show_time_remaining: false,
       show_stage_count: false,
     });
@@ -132,6 +222,8 @@ describe("evaluation results", () => {
       agent_id: "agent",
       created_at: "2026-01-02T00:00:00Z",
       status: "running",
+      max_parallel_challenges: 2,
+      max_parallel_repetitions: 2,
       configurations: [first, second],
       trials: [
         { ...trial, repetition: 2, run_id: null, status: "queued", points: null, elapsed_ms: null },

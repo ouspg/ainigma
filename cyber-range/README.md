@@ -7,21 +7,22 @@ The operator console signs in through the [Rust API](../crates/ainigma-range-api
 Use the Linux range development shell. It provides rootless Podman, podman-compose, Bubblewrap, Chromium and Playwright. See the [shared development stack](../infra/dev/README.md) for the range API and workers.
 
 ```sh
-nix develop .#range -c vp install --frozen-lockfile
-infra/dev/bin/ainigma dev test e2e
-nix develop .#range -c vp run range:supabase:test:workers
-nix develop .#range -c vp run range:test:registration # opt-in registration suite
+./ainigma dev install
+./ainigma dev run range:e2e
+./ainigma dev run range:test:stack parallel # just the concurrent claim and cancellation test
+./ainigma dev run range:supabase:test:workers
+./ainigma dev run range:test:registration # opt-in registration suite
 ```
 
 The [test catalog](tests/challenges/) uses no challenge repository, solution or LLM. [Preparation](tests/challenges/prepare.sh) packages two TOML tracks with the same static HTTP image recipe. A shared task key and different receipt formats test release routing; single and weighted stages test scoring; variant markers test build parameters through browser ingress. Only the builder supplies answers. The target ignores deadlines so expiry must come from the runtime. The suites publish these packages and request targets through the real API and workers in a disposable project.
 
-The end-to-end test needs free ports 58320–58329 for Supabase, 55400 for the API, 55401 for the HTTPS gateway and 31338 for ingress. Keep the test's worker and database available until cleanup completes. It runs one fixture at a time and retains shared compiler caches.
+The end-to-end test needs free ports 58320–58329 for Supabase, 55400 for the API, 55410 for the console, 55401 for the HTTPS gateway and 31338 for ingress. Keep the test's worker and database available until cleanup completes. It runs one fixture at a time and retains shared compiler caches.
 
 Run the database suites separately on freshly migrated local projects before registering development workers. Each command uses a temporary rootless Podman socket for the Supabase CLI.
 
 ```sh
-nix develop .#range -c bash infra/dev/podman.sh vp run range:supabase:test
-nix develop .#range -c bash infra/dev/podman.sh vp run supabase:test
+./ainigma dev test range-db
+./ainigma dev test db
 ```
 
 ## Registration and execution
@@ -49,6 +50,14 @@ Your provider receives the message you send, up to four previous exchanges, the 
 ## Managing agents and reading results
 
 Use **Models & harnesses** to connect a subscription or an [OpenAI-compatible endpoint](../crates/ainigma-range-api/compatible.md) and review the catalog. The [credential storage policy](docs/specs/platform-backend.md#45-external-credential-storage) covers subscription tokens, provider keys and service passwords in Supabase Vault. **Releases** shows the pinned challenge versions and changes for each publication.
+
+Each runner process has one slot by default. Set `RANGE_RUNNER_CONCURRENCY` to 1–8 to control how many trials it can execute at once. For example, `RANGE_RUNNER_CONCURRENCY=4 ./ainigma dev start range` configures both the local runner and the API on the next local startup. For a separately deployed API, set `RANGE_RUNNER_SLOTS` to the sum of the configured slots across all its runners. It defaults to one. Update it when scaling the pool.
+
+Both concurrency controls default to one. **Maximum parallel challenges** limits how many distinct challenges can run at once. **Maximum parallel repetitions per challenge** limits simultaneous attempts for each challenge. Different configurations of one challenge run sequentially.
+
+The console limits the product of these two settings to the smaller of the configured slot count and the per-agent limit of four active runs. With one slot, both controls stay at one. You can still select multiple challenges and repeat them sequentially. With four slots, two challenges can each run two repetitions at once. Other evaluations share the runner slots, and ordinary runs count toward the agent limit, so actual concurrency can be lower.
+
+Upgrade the Range database, API, runner and web client together while idle. The runner lease protocol now returns an assigned trial and requires a request UUID.
 
 In **Evaluations**, choose a release, agent and challenges. Set a model, compatible harness, thinking level, repetition count and timeout. To compare several configurations, add each to the plan before selecting **Start evaluation**. The trusted range host runner claims queued trials automatically and executes them through the isolated proxy and harness pipeline; each timer starts when its trial is claimed. The evaluation detail follows active work and shows sanitized stream and telemetry for every trial that has started, including multiple configurations. Trace and activity history is paginated and retained without a fixed event budget; a finished or cancelled evaluation can be deleted together with its runs and recorded telemetry. The [standalone runner](../packages/range-evaluation-runner/README.md#run-a-queued-evaluation) remains available for a separate trusted host. If a launch response is lost, retry the same request. Open a saved evaluation for per-challenge averages and links to each run.
 

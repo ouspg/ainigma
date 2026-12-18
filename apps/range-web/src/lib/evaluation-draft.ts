@@ -3,15 +3,15 @@ import type { Draft } from "./chat-draft.ts";
 import { controls, element, form, input, message, required, routeLink } from "./dom.ts";
 import {
   configurationDescription,
-  maxConfigurations,
-  maxIterationLimit,
-  maxRepetitions,
-  maxTrials,
+  configurationPolicyIssue,
+  evaluationTrialCapacity,
+  parallelismPolicyIssue,
   plannedConfigurations,
   sameConfiguration,
   snapshotConfiguration,
   trialCount,
   type Configuration,
+  type EvaluationPolicy,
 } from "./evaluation-plan.ts";
 import { count, limitTime } from "./format.ts";
 import { releaseLabel } from "./history.ts";
@@ -50,6 +50,9 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   const timeout = input("evaluation-timeout");
   const repetitions = input("evaluation-repetitions");
   const iterationLimit = input("evaluation-iteration-limit");
+  const parallelChallenges = input("evaluation-parallel-challenges");
+  const parallelRepetitions = input("evaluation-parallel-repetitions");
+  const parallelFields = [parallelChallenges, parallelRepetitions] as const;
   const showTimeRemaining = input("evaluation-show-time-remaining");
   const showStageCount = input("evaluation-show-stage-count");
   const add = required("evaluation-add", HTMLButtonElement);
@@ -59,8 +62,13 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   const moreAgents = required("evaluation-more-agents", HTMLButtonElement);
   const preview = element("evaluation-plan-preview");
   const configurationList = element("evaluation-configurations");
+  const parallelLimit = element("evaluation-parallel-limit");
+  const parallelHint = element("evaluation-parallel-hint");
+  const parallelMessage = element("evaluation-parallel-message");
   const releases = new Map<string, Release>();
   const configurations: Configuration[] = [];
+  let policy: EvaluationPolicy | undefined;
+  let policyLoad: AbortController | undefined;
   let releaseLoad: AbortController | undefined;
   let agentLoad: AbortController | undefined;
   let timeoutWasEdited = false;
@@ -77,20 +85,29 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
     const currentRelease = releases.get(release.value);
     const maxTimeout = currentRelease?.duration_seconds ?? 0;
     const settings = getDraft()?.settings;
-    const rawIterationLimit = iterationLimit.value.trim();
-    const iterationLimitValue = rawIterationLimit === "" ? undefined : Number(rawIterationLimit);
-    const current = snapshotConfiguration(
-      settings,
-      repetitions.valueAsNumber,
-      timeout.valueAsNumber,
-      maxTimeout,
-      iterationLimitValue,
-      showTimeRemaining.checked,
-      showStageCount.checked,
-    );
+    const iterationLimitValue =
+      iterationLimit.value || iterationLimit.validity.badInput
+        ? iterationLimit.valueAsNumber
+        : undefined;
+    const current =
+      policy &&
+      snapshotConfiguration(
+        settings,
+        policy,
+        repetitions.valueAsNumber,
+        timeout.valueAsNumber,
+        maxTimeout,
+        iterationLimitValue,
+        showTimeRemaining.checked,
+        showStageCount.checked,
+      );
     const planned = plannedConfigurations(configurations, current);
     const taskIds = selectedTasks();
     const total = trialCount(taskIds.length, planned);
+    const parallelism = {
+      max_parallel_challenges: parallelChallenges.valueAsNumber,
+      max_parallel_repetitions: parallelRepetitions.valueAsNumber,
+    };
     return {
       currentRelease,
       maxTimeout,
@@ -99,64 +116,90 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
       planned,
       taskIds,
       total,
-      iterationLimitInvalid:
-        rawIterationLimit !== "" &&
-        (iterationLimitValue === undefined ||
-          !Number.isInteger(iterationLimitValue) ||
-          iterationLimitValue < 1 ||
-          iterationLimitValue > maxIterationLimit),
+      iterationLimitValue,
+      parallelism,
+      parallelismIssue: policy
+        ? parallelismPolicyIssue(
+            policy,
+            parallelism.max_parallel_challenges,
+            parallelism.max_parallel_repetitions,
+          )
+        : "",
     };
   }
 
-  function planIssue({
-    currentRelease,
-    planned,
-    taskIds,
-    total,
-    maxTimeout,
-    settings,
-    iterationLimitInvalid,
-  }: ReturnType<typeof plan>) {
+  function planIssue(
+    policy: EvaluationPolicy,
+    {
+      currentRelease,
+      planned,
+      taskIds,
+      total,
+      maxTimeout,
+      settings,
+      iterationLimitValue,
+    }: ReturnType<typeof plan>,
+  ) {
     if (!currentRelease) return "Choose a published release.";
     if (!taskIds.length) return "Select at least one challenge.";
+    if (taskIds.length > policy.max_tasks)
+      return `Select up to ${count(policy.max_tasks)} challenges.`;
     if (!agent.value) return "Choose an enabled agent.";
     if (!planned.length) {
       if (!settings?.model || !settings.harness) return "Choose a model and harness.";
       if (!settings.tool_calling) return "Choose a tool calling mode.";
       if (!settings.tools?.length) return "Choose at least one harness tool.";
-      if (!repetitions.validity.valid)
-        return "Enter 1 to " + maxRepetitions + " whole repetitions per challenge.";
-      if (iterationLimitInvalid)
-        return (
-          "Enter a whole iteration limit from 1 to " +
-          count(maxIterationLimit) +
-          ", or leave it empty."
-        );
-      return "Enter a whole number of seconds within the release’s timeout limit.";
+      return (
+        configurationPolicyIssue(policy, repetitions.valueAsNumber, iterationLimitValue) ||
+        "Enter a whole number of seconds within the release’s timeout limit."
+      );
     }
+    if (planned.length > policy.max_configurations)
+      return `Reduce the plan to ${count(policy.max_configurations)} configurations.`;
     const catalog = getDraft();
     if (!catalog) return "Waiting for the model catalog.";
     if (planned.some((item) => !catalog.supports(item)))
       return "A saved model, harness, thinking level, tool calling mode or harness tool is unavailable. Reconnect the provider or remove that configuration.";
     if (planned.some((item) => item.timeout_seconds > maxTimeout))
       return "Remove configurations that exceed this release’s timeout limit and add them with a shorter timeout.";
-    if (total > maxTrials)
-      return (
-        "Reduce the number of challenges or repetitions to stay within the " +
-        maxTrials +
-        "-trial limit."
-      );
+    if (
+      planned.some((item) =>
+        configurationPolicyIssue(policy, item.repetitions, item.iteration_limit),
+      )
+    )
+      return "Remove configurations that exceed the current repetition or iteration limit and add them with lower values.";
+    if (total > policy.max_trials)
+      return `Reduce the number of challenges or repetitions to stay within the ${count(policy.max_trials)}-trial limit.`;
     return "";
+  }
+
+  function updateParallelismControls(issue: string) {
+    const capacity = policy && evaluationTrialCapacity(policy);
+    for (const field of parallelFields) {
+      const peer = field === parallelChallenges ? parallelRepetitions : parallelChallenges;
+      const limit = peer.valueAsNumber;
+      field.max =
+        capacity === undefined
+          ? ""
+          : String(
+              Number.isSafeInteger(limit) && limit >= 1 && limit <= capacity
+                ? Math.floor(capacity / limit)
+                : capacity,
+            );
+      field.ariaInvalid = field.willValidate && !field.validity.valid ? "true" : null;
+    }
+    if (parallelMessage.textContent !== issue) parallelMessage.textContent = issue;
   }
 
   function selectionChanged() {
     const proposed = plan();
     const { current } = proposed;
     const duplicate = current && configurations.some((item) => sameConfiguration(item, current));
-    const maxed = configurations.length >= maxConfigurations;
+    const maxConfigurations = policy?.max_configurations;
+    const maxed = maxConfigurations !== undefined && configurations.length >= maxConfigurations;
 
     fields.disabled = busy;
-    refresh.disabled = busy || !!releaseLoad || !!agentLoad;
+    refresh.disabled = busy || !!policyLoad || !!releaseLoad || !!agentLoad;
     release.disabled = !!releaseLoad || !releases.size;
     agent.disabled = !!agentLoad || agent.options.length <= 1;
     timeout.disabled = !proposed.currentRelease;
@@ -168,7 +211,7 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
       proposed.taskIds.length === taskNumber ? "Clear selection" : "Select all";
 
     element("evaluation-configuration-hint").textContent = maxed
-      ? "This plan includes the maximum of " + maxConfigurations + " configurations."
+      ? `The limit is ${count(maxConfigurations)} configurations per evaluation.`
       : duplicate
         ? "The current settings are already in the plan."
         : configurations.length
@@ -180,11 +223,13 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
         ? current.model + " · " + configurationDescription(current)
         : "";
 
-    const issue = planIssue(proposed);
+    updateParallelismControls(proposed.parallelismIssue);
+    const issue = policy ? planIssue(policy, proposed) : "";
     element("evaluation-plan-message").textContent = issue;
     element("evaluation-total").textContent =
       count(proposed.total) + (proposed.total === 1 ? " trial" : " trials") + " planned";
-    submit.disabled = !!issue || !!releaseLoad || !!agentLoad;
+    submit.disabled =
+      !policy || !!issue || !!proposed.parallelismIssue || !!releaseLoad || !!agentLoad;
   }
 
   function showConfigurations() {
@@ -256,6 +301,74 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
       tasks.append(row);
     }
     selectionChanged();
+  }
+
+  function setPolicy(next: EvaluationPolicy | undefined) {
+    policy = next;
+    repetitions.max = next ? String(next.max_repetitions) : "";
+    iterationLimit.max = next ? String(next.max_iteration_limit) : "";
+    repetitions.disabled = iterationLimit.disabled = !next;
+    const capacity = next && evaluationTrialCapacity(next);
+    for (const field of parallelFields) {
+      field.disabled = capacity === undefined;
+      field.readOnly = capacity === 1;
+      if (field.readOnly) field.value = "1";
+    }
+    if (!next || capacity === undefined) {
+      parallelLimit.textContent = "";
+      parallelHint.textContent = "";
+      return;
+    }
+    const runnerCapacity =
+      next.runner_slots === 1
+        ? "1 runner slot configured."
+        : `${count(next.runner_slots)} runner slots configured.`;
+    const agentCapacity =
+      capacity < next.runner_slots
+        ? ` This agent can run ${count(capacity)} ${capacity === 1 ? "trial" : "trials"} at a time.`
+        : "";
+    parallelLimit.textContent =
+      runnerCapacity +
+      agentCapacity +
+      (capacity === 1
+        ? " Both limits are fixed at 1."
+        : ` Parallel challenges × parallel repetitions must be ${count(capacity)} or less.`);
+    parallelHint.textContent =
+      capacity === 1
+        ? "You can select multiple challenges and repetitions. They run one at a time."
+        : "The runner starts distinct challenges first, then fills free slots with repetitions. Each challenge runs one configuration at a time. Evaluations share runner slots and agent capacity.";
+  }
+
+  async function loadPolicy() {
+    if (policyLoad) return;
+    const controller = new AbortController();
+    policyLoad = controller;
+    setPolicy(undefined);
+    selectionChanged();
+    message("evaluation-policy-message", "Loading evaluation limits…");
+    try {
+      const reply = await read(
+        (proof) => api.GET("/v1/evaluations/policy", proof),
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (!reply?.data || evaluationTrialCapacity(reply.data) === undefined)
+        throw new Error("Evaluation policy is unavailable");
+      setPolicy(reply.data);
+      message("evaluation-policy-message", "");
+    } catch {
+      if (!controller.signal.aborted)
+        message(
+          "evaluation-policy-message",
+          "Evaluation limits could not be loaded. Refresh options to retry.",
+          "error",
+        );
+    } finally {
+      if (policyLoad === controller) {
+        policyLoad = undefined;
+        selectionChanged();
+      }
+    }
   }
 
   async function loadReleases(after?: string) {
@@ -374,7 +487,7 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   }
 
   function open() {
-    selectionChanged();
+    void loadPolicy();
     if (!releases.size) void loadReleases();
     if (agent.options.length <= 1) void loadAgents();
   }
@@ -382,6 +495,10 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   function clear(reset = false) {
     if (releaseLoad) message("evaluation-release-message", "");
     if (agentLoad) message("evaluation-agent-message", "");
+    policyLoad?.abort();
+    policyLoad = undefined;
+    setPolicy(undefined);
+    message("evaluation-policy-message", "");
     releaseLoad?.abort();
     releaseLoad = undefined;
     agentLoad?.abort();
@@ -405,13 +522,15 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   }
 
   function request(): Omit<Request, "request_id"> | undefined {
+    if (busy || !policy || releaseLoad || agentLoad) return undefined;
     const proposed = plan();
-    if (busy || releaseLoad || agentLoad || planIssue(proposed)) return undefined;
+    if (proposed.parallelismIssue || planIssue(policy, proposed)) return undefined;
     return {
       release_id: release.value,
       agent_id: agent.value,
       task_ids: proposed.taskIds,
       configurations: proposed.planned.slice(),
+      ...proposed.parallelism,
     };
   }
 
@@ -421,6 +540,7 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   }
 
   refresh.addEventListener("click", () => {
+    void loadPolicy();
     void loadReleases();
     void loadAgents();
   });
@@ -439,14 +559,16 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
   });
   repetitions.addEventListener("input", selectionChanged);
   iterationLimit.addEventListener("input", selectionChanged);
+  for (const field of parallelFields) field.addEventListener("input", selectionChanged);
   showTimeRemaining.addEventListener("change", selectionChanged);
   showStageCount.addEventListener("change", selectionChanged);
   add.addEventListener("click", () => {
     const current = plan().current;
     if (
       busy ||
+      !policy ||
       !current ||
-      configurations.length >= maxConfigurations ||
+      configurations.length >= policy.max_configurations ||
       configurations.some((item) => sameConfiguration(item, current))
     )
       return;
@@ -456,6 +578,5 @@ export function setupEvaluationDraft(api: Client, read: Read, getDraft: () => Dr
     configurationList.querySelector<HTMLButtonElement>("li:last-child button")?.focus();
   });
 
-  repetitions.max = String(maxRepetitions);
   return { open, clear, request, setBusy, selectionChanged };
 }

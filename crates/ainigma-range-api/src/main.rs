@@ -37,6 +37,7 @@ struct App {
     catalog_access: connection::Access,
     compatible: compatible::Service,
     runner_token: Option<String>,
+    runner_slots: evaluation::PolicyLimit,
     maintenance_file: Option<PathBuf>,
     requests: Arc<Semaphore>,
 }
@@ -121,6 +122,7 @@ async fn main() -> Result<(), &'static str> {
     if !listen.ip().is_loopback() {
         return Err("RANGE_LISTEN must be a loopback address");
     }
+    let runner_slots = evaluation::runner_slots(env::var_os("RANGE_RUNNER_SLOTS").as_deref())?;
     let db = database().await?;
     let ui_origin = origin("RANGE_ORIGIN", "http://localhost:55400")?;
     let catalog_file = env::var_os("RANGE_CATALOG_FILE").map(PathBuf::from);
@@ -147,6 +149,7 @@ async fn main() -> Result<(), &'static str> {
         catalog_access,
         db,
         runner_token,
+        runner_slots,
         maintenance_file: maintenance_file()?,
         requests: Arc::new(Semaphore::new(32)),
     };

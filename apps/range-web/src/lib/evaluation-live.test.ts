@@ -70,6 +70,8 @@ function evaluation(overrides: Partial<Evaluation> = {}): Evaluation {
     release_id: id(102),
     created_at: capturedAt,
     status: "running",
+    max_parallel_challenges: 1,
+    max_parallel_repetitions: 1,
     configurations: [
       {
         provider: "compatible-fixture",
@@ -179,10 +181,18 @@ describe("live evaluation trace store", () => {
 });
 
 describe("live evaluation view", () => {
-  it("groups every started trial by configuration, task and repetition", () => {
+  it("groups overlapping trials by configuration, task and repetition with distinct traces", () => {
     const store = new EvaluationLiveStore();
     store.mergeStream(id(1), {
       events: [streamEvent(1, { kind: "assistant_message", text: "visible" })],
+      next_after: 1,
+    });
+    store.mergeStream(id(3), {
+      events: [streamEvent(1, { kind: "assistant_message", text: "other challenge" })],
+      next_after: 1,
+    });
+    store.mergeStream(id(4), {
+      events: [streamEvent(1, { kind: "assistant_message", text: "same challenge, second trial" })],
       next_after: 1,
     });
     store.mergeTelemetry(id(1), {
@@ -207,16 +217,20 @@ describe("live evaluation view", () => {
       next_after: 2,
     });
     const data = evaluation({
+      max_parallel_challenges: 2,
+      max_parallel_repetitions: 2,
       trials: [
-        trial(0, id(200), "beta", 2, null, "queued"),
+        trial(0, id(200), "beta", 2, id(4), "running"),
         trial(0, id(200), "beta", 1, id(1), "running"),
         trial(1, id(201), "alpha", 1, id(2), "completed"),
+        trial(1, id(202), "gamma", 1, id(3), "running"),
+        trial(1, id(203), "delta", 1, null, "queued"),
       ],
     });
     const view = liveEvaluationView(data, store);
-    expect(view.trial_count).toBe(2);
+    expect(view.trial_count).toBe(4);
     expect(view.configurations.map((group) => group.configuration_index)).toEqual([0, 1]);
-    expect(view.configurations[0]?.trials).toHaveLength(1);
+    expect(view.configurations[0]?.trials).toHaveLength(2);
     const active = view.configurations[0]!.trials[0]!;
     expect(active).toMatchObject({
       run_id: id(1),
@@ -232,6 +246,14 @@ describe("live evaluation view", () => {
     expect(active.telemetry.rows).toHaveLength(1);
     expect(active.telemetry.rows[0]).toMatchObject({ heading: "Inference request" });
     expect(active.stream.message).toContain("1 stream event");
+    const repetition = view.configurations[0]!.trials[1]!;
+    expect(repetition).toMatchObject({
+      run_id: id(4),
+      task_key: "beta",
+      repetition: 2,
+      status: "running",
+    });
+    expect(repetition.stream.rows).toMatchObject([{ text: "same challenge, second trial" }]);
     const terminal = view.configurations[1]!.trials[0]!;
     expect(terminal).toMatchObject({
       run_id: id(2),
@@ -242,6 +264,9 @@ describe("live evaluation view", () => {
     });
     expect(terminal.stream.message).toBe("Waiting for stream events…");
     expect(terminal.telemetry.message).toBe("Waiting for telemetry activity…");
+    const concurrent = view.configurations[1]!.trials[1]!;
+    expect(concurrent).toMatchObject({ run_id: id(3), task_key: "gamma", status: "running" });
+    expect(concurrent.stream.rows).toMatchObject([{ text: "other challenge" }]);
   });
 
   it("exposes recorded prompt, guidance and unredacted tool payloads in the trial trace", () => {
@@ -497,7 +522,7 @@ describe("live evaluation trace polling", () => {
     const trials = Array.from({ length: 6 }, (_, index) =>
       trial(0, id(300 + index), `task-${index}`, 1, id(index + 1), "running"),
     );
-    const data = evaluation({ trials });
+    const data = evaluation({ max_parallel_challenges: 6, trials });
     let active = 0;
     let maxActive = 0;
     const seen = new Map<string, number>();

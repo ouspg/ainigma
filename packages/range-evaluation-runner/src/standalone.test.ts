@@ -5,7 +5,7 @@ import { fakeProxy } from "./proxy-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { HarnessAdapter, PreparedHarness } from "./adapter.ts";
 import { TargetForwarder } from "./forwarder.ts";
-import { runStandalone } from "./standalone.ts";
+import { runAssignedTrial, runStandalone } from "./standalone.ts";
 
 describe("standalone runner adapter boundary", () => {
   type TelemetryPath = "/v1/stream" | "/v1/telemetry";
@@ -90,8 +90,9 @@ describe("standalone runner adapter boundary", () => {
     };
     const submissions: { snapshot?: Record<string, unknown> }[] = [];
     const closes: { outcome: string; reason?: string }[] = [];
+    const claims: unknown[] = [];
     let issuedTicket = false;
-    vi.stubGlobal("fetch", async (request: Request) => {
+    const handleRequest = async (request: Request) => {
       const url = new URL(request.url);
       if (url.origin !== "http://127.0.0.1:55400") throw new Error("Unexpected API origin");
       if (request.headers.get("authorization") !== `Bearer ${key}`)
@@ -101,6 +102,7 @@ describe("standalone runner adapter boundary", () => {
       const reply = (value: unknown) => Response.json(value);
       switch (url.pathname) {
         case "/v1/evaluations/claim":
+          claims.push(body);
           return reply({ trial });
         case `/v1/runs/${run_id}`:
           if (!ready)
@@ -150,9 +152,16 @@ describe("standalone runner adapter boundary", () => {
         default:
           throw new Error("Unexpected path " + url.pathname);
       }
-    });
+    };
+    vi.stubGlobal("fetch", handleRequest);
+    const sessions: { workspace: string; origin: string }[] = [];
     return {
       instance,
+      key,
+      handleRequest,
+      sessions,
+      claims,
+      trial,
       submissions,
       closes,
       run(
@@ -160,9 +169,11 @@ describe("standalone runner adapter boundary", () => {
         {
           signal = AbortSignal.timeout(5_000),
           proxy,
+          assigned = false,
         }: {
           signal?: AbortSignal;
           proxy?: string;
+          assigned?: boolean;
         } = {},
       ) {
         const adapter: HarnessAdapter = {
@@ -170,23 +181,61 @@ describe("standalone runner adapter boundary", () => {
           async probe() {
             return true;
           },
-          async prepare() {
+          async prepare({ workspace, targetBaseUrl }) {
+            sessions.push({ workspace, origin: targetBaseUrl.origin });
             return prepared;
           },
         };
-        return runStandalone(
-          {
-            key,
-            requestId: randomUUID(),
-            ca: Buffer.from("gateway-ca"),
-            proxy: proxy ? { binary: proxy } : false,
-            adapters: { "ainigma-acp-v2": adapter },
-          },
-          signal,
-        );
+        const options = {
+          key,
+          ca: Buffer.from("gateway-ca"),
+          proxy: proxy ? { binary: proxy } : (false as const),
+          adapters: { "ainigma-acp-v2": adapter },
+        };
+        return assigned
+          ? runAssignedTrial(options, trial, signal)
+          : runStandalone({ ...options, requestId: randomUUID() }, signal);
       },
     };
   }
+
+  it("executes simultaneous assignments with isolated keys, workspaces, forwarders and cancellation", async () => {
+    const first = mockRangeApi();
+    const second = mockRangeApi();
+    vi.stubGlobal("fetch", (request: Request) =>
+      request.headers.get("authorization") === `Bearer ${first.key}`
+        ? first.handleRequest(request)
+        : second.handleRequest(request),
+    );
+    const parent = new AbortController();
+    const ready = Promise.withResolvers<void>();
+    let running = 0;
+    const harness: PreparedHarness = {
+      async run(_brief, signal) {
+        if (++running === 2) {
+          parent.abort();
+          ready.resolve();
+        }
+        await ready.promise;
+        signal.throwIfAborted();
+        return candidate;
+      },
+    };
+    const outcomes = await Promise.allSettled([
+      first.run(harness, { assigned: true, signal: parent.signal }),
+      second.run(harness, { assigned: true }),
+    ]);
+    expect(outcomes).toMatchObject([
+      { status: "rejected", reason: new Error("Evaluation runner interrupted") },
+      { status: "fulfilled", value: { run_id: second.trial.run_id, outcome: "completed" } },
+    ]);
+    expect(first.sessions[0]?.workspace).not.toBe(second.sessions[0]?.workspace);
+    expect(first.sessions[0]?.origin).not.toBe(second.sessions[0]?.origin);
+    expect(first.claims).toEqual([]);
+    expect(second.claims).toEqual([]);
+    expect(first.closes).toMatchObject([{ outcome: "cancelled" }]);
+    expect(second.closes).toMatchObject([{ outcome: "completed" }]);
+  });
 
   async function verifyTelemetryDelivery({ rejectedPath }: { rejectedPath: TelemetryPath | null }) {
     const stream: unknown[] = [];

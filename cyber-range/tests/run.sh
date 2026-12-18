@@ -47,7 +47,12 @@ if [[ $1 == vault ]]; then
   timeout 90 node --test cyber-range/tests/{provider-vault,chat-ui}.test.mjs
   exit 0
 fi
-if [[ $1 == e2e ]]; then
+if [[ $1 == e2e || $1 == parallel ]]; then
+  RANGE_RUNNER_TOKEN=$(openssl rand -hex 32)
+  export RANGE_RUNNER_TOKEN
+  # Exercise both the single-slot console and a larger configured pool.
+  export RANGE_RUNNER_CONCURRENCY=1
+  if [[ $1 == parallel ]]; then export RANGE_RUNNER_CONCURRENCY=4; fi
   # The browser acceptance suite signs in through the operator console.
   export RANGE_ORIGIN=http://localhost:55410
   mkdir -m 700 "$AINIGMA_DEV_SUPABASE_DIR/catalog"
@@ -66,7 +71,9 @@ done
 case $1 in
   workers) timeout 300 node --test cyber-range/supabase/tests/workers.test.mjs ;;
   registration) timeout 90 node --test cyber-range/tests/registration/*.test.mjs ;;
-  e2e)
+  e2e|parallel)
+    timeout 90 node --test cyber-range/tests/parallel.test.mjs
+    if [[ $1 == parallel ]]; then exit 0; fi
     # Share loopback but give the HTTP client only public files and its account.
     mounts=()
     while read -r path; do

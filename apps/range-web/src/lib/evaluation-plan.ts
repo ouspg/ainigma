@@ -1,16 +1,58 @@
 import type { components } from "@ainigma/range-client";
 import type { Draft } from "./chat-draft.ts";
-import { limitTime } from "./format.ts";
+import { count, limitTime } from "./format.ts";
 
 export type Configuration = components["schemas"]["EvaluationConfiguration"];
+export type EvaluationPolicy = components["schemas"]["EvaluationPolicy"];
 export type ToolCallingMode = NonNullable<Configuration["tool_calling"]>;
 export type HarnessTool = NonNullable<Configuration["tools"]>[number];
 export const harnessTools: readonly HarnessTool[] = ["http", "shell"];
 export const defaultHarnessTools: readonly HarnessTool[] = ["http"];
-export const maxConfigurations = 8;
-export const maxRepetitions = 20;
-export const maxIterationLimit = 1000000;
-export const maxTrials = 100;
+
+function withinEvaluationLimit(value: number, maximum: number) {
+  return Number.isSafeInteger(value) && value >= 1 && value <= maximum;
+}
+
+export function evaluationTrialCapacity(policy: EvaluationPolicy) {
+  const { max_active_runs, runner_slots } = policy;
+  if (
+    !withinEvaluationLimit(max_active_runs, Number.MAX_SAFE_INTEGER) ||
+    !withinEvaluationLimit(runner_slots, Number.MAX_SAFE_INTEGER)
+  )
+    return undefined;
+  return Math.min(max_active_runs, runner_slots);
+}
+
+export function parallelismPolicyIssue(
+  policy: EvaluationPolicy,
+  parallelChallenges: number,
+  parallelRepetitions: number,
+) {
+  const maximum = evaluationTrialCapacity(policy);
+  if (maximum === undefined) return "Evaluation trial capacity is unavailable.";
+  if (!withinEvaluationLimit(parallelChallenges, maximum))
+    return `Enter a whole number from 1 to ${count(maximum)} for parallel challenges.`;
+  if (!withinEvaluationLimit(parallelRepetitions, maximum))
+    return `Enter a whole number from 1 to ${count(maximum)} for parallel repetitions per challenge.`;
+  if (parallelChallenges * parallelRepetitions > maximum)
+    return `${count(parallelChallenges)} × ${count(parallelRepetitions)} exceeds the limit of ${count(maximum)} trial slots. Reduce either value.`;
+  return "";
+}
+
+export function configurationPolicyIssue(
+  policy: EvaluationPolicy,
+  repetitions: number,
+  iterationLimit: number | undefined,
+) {
+  if (!withinEvaluationLimit(repetitions, policy.max_repetitions))
+    return `Enter a whole number from 1 to ${count(policy.max_repetitions)} for repetitions per challenge.`;
+  if (
+    iterationLimit !== undefined &&
+    !withinEvaluationLimit(iterationLimit, policy.max_iteration_limit)
+  )
+    return `Enter a whole iteration limit from 1 to ${count(policy.max_iteration_limit)}, or leave it empty.`;
+  return "";
+}
 
 export function toolCallingLabel(mode: ToolCallingMode) {
   switch (mode) {
@@ -51,6 +93,7 @@ export function validHarnessTools(tools: unknown): tools is readonly HarnessTool
 
 export function snapshotConfiguration(
   settings: Draft["settings"] | undefined,
+  policy: EvaluationPolicy,
   repetitions: number,
   timeout: number,
   maxTimeout: number,
@@ -65,16 +108,8 @@ export function snapshotConfiguration(
     !harness ||
     !tool_calling ||
     !validHarnessTools(tools) ||
-    !Number.isInteger(repetitions) ||
-    repetitions < 1 ||
-    repetitions > maxRepetitions ||
-    !Number.isInteger(timeout) ||
-    timeout < 1 ||
-    timeout > maxTimeout ||
-    (iterationLimit !== undefined &&
-      (!Number.isInteger(iterationLimit) ||
-        iterationLimit < 1 ||
-        iterationLimit > maxIterationLimit))
+    !withinEvaluationLimit(timeout, maxTimeout) ||
+    configurationPolicyIssue(policy, repetitions, iterationLimit)
   )
     return undefined;
   return {

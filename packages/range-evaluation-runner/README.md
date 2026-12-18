@@ -26,27 +26,31 @@ HTTP previews preserve the absolute URL and repeated query parameters up to 4096
 
 **Compatibility prototypes.** The older single-decision `Harness`/`TargetAdapter` helpers remain for the legacy fixture and report tests; they are not extension points for new challenges. See the [replacement and acceptance checklist](TODO.md).
 
-See the [range setup guide](../../cyber-range/README.md#run-the-local-fixture) for the disposable stack. Run the package checks from the repository root with `nix develop .#range -c vp run range:check-runner`.
+See the [range setup guide](../../cyber-range/README.md#run-the-local-fixture) for the disposable stack. Run the package checks from the repository root with `./ainigma dev check runner` and `./ainigma dev test runner`.
 
 ## Run a queued evaluation
 
-The operator queues a plan for an agent. A trusted runner host executes claims one at a time; use `--watch` to keep a runner daemon claiming queued trials from the console:
+The operator queues a plan for an agent. The development range stack starts a trusted runner with `--service`. Set `RANGE_RUNNER_CONCURRENCY` in the service environment to run up to eight trials per process. The default is one. Size this limit for the available harness, proxy, target and inference capacity. Each active trial uses its own short-lived key, workspace, proxy or forwarder, and Podman network when enabled. Concurrent host proxies require an ephemeral listen port such as the default `127.0.0.1:0`.
+
+Each free service slot sends a fresh UUID in `x-runner-request-id` to `/v1/runner/lease`. The API assigns the trial and grants its key together. If the reply is lost, the slot retries twice with the same UUID. An empty reply returns the slot to polling. A denied heartbeat or a missed lease expiry interrupts only that slot. On shutdown the service stops polling, interrupts active trials and waits for each slot to release its lease, including grants received during shutdown.
+
+One-shot and `--watch` runs use an operator-issued agent key and remain sequential. For example, to keep claiming queued trials from the console, run
 
 ```sh
 # Build the workspace (including the sidecar) through the dev CLI.
-ainigma dev build rust
+./ainigma dev build rust
 
 RANGE_AGENT_KEY=ra_... \
 RANGE_AGENT_API_PORT=55400 \
 RANGE_GATEWAY_CERT=/path/to/gateway-ca.pem \
-node packages/range-evaluation-runner/src/runner-cli.ts \
+./ainigma dev exec node packages/range-evaluation-runner/src/runner-cli.ts \
   --watch --poll-interval-ms 2000 \
   --harness-entry ainigma-acp-v2=/absolute/path/to/harness-entry.ts
 ```
 
 The runner auto-detects the built sidecar from the range shell, `RANGE_PROXY_BIN` or `ainigma-range-proxy` on `PATH`; pass `--proxy-bin <path>` to choose one explicitly. Add repeatable `--proxy-provider <host[:port][=mitm]>` and `--proxy-external <host[:port][=mitm]>` rules for allowed non-target destinations. Add `--podman` to execute the Node harness inside an isolated Podman container (the sidecar is also a container); `--podman-image`, `--podman-proxy-image`, `--podman-network` and `--podman-bin` tune images/network. The default container image is pinned to `node:24.22.3-bookworm-slim`.
 
-In one-shot mode, a `null` result means the API returned no work. Reuse the same `--claim-request` UUID after a lost response; in `--watch` mode it is used for the first claim and later claims use fresh UUIDs. The server orders tasks, repetitions and comparison configurations. The deadline starts at claim time and bounds provisioning and inference alongside shorter transport limits. A replay cannot start a second run. The development range stack starts the trusted runner host service automatically with short-lived runner leases; its evaluation detail follows active work and shows the recorded stream and telemetry for every started trial. Starting a separate runner daemon remains an explicit trusted-host action outside the managed development stack.
+In one-shot mode, a `null` result means the API returned no work. Reuse the same `--claim-request` UUID after a lost response. In `--watch` mode it is used for the first claim and later claims use fresh UUIDs. The server orders tasks, repetitions and comparison configurations. The deadline starts at claim time and bounds provisioning and inference alongside shorter transport limits. A replay cannot start a second run. The evaluation detail follows active work and shows the recorded stream and telemetry for every started trial.
 
 ## Models and harnesses
 

@@ -32,6 +32,19 @@ pub fn csrf(token: &str) -> String {
     format!("rc_{}", base16ct::lower::encode_string(&hash))
 }
 
+// A retry can recover the same short-lived credential on any replica.
+// Only its verifier is stored. The public request UUID alone grants no access.
+pub(crate) fn runner_key(token: &str, request_id: Uuid) -> Result<String, Error> {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).map_err(|_| Error::Internal)?;
+    mac.update(b"ainigma-range-runner-lease-v1:");
+    mac.update(request_id.as_bytes());
+    Ok(format!(
+        "ra_{}",
+        base16ct::lower::encode_string(&mac.finalize().into_bytes())
+    ))
+}
+
 const MAX_COOKIE: usize = 3800;
 
 fn token_value(value: &str) -> bool {
@@ -64,7 +77,7 @@ pub fn set_cookies(response: &mut Response, tokens: Option<&Tokens>) -> Result<(
     Ok(())
 }
 
-fn single<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Error> {
+pub(crate) fn single<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Error> {
     ainigma_range_api::single(headers, name).map_err(|_| Error::InvalidInput)
 }
 

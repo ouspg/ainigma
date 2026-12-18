@@ -99,6 +99,7 @@ fn app(permits: usize) -> App {
         catalog_access: Default::default(),
         compatible: Default::default(),
         runner_token: None,
+        runner_slots: crate::evaluation::runner_slots(None).unwrap(),
         maintenance_file: None,
         requests: Arc::new(Semaphore::new(permits)),
     }
@@ -174,6 +175,7 @@ async fn every_operation_enforces_and_documents_its_access_class() {
         ("post", "/v1/runs/assign", &operator_write),
         ("post", "/v1/evaluations", &operator_write),
         ("get", "/v1/evaluations", &operator_read),
+        ("get", "/v1/evaluations/policy", &operator_read),
         ("get", "/v1/evaluations/{evaluation_id}", &operator_read),
         ("post", "/v1/evaluations/cancel", &operator_write),
         ("post", "/v1/evaluations/delete", &operator_write),
@@ -320,7 +322,10 @@ async fn maintenance_denies_only_admission_and_reopens_without_a_restart() {
             json!({"request_id": id, "release_id": id, "agent_id": id, "task_id": id}),
         ),
         (agent("/v1/evaluations/claim"), json!({"request_id": id})),
-        (runner("/v1/runner/lease"), json!({})),
+        (
+            runner("/v1/runner/lease").header("x-runner-request-id", id.to_string()),
+            json!({}),
+        ),
     ] {
         rejected(input).await;
     }
@@ -372,7 +377,7 @@ async fn runner_operations_require_the_configured_runner_token() {
             json!({"lease_id": lease_id}).to_string()
         };
         let call = |authorization: Option<String>| {
-            let request = post(path);
+            let request = post(path).header("x-runner-request-id", lease_id.to_string());
             let request = match authorization {
                 Some(value) => request.header(header::AUTHORIZATION, value),
                 None => request,
@@ -416,6 +421,20 @@ async fn runner_operations_require_the_configured_runner_token() {
             StatusCode::FORBIDDEN,
             "{path} must reject cookie sessions"
         );
+    }
+    let id = lease_id.to_string();
+    for values in [vec![], vec!["invalid"], vec![id.as_str(), id.as_str()]] {
+        let mut request =
+            post("/v1/runner/lease").header(header::AUTHORIZATION, format!("Bearer {token}"));
+        for value in values {
+            request = request.header("x-runner-request-id", value);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
     let unconfigured = app(2);
     let router = routes::router(unconfigured, Router::new());

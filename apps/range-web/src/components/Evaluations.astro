@@ -13,6 +13,7 @@ import "../styles/evaluations.css";
         <h2 id="evaluation-plan-heading">New evaluation</h2>
         <button class="button secondary compact" id="evaluation-options-refresh" type="button">Refresh options</button>
       </div>
+      <p class="feedback" role="status" id="evaluation-policy-message"></p>
       <form id="evaluation-start" method="post" action="/" novalidate>
         <fieldset disabled>
           <div class="evaluation-options">
@@ -33,6 +34,21 @@ import "../styles/evaluations.css";
               <p class="feedback" role="status" id="evaluation-agent-message"></p>
             </div>
           </div>
+          <fieldset aria-label="Trial parallelism">
+            <p role="status" id="evaluation-parallel-limit"></p>
+            <div class="evaluation-options">
+              <div class="evaluation-field">
+                <label for="evaluation-parallel-challenges">Maximum parallel challenges</label>
+                <input type="number" id="evaluation-parallel-challenges" min="1" step="1" value="1" aria-describedby="evaluation-parallel-limit evaluation-parallel-message evaluation-parallel-hint" required disabled />
+              </div>
+              <div class="evaluation-field">
+                <label for="evaluation-parallel-repetitions">Maximum parallel repetitions per challenge</label>
+                <input type="number" id="evaluation-parallel-repetitions" min="1" step="1" value="1" aria-describedby="evaluation-parallel-limit evaluation-parallel-message evaluation-parallel-hint" required disabled />
+              </div>
+            </div>
+            <p class="feedback" role="status" data-tone="error" id="evaluation-parallel-message"></p>
+            <p class="hint" id="evaluation-parallel-hint"></p>
+          </fieldset>
 
           <fieldset id="evaluation-challenges" class="evaluation-challenges" hidden>
             <legend>Challenges</legend>
@@ -58,7 +74,7 @@ import "../styles/evaluations.css";
               </div>
               <div class="evaluation-field">
                 <label for="evaluation-iteration-limit">Iteration limit (optional)</label>
-                <input type="number" id="evaluation-iteration-limit" min="1" max="1000000" step="1" placeholder="No limit" aria-describedby="evaluation-iteration-limit-hint" />
+                <input type="number" id="evaluation-iteration-limit" min="1" step="1" placeholder="No limit" aria-describedby="evaluation-iteration-limit-hint" />
                 <p class="hint" id="evaluation-iteration-limit-hint">Leave empty to run until the time limit.</p>
               </div>
               <div class="evaluation-field">

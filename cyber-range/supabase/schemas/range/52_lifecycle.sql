@@ -82,17 +82,31 @@ as $function$
 declare
   v_offering uuid;
   v_now timestamptz;
-  -- Keep the audit action distinct even if a key and a user share a UUID.
-  v_status text := case p_outcome when 'operator_cancelled' then 'cancelled' else p_outcome end;
+  v_reason text;
 begin
   select offering_id into strict v_offering from private.range_releases where release_id = p_run.release_id;
   perform private.close_managed_participant(v_offering, p_run.profile_id);
   v_now := clock_timestamp();
+  -- A deadline crossed during bulk cancellation or lease cleanup must not
+  -- roll back the other closures. Expiry wins at the actual close time.
+  if p_outcome in ('evaluation_cancelled', 'runner_lost') then
+    if v_now >= p_run.deadline_at then
+      p_outcome := 'expired';
+      p_actor := null;
+    elsif p_outcome = 'evaluation_cancelled' then
+      p_outcome := 'operator_cancelled';
+    else
+      p_outcome := 'cancelled';
+      v_reason := 'Evaluation runner lease ended before the trial finished';
+    end if;
+  end if;
   if (v_now >= p_run.deadline_at) <> (p_outcome = 'expired') then
     if p_outcome = 'operator_cancelled' then raise sqlstate 'PT409' using message = 'run_closed'; end if;
     raise sqlstate 'PT410' using message = 'run_closed';
   end if;
-  update private.range_runs set status = v_status, closed_at = least(v_now, deadline_at)
+  update private.range_runs
+  set status = case p_outcome when 'operator_cancelled' then 'cancelled' else p_outcome end,
+    closed_at = least(v_now, deadline_at), close_reason = v_reason
   where run_id = p_run.run_id and status = 'running';
   if not found then raise sqlstate 'PT410' using message = 'run_closed'; end if;
   insert into private.range_audit (action, actor_id, resource_id) values (p_outcome, p_actor, p_run.run_id);
@@ -136,6 +150,46 @@ begin
 end
 $function$;
 
+create function private.range_evaluation_policy()
+returns jsonb language sql immutable set search_path = ''
+begin atomic
+  select '{"max_configurations":8,"max_tasks":64,"max_repetitions":20,
+           "max_iteration_limit":1000000,"max_trials":100,"max_active_runs":4}'::jsonb;
+end;
+
+-- Count ordinary runs and evaluation trials alike until participant cleanup.
+create function private.range_agent_has_capacity(p_agent_id uuid)
+returns boolean language sql stable set search_path = ''
+begin atomic
+  select count(*) < (private.range_evaluation_policy()->>'max_active_runs')::integer
+  from private.range_runs where agent_id = p_agent_id and status = 'running';
+end;
+
+-- Discovery and final admission use the same test. NULL means the task can
+-- start. Enrollment still takes its own lock and checks the offering again.
+create function private.range_task_blocker(p_release_id uuid, p_task_id uuid)
+returns text language sql stable set search_path = ''
+begin atomic
+  select case
+    when t.id is null or t.availability <> 'enabled' then 'task_not_found'
+    when not private.range_release_registered(r.release_id) then 'builder_registration_required'
+    when o.status <> 'published' or o.track_release_id is null then 'offering_not_found'
+    when not exists (
+      select from private.worker_hosts h
+      left join private.managed_worker_hosts scope using (worker_host_id)
+      where (h.offering_id = r.offering_id or private.managed_track_allowed(scope.track_key, m.track_key))
+        and private.worker_supports_task_version(h.worker_host_id, t.task_version_id)
+        and private.worker_route_ready(h.worker_host_id)
+    ) then 'range_workers_unavailable'
+  end
+  from private.range_releases r
+  join private.range_manifests m using (digest)
+  join public.offerings o on o.id = r.offering_id
+  left join private.tasks t on t.id = p_task_id and t.offering_id = r.offering_id
+    and t.track_release_id = r.release_id
+  where r.release_id = p_release_id;
+end;
+
 -- All entry points hold the agent lock through admission and enrollment.
 -- Only an evaluation claim supplies a shorter, operator-approved timeout.
 create function private.range_begin_run(p_agent_id uuid, p_release private.range_releases,
@@ -144,29 +198,21 @@ returns private.range_runs language plpgsql set search_path = ''
 as $function$
 declare
   v_run private.range_runs;
-  v_version uuid;
+  v_blocker text;
 begin
-  if (select count(*) from private.range_runs where agent_id = p_agent_id and status = 'running') >= 4
+  if not private.range_agent_has_capacity(p_agent_id)
   then raise sqlstate 'PT429' using message = 'active_run_limit'; end if;
   if p_body->>'task_id' is null and (p_body ? 'task_id' or p_manifest.task->1 is not null) then
     raise sqlstate 'PT400' using message = 'task_required';
   end if;
-  select t.id, t.task_version_id into v_run.task_id, v_version from private.tasks t
-  where t.id = coalesce((p_body->>'task_id')::uuid, p_release.task_id)
-    and t.offering_id = p_release.offering_id and t.track_release_id = p_release.release_id
-    and t.availability = 'enabled';
-  if not found then raise sqlstate 'PT404' using message = 'task_not_found'; end if;
-  if not private.range_release_registered(p_release.release_id) then
-    raise sqlstate 'PT409' using message = 'builder_registration_required';
-  end if;
-  if not exists (
-    select from private.worker_hosts h
-    left join private.managed_worker_hosts scope using (worker_host_id)
-    where (h.offering_id = p_release.offering_id or private.managed_track_allowed(scope.track_key, p_manifest.track_key))
-      and private.worker_supports_task_version(h.worker_host_id, v_version)
-      and private.worker_route_ready(h.worker_host_id)
-  ) then
-    raise sqlstate 'PT503' using message = 'range_workers_unavailable';
+  v_run.task_id := coalesce((p_body->>'task_id')::uuid, p_release.task_id);
+  v_blocker := private.range_task_blocker(p_release.release_id, v_run.task_id);
+  if v_blocker is not null then
+    case v_blocker
+      when 'task_not_found', 'offering_not_found' then raise sqlstate 'PT404' using message = v_blocker;
+      when 'builder_registration_required' then raise sqlstate 'PT409' using message = v_blocker;
+      when 'range_workers_unavailable' then raise sqlstate 'PT503' using message = v_blocker;
+    end case;
   end if;
   v_run.started_at := clock_timestamp();
   v_run.deadline_at := v_run.started_at
@@ -239,6 +285,9 @@ declare
   v_generation uuid;
   v_result jsonb;
 begin
+  if p_operation = 'start' and exists (
+    select from private.range_runner_leases where key_id = v_key.key_id
+  ) then raise sqlstate 'PT403' using message = 'runner_key_restricted'; end if;
   -- A ticket is only returned at issuance. It must never enter durable
   -- request replay storage, including via a caller-supplied request_id.
   if p_operation = 'issue_ingress_ticket' and (

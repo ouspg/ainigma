@@ -28,6 +28,8 @@ async function runRunner(key) {
     process.execPath,
     [
       "/repo/packages/range-evaluation-runner/src/runner-cli.ts",
+      // The participant sandbox has no sidecar binary. Use its loopback forwarder.
+      "--no-proxy",
       "--ca",
       process.env.RANGE_GATEWAY_CERT,
       "--harness-entry",
@@ -234,7 +236,7 @@ await test(
         .join("\n");
       assert.match(systemMessages, /Assigned stage keys: flag/);
       assert.match(systemMessages, /Use only the provided tools/);
-      assert.match(systemMessages, /Target URL: https:\/\//);
+      assert.match(systemMessages, /^Target URL: http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/m);
       assert.match(systemMessages, /Number of stages: 1/);
       assert.ok(
         stream.events.some(
@@ -683,6 +685,51 @@ await test(
     assert.match(ingressMeta, /20 burst requests/);
     assert.match(ingressMeta, /60 requests per 1 min/);
     assert.match(ingressMeta, /\b1,?000 requests per hour/);
+
+    const parallelChallenges = page.locator("#evaluation-parallel-challenges");
+    const parallelRepetitions = page.locator("#evaluation-parallel-repetitions");
+    const start = page.locator("#evaluation-submit");
+    await page.getByText(/1 runner slot configured/i).waitFor();
+    for (const field of [parallelChallenges, parallelRepetitions]) {
+      assert.equal(await field.inputValue(), "1");
+      assert.equal(await field.getAttribute("max"), "1");
+      assert.equal(await field.isEditable(), false);
+    }
+    // The total number of attempts stays independent of simultaneous attempts.
+    await page.locator("#evaluation-release").selectOption(release.release_id);
+    await page.locator(`#evaluation-tasks input[value="${task_id}"]`).check();
+    await page.locator("#evaluation-agent").selectOption(agent_id);
+    await page.locator("#evaluation-model").selectOption({ index: 1 });
+    await page.locator("#evaluation-harness").selectOption({ index: 1 });
+    await page.locator("#evaluation-repetitions").fill("3");
+    assert.equal(await start.isEnabled(), true);
+
+    // Refresh the same draft with more capacity while keeping the real operator session.
+    await page.route("**/v1/evaluations/policy", async (route) => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.fulfill({ response, json: { ...(await response.json()), runner_slots: 4 } });
+    });
+    await page.locator("#evaluation-options-refresh").click();
+    await parallelChallenges.fill("2");
+    assert.equal(await parallelRepetitions.getAttribute("max"), "2");
+    await parallelRepetitions.fill("2");
+    await page.locator("#evaluation-submit:enabled").waitFor();
+    await parallelRepetitions.fill("3");
+    const error = page.locator("#evaluation-parallel-message");
+    assert.match(await error.innerText(), /4 trial slots/);
+    assert.equal(await start.isDisabled(), true);
+    await parallelRepetitions.fill("2");
+    assert.equal(await error.textContent(), "");
+    assert.equal(await parallelChallenges.getAttribute("max"), "2");
+    assert.equal(await start.isEnabled(), true);
+
+    await page.unroute("**/v1/evaluations/policy");
+    await page.locator("#evaluation-options-refresh").click();
+    await page.getByText(/1 runner slot configured/i).waitFor();
+    assert.equal(await parallelChallenges.inputValue(), "1");
+    assert.equal(await parallelRepetitions.inputValue(), "1");
+    assert.equal(await page.locator("#evaluation-repetitions").inputValue(), "3");
     await context.close();
   },
 );

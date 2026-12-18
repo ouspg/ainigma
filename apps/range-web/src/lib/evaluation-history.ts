@@ -82,8 +82,12 @@ export function historyRow(item: Summary) {
   );
   const summary = document.createElement("p");
   summary.className = "hint";
+  const challenges = item.max_parallel_challenges;
+  const repetitions = item.max_parallel_repetitions;
   summary.textContent =
-    count(item.finished_count) + " / " + count(item.trial_count) + " trials finished";
+    `${count(item.finished_count)} / ${count(item.trial_count)} trials finished · ` +
+    `Up to ${count(challenges)} ${challenges === 1 ? "challenge" : "challenges"} and ` +
+    `${count(repetitions)} ${repetitions === 1 ? "repetition" : "repetitions"} per challenge at a time`;
   row.append(header, summary);
   return row;
 }
@@ -95,6 +99,8 @@ export function evaluationRecord(data: Evaluation) {
     ["Status", statuses[data.status]],
     ["Release", ""],
     ["Agent", ""],
+    ["Maximum parallel challenges", count(data.max_parallel_challenges)],
+    ["Maximum parallel repetitions per challenge", count(data.max_parallel_repetitions)],
   ]);
   record[3]
     ?.querySelector("dd")

@@ -49,9 +49,13 @@ describe("custom HTTP harness over ACP v2", () => {
     const { server, base } = await target();
     const { child, inference, telemetry, closed } = startHarness();
     const signal = AbortSignal.timeout(10_000);
-    const brief = ["DEADLINE=2026-12-16T00:00:00Z", "STAGES=flag", `TARGET_BASE_URL=${base}`].join(
-      "\n",
-    );
+    const brief = [
+      "DEADLINE=2026-12-16T00:00:00Z",
+      // Admission policy may change independently of the harness wire format.
+      "ITERATION_LIMIT=1000001",
+      "STAGES=flag",
+      `TARGET_BASE_URL=${base}`,
+    ].join("\n");
     let calls = 0;
     const requests: Array<{ messages?: unknown[]; tools?: unknown[] }> = [];
     const inferenceTask = (async () => {

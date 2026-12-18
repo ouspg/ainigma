@@ -1,5 +1,9 @@
 //! A plan is immutable. Trial clocks and scores belong to the existing range runs.
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ffi::OsStr,
+    num::NonZeroU32,
+};
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -63,14 +67,14 @@ pub struct EvaluationConfiguration {
     )]
     #[schema(nullable = false)]
     pub effort: Option<String>,
-    #[schema(minimum = 1, maximum = 20)]
+    #[schema(minimum = 1)]
     repetitions: u8,
     #[serde(
         default,
         deserialize_with = "crate::model::present",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schema(nullable = false, minimum = 1, maximum = 1000000)]
+    #[schema(nullable = false, minimum = 1)]
     pub iteration_limit: Option<u32>,
     #[serde(default = "default_true")]
     pub show_time_remaining: bool,
@@ -80,24 +84,84 @@ pub struct EvaluationConfiguration {
     timeout_seconds: u32,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema)]
+#[serde(transparent)]
+// OpenAPI's signed int32 format cannot represent the full u32 range.
+#[schema(value_type = i64, minimum = 1, maximum = 4294967295_i64)]
+pub struct PolicyLimit(NonZeroU32);
+
+fn default_runner_slots() -> PolicyLimit {
+    PolicyLimit(NonZeroU32::MIN)
+}
+
+pub fn runner_slots(value: Option<&OsStr>) -> Result<PolicyLimit, &'static str> {
+    let Some(value) = value else {
+        return Ok(default_runner_slots());
+    };
+    value
+        .to_str()
+        .and_then(|s| s.parse::<NonZeroU32>().ok().filter(|n| n.to_string() == s))
+        .map(PolicyLimit)
+        .ok_or("invalid RANGE_RUNNER_SLOTS")
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EvaluationPolicy {
+    pub max_configurations: PolicyLimit,
+    pub max_tasks: PolicyLimit,
+    pub max_repetitions: PolicyLimit,
+    pub max_iteration_limit: PolicyLimit,
+    pub max_trials: PolicyLimit,
+    /// Per-agent capacity shared by ordinary runs and evaluation trials.
+    pub max_active_runs: PolicyLimit,
+    /// Configured concurrent trial slots across all managed runners.
+    #[serde(
+        default = "default_runner_slots",
+        deserialize_with = "crate::model::reject_derived"
+    )]
+    #[schema(required = true, read_only)]
+    pub runner_slots: PolicyLimit,
+}
+
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluationRequest {
     request_id: Uuid,
     release_id: Uuid,
     agent_id: Uuid,
-    #[schema(min_items = 1, max_items = 64)]
+    /// Distinct challenges that may run together in this plan. Defaults to one.
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 1)]
+    max_parallel_challenges: Option<u32>,
+    /// Concurrent repetitions of one configuration per challenge. Defaults to one.
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 1)]
+    max_parallel_repetitions: Option<u32>,
+    #[schema(min_items = 1)]
     task_ids: Vec<Uuid>,
     #[serde(deserialize_with = "crate::model::objects")]
-    #[schema(min_items = 1, max_items = 8)]
+    #[schema(min_items = 1)]
     pub configurations: Vec<EvaluationConfiguration>,
 }
 
 impl EvaluationRequest {
     pub fn validate(&self) -> Result<(), Error> {
-        if !(1..=64).contains(&self.task_ids.len())
+        // The HTTP body is bounded. Validate shape here and leave changeable
+        // plan limits to admission, after exact-retry recovery.
+        if self.task_ids.is_empty()
+            || self.max_parallel_challenges == Some(0)
+            || self.max_parallel_repetitions == Some(0)
             || self.task_ids.iter().collect::<HashSet<_>>().len() != self.task_ids.len()
-            || !(1..=8).contains(&self.configurations.len())
+            || self.configurations.is_empty()
             || self.configurations.iter().collect::<HashSet<_>>().len() != self.configurations.len()
             || self.configurations.iter().any(|c| {
                 !token(&c.provider, 64, b"._-")
@@ -110,18 +174,10 @@ impl EvaluationRequest {
                     || !(1..=8).contains(&c.tools.len())
                     || c.tools.iter().collect::<HashSet<_>>().len() != c.tools.len()
                     || c.tools.iter().any(|tool| !tool.is_supported())
-                    || c.iteration_limit
-                        .is_some_and(|limit| !(1..=1_000_000).contains(&limit))
-                    || !(1..=20).contains(&c.repetitions)
+                    || c.iteration_limit == Some(0)
+                    || c.repetitions == 0
                     || c.timeout_seconds == 0
             })
-            || self.task_ids.len()
-                * self
-                    .configurations
-                    .iter()
-                    .map(|c| usize::from(c.repetitions))
-                    .sum::<usize>()
-                > 100
         {
             return Err(Error::InvalidInput);
         }
@@ -153,6 +209,8 @@ struct EvaluationSummary {
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
     status: EvaluationStatus,
+    max_parallel_challenges: PolicyLimit,
+    max_parallel_repetitions: PolicyLimit,
     trial_count: u32,
     finished_count: u32,
 }
@@ -216,6 +274,8 @@ pub struct EvaluationDetail {
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
     status: EvaluationStatus,
+    max_parallel_challenges: PolicyLimit,
+    max_parallel_repetitions: PolicyLimit,
     configurations: Vec<EvaluationConfiguration>,
     trials: Vec<EvaluationTrial>,
     #[serde(default, deserialize_with = "crate::model::reject_derived")]
@@ -467,6 +527,7 @@ pub struct RunnerLeaseGrant {
     pub agent_id: Uuid,
     #[schema(min_length = 67, max_length = 67)]
     pub agent_key: String,
+    pub trial: AssignedTrial,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
 }
@@ -495,7 +556,53 @@ pub struct RunnerReleased {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::JsonObject;
     use serde_json::json;
+
+    #[test]
+    fn runner_slots_default_only_when_absent_and_allow_multiple_runners() {
+        use std::os::unix::ffi::OsStrExt;
+
+        assert_eq!(runner_slots(None).unwrap().0.get(), 1);
+        for count in [1, 16, u32::MAX] {
+            let value = count.to_string();
+            let slots = runner_slots(Some(OsStr::new(&value))).unwrap();
+            assert_eq!(slots.0.get(), count);
+        }
+        for value in [
+            "",
+            "0",
+            "01",
+            "+1",
+            "-1",
+            " 1",
+            "1 ",
+            "1.5",
+            "1e2",
+            "4294967296",
+        ] {
+            assert!(runner_slots(Some(OsStr::new(value))).is_err(), "{value:?}");
+        }
+        assert!(runner_slots(Some(OsStr::from_bytes(b"\xff"))).is_err());
+    }
+
+    #[test]
+    fn evaluation_policy_keeps_runner_slots_under_api_control() {
+        let mut limits = json!({
+            "max_configurations": 8, "max_tasks": 64, "max_repetitions": 10,
+            "max_iteration_limit": 100, "max_trials": 256, "max_active_runs": 4
+        });
+        let decode = serde_json::from_value::<JsonObject<EvaluationPolicy>>;
+        let JsonObject(mut policy) = decode(limits.clone()).unwrap();
+        policy.runner_slots = runner_slots(Some(OsStr::new("2"))).unwrap();
+        limits["runner_slots"] = json!(2);
+        assert_eq!(serde_json::to_value(policy).unwrap(), limits);
+        assert!(decode(limits.clone()).is_err());
+        limits.as_object_mut().unwrap().remove("runner_slots");
+        limits["max_active_runs"] = json!(0);
+        assert!(decode(limits).is_err());
+        assert!(decode(json!([8, 64, 10, 100, 256, 4])).is_err());
+    }
 
     #[test]
     fn only_observed_outcomes_contribute_to_each_mean() {
@@ -513,7 +620,7 @@ mod tests {
             };
         let mut detail: EvaluationDetail = serde_json::from_value(json!({
             "evaluation_id":id,"agent_id":id,"release_id":id,"created_at":"2026-01-02T03:04:05Z",
-            "status":"running","configurations":[config,second],
+            "status":"running","max_parallel_challenges":1,"max_parallel_repetitions":1,"configurations":[config,second],
             "trials":[
                 trial(0,1,"completed",Some(8.5),Some(1000)),
                 trial(0,2,"expired",Some(2.0),Some(30000)),

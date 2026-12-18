@@ -45,6 +45,19 @@ async function checkedBody(
   return new Response(text, { status: response.status, headers: response.headers });
 }
 
+// Apply the deadline to the original request. Cloning it in middleware can
+// lose the caller's cancellation when Node collects the source Request.
+class RangeRequest extends Request {
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    const deadline = AbortSignal.timeout(18_000);
+    const parent = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    super(input, {
+      ...init,
+      signal: parent ? AbortSignal.any([parent, deadline]) : deadline,
+    });
+  }
+}
+
 /** Supply credentials per request. Keep independent agents and operator sessions separate. */
 export function createRangeClient(origin: string) {
   const url = new URL(origin);
@@ -55,15 +68,17 @@ export function createRangeClient(origin: string) {
   ) {
     throw new Error("Invalid range origin");
   }
-  const client = createClient<paths>({ baseUrl: origin, redirect: "error", cache: "no-store" });
+  const client = createClient<paths>({
+    baseUrl: origin,
+    redirect: "error",
+    cache: "no-store",
+    Request: RangeRequest,
+  });
   client.use({
     onRequest({ request }) {
       if (new URL(request.url).origin !== origin || request.redirect !== "error") {
         throw new Error("Invalid range destination");
       }
-      return new Request(request, {
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(18_000)]),
-      });
     },
     onResponse({ request, schemaPath, response }) {
       const validate = validators.get(`${request.method} ${schemaPath} ${response.status}`);

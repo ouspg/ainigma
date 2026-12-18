@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createRangeClient } from "./index.ts";
@@ -6,6 +7,32 @@ const origin = "http://localhost:55400";
 const runId = "515f7fe2-6752-4dcc-a749-facb4b1f7123";
 const path = { run_id: runId };
 const agent = { agent_id: runId, name: "Example", enabled: true };
+
+it("preserves cancellation of an in-flight renewal across garbage collection", () => {
+  // Keep --expose-gc confined to the child exercising Node's real Request implementation.
+  const script = `
+    import assert from "node:assert/strict";
+    import { createRangeClient } from "./index.ts";
+    const stop = new AbortController();
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(60000)]);
+    await createRangeClient("http://127.0.0.1:880").POST("/v1/ingress-tickets", {
+      body: { run_id: "${runId}" },
+      signal,
+      async fetch(request) {
+        await request.text();
+        await new Promise(resolve => setImmediate(resolve));
+        global.gc();
+        stop.abort();
+        assert.equal(request.signal.reason, signal.reason);
+        return Response.json({ error: "unavailable" }, { status: 503 });
+      },
+    });
+  `;
+  execFileSync(process.execPath, ["--expose-gc", "--input-type=module", "--eval", script], {
+    cwd: new URL(".", import.meta.url),
+    timeout: 5000,
+  });
+});
 
 it("accepts saved defaults for eight large compatible catalogs", async () => {
   const client = createRangeClient(origin);

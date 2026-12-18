@@ -286,6 +286,7 @@
           mkDevShell = { teaching }: rustWorkspaces.${workerSystem}.devShell.overrideAttrs (old: participant // {
             nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
               unstablePackages.${workerSystem}.fish
+              pkgs.just
               pkgs.python3
               pkgs.openssl.bin
               pkgs.curl
@@ -302,6 +303,7 @@
               pkgs.acl
             ];
             shellHook = (old.shellHook or "") + ''
+              export AINIGMA_JUST=${pkgs.just}/bin/just
               if [[ -z "$DATABASE_URL" ]]; then
                 export DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
               fi

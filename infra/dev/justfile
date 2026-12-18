@@ -1,0 +1,159 @@
+# ./ainigma dev maps each command to a single recipe. Use positional
+# parameters to preserve spaces, quotes and empty arguments.
+set quiet
+set positional-arguments
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+ops := "source infra/dev/operations.sh;"
+
+# Build the Rust workspace, sites, runner and client
+build-all: build-rust build-web build-runner build-client
+check-all: check-rust check-web check-js check-runner check-client check-pulumi
+lint-all: lint-rust lint-cli lint-js lint-pulumi
+test-all: test-rust test-cli test-js test-pulumi
+
+build-web: build-teaching build-range-web build-docs
+check-web: check-teaching check-range-web check-docs
+test-web: test-teaching test-range-web test-docs
+
+build-range: build-range-web build-runner build-client
+check-range: check-range-web check-runner check-client
+test-range: test-range-web test-runner test-client
+
+# Build the workspace or a single crate
+build-rust *args:
+    {{ ops }} rust build "$@"
+check-rust *args:
+    {{ ops }} rust check "$@"
+lint-rust *args:
+    {{ ops }} rust lint "$@"
+test-rust *args:
+    {{ ops }} rust test "$@"
+fmt-rust *args:
+    {{ ops }} rust fmt "$@"
+
+build-nix +attributes:
+    exec nix build --no-link --print-build-logs "${@/#/.#}"
+
+check-nix:
+    {{ ops }} check_nix check
+repair-nix:
+    {{ ops }} check_nix repair
+
+check-js *paths:
+    exec vp check "$@"
+lint-js *paths:
+    exec vp lint "$@"
+test-js *paths:
+    exec vp test "$@"
+fmt-js +paths:
+    exec vp fmt "$@"
+
+build-teaching:
+    {{ ops }} build_site teaching apps/web
+check-teaching:
+    vp -C apps/web run check
+test-teaching:
+    vp -C apps/web run test
+
+build-range-web:
+    {{ ops }} build_site range-web apps/range-web
+check-range-web:
+    vp -C apps/range-web run check
+test-range-web:
+    vp -C apps/range-web run test
+
+build-docs:
+    {{ ops }} build_site docs docs
+check-docs:
+    vp -C docs run check
+test-docs:
+    vp -C docs run test
+
+build-runner:
+    vp -C packages/range-evaluation-runner exec tsc --noEmit
+check-runner:
+    vp run --filter @ainigma/range-evaluation-runner check
+test-runner:
+    vp run --filter @ainigma/range-evaluation-runner test
+
+build-client:
+    vp -C cyber-range/client exec tsc --noEmit
+check-client:
+    {{ ops }} check_contract
+    vp -C cyber-range/client run check
+test-client:
+    vp -C cyber-range/client test
+
+check-publisher:
+    vp run check:publisher
+test-publisher:
+    vp run test:publisher
+check-offering-admin:
+    vp run check:offering-admin
+test-offering-admin:
+    vp run test:offering-admin
+
+lint-pulumi:
+    vp run infra:lint
+check-pulumi: lint-pulumi
+    vp run infra:typecheck
+test-pulumi:
+    vp run @ainigma/infrastructure#test:deployment
+    vp run @ainigma/infrastructure#test:worker-logins
+
+lint-cli:
+    nix shell --inputs-from . nixpkgs#shellcheck -c shellcheck -x \
+      infra/dev/bin/{ainigma,cargo} infra/dev/{operations,build,workers,cargo-cache,cargo-gc,test-*}.sh
+    "$AINIGMA_JUST" --justfile infra/dev/justfile --fmt --check
+test-cli:
+    bash infra/dev/test-cli.sh
+    echo 'Testing Cargo in disposable caches'
+    bash infra/dev/test-cargo-guards.sh
+    bash infra/dev/test-cargo-gc.sh
+    bash infra/dev/test-cargo.sh
+
+test-db:
+    exec bash infra/dev/podman.sh bash infra/dev/test-supabase.sh db
+test-range-db:
+    exec bash infra/dev/podman.sh bash infra/dev/test-supabase.sh range-db
+test-auth:
+    {{ ops }} run_script test:auth
+test-e2e:
+    exec vp run range:e2e
+
+generate-all: generate-openapi generate-client generate-permissions
+generate-openapi:
+    {{ ops }} generate_openapi
+generate-client:
+    vp -C cyber-range/client run generate
+generate-permissions:
+    vp run supabase:permissions
+
+install:
+    if [[ -x node_modules/.bin/vp ]]; then \
+      exec node_modules/.bin/vp install --frozen-lockfile; \
+    else \
+      exec npm ci; \
+    fi
+exec +args:
+    {{ ops }} run_tool "$@"
+run +args:
+    {{ ops }} run_script "$@"
+doctor:
+    {{ ops }} doctor
+gc:
+    {{ ops }} clean_cache; cache_report
+
+start *args:
+    {{ ops }} stack start "$@"
+stop *args:
+    {{ ops }} stack stop "$@"
+restart *args:
+    {{ ops }} stack restart "$@"
+logs *args:
+    {{ ops }} stack logs "$@"
+watch *args:
+    {{ ops }} stack watch "$@"
+status *args:
+    {{ ops }} stack status "$@"

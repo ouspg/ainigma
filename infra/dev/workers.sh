@@ -76,7 +76,7 @@ if [[ $AINIGMA_DEV_MODE == range && ( $action == up || $action == serve ) ]]; th
     [[ -e "$AINIGMA_DEV_BUILDER_NIX$path" ]] ||
       { echo "Private artifact-builder Nix store is missing $path" >&2; exit 1; }
   done
-  export AINIGMA_DEV_BUILD_PATH="$(dirname "$nix_bin"):$(dirname "$jq_bin")"
+  export AINIGMA_DEV_BUILD_PATH="${nix_bin%/*}:${jq_bin%/*}"
 fi
 if [[ $action == serve ]]; then
   # Hold the normal project lock from database startup through shutdown.
@@ -95,8 +95,10 @@ if [[ $1 == up || $1 == run ]]; then
   # Resolve the locked dependencies in the shell. The offline builder sees
   # the registry contents, never the host's Cargo login or configuration.
   timeout 180 cargo fetch --locked --target "$(rustc --print host-tuple)"
-  AINIGMA_DEV_WORKSPACE=$(cargo ainigma-workspace)
-  export AINIGMA_DEV_WORKSPACE AINIGMA_DEV_WORKDIR="$PWD"
+  source infra/dev/cargo-cache.sh
+  AINIGMA_DEV_WORKDIR=$(pwd -P)
+  AINIGMA_DEV_WORKSPACE=$(cargo_workspace_key "$AINIGMA_DEV_WORKDIR")
+  export AINIGMA_DEV_WORKDIR AINIGMA_DEV_WORKSPACE
   compose+=(-f "${AINIGMA_RUST_COMPOSE:?use nix develop}")
 fi
 if [[ $1 != up && $1 != register ]]; then exec "${compose[@]}" "$@"; fi
@@ -193,6 +195,7 @@ if [[ $1 == register ]]; then exit 0; fi
 shift
 if [[ $action == serve ]]; then
   runner=
+  # shellcheck disable=SC2329 # Invoked by the EXIT trap below.
   cleanup_serve() {
     status=$?
     if [[ -n $runner ]]; then

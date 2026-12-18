@@ -48,6 +48,8 @@ Never silently substitute a requested model
 Use **`./ainigma dev` from the repository root** for all local development, including subagent work. It selects the pinned environment and manages build caches. Do not invoke Nix, Cargo, Vite+, npm, test runners or linters directly, even inside a development shell. Translate older examples in package READMEs to the CLI.
 
 - Start with `./ainigma dev help`. Run `./ainigma dev install` on a new checkout, after pulling changes or when dependencies change. Use `./ainigma dev doctor` to diagnose setup and cache use.
+- Use `./ainigma dev check nix` to verify the development shell. To restore missing dependencies and verify them in one step, use `./ainigma dev repair nix`. If the daemon denies repair, report the missing paths to the store administrator.
+- Use `./ainigma dev list` to see available recipes. Keep workflows in [the Justfile](infra/dev/justfile) and invoke them through `./ainigma dev` so they use the pinned tools and managed caches.
 - Run the narrowest relevant checks while editing. Before handoff, check, lint and test the affected workspaces and build changed applications. For cross-workspace changes use `./ainigma dev check`, `./ainigma dev lint`, `./ainigma dev test` and `./ainigma dev build`. Database and end-to-end suites are separate.
 - Use `./ainigma dev run SCRIPT [ARG...]` for existing package scripts or Vite+ tasks. For tools without a named command use `./ainigma dev exec [-C DIR] TOOL [ARG...]`. Keep recurring workflows in the CLI so everyone uses the same flags and caches.
 

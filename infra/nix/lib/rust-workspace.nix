@@ -109,10 +109,6 @@
       } as $tools | {services:{build:$tools,watch:$tools}}
     ' < ${builderClosure}/store-paths > "$out"
   '';
-  managedCargo = pkgs.writeShellScriptBin "cargo" ''
-    exec python3 -I "''${AINIGMA_CARGO_POLICY:?enter nix develop from the workspace}" \
-      "${rustCache}" ${pkgs.cargo}/bin/cargo "$@"
-  '';
 
   pinnedRustc =
     (builtins.fromTOML (builtins.readFile (root + "/rust-toolchain.toml"))).toolchain.channel;
@@ -180,12 +176,13 @@ in {
       pkgs.rustfmt
     ];
     shellHook = ''
-      export AINIGMA_CARGO_POLICY="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/infra/dev/cargo-cache.py"
+      export AINIGMA_DEV_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+      export AINIGMA_CARGO=${pkgs.cargo}/bin/cargo
       export AINIGMA_RUST_CACHE="${rustCache}"
       export CARGO_TARGET_DIR="$AINIGMA_RUST_CACHE/target"
       export CARGO_HOME="$AINIGMA_RUST_CACHE/cargo"
       export CARGO_PROFILE_DEV_DEBUG=line-tables-only
-      export PATH="${managedCargo}/bin:''${AINIGMA_CARGO_POLICY%/*}/bin:$PWD/node_modules/.bin:$PATH"
+      export PATH="$AINIGMA_DEV_ROOT/infra/dev/bin:$AINIGMA_DEV_ROOT/node_modules/.bin:$PATH"
     '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
       export AINIGMA_RUST_COMPOSE=${builderCompose}
       export AINIGMA_RUST_LIBC=${pkgs.stdenv.cc.libc}

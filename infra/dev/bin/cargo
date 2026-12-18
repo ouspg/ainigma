@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Keep Cargo in charge of dependency, profile and feature fingerprints.
+set -euo pipefail
+# shellcheck source=infra/dev/cargo-cache.sh
+source "${AINIGMA_DEV_ROOT:?use ./ainigma dev}/infra/dev/cargo-cache.sh"
+: "${AINIGMA_CARGO:?use ./ainigma dev}"
+
+check_config() {
+  # Only explicit --config needs a TOML parser. Pass data, never Nix code.
+  local config=$1
+  if [[ -f $config ]]; then config=$(<"$config"); fi
+  AINIGMA_CARGO_CONFIG="$config" timeout 10 nix eval --offline --impure --raw --expr '
+    let
+      config = builtins.fromTOML (builtins.getEnv "AINIGMA_CARGO_CONFIG");
+      build = config.build or {};
+      target = builtins.getEnv "CARGO_TARGET_DIR";
+    in if !(config ? include) && builtins.isAttrs build && !(build ? rustc-workspace-wrapper)
+      && (build.target-dir or target) == target && (build.build-dir or target) == target
+    then "" else throw "cannot override managed Cargo paths"
+  ' 2>/dev/null || cache_error 'cannot verify Cargo config'
+}
+
+check_arguments() {
+  local flag value
+  while (( $# )); do
+    flag=${1%%=*}
+    case $flag in
+      --) break ;;
+      --target-dir|--build-dir|--config|--manifest-path)
+        if [[ $1 == *=* ]]; then value=${1#*=}; else shift; value=${1-}; fi
+        [[ -n $value ]] || cache_error "missing value for $flag"
+        case $flag in
+          --manifest-path) manifest=(--manifest-path "$value") ;;
+          --config) check_config "$value" ;;
+          *) [[ $value == "$CARGO_TARGET_DIR" ]] || cache_error "$flag must use $CARGO_TARGET_DIR" ;;
+        esac ;;
+    esac
+    shift
+  done
+}
+
+workspace_wrapper() {
+  local workspace=$AINIGMA_DEV_ROOT key project dir
+  if [[ $PWD != "$workspace" || ${#manifest[@]} != 0 ]]; then
+    # Cargo knows about virtual workspaces and members outside the root.
+    if project=$(timeout 10 "$AINIGMA_CARGO" locate-project --workspace --message-format plain "${manifest[@]}" 2>/dev/null); then
+      workspace=${project%/*}
+    elif (( ${#manifest[@]} )); then
+      cache_error 'cannot resolve the workspace for --manifest-path'
+    else
+      # Commands such as "cargo new" also work outside a project.
+      workspace=$(pwd -P)
+    fi
+  fi
+
+  # Cargo hashes this path for workspace crates only. Clippy substitutes
+  # its own wrapper and tracks CLIPPY_CONF_DIR in dependency information.
+  key=$(cargo_workspace_key "$workspace")
+  dir="$CARGO_HOME/wrappers/$key"
+  private_dirs "$CARGO_HOME/wrappers" "$dir"
+  # Another cold build may create the same link first.
+  if [[ ! -L $dir/env ]]; then
+    ln -sT /usr/bin/env "$dir/env" 2>/dev/null || [[ -L $dir/env ]] ||
+      cache_error "cannot create workspace wrapper at $dir/env"
+  fi
+  [[ $(readlink "$dir/env") == /usr/bin/env ]] || cache_error "unexpected workspace wrapper at $dir/env"
+  export RUSTC_WORKSPACE_WRAPPER="$dir/env" CLIPPY_CONF_DIR="$workspace"
+}
+
+init_cargo_cache
+manifest=()
+check_arguments "$@"
+case ${1-} in
+  ''|-V|--version|version|fmt|metadata|help) ;;
+  *) collect_cargo_cache "$AINIGMA_RUST_CACHE" "$limit_gib" ;;
+esac
+# Keep the lease through exec so maintenance cannot prune live artifacts.
+exec 8<"$AINIGMA_RUST_CACHE/locks/usage"
+flock -s -w 600 8 || cache_error 'timed out waiting for cache maintenance'
+workspace_wrapper
+exec "$AINIGMA_CARGO" "$@"

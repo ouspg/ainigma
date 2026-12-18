@@ -98,6 +98,41 @@ If `source_revision` is missing, fetch the retained ref into the builder's clone
 Astro and Rust reload edits. Save again after a failed Rust build. Restart the
 stack after changing manifests, lockfiles, dependencies or toolchains.
 
+### How commands run
+
+The [launcher](bin/ainigma) enters the pinned shell and maps each command to a
+[Just recipe](justfile). For example, `./ainigma dev test range` runs the web,
+runner and client suites in order. A failure stops the sequence. Run
+`./ainigma dev list` to see the recipes and `./ainigma dev help` for CLI syntax.
+Just requires UTF-8 arguments, including file names passed through `dev exec`.
+
+Keep workflow dependencies and simple commands in the Justfile. Use
+[the shell helpers](operations.sh) for work that needs locks, temporary files,
+or careful argument handling. Run `./ainigma dev lint cli` and
+`./ainigma dev test cli` after changing the launcher or recipes.
+
+### Nix store diagnostics
+
+The launcher checks the pinned Just and Cargo executables before reusing a
+shell. If either is missing or unusable, it tries to load the shell once.
+
+- `./ainigma dev doctor` checks cached direnv links and looks for missing
+  dependencies of cached shell profiles. It also reports tool and cache status.
+- `./ainigma dev check nix` runs the same link checks, then creates a temporary
+  profile for the current flake and asks Nix to verify the contents and trust of
+  the shell and its dependencies.
+- `./ainigma dev repair nix` asks Nix to restore missing outputs from the cached
+  shell profiles, loads the locked shell, checks it for additional missing
+  outputs and runs the same verification. Both commands work even if Just
+  cannot start. A failure to load the shell can prevent discovery of new paths.
+
+An ordinary symlink can break if its target is collected. A registered
+[Nix garbage collection root](https://nix.dev/manual/nix/stable/package-management/garbage-collector-roots)
+protects the paths it references and their dependencies in that store. On a
+shared store the daemon may deny repairs. In that case, give the listed paths
+to the store administrator. On an overlay, the host may need to restore the
+shared store or provide a consistent snapshot. Do not run the checkout as root.
+
 ## Startup and shutdown
 
 Closing the terminal or stopping log follow leaves the stack running.
@@ -128,6 +163,23 @@ The runner and client ship TypeScript source, so their build targets type-check 
 `./ainigma dev gc` waits for active builds and forces a cache sweep. It expires
 week-old incremental sessions and inactive web builds. It leaves registries,
 published binaries, Podman data and Nix stores alone.
+
+### How Cargo reuses builds
+
+Cargo tracks changes to sources, features, profiles and compiler options.
+The [development wrapper](bin/cargo) gives each checkout a stable
+[`RUSTC_WORKSPACE_WRAPPER`](https://doc.rust-lang.org/cargo/reference/environment-variables.html)
+path pointing to `/usr/bin/env`. Cargo includes the path in the fingerprints of
+workspace crates. This keeps two checkouts with identical package names and
+versions distinct while letting them reuse compatible dependencies. Clippy
+uses its own wrapper and tracks the checkout through `CLIPPY_CONF_DIR`.
+
+`./ainigma dev test cli` builds and tests two offline workspaces in a disposable
+cache. It verifies the binaries and Cargo's freshness reports across worktrees,
+feature switches, release builds, explicit targets, compiler flags and source
+edits. It also checks formatting, Clippy, the worker handoff and cache cleanup.
+The fixture needs an executable temporary filesystem with over 3 GiB free to
+avoid emergency pruning.
 
 ## Worker credentials
 

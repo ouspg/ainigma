@@ -5,391 +5,71 @@ root=$(realpath "$(dirname "$(realpath "$0")")/../../..")
 if [[ ${1:-} != dev ]]; then exec "$root/node_modules/.bin/ainigma" "$@"; fi
 cd "$root"
 
-usage() {
-  cat <<'HELP'
-./ainigma dev install                              Install locked dependencies
-./ainigma dev build|check|test [TARGET]             Default: all
-./ainigma dev build|check|test|lint rust [CRATE]    Optional test name after CRATE
-./ainigma dev check|lint|test js [PATH...]          Vite+ at the workspace root
-./ainigma dev lint [all|rust|js|pulumi|cli]         Check formatting + Clippy for Rust
-./ainigma dev fmt rust [CRATE] | fmt js PATH...     Write formatting changes
-./ainigma dev build nix ATTRIBUTE...                Build pinned local flake outputs
-./ainigma dev generate [openapi|client|permissions|all]
-./ainigma dev run SCRIPT [ARG...]                   Run a Vite+ task or package script
-./ainigma dev exec [-C DIR] TOOL [ARG...]           Other tools in the managed environment
-./ainigma dev doctor|gc                             Inspect or prune managed caches
-
-Targets: rust, web (teaching, range-web, docs), range (range-web, runner, client),
-         teaching, range-web, docs, runner, client, all.
-Check/test also support js, publisher, offering-admin and pulumi.
-Extra tests: cli, db and range-db (isolated), auth (running seeded teaching DB),
-             e2e (requires free Range ports).
-
-./ainigma dev start|stop|restart|status|logs|watch [teaching|range|docs|all]
-./ainigma dev restart|logs [teaching|range] SERVICE
-HELP
-  exit "${1:-2}"
-}
-
+# Inherited options such as JUST_DRY_RUN and JUST_NO_DEPS can silently skip checks.
+unset "${!JUST_@}"
+source infra/dev/operations.sh
 action=${2:-help}
-target=${3:-all}
-case $action in
-  help|-h|--help) usage 0 ;;
-esac
-if [[ ${AINIGMA_CARGO_POLICY:-} != "$root/infra/dev/cargo-cache.py" ]]; then
-  shell=.
-  if [[ $(uname -s) == Linux ]]; then shell=.#range; fi
-  exec nix develop "$shell" --no-write-lock-file -c "$root/ainigma" "$@"
-fi
+case $action in help|-h|--help) usage 0 ;; esac
+# A cached shell may still name store paths that have disappeared. Never
+# fall through to a different Just or Cargo from the caller's PATH.
+tools_ready() {
+  [[ ${AINIGMA_DEV_ROOT:-} == "$root" &&
+     -f ${AINIGMA_JUST:-} && -x ${AINIGMA_JUST:-} &&
+     -f ${AINIGMA_CARGO:-} && -x ${AINIGMA_CARGO:-} ]]
+}
 
-key=$(printf %s "$root" | sha256sum | cut -c1-16)
-cache="$HOME/.cache/ainigma"
-web="$cache/web"
-generated="$cache/generated"
-builder="${AINIGMA_DEV_BUILDER_NIX:-${XDG_CACHE_HOME:-$HOME/.cache}/ainigma/range-builder-nix}"
-
-with_podman() {
-  if [[ -z ${DOCKER_HOST:-} && $(uname -s) == Linux ]]; then
-    exec bash "$root/infra/dev/podman.sh" "$@"
+# Executable files can still have a missing loader or shared library.
+if [[ $# == 3 && ( $action == check || $action == repair ) && $3 == nix ]]; then
+  if ! tools_ready || ! timeout 5 "$AINIGMA_JUST" --version >/dev/null 2>&1; then
+    check_nix "$action"
+    exit
   fi
-  exec -- "$@"
-}
-
-# GC takes the global lock exclusively. Only builds of the same site serialize.
-lock_site() {
-  local site="$web/$key/$1"
-  export AINIGMA_DEV_DIST="$site/dist"
-  [[ $(realpath -m "$AINIGMA_DEV_DIST") == "$AINIGMA_DEV_DIST" ]] || exit 1
-  mkdir -p "$web"
-  exec 7<"$web"
-  flock -s -w 600 7
-  mkdir -p "$site"
-  exec 8<"$site"
-  flock "$2" -w 600 8
-}
-
-build_site() {
-  lock_site "$1" -x
-  # Mirror Node's workspace and root dependency lookup during prerender and SSR.
-  ln -sfnT "$root/node_modules" "$web/$key/node_modules"
-  ln -sfnT "$root/$2/node_modules" "$web/$key/$1/node_modules"
-  vp -C "$2" run build --outDir "$AINIGMA_DEV_DIST"
-}
-
-# Use the checkout's package manager and the same Cargo wrapper as the workers.
-# A new checkout has no local vp executable until the first locked install.
-case $action in
-  install)
-    (( $# == 2 )) || usage
-    if [[ -x node_modules/.bin/vp ]]; then exec node_modules/.bin/vp install --frozen-lockfile; fi
-    exec npm ci ;;
-  exec)
-    (( $# >= 3 )) || usage
-    shift 2
-    if [[ $1 == -C ]]; then
-      (( $# >= 3 )) || usage
-      cd -- "$2"
-      shift 2
-    fi
-    if [[ $1 == supabase ]]; then with_podman "$@"; fi
-    exec -- "$@" ;;
-  run)
-    (( $# >= 3 )) || usage
-    shift 2
-    case $1 in
-      build|build:web) shift; exec "$root/ainigma" dev build teaching "$@" ;;
-      build:docs) shift; exec "$root/ainigma" dev build docs "$@" ;;
-      bundle:baseline|bundle:baseline:update)
-        lock_site teaching -s
-        exec vp -C apps/web run "$@" ;;
-      sqlx:prepare|sqlx:check)
-        # Fetch the database CLI only for online SQL metadata tasks.
-        exec nix shell --inputs-from . nixpkgs-unstable#sqlx-cli -c vp run "$@" ;;
-      test:auth|bench:auth)
-        (( $# == 1 )) || usage
-        if [[ -z ${DOCKER_HOST:-} && $(uname -s) == Linux ]]; then
-          with_podman "$root/ainigma" dev run "$1"
-        fi
-        # Match the teaching server. Embed only the running local project's public settings.
-        settings=$(timeout 15 supabase --workdir "${AINIGMA_AUTH_TEST_SUPABASE_WORKDIR:-$root}" status -o json |
-          jq -er 'select(.API_URL | test("^http://127[.]0[.]0[.]1:[0-9]+$")) |
-            select(.PUBLISHABLE_KEY | startswith("sb_publishable_")) | [.API_URL, .PUBLISHABLE_KEY] | @tsv')
-        IFS=$'\t' read -r PUBLIC_SUPABASE_URL PUBLIC_SUPABASE_PUBLISHABLE_KEY <<<"$settings"
-        export PUBLIC_SUPABASE_URL PUBLIC_SUPABASE_PUBLISHABLE_KEY
-        build_site teaching apps/web
-        exec vp -C apps/web run "$1" ;;
-    esac
-    case ${1#range:} in
-      supabase:start|supabase:status|supabase:test|supabase:test:db|supabase:test:drift|supabase:test:plpgsql|\
-      supabase:schema:sync|supabase:reset_db*|supabase:types*|supabase:vault:local|supabase:migrations:list)
-        with_podman vp run "$@" ;;
-    esac
-    exec vp run "$@" ;;
-  build)
-    if [[ $target == nix ]]; then
-      (( $# >= 4 )) || usage
-      shift 3
-      exec nix build --no-link --print-build-logs "${@/#/.#}"
-    fi ;;
-  check|test|lint|fmt)
-    if [[ $target == js ]]; then
-      if [[ $action == fmt && $# == 3 ]]; then usage; fi
-      shift 3
-      exec vp "$action" "$@"
-    fi ;;
-esac
-
-case "$action" in
-  gc|doctor)
-    (( $# == 2 )) || usage
-    if [[ $action == gc ]]; then
-      cargo ainigma-cache
-      # Only expire inactive, CLI-managed Astro builds. Never prune Podman or Nix.
-      if [[ -d $web && $(realpath "$web") == "$web" ]]; then
-        flock -w 30 "$web" find "$web" -regextype posix-extended -mindepth 2 -maxdepth 2 \
-          -type d -regex '.*/[0-9a-f]{16}/(teaching|range-web|docs)' -mmin +10080 -exec rm -rf -- {} +
-      fi
-    else
-      cargo --version
-      if [[ -x node_modules/.bin/vp ]]; then node_modules/.bin/vp --version; else echo "Missing Vite+. Run './ainigma dev install'."; fi
-      supabase --version
-      if [[ $(uname -s) == Linux ]]; then
-        podman info --format 'Rootless Podman: {{.Host.Security.Rootless}}'
-        systemctl --user show -p Version
-      fi
-    fi
-    echo "Cargo target $CARGO_TARGET_DIR"
-    echo "Astro output $web/$key"
-    echo "Builder Nix store $builder"
-    for dir in "$cache"/{rust,web,cargo-target} "$builder"; do
-      if [[ -d $dir ]]; then du -sh "$dir"; fi
-    done
-    df -h "$HOME"
-    exit ;;
-  test)
-    if (( $# == 3 )); then
-      case $target in
-        db|range-db) exec bash infra/dev/podman.sh bash infra/dev/test-supabase.sh "$target" ;;
-        auth) exec "$root/ainigma" dev run test:auth ;;
-        e2e) exec vp run range:e2e ;;
-      esac
-    fi ;;
-esac
-
-render_openapi() {
-  cargo run --locked --quiet -p ainigma-range-api --bin ainigma-range-api -- openapi |
-    vp fmt --stdin-filepath cyber-range/openapi.json
-}
-
-check_contract() (
-  [[ $(realpath -m "$generated") == "$generated" ]] || exit 1
-  mkdir -p "$generated"
-  stage=$(mktemp -d "$generated/$key.XXXXXXXX")
-  trap 'rm -rf -- "$stage"' EXIT
-  render_openapi >"$stage/openapi.json"
-  if ! diff -u cyber-range/openapi.json "$stage/openapi.json"; then
-    echo "OpenAPI drift: run './ainigma dev generate openapi'." >&2
+fi
+if ! tools_ready; then
+  if [[ ${AINIGMA_DEV_RELOADING:-} == 1 ]]; then
+    echo "Cannot load pinned tools for $root. Just: ${AINIGMA_JUST:-missing}, Cargo: ${AINIGMA_CARGO:-missing}" >&2
     exit 1
   fi
-  mkdir -p "$stage/client/src"
-  ln -s "$root/node_modules" "$stage/node_modules"
-  cp cyber-range/client/generate-validators.mjs "$stage/client/generate-validators.mjs"
-  vp -C cyber-range/client exec openapi-typescript "$stage/openapi.json" \
-    -o "$stage/client/src/api.generated.ts"
-  node "$stage/client/generate-validators.mjs"
-  for file in api.generated.ts validators.generated.js; do
-    if ! cmp -s "$stage/client/src/$file" "cyber-range/client/src/$file"; then
-      echo "Generated range client drift in cyber-range/client/src/$file: run './ainigma dev generate client'." >&2
-      exit 1
-    fi
-  done
-)
-
-generate() {
-  case $1 in
-    all) generate openapi; generate client; generate permissions ;;
-    openapi) (
-      tmp=$(mktemp cyber-range/.openapi.XXXXXXXX)
-      trap 'rm -f -- "$tmp"' EXIT
-      render_openapi >"$tmp"
-      chmod 644 "$tmp"
-      mv -f "$tmp" cyber-range/openapi.json
-    ) ;;
-    client) vp -C cyber-range/client run generate ;;
-    permissions) vp run supabase:permissions ;;
-    *) usage ;;
-  esac
-}
-
-rust() {
-  # Compile against the checked-in query metadata, even with a local DATABASE_URL.
-  local -x SQLX_OFFLINE=true
-  local scope=(--workspace) features=(--features ainigma-sandbox-worker/dev-podman) fmt=(--all)
-  if (( $# )); then
-    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || usage
-    scope=(-p "$1")
-    fmt=(-p "$1")
-    features=()
-    if [[ $1 == ainigma-sandbox-worker ]]; then features=(--features dev-podman); fi
-    shift
+  export AINIGMA_DEV_RELOADING=1
+  # A running direnv shell can still have the previous checkout launcher.
+  # Refresh the two changed tools from the flake until the shell is reloaded.
+  if [[ ${AINIGMA_CARGO_POLICY:-} == "$root/infra/dev/"* ]]; then
+    pins=$(timeout 120 nix build --inputs-from . --no-write-lock-file --no-link --print-out-paths \
+      'nixpkgs#just^out' 'nixpkgs-unstable#cargo^out')
+    unset AINIGMA_CARGO_POLICY AINIGMA_CARGO AINIGMA_JUST
+    while IFS= read -r pin; do
+      [[ $pin == /* ]] || continue
+      if [[ -x $pin/bin/just ]]; then export AINIGMA_JUST="$pin/bin/just"; fi
+      if [[ -x $pin/bin/cargo ]]; then export AINIGMA_CARGO="$pin/bin/cargo"; fi
+      export PATH="$pin/bin:$PATH"
+    done <<<"$pins"
+    export AINIGMA_DEV_ROOT="$root" PATH="$root/infra/dev/bin:$PATH"
+    exec "$root/ainigma" "$@"
   fi
-  if (( $# )); then
-    [[ $action == test && $# == 1 && $1 != -* ]] || usage
-  fi
-  case $action in
-    fmt) cargo fmt "${fmt[@]}" ;;
-    lint)
-      cargo fmt "${fmt[@]}" -- --check
-      cargo clippy --locked "${scope[@]}" "${features[@]}" --all-targets -- -D warnings ;;
-    *) cargo "$action" --locked "${scope[@]}" "${features[@]}" "$@" ;;
-  esac
-}
+  exec nix develop "$dev_shell" --no-write-lock-file -c "$root/ainigma" "$@"
+fi
+unset AINIGMA_DEV_RELOADING
+shift 2
 
-astro() (
-  if [[ $action == build ]]; then
-    build_site "$@"
-  else
-    vp -C "$2" run "$action"
-  fi
-)
-
-artifacts() {
-  case $1 in
-    all)
-      rust
-      case $action in
-        build) artifacts web; artifacts runner; artifacts client ;;
-        check)
-          artifacts web
-          vp check
-          artifacts runner
-          artifacts client
-          artifacts pulumi ;;
-        lint) artifacts cli; vp lint; artifacts pulumi ;;
-        test) artifacts cli; vp test; artifacts pulumi ;;
-      esac ;;
-    web) artifacts teaching; artifacts range-web; artifacts docs ;;
-    range) artifacts range-web; artifacts runner; artifacts client ;;
-    teaching) astro "$1" apps/web ;;
-    range-web) astro "$1" apps/range-web ;;
-    docs) astro "$1" docs ;;
-    runner)
-      if [[ $action == build ]]; then
-        vp -C packages/range-evaluation-runner exec tsc --noEmit
-      else
-        vp run --filter @ainigma/range-evaluation-runner "$action"
-      fi ;;
-    client)
-      case $action in
-        build) vp -C cyber-range/client exec tsc --noEmit ;;
-        check) check_contract; vp -C cyber-range/client run check ;;
-        test) vp -C cyber-range/client test ;;
-      esac ;;
-    cli)
-      case $action in
-        test)
-          bash infra/dev/test-cli.sh
-          python3 -B infra/dev/test_cargo_cache.py ;;
-        lint)
-          nix shell --inputs-from . nixpkgs#shellcheck nixpkgs#ruff -c bash -ec '
-            shellcheck -x infra/dev/bin/ainigma infra/dev/test-cli.sh infra/dev/test-supabase.sh
-            ruff check infra/dev/cargo-cache.py infra/dev/test_cargo_cache.py
-            ruff format --check --line-length 100 infra/dev/cargo-cache.py infra/dev/test_cargo_cache.py
-          ' ;;
-        *) usage ;;
-      esac ;;
-    publisher|offering-admin)
-      [[ $action == check || $action == test ]] || usage
-      vp run "$action:$1" ;;
-    pulumi)
-      case $action in
-        lint) vp run infra:lint ;;
-        check) vp run infra:lint; vp run infra:typecheck ;;
-        test)
-          vp run @ainigma/infrastructure#test:deployment
-          vp run @ainigma/infrastructure#test:worker-logins ;;
-        *) usage ;;
-      esac ;;
-    *) usage ;;
-  esac
-}
-
+runner=("$AINIGMA_JUST" --justfile infra/dev/justfile --working-directory "$PWD" --no-dotenv --one)
 case $action in
-  generate)
-    (( $# <= 3 )) || usage
-    generate "$target"
-    exit ;;
-  build|check|test|lint|fmt)
-    if [[ $target == rust ]]; then
-      shift 3
-      rust "$@"
-    else
-      (( $# <= 3 )) || usage
-      [[ $action != fmt ]] || usage
-      [[ $action != lint || $target == all || $target == pulumi || $target == cli ]] || usage
-      artifacts "$target"
-    fi
-    exit ;;
-  start|stop|restart|logs|status|watch) (( $# <= 4 )) || usage ;;
+  list)
+    (( $# == 0 )) || usage
+    exec "${runner[@]}" --list --list-heading $'Use ./ainigma dev ACTION TARGET for action-target recipes.\n\n' ;;
+  build|check|test|lint|fmt|generate|repair)
+    recipe="$action-${1:-all}"
+    if (( $# )); then shift; fi
+    case $recipe in
+      fmt-js|build-nix) (( $# )) || usage ;;
+      check-js|test-js|lint-js|*-rust) ;;
+      *) (( $# == 0 )) || usage ;;
+    esac ;;
+  exec|run) (( $# )) || usage; recipe=$action ;;
+  start|stop|restart|logs|watch|status) recipe=$action ;;
+  install|doctor|gc) (( $# == 0 )) || usage; recipe=$action ;;
   *) usage ;;
 esac
-
-# Address only this checkout's units and containers, including across git worktrees.
-checkout_filter="label=com.docker.compose.project.working_dir=$root/infra/dev"
-if [[ $# == 4 || ! $target =~ ^(teaching|range|docs|all)$ ]]; then
-  [[ $action == restart || $action == logs ]] || usage
-  service=${4:-$target}
-  [[ $service =~ ^(ingress|sandbox-worker|artifact-builder|range-api|range-gateway)$ ]] || usage
-  filters=(--filter "$checkout_filter"
-           --filter "label=com.docker.compose.service=$service")
-  if [[ $# == 4 ]]; then
-    case $target in
-      teaching) filters+=(--filter label=com.docker.compose.project=ainigma-dev) ;;
-      range) filters+=(--filter label=com.docker.compose.project=ainigma-range-dev) ;;
-      *) usage ;;
-    esac
-  fi
-  container=$(podman ps "${filters[@]}" --format '{{.ID}} {{.Label "com.docker.compose.project"}}' |
-    awk '$2 == "ainigma-dev" || $2 == "ainigma-range-dev" {print $1}')
-  [[ -n $container && $container != *$'\n'* ]] || { echo "Expected one running $service in this checkout" >&2; exit 1; }
-  if [[ $action == logs ]]; then exec podman logs --tail 100 "$container"; fi
-  exec podman restart "$container"
-fi
-
-stacks=("$target")
-if [[ $target == all ]]; then stacks=(range teaching docs); fi
-for stack in "${stacks[@]}"; do
-  unit="ainigma-$key-$stack.service"
-  case $action in
-    status)
-      state=$(systemctl --user is-active "$unit" || :)
-      if [[ $state == inactive && $stack != docs ]]; then
-        # A foreground or pre-CLI stack can already own this checkout's ports.
-        project=ainigma-dev
-        if [[ $stack == range ]]; then project=ainigma-range-dev; fi
-        containers=$(podman ps --filter "$checkout_filter" \
-          --filter "label=com.docker.compose.project=$project" --format '{{.ID}}')
-        if [[ -n $containers ]]; then state="Compose containers running outside the CLI unit"; fi
-      fi
-      printf '%s %s\n' "$stack" "$state" ;;
-    logs) journalctl --user -u "$unit" -n 100 --no-pager ;;
-    stop) if systemctl --user show -p LoadState --value "$unit" | grep -qx loaded; then systemctl --user stop "$unit"; fi ;;
-    restart)
-      if [[ $target == all ]] && ! systemctl --user is-active -q "$unit"; then continue; fi
-      systemctl --user restart "$unit" ;;
-    start|watch)
-      if systemctl --user is-active -q "$unit"; then continue; fi
-      command=(bash infra/dev/podman.sh --supervise bash infra/dev/workers.sh "$stack" serve)
-      ready=(--service-type=notify -p NotifyAccess=all -p KillMode=mixed -p TimeoutStartSec=2400)
-      if [[ $stack == docs ]]; then command=(vp run dev:docs); ready=(--service-type=exec); fi
-      if [[ $stack == range ]]; then
-        source infra/dev/range-owner.sh
-      fi
-      systemd-run --user --collect --unit="$unit" --working-directory="$root" "${ready[@]}" \
-        -p TimeoutStopSec=100 --setenv=PATH --setenv="RANGE_CATALOG_OWNER=${RANGE_CATALOG_OWNER:-}" \
-        --setenv="AINIGMA_DEV_OFFERING=${AINIGMA_DEV_OFFERING:-test-course-a-test-course-a-local}" \
-        --setenv="AINIGMA_CHALLENGE_ROOT=${AINIGMA_CHALLENGE_ROOT:-$root/tracks/ainigma-challenges}" \
-        "$(command -v nix)" develop .#range --no-write-lock-file -c "${command[@]}" ;;
-  esac
-done
-if [[ $action == watch ]]; then exec journalctl --user -f -u "ainigma-$key-${target/all/*}.service"; fi
+[[ $recipe =~ ^[a-z]+(-[a-z]+)*$ ]] || usage
+recipes=$("${runner[@]}" --summary)
+[[ " $recipes " == *" $recipe "* ]] || usage
+exec "${runner[@]}" -- "$recipe" "$@"

@@ -17,6 +17,7 @@ grant select, insert on private.range_releases, private.range_requests, private.
   private.range_audit to ainigma_function_owner;
 grant select, insert, update on private.range_agents, private.range_keys,
   private.range_runs to ainigma_function_owner;
+grant select, insert, update (runner, revision) on private.range_agent_runners to ainigma_function_owner;
 grant select, insert on private.range_evaluations, private.range_evaluation_trials to ainigma_function_owner;
 grant delete on private.range_requests, private.range_operator_starts, private.range_snapshots,
   private.range_activity_events, private.range_stream_events, private.range_runs,
@@ -43,6 +44,7 @@ grant execute on function
   private.range_publish(text, jsonb),
   private.range_publish_selection(text, jsonb),
   private.range_agent(text, jsonb),
+  private.range_save_agent_runner(text, jsonb),
   private.range_list_agents(text, jsonb),
   private.range_agent_detail(text, jsonb),
   private.range_disable_agent(text, jsonb),

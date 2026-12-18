@@ -322,6 +322,7 @@ insert into t.expected_privileges (role_name, kind, item) values
   ('ainigma_range_api', 'execute', 'private.range_publish_selection(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_challenges(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_agent(text,jsonb)'),
+  ('ainigma_range_api', 'execute', 'private.range_save_agent_runner(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_list_agents(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_agent_detail(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_disable_agent(text,jsonb)'),

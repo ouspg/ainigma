@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     catalog::{token, valid_model_id},
     error::Error,
+    model::StandingConfiguration,
     tool_calling::{
         InferenceMessage, InferenceRole, InferenceTool, ToolCallingMode, valid_tool_call_id,
         valid_tool_name,
@@ -55,9 +56,12 @@ pub struct EvaluationConfiguration {
     pub provider: String,
     pub model: String,
     pub harness: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::model::string_enum")]
     pub tool_calling: ToolCallingMode,
-    #[serde(default = "default_tools")]
+    #[serde(
+        default = "default_tools",
+        deserialize_with = "crate::model::string_enums"
+    )]
     #[schema(min_items = 1, max_items = 8)]
     pub tools: Vec<HarnessTool>,
     #[serde(
@@ -82,6 +86,39 @@ pub struct EvaluationConfiguration {
     pub show_stage_count: bool,
     #[schema(minimum = 1)]
     timeout_seconds: u32,
+}
+
+impl EvaluationConfiguration {
+    pub fn validate(&self) -> Result<(), Error> {
+        if !token(&self.provider, 64, b"._-")
+            || !token(&self.harness, 64, b"._-")
+            || !valid_model_id(&self.model)
+            || self
+                .effort
+                .as_ref()
+                .is_some_and(|level| !token(level, 32, b"_-"))
+            || !self.tool_calling.is_supported()
+            || !(1..=8).contains(&self.tools.len())
+            || self.tools.iter().collect::<HashSet<_>>().len() != self.tools.len()
+            || self.tools.iter().any(|tool| !tool.is_supported())
+            || self.iteration_limit == Some(0)
+            || self.repetitions == 0
+            || self.timeout_seconds == 0
+        {
+            return Err(Error::InvalidInput);
+        }
+        Ok(())
+    }
+}
+
+/// Reusable runner settings. The release and challenges are chosen at launch.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunner {
+    #[serde(deserialize_with = "crate::model::object")]
+    pub configuration: EvaluationConfiguration,
+    max_parallel_challenges: PolicyLimit,
+    max_parallel_repetitions: PolicyLimit,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, ToSchema)]
@@ -112,6 +149,8 @@ pub struct EvaluationPolicy {
     pub max_tasks: PolicyLimit,
     pub max_repetitions: PolicyLimit,
     pub max_iteration_limit: PolicyLimit,
+    /// Ceiling for saved settings. Plans also respect the selected release duration.
+    pub max_timeout_seconds: PolicyLimit,
     pub max_trials: PolicyLimit,
     /// Per-agent capacity shared by ordinary runs and evaluation trials.
     pub max_active_runs: PolicyLimit,
@@ -163,25 +202,12 @@ impl EvaluationRequest {
             || self.task_ids.iter().collect::<HashSet<_>>().len() != self.task_ids.len()
             || self.configurations.is_empty()
             || self.configurations.iter().collect::<HashSet<_>>().len() != self.configurations.len()
-            || self.configurations.iter().any(|c| {
-                !token(&c.provider, 64, b"._-")
-                    || !token(&c.harness, 64, b"._-")
-                    || !valid_model_id(&c.model)
-                    || c.effort
-                        .as_ref()
-                        .is_some_and(|level| !token(level, 32, b"_-"))
-                    || !c.tool_calling.is_supported()
-                    || !(1..=8).contains(&c.tools.len())
-                    || c.tools.iter().collect::<HashSet<_>>().len() != c.tools.len()
-                    || c.tools.iter().any(|tool| !tool.is_supported())
-                    || c.iteration_limit == Some(0)
-                    || c.repetitions == 0
-                    || c.timeout_seconds == 0
-            })
         {
             return Err(Error::InvalidInput);
         }
-        Ok(())
+        self.configurations
+            .iter()
+            .try_for_each(EvaluationConfiguration::validate)
     }
 }
 
@@ -209,6 +235,10 @@ struct EvaluationSummary {
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
     status: EvaluationStatus,
+    /// Model and harness for each immutable configuration in plan order.
+    #[serde(deserialize_with = "crate::model::objects")]
+    #[schema(min_items = 1, max_items = 8)]
+    configurations: Vec<StandingConfiguration>,
     max_parallel_challenges: PolicyLimit,
     max_parallel_repetitions: PolicyLimit,
     trial_count: u32,
@@ -218,6 +248,7 @@ struct EvaluationSummary {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluationList {
+    #[schema(max_items = 30)]
     evaluations: Vec<EvaluationSummary>,
     #[schema(required = true)]
     next_after: Option<Uuid>,
@@ -590,7 +621,7 @@ mod tests {
     fn evaluation_policy_keeps_runner_slots_under_api_control() {
         let mut limits = json!({
             "max_configurations": 8, "max_tasks": 64, "max_repetitions": 10,
-            "max_iteration_limit": 100, "max_trials": 256, "max_active_runs": 4
+            "max_iteration_limit": 100, "max_timeout_seconds": 3600, "max_trials": 256, "max_active_runs": 4
         });
         let decode = serde_json::from_value::<JsonObject<EvaluationPolicy>>;
         let JsonObject(mut policy) = decode(limits.clone()).unwrap();

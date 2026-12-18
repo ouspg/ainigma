@@ -396,6 +396,74 @@ describe("range contract", () => {
     }
   });
 
+  it("validates the operator's saved runner and rejects credentials or task selections", async () => {
+    const client = createRangeClient(origin);
+    const runner = {
+      configuration: {
+        provider: "compatible-lab",
+        model: "lab/model",
+        harness: "ainigma-acp-v2",
+        repetitions: 2,
+        timeout_seconds: 45,
+      },
+      max_parallel_challenges: 2,
+      max_parallel_repetitions: 1,
+    };
+    const saved = { ...agent, runner, runner_revision: runId };
+    const save = (extra: object) =>
+      client.POST("/v1/agents/{agent_id}/runner", {
+        params: { path: { agent_id: runId } },
+        body: { runner, expected_revision: runId },
+        fetch: async (request) => {
+          expect(request.url).toBe(`${origin}/v1/agents/${runId}/runner`);
+          expect(await request.json()).toEqual({ runner, expected_revision: runId });
+          return Response.json({ ...saved, ...extra });
+        },
+      });
+    expect((await save({})).data).toEqual(saved);
+    for (const invalid of [
+      { runner_revision: "stale" },
+      { runner: { ...runner, task_ids: [runId] } },
+      { runner: { ...runner, max_parallel_challenges: 0 } },
+      { runner: { ...runner, configuration: { ...runner.configuration, credential: "private" } } },
+    ]) {
+      await expect(save(invalid)).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("limits evaluation history to the plan's ordered model and harness labels", async () => {
+    const client = createRangeClient(origin);
+    const labels = [
+      { model: "lab/model", harness: "fixture" },
+      { model: "model-2", harness: "other" },
+    ];
+    const history = (configurations: object[]) =>
+      client.GET("/v1/evaluations", {
+        fetch: async () =>
+          Response.json({
+            evaluations: [
+              {
+                evaluation_id: runId,
+                agent_id: runId,
+                release_id: runId,
+                created_at: run.started_at,
+                status: "queued",
+                max_parallel_challenges: 1,
+                max_parallel_repetitions: 1,
+                trial_count: 2,
+                finished_count: 0,
+                configurations,
+              },
+            ],
+            next_after: null,
+          }),
+      });
+    expect((await history(labels)).data?.evaluations[0]?.configurations).toEqual(labels);
+    for (const invalid of [[], Array(9).fill(labels[0]), [{ ...labels[0], provider: "private" }]]) {
+      await expect(history(invalid)).rejects.toThrow("Invalid range response");
+    }
+  });
+
   it("preserves separate ranked, provisional and cancelled standings with bounded pages", async () => {
     const client = createRangeClient(origin);
     const ranked = {

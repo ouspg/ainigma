@@ -2,7 +2,6 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa::{
     PartialSchema, ToSchema,
@@ -11,6 +10,7 @@ use utoipa::{
 use uuid::Uuid;
 
 use crate::error::Error;
+use crate::evaluation::AgentRunner;
 use crate::tool_calling::valid_tool_name;
 
 mod http_exchange;
@@ -56,6 +56,15 @@ pub fn string_enum<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Resu
     T::deserialize(String::deserialize(d)?.into_deserializer())
 }
 
+pub(crate) fn string_enums<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
+    Vec::<String>::deserialize(d)?
+        .into_iter()
+        .map(|value| T::deserialize(value.into_deserializer()))
+        .collect()
+}
+
 pub(crate) fn present_enum<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
@@ -65,7 +74,11 @@ pub(crate) fn present_enum<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 pub(crate) fn present_object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
-    JsonObject::deserialize(d).map(|object| Some(object.0))
+    object(d).map(Some)
+}
+
+pub(crate) fn object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    JsonObject::deserialize(d).map(|object| object.0)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -252,6 +265,28 @@ impl Published {
 pub struct RegisterAgent {
     #[schema(min_length = 1, max_length = 64)]
     pub name: String,
+    #[serde(
+        default,
+        deserialize_with = "present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub runner: Option<AgentRunner>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveAgentRunner {
+    #[serde(deserialize_with = "object")]
+    pub runner: AgentRunner,
+    /// Omit for the first save. Supply the last observed revision when editing.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub expected_revision: Option<Uuid>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -266,6 +301,21 @@ pub struct AgentSummary {
     pub agent_id: Uuid,
     pub name: String,
     pub enabled: bool,
+    /// Only the current operator's saved settings are visible.
+    #[serde(
+        default,
+        deserialize_with = "present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub runner: Option<AgentRunner>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub runner_revision: Option<Uuid>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -337,11 +387,6 @@ pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
-}
-
-// Tool arguments and input schemas use arbitrary JSON objects, never arrays.
-pub(crate) fn object<'de, D: Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
-    JsonObject::deserialize(d).map(|JsonObject(value)| value)
 }
 
 pub(crate) fn present_objects<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
@@ -1297,7 +1342,7 @@ pub struct Run {
 /// The immutable trial settings visible to the evaluation's owner.
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct StandingConfiguration {
+pub(crate) struct StandingConfiguration {
     model: String,
     harness: String,
 }
@@ -1316,7 +1361,7 @@ pub struct Standing {
 }
 
 // Derive the report fields from Run so every metric has one definition.
-// Only standings include trial settings, and they never disclose a live URL.
+// Standings add trial labels to the run fields and never disclose a live URL.
 impl PartialSchema for Standing {
     fn schema() -> RefOr<Schema> {
         let RefOr::T(Schema::Object(mut report)) = Run::schema() else {

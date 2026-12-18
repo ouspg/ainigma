@@ -5,10 +5,18 @@ returns jsonb language plpgsql security definer set search_path = ''
 as $function$
 declare
   v_operator private.range_operators := private.range_operator(p_credential);
-  v_after uuid := (p_body->>'after')::uuid;
+  v_after uuid;
+  v_release uuid;
   v_page jsonb;
   v_next uuid;
 begin
+  if not private.jsonb_matches_object_shape(p_body, '{}', '{"after":"string","release_id":"string"}')
+    or (p_body ? 'after' and p_body ? 'release_id')
+    or (p_body->>'after' is not null and not pg_input_is_valid(p_body->>'after', 'uuid'))
+    or (p_body ? 'release_id' and pg_input_is_valid(p_body->>'release_id', 'uuid') is not true)
+  then raise sqlstate 'PT400' using message = 'invalid_release_filter'; end if;
+  v_after := (p_body->>'after')::uuid;
+  v_release := (p_body->>'release_id')::uuid;
   with ordered as (
     select r.release_id, r.offering_id, r.digest, c.track_key, c.created_at,
       m.status = 'active' and m.role in ('owner','staff') as visible
@@ -22,7 +30,8 @@ begin
     from ordered
   ), page as (
     select * from history
-    where visible and (v_after is null or (created_at, release_id) <
+    where visible and (v_release is null or release_id = v_release)
+      and (v_after is null or (created_at, release_id) <
       (select created_at, release_id from history where release_id = v_after and visible))
     order by created_at desc, release_id desc limit 11
   ), inventories as materialized (

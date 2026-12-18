@@ -209,6 +209,7 @@ rollback to savepoint stale_release;
 
 select t.remember('plan-id', t.value('ainigma_range_api', $$select private.range_evaluation_create(
   t.ref('staff-session'), t.ref('matrix')::jsonb)$$));
+\ir agent_runners.sql
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   t.ref('matrix')::jsonb)$$, t.ref('plan-id')::jsonb, 'an identical queue retry returns the original plan');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),

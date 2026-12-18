@@ -9,6 +9,10 @@ import document from "../openapi.json" with { type: "json" };
 // script-src 'self' policy. The standalone module needs no dynamic evaluation.
 const compiler = new Ajv2020({
   strictSchema: false,
+  // Share validators across responses. The client only consumes a boolean
+  // and deliberately never exposes diagnostics from credential-bearing data.
+  inlineRefs: false,
+  messages: false,
   code: { source: true, esm: true, formats: new Name("formats") },
 });
 addFormats(compiler);

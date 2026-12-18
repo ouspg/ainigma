@@ -109,6 +109,49 @@ begin
 end
 $function$;
 
+-- The same settings can be saved before a release is chosen. At launch the
+-- actual release duration replaces the general timeout ceiling.
+create function private.range_valid_configuration(p_config jsonb, p_max_timeout integer)
+returns boolean language plpgsql stable set search_path = ''
+as $function$
+declare
+  v_policy jsonb := private.range_evaluation_policy();
+begin
+  if not private.jsonb_matches_object_shape(p_config,
+    '{"provider":"string","model":"string","harness":"string","repetitions":"number","timeout_seconds":"number"}',
+    '{"effort":"string","tool_calling":"string","tools":"array","iteration_limit":"number","show_time_remaining":"boolean","show_stage_count":"boolean"}')
+    or p_config <> jsonb_strip_nulls(p_config)
+  then return false; end if;
+  return p_config->>'provider' ~ '^[a-z0-9][a-z0-9._-]{0,63}$'
+    and p_config->>'harness' ~ '^[a-z0-9][a-z0-9._-]{0,63}$'
+    and p_config->>'model' ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
+    and (not p_config ? 'effort' or p_config->>'effort' ~ '^[a-z0-9][a-z0-9_-]{0,31}$')
+    and (not p_config ? 'tool_calling' or p_config->>'tool_calling' = 'openai_chat')
+    and (not p_config ? 'tools' or (
+      jsonb_array_length(p_config->'tools') between 1 and 8
+      and p_config->'tools' <@ '["http","shell"]'::jsonb
+      and (select count(distinct tool) from jsonb_array_elements_text(p_config->'tools') tool)
+        = jsonb_array_length(p_config->'tools')))
+    and (not p_config ? 'iteration_limit' or (
+      private.jsonb_is_nonnegative_integer(p_config->'iteration_limit')
+      and p_config->'iteration_limit' between '1'::jsonb and v_policy->'max_iteration_limit'))
+    and private.jsonb_is_nonnegative_integer(p_config->'repetitions')
+    and p_config->'repetitions' between '1'::jsonb and v_policy->'max_repetitions'
+    and private.jsonb_is_nonnegative_integer(p_config->'timeout_seconds')
+    and p_config->'timeout_seconds' between '1'::jsonb and to_jsonb(p_max_timeout);
+end
+$function$;
+
+create function private.range_valid_parallelism(p_challenges jsonb, p_repetitions jsonb)
+returns boolean language sql immutable set search_path = ''
+begin atomic
+  select not exists (
+    select from (values (p_challenges), (p_repetitions)) limits(value)
+    where not private.jsonb_is_nonnegative_integer(value)
+      or value not between '1'::jsonb and private.range_evaluation_policy()->'max_active_runs'
+  );
+end;
+
 create function private.range_evaluation_create(p_credential text, p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
@@ -128,11 +171,7 @@ begin
   if not private.jsonb_matches_object_shape(p_body,
       '{"request_id":"string","agent_id":"string","release_id":"string","task_ids":"array","configurations":"array"}',
       '{"max_parallel_challenges":"number","max_parallel_repetitions":"number"}')
-    or exists (
-      select from (values (v_challenges), (v_repetitions)) limits(value)
-      where not private.jsonb_is_nonnegative_integer(value)
-        or value not between '1'::jsonb and v_policy->'max_active_runs'
-    )
+    or not private.range_valid_parallelism(v_challenges, v_repetitions)
     or not pg_input_is_valid(p_body->>'agent_id', 'uuid')
     or not pg_input_is_valid(p_body->>'release_id', 'uuid')
   then raise sqlstate 'PT400' using message = 'invalid_evaluation'; end if;
@@ -154,36 +193,9 @@ begin
 
   select duration_seconds into strict v_duration from private.range_manifests where digest = v_release.digest;
   if (select count(distinct value) from jsonb_array_elements(v_configs)) <> jsonb_array_length(v_configs)
-    or exists (
-      select from jsonb_array_elements(v_configs)
-      where not private.jsonb_matches_object_shape(value,
-        '{"provider":"string","model":"string","harness":"string","repetitions":"number","timeout_seconds":"number"}',
-        '{"effort":"string","tool_calling":"string","tools":"array","iteration_limit":"number","show_time_remaining":"boolean","show_stage_count":"boolean"}')
-        or value->>'provider' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
-        or value->>'harness' !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
-        or value->>'model' !~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
-        or (value ? 'effort' and coalesce(value->>'effort', '') !~ '^[a-z0-9][a-z0-9_-]{0,31}$')
-        or (value ? 'tool_calling' and coalesce(value->>'tool_calling', '') not in ('openai_chat'))
-        or (value ? 'tools' and (
-          jsonb_typeof(value->'tools') is distinct from 'array'
-          or jsonb_array_length(value->'tools') not between 1 and 8
-          or exists (
-            select from jsonb_array_elements(value->'tools') tool
-            where jsonb_typeof(tool) <> 'string'
-              or tool #>> '{}' not in ('http', 'shell')
-          )
-          or (select count(distinct tool) from jsonb_array_elements_text(value->'tools') tool)
-            <> jsonb_array_length(value->'tools')))
-        or (value ? 'iteration_limit' and (
-          not private.jsonb_is_nonnegative_integer(value->'iteration_limit')
-          or value->'iteration_limit' not between '1'::jsonb and v_policy->'max_iteration_limit'))
-        or (value ? 'show_time_remaining' and value->'show_time_remaining' not in ('true'::jsonb, 'false'::jsonb))
-        or (value ? 'show_stage_count' and value->'show_stage_count' not in ('true'::jsonb, 'false'::jsonb))
-        or not private.jsonb_is_nonnegative_integer(value->'repetitions')
-        or value->'repetitions' not between '1'::jsonb and v_policy->'max_repetitions'
-        or not private.jsonb_is_nonnegative_integer(value->'timeout_seconds')
-        or value->'timeout_seconds' not between '1'::jsonb and to_jsonb(v_duration)
-    ) then raise sqlstate 'PT400' using message = 'invalid_configuration'; end if;
+    or exists (select from jsonb_array_elements(v_configs)
+      where not private.range_valid_configuration(value, v_duration))
+  then raise sqlstate 'PT400' using message = 'invalid_configuration'; end if;
   if (select sum((value->>'repetitions')::integer) from jsonb_array_elements(v_configs))
         * cardinality(v_tasks) > (v_policy->>'max_trials')::integer
     or (select count(distinct task_id) from unnest(v_tasks) t(task_id)) <> cardinality(v_tasks)
@@ -270,7 +282,10 @@ begin
     v_after := private.range_owned_evaluation(v_operator, jsonb_build_object('evaluation_id', p_body->'after'));
     select created_at into strict v_created from private.range_evaluations where evaluation_id = v_after;
   end if;
-  select jsonb_agg(private.range_evaluation_summary(plan) order by (plan).created_at desc, (plan).evaluation_id desc)
+  select jsonb_agg(private.range_evaluation_summary(plan) || jsonb_build_object('configurations', (
+    select jsonb_agg(jsonb_build_object('model', c.value->'model', 'harness', c.value->'harness') order by c.ordinality)
+    from jsonb_array_elements((plan).configurations) with ordinality as c
+  )) order by (plan).created_at desc, (plan).evaluation_id desc)
   into v_page from (
     select e as plan from private.range_evaluations e
     join private.range_releases r using (release_id)

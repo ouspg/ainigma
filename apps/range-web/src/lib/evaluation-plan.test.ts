@@ -40,6 +40,7 @@ const policy: EvaluationPolicy = {
   max_repetitions: 5,
   max_iteration_limit: 250,
   max_trials: 30,
+  max_timeout_seconds: 3600,
   max_active_runs: 3,
   runner_slots: 4,
 };

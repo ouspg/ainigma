@@ -14,6 +14,7 @@ export interface paths {
         /** List up to 50 agents. Pass next_after as the cursor for the following page. */
         get: operations["list_agents"];
         put?: never;
+        /** Register an agent and optionally save this operator's runner settings atomically. */
         post: operations["agent"];
         delete?: never;
         options?: never;
@@ -48,6 +49,23 @@ export interface paths {
         get: operations["agent_detail"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_id}/runner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save this operator's runner settings. Repeating the current settings preserves their revision. */
+        post: operations["save_agent_runner"];
         delete?: never;
         options?: never;
         head?: never;
@@ -419,7 +437,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Browse the track's published task versions and their authorized predecessors. */
+        /** Browse published versions or look up a single authorized release. Supply at most one of after or release_id. */
         get: operations["releases"];
         put?: never;
         post?: never;
@@ -840,11 +858,21 @@ export interface components {
             started_at: string;
             status: components["schemas"]["Status"];
         };
+        /** @description Reusable runner settings. The release and challenges are chosen at launch. */
+        AgentRunner: {
+            configuration: components["schemas"]["EvaluationConfiguration"];
+            max_parallel_challenges: components["schemas"]["PolicyLimit"];
+            max_parallel_repetitions: components["schemas"]["PolicyLimit"];
+        };
         AgentSummary: {
             /** Format: uuid */
             agent_id: string;
             enabled: boolean;
             name: string;
+            /** @description Only the current operator's saved settings are visible. */
+            runner?: components["schemas"]["AgentRunner"];
+            /** Format: uuid */
+            runner_revision?: string;
         };
         AssignRun: {
             /** Format: uuid */
@@ -1226,6 +1254,8 @@ export interface components {
             max_iteration_limit: components["schemas"]["PolicyLimit"];
             max_repetitions: components["schemas"]["PolicyLimit"];
             max_tasks: components["schemas"]["PolicyLimit"];
+            /** @description Ceiling for saved settings. Plans also respect the selected release duration. */
+            max_timeout_seconds: components["schemas"]["PolicyLimit"];
             max_trials: components["schemas"]["PolicyLimit"];
             /** @description Configured concurrent trial slots across all managed runners. */
             readonly runner_slots: components["schemas"]["PolicyLimit"];
@@ -1255,6 +1285,8 @@ export interface components {
         EvaluationSummary: {
             /** Format: uuid */
             agent_id: string;
+            /** @description Model and harness for each immutable configuration in plan order. */
+            configurations: components["schemas"]["StandingConfiguration"][];
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
@@ -1496,6 +1528,7 @@ export interface components {
         };
         RegisterAgent: {
             name: string;
+            runner?: components["schemas"]["AgentRunner"];
         };
         RegisteredChallenge: {
             alias: string | null;
@@ -1704,6 +1737,14 @@ export interface components {
         RunnerReleased: {
             released: boolean;
         };
+        SaveAgentRunner: {
+            /**
+             * Format: uuid
+             * @description Omit for the first save. Supply the last observed revision when editing.
+             */
+            expected_revision?: string;
+            runner: components["schemas"]["AgentRunner"];
+        };
         Scored: {
             /** Format: double */
             points: number;
@@ -1844,6 +1885,11 @@ export interface components {
              * @description Time observed since first readiness for an unsolved run, capped at its end.
              */
             unsolved_observation_ms: number | null;
+        };
+        /** @description The immutable trial settings visible to the evaluation's owner. */
+        StandingConfiguration: {
+            harness: string;
+            model: string;
         };
         Standings: {
             cancelled: components["schemas"]["Standing"][];
@@ -2349,6 +2395,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentDetail"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
+    save_agent_runner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAgentRunner"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSummary"];
                 };
             };
             /** @description Bad Request */
@@ -4941,6 +5103,7 @@ export interface operations {
         parameters: {
             query?: {
                 after?: string;
+                release_id?: string;
             };
             header?: never;
             path?: never;

@@ -193,6 +193,7 @@ async fn every_operation_enforces_and_documents_its_access_class() {
         ("post", "/v1/catalog/chat", &operator_write),
         ("get", "/v1/agents", &operator_read),
         ("get", "/v1/agents/{agent_id}", &operator_read),
+        ("post", "/v1/agents/{agent_id}/runner", &operator_write),
         ("get", "/v1/runs/{run_id}/activity", &operator_read),
         ("get", "/v1/standings/{release_id}", &operator_read),
         ("post", "/v1/logout", &operator_write),
@@ -472,6 +473,9 @@ async fn expect(
     let request = request.body(body.into()).unwrap();
     let method = request.method().as_str().to_lowercase();
     let path = match request.uri().path() {
+        path if path.starts_with("/v1/agents/") && path.ends_with("/runner") => {
+            "/v1/agents/{agent_id}/runner"
+        }
         path if method == "get" && path.starts_with("/v1/agents/") => "/v1/agents/{agent_id}",
         path if method == "get" && path.ends_with("/activity") => "/v1/runs/{run_id}/activity",
         path if method == "get" && path.ends_with("/stream") => "/v1/runs/{run_id}/stream",
@@ -609,7 +613,19 @@ async fn operator_history_routes_accept_exactly_one_canonical_uuid_cursor() {
         )
         .await;
     }
+    expect(
+        &router,
+        operator(Request::get(format!("/v1/releases?release_id={id}"))),
+        "",
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+    )
+    .await;
     for request in [
+        Request::get("/v1/releases?release_id=bad"),
+        Request::get(format!("/v1/releases?release_id={id}&after={id}")),
+        Request::get(format!("/v1/releases?after={id}&release_id={id}")),
+        Request::get(format!("/v1/releases?release_id={id}&release_id={id}")),
         Request::get("/v1/agents/bad"),
         Request::get(format!("/v1/agents/bad?after={id}")),
         Request::get(format!("/v1/session?after={id}")),
@@ -617,11 +633,108 @@ async fn operator_history_routes_accept_exactly_one_canonical_uuid_cursor() {
         post(&format!("/v1/evaluations?after={id}")),
         post(&format!("/v1/agents?after={id}")),
         post(&format!("/v1/agents/disable?after={id}")),
+        post(&format!("/v1/agents/{id}/runner?after={id}")),
     ] {
         expect(
             &router,
             operator(request),
             "{}",
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn saved_runners_require_strict_settings_and_no_release_or_credentials() {
+    let state = app(2);
+    state.db.close().await;
+    let router = routes::router(state, Router::new());
+    let id = Uuid::new_v4();
+    let path = format!("/v1/agents/{id}/runner");
+    let configuration = json!({
+        "provider":"test-1","model":"model.1","harness":"test",
+        "repetitions":2,"timeout_seconds":30,"tools":["http","shell"]
+    });
+    let runner = json!({
+        "configuration":configuration,"max_parallel_challenges":2,"max_parallel_repetitions":1
+    });
+    for (url, body) in [
+        ("/v1/agents", json!({"name":"Example"})),
+        ("/v1/agents", json!({"name":"Example","runner":runner})),
+        (path.as_str(), json!({"runner":runner})),
+        (
+            path.as_str(),
+            json!({"runner":runner,"expected_revision":id}),
+        ),
+    ] {
+        expect(
+            &router,
+            operator(post(url)),
+            body.to_string(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+        )
+        .await;
+    }
+    let mut invalid = vec![
+        json!({"runner":null}),
+        json!({"runner":[configuration,1,1]}),
+        json!({"runner":runner,"agent_id":id}),
+        json!({"runner":runner,"expected_revision":null}),
+        json!({"runner":runner,"expected_revision":"stale"}),
+        json!([runner, id]),
+    ];
+    for (pointer, value) in [
+        ("/max_parallel_challenges", json!(0)),
+        ("/max_parallel_repetitions", json!(1.5)),
+        (
+            "/configuration",
+            json!(["test-1", "model.1", "test", 1, 30]),
+        ),
+        ("/configuration/timeout_seconds", json!(0)),
+        ("/configuration/repetitions", json!(0)),
+        ("/configuration/tools", json!(["http", "http"])),
+        ("/configuration/tools", json!([{"http":null}])),
+        ("/configuration/provider", json!("bad provider")),
+    ] {
+        let mut bad = runner.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        invalid.push(json!({"runner":bad}));
+    }
+    for (field, value) in [
+        ("release_id", json!(id)),
+        ("task_ids", json!([id])),
+        ("credential", json!("private")),
+        ("tool_calling", json!({"openai_chat":null})),
+    ] {
+        let mut bad = runner.clone();
+        bad["configuration"][field] = value;
+        invalid.push(json!({"runner":bad}));
+    }
+    for body in invalid {
+        expect(
+            &router,
+            operator(post(&path)),
+            body.to_string(),
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+        )
+        .await;
+    }
+    for (url, body) in [
+        ("/v1/agents", json!({"name":"Example","runner":null})),
+        (
+            "/v1/agents",
+            json!({"name":"Example","runner":{"configuration":configuration}}),
+        ),
+        ("/v1/agents/bad/runner", json!({"runner":runner})),
+    ] {
+        expect(
+            &router,
+            operator(post(url)),
+            body.to_string(),
             StatusCode::BAD_REQUEST,
             "invalid_input",
         )

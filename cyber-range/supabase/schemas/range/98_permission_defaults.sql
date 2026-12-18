@@ -34,6 +34,8 @@ alter table private.range_audit enable row level security, force row level secur
 create policy range_audit_function_access on private.range_audit for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_historical_registrations enable row level security, force row level security;
 create policy range_historical_registrations_function_access on private.range_historical_registrations for all to ainigma_function_owner using (true) with check (true);
+alter table private.range_agent_runners enable row level security, force row level security;
+create policy range_agent_runners_function_access on private.range_agent_runners for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_evaluations enable row level security, force row level security;
 create policy range_evaluations_function_access on private.range_evaluations for all to ainigma_function_owner using (true) with check (true);
 alter table private.range_evaluation_trials enable row level security, force row level security;
@@ -60,6 +62,7 @@ revoke all on
   private.range_requests,
   private.range_audit,
   private.range_historical_registrations,
+  private.range_agent_runners,
   private.range_evaluations,
   private.range_evaluation_trials,
   private.range_provider_owners,
@@ -136,6 +139,8 @@ alter function private.range_report(private.range_runs) owner to ainigma_functio
 alter function private.range_run(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_activity(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_standings(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_agent_summary(private.range_agents, uuid) owner to ainigma_function_owner;
+alter function private.range_save_agent_runner(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_list_agents(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_agent_detail(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_release_history(text, jsonb) owner to ainigma_function_owner;
@@ -144,6 +149,8 @@ alter function private.range_key_can_access_run(uuid, uuid) owner to ainigma_fun
 alter function private.range_evaluation_fingerprint(jsonb) owner to ainigma_function_owner;
 alter function private.range_find_evaluation(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_replay(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_valid_configuration(jsonb, integer) owner to ainigma_function_owner;
+alter function private.range_valid_parallelism(jsonb, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_create(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_owned_evaluation(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_summary(private.range_evaluations) owner to ainigma_function_owner;
@@ -247,6 +254,8 @@ revoke all on function
   private.range_run(text, jsonb),
   private.range_activity(text, jsonb),
   private.range_standings(text, jsonb),
+  private.range_agent_summary(private.range_agents, uuid),
+  private.range_save_agent_runner(text, jsonb),
   private.range_list_agents(text, jsonb),
   private.range_agent_detail(text, jsonb),
   private.range_release_history(text, jsonb),
@@ -255,6 +264,8 @@ revoke all on function
   private.range_evaluation_fingerprint(jsonb),
   private.range_find_evaluation(private.range_operators, jsonb),
   private.range_evaluation_replay(text, jsonb),
+  private.range_valid_configuration(jsonb, integer),
+  private.range_valid_parallelism(jsonb, jsonb),
   private.range_evaluation_create(text, jsonb),
   private.range_owned_evaluation(private.range_operators, jsonb),
   private.range_evaluation_summary(private.range_evaluations),

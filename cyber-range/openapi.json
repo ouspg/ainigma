@@ -141,6 +141,7 @@
         ]
       },
       "post": {
+        "summary": "Register an agent and optionally save this operator's runner settings atomically.",
         "operationId": "agent",
         "requestBody": {
           "content": {
@@ -545,6 +546,152 @@
         },
         "security": [
           {
+            "refresh": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent_id}/runner": {
+      "post": {
+        "summary": "Save this operator's runner settings. Repeating the current settings preserves their revision.",
+        "operationId": "save_agent_runner",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAgentRunner"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
             "refresh": [],
             "session": []
           }
@@ -3477,11 +3624,20 @@
     },
     "/v1/releases": {
       "get": {
-        "summary": "Browse the track's published task versions and their authorized predecessors.",
+        "summary": "Browse published versions or look up a single authorized release. Supply at most one of after or release_id.",
         "operationId": "releases",
         "parameters": [
           {
             "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "release_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -6499,6 +6655,23 @@
         },
         "additionalProperties": false
       },
+      "AgentRunner": {
+        "type": "object",
+        "description": "Reusable runner settings. The release and challenges are chosen at launch.",
+        "required": ["configuration", "max_parallel_challenges", "max_parallel_repetitions"],
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/EvaluationConfiguration"
+          },
+          "max_parallel_challenges": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_parallel_repetitions": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          }
+        },
+        "additionalProperties": false
+      },
       "AgentSummary": {
         "type": "object",
         "required": ["agent_id", "name", "enabled"],
@@ -6512,6 +6685,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "runner": {
+            "$ref": "#/components/schemas/AgentRunner",
+            "description": "Only the current operator's saved settings are visible."
+          },
+          "runner_revision": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -7761,7 +7942,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/EvaluationSummary"
-            }
+            },
+            "maxItems": 30
           },
           "next_after": {
             "type": ["string", "null"],
@@ -7777,6 +7959,7 @@
           "max_tasks",
           "max_repetitions",
           "max_iteration_limit",
+          "max_timeout_seconds",
           "max_trials",
           "max_active_runs",
           "runner_slots"
@@ -7797,6 +7980,10 @@
           },
           "max_tasks": {
             "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_timeout_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit",
+            "description": "Ceiling for saved settings. Plans also respect the selected release duration."
           },
           "max_trials": {
             "$ref": "#/components/schemas/PolicyLimit"
@@ -7867,6 +8054,7 @@
           "release_id",
           "created_at",
           "status",
+          "configurations",
           "max_parallel_challenges",
           "max_parallel_repetitions",
           "trial_count",
@@ -7876,6 +8064,15 @@
           "agent_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "configurations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StandingConfiguration"
+            },
+            "description": "Model and harness for each immutable configuration in plan order.",
+            "maxItems": 8,
+            "minItems": 1
           },
           "created_at": {
             "type": "string",
@@ -8549,6 +8746,9 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1
+          },
+          "runner": {
+            "$ref": "#/components/schemas/AgentRunner"
           }
         },
         "additionalProperties": false
@@ -9148,6 +9348,21 @@
         },
         "additionalProperties": false
       },
+      "SaveAgentRunner": {
+        "type": "object",
+        "required": ["runner"],
+        "properties": {
+          "expected_revision": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Omit for the first save. Supply the last observed revision when editing."
+          },
+          "runner": {
+            "$ref": "#/components/schemas/AgentRunner"
+          }
+        },
+        "additionalProperties": false
+      },
       "Scored": {
         "type": "object",
         "required": ["submission_id", "verdict", "points"],
@@ -9501,6 +9716,20 @@
             "description": "Time observed since first readiness for an unsolved run, capped at its end.",
             "maximum": 9007199254740991,
             "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "StandingConfiguration": {
+        "type": "object",
+        "description": "The immutable trial settings visible to the evaluation's owner.",
+        "required": ["model", "harness"],
+        "properties": {
+          "harness": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
           }
         },
         "additionalProperties": false

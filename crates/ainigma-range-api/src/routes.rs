@@ -134,7 +134,7 @@ pub fn api() -> (Router<App>, openapi::OpenApi) {
         LoginOrigin => [login],
         Operator => [
             session, logout, catalog, catalog_connection, catalog_chat, compatible_endpoint,
-            publish, publish_selection, agent, list_agents, agent_detail, disable_agent,
+            publish, publish_selection, agent, list_agents, agent_detail, save_agent_runner, disable_agent,
             issue_key, rotate_key, revoke_key, activity, cancel_run, standings, benchmark,
             challenges, releases, assign_run, evidence, run_stream, run_telemetry,
             evaluation_policy, create_evaluation, list_evaluations, evaluation_detail, cancel_evaluation,
@@ -630,14 +630,53 @@ fn validate_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+async fn validate_runner(app: &App, token: &str, runner: &AgentRunner) -> Result<(), Error> {
+    runner.configuration.validate()?;
+    let Json(catalog) = catalog(State(app.clone()), Operator(token.to_owned())).await?;
+    if !catalog.supports(&runner.configuration) {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
+/// Register an agent and optionally save this operator's runner settings atomically.
 #[utoipa::path(post, path = "/v1/agents", request_body = RegisterAgent, responses((status = 200, description = "Success", body = AgentId), Error))]
 async fn agent(
     State(app): State<App>,
     Operator(token): Operator,
-    Input(body): Input<RegisterAgent>,
+    Input(JsonObject(body)): Input<JsonObject<RegisterAgent>>,
 ) -> Result<Json<AgentId>, Error> {
     validate_name(&body.name)?;
+    if let Some(runner) = &body.runner {
+        validate_runner(&app, &token, runner).await?;
+    }
     call(&app.db, "select private.range_agent($1,$2)", &token, body).await
+}
+
+/// Save this operator's runner settings. Repeating the current settings preserves their revision.
+#[utoipa::path(post, path = "/v1/agents/{agent_id}/runner", params(("agent_id" = Uuid, Path)), request_body = SaveAgentRunner, responses((status = 200, description = "Success", body = AgentSummary), Error))]
+async fn save_agent_runner(
+    State(app): State<App>,
+    Operator(token): Operator,
+    path: Result<Path<String>, PathRejection>,
+    Input(JsonObject(input)): Input<JsonObject<SaveAgentRunner>>,
+) -> Result<Json<AgentSummary>, Error> {
+    #[derive(Serialize)]
+    struct Save {
+        agent_id: Uuid,
+        #[serde(flatten)]
+        input: SaveAgentRunner,
+    }
+    let Path(id) = path.map_err(|_| Error::InvalidInput)?;
+    let agent_id = canonical_uuid(&id)?;
+    validate_runner(&app, &token, &input.runner).await?;
+    call(
+        &app.db,
+        "select private.range_save_agent_runner($1,$2)",
+        &token,
+        Save { agent_id, input },
+    )
+    .await
 }
 
 fn canonical_uuid(value: &str) -> Result<Uuid, Error> {
@@ -670,18 +709,26 @@ fn agent_page(agent_id: Option<Uuid>, query: RawQuery) -> Result<AgentPage, Erro
     })
 }
 
-/// Browse the track's published task versions and their authorized predecessors.
-#[utoipa::path(get, path = "/v1/releases", params(("after" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = ReleaseHistory), Error))]
+/// Browse published versions or look up a single authorized release. Supply at most one of after or release_id.
+#[utoipa::path(get, path = "/v1/releases", params(("after" = Option<Uuid>, Query), ("release_id" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = ReleaseHistory), Error))]
 async fn releases(
     State(app): State<App>,
     Operator(token): Operator,
     query: RawQuery,
 ) -> Result<Json<ReleaseHistory>, Error> {
+    let body = match query
+        .0
+        .as_deref()
+        .and_then(|q| q.strip_prefix("release_id="))
+    {
+        Some(id) => json!({"release_id": canonical_uuid(id)?}),
+        None => json!({"after":after_cursor(query)?}),
+    };
     call(
         &app.db,
         "select private.range_release_history($1,$2)",
         &token,
-        json!({"after":after_cursor(query)?}),
+        body,
     )
     .await
 }

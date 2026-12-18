@@ -315,6 +315,19 @@ select extensions.ok((select
     and page#>>'{releases,0,version_digest}' <> page#>>'{releases,1,version_digest}'
   from (select private.range_release_history(t.ref('staff-session'), '{}') as page) history),
   'new release compares exact versions with the preceding release');
+select t.is_json('ainigma_range_api', $$select private.range_release_history(t.ref('staff-session'),
+  jsonb_build_object('release_id', t.id('release')))$$, jsonb_build_object('next_after', null,
+    'releases', jsonb_build_array(private.range_release_history(t.ref('staff-session'), '{}')#>'{releases,1}')),
+  'an exact release lookup returns just the older authorized publication');
+select t.is('ainigma_range_api', $$select private.range_release_history(t.ref('staff-session'),
+  jsonb_build_object('release_id', t.id('second-release')))#>>'{releases,0,previous_release_id}'$$,
+  t.ref('release'), 'an exact lookup still compares with the authorized predecessor');
+select t.is_json('ainigma_range_api', $$select private.range_release_history(t.ref('emptyParticipant-session'),
+  jsonb_build_object('release_id', t.id('release')))$$, '{"releases":[],"next_after":null}',
+  'a known release ID does not grant offering access');
+select t.denied('ainigma_range_api', $$select private.range_release_history(t.ref('staff-session'),
+  jsonb_build_object('release_id', t.id('release'), 'after', t.id('second-release')))$$,
+  'PT400', 'invalid_release_filter', 'an exact lookup cannot also specify a cursor');
 select extensions.ok((
   select task#>>'{rate_limit_enabled}' = 'true'
     and task#>>'{max_concurrent_sessions}' = '4'

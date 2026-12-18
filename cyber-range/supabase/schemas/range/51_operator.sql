@@ -310,10 +310,18 @@ declare
   v_operator private.range_operators := private.range_operator(p_credential);
   v_agent_id uuid;
 begin
+  if not private.jsonb_matches_object_shape(p_body, '{"name":"string"}', '{"runner":"object"}')
+    or char_length(p_body->>'name') not between 1 and 64 or p_body->>'name' <> btrim(p_body->>'name')
+    or p_body->>'name' ~ '[[:cntrl:]]'
+  then raise sqlstate 'PT400' using message = 'invalid_agent'; end if;
   insert into private.range_agents (name, track_key) values (p_body->>'name', v_operator.track_key)
   on conflict do nothing returning agent_id into v_agent_id;
   if not found then raise sqlstate 'PT409' using message = 'name_taken'; end if;
   insert into private.range_audit (action, actor_id, resource_id) values ('agent', v_operator.user_id, v_agent_id);
+  if p_body ? 'runner' then
+    perform private.range_save_agent_runner(p_credential,
+      jsonb_build_object('agent_id', v_agent_id, 'runner', p_body->'runner'));
+  end if;
   return jsonb_build_object('agent_id', v_agent_id);
 end
 $function$;

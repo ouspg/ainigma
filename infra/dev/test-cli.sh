@@ -330,6 +330,9 @@ assert_command "$checkout" vp check apps/range-web
 invoke 0 dev test js apps/range-web
 assert_command "$checkout" vp test apps/range-web
 
+invoke 0 dev test e2e
+assert_command "$checkout" vp run range:e2e
+
 # Test the aggregate graph and order, including inherited Just settings.
 invoke 0 dev test range
 printf -v web '%q ' "$checkout" vp -C apps/range-web run test

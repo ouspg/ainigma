@@ -69,7 +69,7 @@ case $action in
   install|doctor|gc) (( $# == 0 )) || usage; recipe=$action ;;
   *) usage ;;
 esac
-[[ $recipe =~ ^[a-z]+(-[a-z]+)*$ ]] || usage
+[[ $recipe =~ ^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$ ]] || usage
 recipes=$("${runner[@]}" --summary)
 [[ " $recipes " == *" $recipe "* ]] || usage
 exec "${runner[@]}" -- "$recipe" "$@"

@@ -698,7 +698,9 @@ await test(
     // The total number of attempts stays independent of simultaneous attempts.
     await page.locator("#evaluation-release").selectOption(release.release_id);
     await page.locator(`#evaluation-tasks input[value="${task_id}"]`).check();
-    await page.locator("#evaluation-agent").selectOption(agent_id);
+    // The operator pagination fixture can put the trial's agent on a later
+    // page. This draft only needs an enabled agent on the refreshed page.
+    await page.locator("#evaluation-agent").selectOption({ index: 1 });
     await page.locator("#evaluation-model").selectOption({ index: 1 });
     await page.locator("#evaluation-harness").selectOption({ index: 1 });
     await page.locator("#evaluation-repetitions").fill("3");

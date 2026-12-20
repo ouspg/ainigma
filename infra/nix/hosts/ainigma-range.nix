@@ -65,6 +65,12 @@ in
     443
   ];
 
+  # Keep administrative access across switches without relying on instance metadata.
+  users.users.cloud-user.openssh.authorizedKeys.keys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIxFXeFWXwa3U35QLoDEhC390BekkCoGlX306OSl/plX ainigma_prod"
+    "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDX1s7Ki370eVWsXqpNG4HHqF17wj5Pyi9Vm/yAWVfM+Oz/4SHTvqvDq1FSRhIlu+UB8IGB1Ql2B61aCQ4SiM5HfUVO2LE+qu6/BcqCp/bseTam/FpILBADNg1cMS/TNZsWC0KDWl1x49xr7yZ8Mgrp+Q0aP0Y0l7mhkw5BqkExbt5EBtFADNAZhzB6yBD+edUYIGfHDRkNSseVRztaHkCl4LPbx1yryH2PBfKIpJkcstslAUP1Xq10eoQ/J+X5qRU6j4jU0wrDG5tisv2cHPkn/ybV6lQCZ1W3SAAW+HbV8eNRKWZVc/XfW68+cTdQfF2khIV53FF+t/01k6P07tUZ JariJ@DESKTOP-BNOQ027"
+  ];
+
   # Attach an encrypted, preformatted Cinder volume. Never initialize a device
   # implicitly or fall back to the root filesystem for production state.
   fileSystems."${state}" = {

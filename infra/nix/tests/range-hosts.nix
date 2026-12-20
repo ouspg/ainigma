@@ -8,6 +8,7 @@
 }:
 let
   local = hosts.ainigma-range.config;
+  rangeAdminKeys = local.users.users.cloud-user.openssh.authorizedKeys.keys;
   remote =
     (hosts.ainigma-range.extendModules {
       modules = [
@@ -48,6 +49,7 @@ let
         "ainigma-range-runner"
       ];
     in
+    assert c.services.openssh.settings.PermitRootLogin == "no";
     assert builtins.all (
       name:
       builtins.elem "${name}.service" c.systemd.targets.ainigma-range.wants
@@ -91,6 +93,20 @@ let
       == "/var/lib/ainigma-deployment/maintenance";
     builtins.unsafeDiscardStringContext c.system.build.toplevel.drvPath;
 in
+assert
+  builtins.sort builtins.lessThan (
+    map (key: builtins.head (pkgs.lib.splitString " " key)) rangeAdminKeys
+  ) == [
+    "ssh-ed25519"
+    "ssh-rsa"
+  ];
+assert remote.users.users.cloud-user.openssh.authorizedKeys.keys == rangeAdminKeys;
+assert builtins.all (
+  host:
+  pkgs.lib.intersectLists rangeAdminKeys (
+    host.config.users.users.cloud-user.openssh.authorizedKeys.keys or [ ]
+  ) == [ ]
+) (builtins.attrValues (builtins.removeAttrs hosts [ "ainigma-range" ]));
 assert local.ainigma.supabase.enable && local.systemd.services ? ainigma-range-register;
 assert !remote.ainigma.supabase.enable;
 assert

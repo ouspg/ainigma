@@ -14,6 +14,45 @@ Podman and free [fixture ports](../../cyber-range/README.md#run-the-local-fixtur
 It exercises the Nix API, runner and proxy against a disposable Range database,
 a synthetic target and a local model. It makes no paid inference requests.
 
+### Switch an existing NixOS VPS
+
+Use the repository's x86_64 CSC/OpenStack base with an encrypted boot disk
+and a separate encrypted ext4 volume labelled `ainigma-range`. The Range
+configuration sets GRUB on `/dev/vda`, mounts root by label `nixos` and uses
+cloud-init networking. Check those settings before switching another image.
+Preserve the provider's boot, filesystem and network configuration if it differs.
+
+Select the OpenStack key pair matching `ainigma_prod` for the first connection.
+After activation the [Range host](hosts/ainigma-range.nix) authorizes both
+administrator keys for `cloud-user`, which has passwordless sudo. To use
+the production key for SSH and remote rebuilds, add this to `~/.ssh/config`.
+
+```sshconfig
+Host ainigma-range
+    HostName range.ouspg.org
+    User cloud-user
+    IdentityFile ~/.ssh/id_ainigma_prod
+    IdentitiesOnly yes
+    IdentityAgent none
+```
+
+Verify the SSH host key against the OpenStack console before accepting it.
+Check access with `ssh ainigma-range sudo -n true`.
+
+For an active Range, follow [updates and recovery](#updates-and-recovery)
+before switching. From the reviewed repository root, build on the VPS and
+activate the configuration over SSH.
+
+```sh
+host=cloud-user@ainigma-range
+nix run --inputs-from . nixpkgs#nixos-rebuild -- switch --flake .#ainigma-range \
+  --build-host "$host" --target-host "$host" --elevate=sudo
+```
+
+Keep the original session open until a second SSH login succeeds. On a
+fresh VPS, continue at step 2 of [first boot](#first-boot) after configuring
+DNS and HTTPS access. The switch leaves application services gated on setup.
+
 ### First boot
 
 1. Build `./ainigma dev build nix packages.x86_64-linux.range-image` on x86_64

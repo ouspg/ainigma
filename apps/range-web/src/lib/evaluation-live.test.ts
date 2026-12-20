@@ -181,6 +181,28 @@ describe("live evaluation trace store", () => {
 });
 
 describe("live evaluation view", () => {
+  it("shows disk-full warnings for affected running trials and clears them after recovery", () => {
+    const store = new EvaluationLiveStore();
+    const affected = trial(0, id(200), "alpha", 1, id(1), "running", {
+      telemetry_warning: "storage_full",
+    });
+    const healthy = trial(0, id(201), "beta", 1, id(2), "running");
+    const warningsFor = (trials: Evaluation["trials"]) =>
+      liveEvaluationView(evaluation({ trials }), store).configurations[0]?.trials.map(
+        ({ telemetryWarning }) => telemetryWarning,
+      );
+
+    expect(warningsFor([affected, healthy])).toEqual(["storage_full", undefined]);
+    expect(warningsFor([trial(0, id(200), "alpha", 1, id(1), "running"), healthy])).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(warningsFor([{ ...affected, status: "cancelled" }, healthy])).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("groups overlapping trials by configuration, task and repetition with distinct traces", () => {
     const store = new EvaluationLiveStore();
     store.mergeStream(id(1), {
@@ -724,7 +746,7 @@ describe("live evaluation trace polling", () => {
     stop();
   });
 
-  it("reports only generic retry messages when live evaluation requests fail", async () => {
+  it("warns on a full database during live polling without exposing transport errors", async () => {
     vi.useFakeTimers();
     const store = new EvaluationLiveStore();
     const controller = new AbortController();
@@ -734,9 +756,10 @@ describe("live evaluation trace polling", () => {
       store,
       signal: controller.signal,
       visible: () => true,
-      fetchEvaluation: async () => {
-        throw new Error("secret /path?token=ain1_leak");
-      },
+      fetchEvaluation: vi
+        .fn()
+        .mockResolvedValueOnce({ status: 507 })
+        .mockRejectedValueOnce(new Error("secret /path?token=ain1_leak")),
       fetchStream: async () => ({ status: 500 }),
       fetchTelemetry: async () => ({ status: 500 }),
       onEvaluation() {},
@@ -744,6 +767,11 @@ describe("live evaluation trace polling", () => {
       onMessage: (text, tone) => messages.push([text, tone]),
       initialResult: "retry",
     });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(messages.at(-1)).toEqual([
+      expect.stringContaining("Free space on the database host now"),
+      "error",
+    ]);
     await vi.advanceTimersByTimeAsync(15_000);
     expect(messages.at(-1)).toEqual(["Live updates paused. Retrying in 15 seconds.", "error"]);
     expect(JSON.stringify(messages)).not.toContain("secret");

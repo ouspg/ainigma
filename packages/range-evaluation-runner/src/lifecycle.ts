@@ -88,7 +88,26 @@ type Result = Readonly<
 
 // Only locally authored diagnostics and generated, validated API error codes can escape.
 class EvaluationError extends Error {}
-export class TransientRequestError extends EvaluationError {}
+export const storageRetryMs = 5_000;
+export class RequestRejected extends EvaluationError {
+  constructor(code: Api["Failure"]["error"]) {
+    super(`Range API rejected request (${code})`);
+  }
+}
+export class TransientRequestError extends EvaluationError {
+  readonly code: "unavailable" | "storage_full" | undefined;
+
+  constructor(code?: "unavailable" | "storage_full") {
+    super(
+      code === "storage_full"
+        ? "Database storage is full. Free space on the database host."
+        : code === "unavailable"
+          ? "Range API rejected request (unavailable)"
+          : "Range API outcome unknown",
+    );
+    this.code = code;
+  }
+}
 
 export function cancellationReason(message: string) {
   const reason = message.replaceAll("\0", " ").trim().slice(0, 2000).trim();
@@ -123,14 +142,11 @@ export async function request<T>(
     checkActive(signal);
     const code = reply?.error.error;
     const delay = retryDelaysMs === false ? undefined : retryDelaysMs[attempt];
-    if (code && code !== "unavailable") {
-      throw new EvaluationError(`Range API rejected request (${code})`);
-    }
-    if (delay === undefined) {
-      throw new TransientRequestError(
-        code ? `Range API rejected request (${code})` : "Range API outcome unknown",
-      );
-    }
+    // Keep confirmed leases alive during storage pressure. Only the owner of
+    // an idempotent operation can decide whether to wait and replay it.
+    if (code === "storage_full") throw new TransientRequestError(code);
+    if (code && code !== "unavailable") throw new RequestRejected(code);
+    if (delay === undefined) throw new TransientRequestError(code);
     const wait = code === "unavailable" ? Math.max(2_000, delay) : delay;
     if (wait > 0) {
       await sleep(wait, undefined, { signal }).catch(() => checkActive(signal));

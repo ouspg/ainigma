@@ -379,6 +379,10 @@ export function createCustomHarnessAdapter(
                 if (!parsed.success) throw new Error("Invalid model request");
                 const input: ChatRequest = parsed.data;
                 if (!provider.chat) throw new Error("Model provider does not support tools");
+                // Include the inference start in the barrier. A failed write must
+                // hold this turn before the provider incurs any additional cost.
+                await context.telemetry.flush?.();
+                sessionSignal.throwIfAborted();
                 const response = await provider.chat(input, sessionSignal);
                 sessionSignal.throwIfAborted();
                 const reply = chatResponseSchema.parse({

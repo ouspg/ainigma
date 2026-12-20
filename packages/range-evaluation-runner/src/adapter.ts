@@ -9,6 +9,8 @@ type Api = components["schemas"];
 export interface HarnessTelemetry {
   stream(fields: StreamFields): void;
   activity(record: HarnessActivityRecord): void;
+  /** Wait for queued evidence before starting another paid model call. */
+  flush?(): Promise<void>;
   usage(usage: Usage): void;
   invalidateUsage(): void;
 }

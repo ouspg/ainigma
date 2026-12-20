@@ -34,6 +34,8 @@ import {
   observeRun,
   readyInstance,
   request,
+  RequestRejected,
+  storageRetryMs,
   targetUrl,
   TransientRequestError,
   until,
@@ -80,6 +82,8 @@ export interface StandalonePodmanOptions {
 
 interface TrialOptions {
   readonly key: string;
+  /** Locally authored diagnostics only. Never include event bodies or driver errors. */
+  readonly onTelemetryNotice?: (message: string) => void;
   /** Generic local ACP launcher overrides, kept for `runner-cli` compatibility. */
   readonly harnesses?: Readonly<Record<string, HarnessLauncher>>;
   /** Full adapter overrides, including extensions and harness-specific behavior. */
@@ -234,17 +238,28 @@ function wireActivity(event: ActivityRecord): ApiActivityEvent {
 // An API restart can outlast an immediate retry. Hold each channel's place
 // while replaying the identical event, which the API deduplicates per run.
 const traceRetryDelaysMs = [250, 500, 1_000, 2_000] as const;
+const storageRecoveryMs = 90_000;
+const maxPendingTraceBytes = 8 * 1024 * 1024;
+const maxPendingTraceEvents = 1024;
+
+type SendTrace = (signal: AbortSignal) => Promise<ResponseBody<Api["TraceAccepted"]>>;
 
 class TraceReporter {
   private readonly session: ReturnType<typeof agentSession>;
   private readonly runId: string;
   private readonly sessionId: string;
   private readonly deliveryFailed = new AbortController();
+  private readonly notice: TrialOptions["onTelemetryNotice"];
   readonly signal: AbortSignal;
+  private pendingBytes = 0;
+  private pendingEvents = 0;
   private streamSequence = 0;
   private activitySequence = 0;
   private streamChain: Promise<void> = Promise.resolve();
   private activityChain: Promise<void> = Promise.resolve();
+  // Both channels write to the same database. Each has at most one in-flight
+  // event, and a success on one must not reset the other channel's deadline.
+  private storageRecovery: { until: number; blocked: Set<SendTrace> } | undefined;
   private tools = 0;
   private sawTool = false;
 
@@ -253,29 +268,91 @@ class TraceReporter {
     runId: string,
     sessionId: string,
     signal: AbortSignal,
+    notice: TrialOptions["onTelemetryNotice"],
   ) {
     this.session = session;
     this.runId = runId;
     this.sessionId = sessionId;
+    this.notice = notice;
     this.signal = AbortSignal.any([signal, this.deliveryFailed.signal]);
   }
 
-  fail(error: unknown) {
-    this.deliveryFailed.abort(new Error("Telemetry delivery failed", { cause: error }));
+  fail(error: unknown, detail = "The runner could not collect valid telemetry.") {
+    if (this.signal.aborted) return;
+    const message = `Telemetry delivery failed. ${detail}`;
+    this.deliveryFailed.abort(new Error(message, { cause: error }));
+    this.notice?.(`Trial ${this.runId}: ${message}`);
   }
 
-  private async deliver(
-    send: (signal: AbortSignal) => Promise<ResponseBody<Api["TraceAccepted"]>>,
-  ) {
-    if (this.signal.aborted) return;
-    // Bound the entire replay budget for one event. Once delivery fails,
-    // further events cannot repair the gap and must not delay cancellation.
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(10_000)]);
-    try {
-      await request(signal, () => send(signal), traceRetryDelaysMs);
-    } catch (error) {
-      this.fail(error);
+  private async deliver(send: SendTrace) {
+    while (!this.signal.aborted) {
+      const remaining = this.storageRecovery ? this.storageRecovery.until - Date.now() : 10_000;
+      if (remaining <= 0) break;
+      const timeout = AbortSignal.timeout(Math.min(remaining, 10_000));
+      const signal = AbortSignal.any([this.signal, timeout]);
+      try {
+        await request(signal, () => send(signal), traceRetryDelaysMs);
+        if (this.storageRecovery?.blocked.delete(send) && !this.storageRecovery.blocked.size) {
+          this.storageRecovery = undefined;
+          this.notice?.(`Trial ${this.runId}: telemetry write recovered.`);
+        }
+        return;
+      } catch (error) {
+        if (this.signal.aborted) return;
+        if (error instanceof RequestRejected) return this.fail(error, error.message);
+        if (!this.storageRecovery) {
+          if (error instanceof TransientRequestError && error.code === "storage_full") {
+            this.storageRecovery = { until: Date.now() + storageRecoveryMs, blocked: new Set() };
+            this.notice?.(
+              `Trial ${this.runId}: database storage is full. Free space on the database host now. Retrying telemetry for up to 90 seconds.`,
+            );
+          } else {
+            return this.fail(
+              error,
+              timeout.aborted
+                ? "The Range API did not acknowledge the event within 10 seconds."
+                : error instanceof TransientRequestError && error.code === "unavailable"
+                  ? "The Range API is unavailable after retries."
+                  : "The Range API did not respond after retries.",
+            );
+          }
+        }
+        this.storageRecovery.blocked.add(send);
+      }
+      const wait = Math.min(storageRetryMs, this.storageRecovery.until - Date.now());
+      if (wait > 0) await sleep(wait, undefined, { signal: this.signal }).catch(() => undefined);
     }
+    this.fail(
+      undefined,
+      "Writes did not recover within 90 seconds after the database ran out of space. Free space on the database host and retry the trial.",
+    );
+  }
+
+  // A proxy can still emit records while the harness waits for storage. Never
+  // allow a stalled channel to buffer an unbounded number of requests.
+  private enqueue(chain: Promise<void>, event: ApiStreamEvent | ApiActivityEvent, send: SendTrace) {
+    if (this.signal.aborted) return chain;
+    const bytes = Buffer.byteLength(JSON.stringify(event));
+    if (
+      this.pendingEvents >= maxPendingTraceEvents ||
+      this.pendingBytes + bytes > maxPendingTraceBytes
+    ) {
+      this.fail(
+        undefined,
+        "The telemetry backlog reached its safety limit. Check database storage and API availability.",
+      );
+      return chain;
+    }
+    this.pendingEvents++;
+    this.pendingBytes += bytes;
+    return chain.then(async () => {
+      try {
+        await this.deliver(send);
+      } finally {
+        this.pendingEvents--;
+        this.pendingBytes -= bytes;
+      }
+    });
   }
 
   enqueueStream(
@@ -290,27 +367,23 @@ class TraceReporter {
         ...fields,
       }),
     );
-    this.streamChain = this.streamChain.then(() =>
-      this.deliver((signal) =>
-        this.session.client.POST("/v1/stream", {
-          headers: this.session.headers,
-          signal,
-          body: { run_id: this.runId, events: [event] },
-        }),
-      ),
+    this.streamChain = this.enqueue(this.streamChain, event, (signal) =>
+      this.session.client.POST("/v1/stream", {
+        headers: this.session.headers,
+        signal,
+        body: { run_id: this.runId, events: [event] },
+      }),
     );
   }
 
   private postActivity(event: ActivityRecord) {
     const wire = wireActivity(event);
-    this.activityChain = this.activityChain.then(() =>
-      this.deliver((signal) =>
-        this.session.client.POST("/v1/telemetry", {
-          headers: this.session.headers,
-          signal,
-          body: { run_id: this.runId, events: [wire] },
-        }),
-      ),
+    this.activityChain = this.enqueue(this.activityChain, wire, (signal) =>
+      this.session.client.POST("/v1/telemetry", {
+        headers: this.session.headers,
+        signal,
+        body: { run_id: this.runId, events: [wire] },
+      }),
     );
     return this.activityChain;
   }
@@ -468,6 +541,10 @@ class RunnerTelemetry implements HarnessTelemetry {
 
   usage(usage: Usage) {
     this.usageAccumulator.add(usage);
+  }
+
+  flush() {
+    return this.reporter.flush();
   }
 
   invalidateUsage() {
@@ -791,10 +868,16 @@ async function executeTrial(
         return { ticket: ticket.data, expires };
       };
       let currentTicket = ticketFrom(credential);
-      const reporter = new TraceReporter(session, run_id, "s1", active);
       const accessLost = new AbortController();
       const ticketExpired = new Error("Ingress ticket expired during evaluation");
-      const harnessSignal = AbortSignal.any([reporter.signal, accessLost.signal]);
+      const reporter = new TraceReporter(
+        session,
+        run_id,
+        "s1",
+        AbortSignal.any([active, accessLost.signal]),
+        options.onTelemetryNotice,
+      );
+      const harnessSignal = reporter.signal;
       const usage = new UsageAccumulator();
       const telemetry = new RunnerTelemetry(reporter, usage);
       const useProxy =

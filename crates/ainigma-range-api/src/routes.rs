@@ -836,6 +836,7 @@ async fn evaluation_detail(
     )
     .await?;
     detail.summarize()?;
+    app.telemetry_warnings.annotate(&mut detail, Instant::now());
     Ok(Json(detail))
 }
 
@@ -1236,13 +1237,16 @@ async fn record_stream(
     if !(1..=32).contains(&body.events.len()) || body.events.iter().any(|e| e.validate().is_err()) {
         return Err(Error::InvalidInput);
     }
-    call(
+    let result = call(
         &app.db,
         "select private.range_record_stream($1,$2)",
         &token,
         &body,
     )
-    .await
+    .await;
+    app.telemetry_warnings
+        .observe(body.run_id, TraceChannel::Stream, &result);
+    result
 }
 
 /// Record sanitized tool and HTTP activity evidence.
@@ -1255,13 +1259,16 @@ async fn record_activity(
     if !(1..=64).contains(&body.events.len()) || body.events.iter().any(|e| e.validate().is_err()) {
         return Err(Error::InvalidInput);
     }
-    call(
+    let result = call(
         &app.db,
         "select private.range_record_activity($1,$2)",
         &token,
         &body,
     )
-    .await
+    .await;
+    app.telemetry_warnings
+        .observe(body.run_id, TraceChannel::Activity, &result);
+    result
 }
 
 /// Poll operator diagnostics after a forward cursor or before a backward cursor.

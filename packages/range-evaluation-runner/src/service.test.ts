@@ -67,6 +67,7 @@ function api(handler: Handler) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -188,6 +189,56 @@ describe("runner lease service", () => {
       ["/v1/runner/heartbeat", { lease_id: grant.lease_id }],
       ["/v1/runner/release", { lease_id: grant.lease_id }],
     ]);
+  });
+
+  it("keeps the assignment active while a heartbeat waits for database storage to recover", async () => {
+    vi.useFakeTimers({ fakeNodeBuiltins: true });
+    const controller = new AbortController();
+    const grant = lease(37_000);
+    const started = Promise.withResolvers<AbortSignal>();
+    const heartbeats: unknown[] = [];
+    const released: unknown[] = [];
+    api((path, body) => {
+      if (path === "/v1/runner/lease") return { lease: grant };
+      if (path === "/v1/runner/heartbeat") {
+        heartbeats.push(body);
+        if (heartbeats.length === 1)
+          return Response.json({ error: "storage_full" }, { status: 507 });
+        return { valid: true, expires_at: expiry() };
+      }
+      if (path === "/v1/runner/release") {
+        released.push(body);
+        controller.abort();
+        return { released: true };
+      }
+      throw new Error("Unexpected path " + path);
+    });
+    const onResult = vi.fn();
+    const onError = vi.fn();
+    const running = runRunnerService({
+      token,
+      signal: controller.signal,
+      intervalMs: 1,
+      async run(_key, trial, signal) {
+        started.resolve(signal);
+        await sleep(38_000, undefined, { signal });
+        return result(trial);
+      },
+      onResult,
+      onError,
+    });
+    const signal = await started.promise;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(heartbeats).toEqual([{ lease_id: grant.lease_id }]);
+    expect(signal.aborted).toBe(false);
+    expect(released).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(8_000);
+    await running;
+    expect(heartbeats).toEqual([{ lease_id: grant.lease_id }, { lease_id: grant.lease_id }]);
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(result(grant.trial));
+    expect(onError).not.toHaveBeenCalled();
+    expect(released).toEqual([{ lease_id: grant.lease_id }]);
   });
 
   it("keeps a confirmed result when a heartbeat observes closure during teardown", async () => {

@@ -70,6 +70,21 @@
   margin-top: 0.5rem;
 }
 
+.evaluation-storage-alert,
+.evaluation-live-warning {
+  color: var(--warning);
+}
+
+.evaluation-storage-alert:not(:empty) {
+  padding: 0.65rem 0.75rem;
+  border-inline-start: 2px solid currentColor;
+  background: var(--surface);
+}
+
+.evaluation-live-warning {
+  margin: 0;
+}
+
 .evaluation-live,
 .evaluation-live-configurations {
   display: grid;

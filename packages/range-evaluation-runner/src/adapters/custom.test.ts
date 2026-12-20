@@ -30,6 +30,8 @@ describe("custom harness adapter trace", () => {
     const workspace = await mkdtemp(join(tmpdir(), "ainigma-custom-adapter-"));
     const streams: StreamFields[] = [];
     let calls = 0;
+    const flushing = Promise.withResolvers<void>();
+    const recovered = Promise.withResolvers<void>();
     const adapter = createCustomHarnessAdapter({ launcher: defaultCustomHarnessLauncher });
     const prepared = await adapter.prepare({
       workspace,
@@ -48,6 +50,10 @@ describe("custom harness adapter trace", () => {
           streams.push(fields);
         },
         activity() {},
+        async flush() {
+          flushing.resolve();
+          await recovered.promise;
+        },
         usage() {},
         invalidateUsage() {},
       },
@@ -95,7 +101,11 @@ describe("custom harness adapter trace", () => {
       `TARGET_BASE_URL=${base}`,
     ].join("\n");
     try {
-      const payload = await prepared.run(brief, AbortSignal.timeout(10_000));
+      const execution = prepared.run(brief, AbortSignal.timeout(10_000));
+      await flushing.promise;
+      expect(calls).toBe(0);
+      recovered.resolve();
+      const payload = await execution;
       expect(JSON.parse(payload)).toEqual({
         kind: "candidate",
         candidates: [{ stage_key: "flag", answer }],

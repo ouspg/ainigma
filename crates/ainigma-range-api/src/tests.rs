@@ -100,6 +100,7 @@ fn app(permits: usize) -> App {
         compatible: Default::default(),
         runner_token: None,
         runner_slots: crate::evaluation::runner_slots(None).unwrap(),
+        telemetry_warnings: Arc::default(),
         maintenance_file: None,
         requests: Arc::new(Semaphore::new(permits)),
     }

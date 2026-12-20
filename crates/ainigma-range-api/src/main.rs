@@ -38,6 +38,7 @@ struct App {
     compatible: compatible::Service,
     runner_token: Option<String>,
     runner_slots: evaluation::PolicyLimit,
+    telemetry_warnings: Arc<evaluation::TelemetryWarnings>,
     maintenance_file: Option<PathBuf>,
     requests: Arc<Semaphore>,
 }
@@ -146,6 +147,7 @@ async fn main() -> Result<(), &'static str> {
         db,
         runner_token,
         runner_slots,
+        telemetry_warnings: Arc::default(),
         maintenance_file: maintenance_file()?,
         requests: Arc::new(Semaphore::new(32)),
     };

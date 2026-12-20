@@ -32,6 +32,16 @@ import { followingMessage, retryingMessage } from "./run-follow.ts";
 type Client = ReturnType<typeof createRangeClient>;
 type Request = components["schemas"]["EvaluationRequest"];
 
+function evaluationMutationError<T>(
+  reply: Reply<T> | undefined,
+  missing: string,
+  uncertain: string,
+) {
+  return reply && (reply.response.status < 500 || reply.error?.error === "storage_full")
+    ? apiError(reply, missing)
+    : uncertain;
+}
+
 function refreshDetailSection(container: HTMLElement, children: HTMLElement[]) {
   if (
     children.length === container.childNodes.length &&
@@ -89,6 +99,12 @@ function liveTrialItem(trial: LiveTrialView) {
   meta.append(points, elapsed, link);
   head.append(title, meta);
   item.append(head);
+  if (trial.telemetryWarning === "storage_full") {
+    const warning = document.createElement("p");
+    warning.className = "evaluation-live-warning";
+    warning.textContent = "Telemetry write blocked by full database storage.";
+    item.append(warning);
+  }
   if (trial.reason) {
     const reason = document.createElement("p");
     reason.className = "hint evaluation-live-reason";
@@ -130,6 +146,7 @@ export function setupEvaluations(
   const result = element("evaluation-detail-result");
   const results = element("evaluation-results");
   const liveSummaries = element("evaluation-live-configurations");
+  const storageAlert = element("evaluation-storage-alert");
   const liveEmpty = element("evaluation-live-empty");
   const traceWorkspace = element("evaluation-trace-workspace");
   const traceDetails = required("evaluation-trace-details", HTMLDetailsElement);
@@ -296,21 +313,28 @@ export function setupEvaluations(
     traceWorkspace.hidden = false;
     showInspection();
 
+    const storageFull = groups.some(({ trials }) =>
+      trials.some((trial) => trial.telemetryWarning === "storage_full"),
+    );
+    const alert = storageFull
+      ? "Database storage is full. Free space on the database host now. The runner retries telemetry for up to 90 seconds, or until the trial deadline or runner lease expires."
+      : "";
+    if (storageAlert.textContent !== alert) storageAlert.textContent = alert;
+
     const nextSummary = JSON.stringify(
       groups.map(({ configuration, trials }) => [
         configuration,
-        trials.map(
-          ({ run_id, task_key, repetition, status, points, max_points, elapsed_ms, reason }) => [
-            run_id,
-            task_key,
-            repetition,
-            status,
-            points,
-            max_points,
-            elapsed_ms,
-            reason,
-          ],
-        ),
+        trials.map((trial) => [
+          trial.run_id,
+          trial.task_key,
+          trial.repetition,
+          trial.status,
+          trial.points,
+          trial.max_points,
+          trial.elapsed_ms,
+          trial.reason,
+          trial.telemetryWarning,
+        ]),
       ]),
     );
     if (summaryKey !== nextSummary) {
@@ -334,6 +358,7 @@ export function setupEvaluations(
     inspector.clear();
     summaryKey = "";
     liveSummaries.replaceChildren();
+    storageAlert.textContent = "";
   }
 
   traceTrial.addEventListener("change", showInspection);
@@ -604,9 +629,11 @@ export function setupEvaluations(
         if (current)
           message(
             "evaluation-start-message",
-            pending || !reply
-              ? "Start could not be confirmed. Retry the same request to recover the evaluation."
-              : apiError(reply, "This release, challenge, or agent is no longer available."),
+            evaluationMutationError(
+              reply,
+              "This release, challenge, or agent is no longer available.",
+              "Start could not be confirmed. Retry the same request to recover the evaluation.",
+            ),
             "error",
           );
       },
@@ -656,9 +683,11 @@ export function setupEvaluations(
         if (!current) return;
         message(
           "evaluation-cancel-message",
-          reply && reply.response.status < 500
-            ? apiError(reply, "No evaluation with this ID is available.")
-            : "Cancellation could not be confirmed. Review the evaluation status before retrying.",
+          evaluationMutationError(
+            reply,
+            "No evaluation with this ID is available.",
+            "Cancellation could not be confirmed. Review the evaluation status before retrying.",
+          ),
           "error",
         );
         void loadDetail(evaluation_id);
@@ -696,9 +725,11 @@ export function setupEvaluations(
           "evaluation-delete-message",
           reply?.error?.error === "conflict"
             ? "Cancel the running evaluation before deleting it."
-            : reply && reply.response.status < 500
-              ? apiError(reply, "No evaluation with this ID is available.")
-              : "Deletion could not be confirmed. Refresh the evaluation before retrying.",
+            : evaluationMutationError(
+                reply,
+                "No evaluation with this ID is available.",
+                "Deletion could not be confirmed. Refresh the evaluation before retrying.",
+              ),
           "error",
         );
         void loadDetail(evaluation_id);

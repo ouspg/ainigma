@@ -104,6 +104,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -124,6 +133,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -236,6 +273,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -256,6 +302,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -370,6 +444,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -390,6 +473,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -515,6 +626,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -535,6 +655,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -660,6 +808,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -680,6 +837,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -795,6 +980,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -815,6 +1009,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -920,6 +1142,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -940,6 +1171,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1054,6 +1313,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1074,6 +1342,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1189,6 +1485,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1209,6 +1514,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1324,6 +1657,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1344,6 +1686,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1459,6 +1829,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1479,6 +1858,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1592,6 +1999,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1612,6 +2028,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1725,6 +2169,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1745,6 +2198,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1857,6 +2338,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1877,6 +2367,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1991,6 +2509,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2011,6 +2538,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2126,6 +2681,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2146,6 +2710,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2258,6 +2850,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2278,6 +2879,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2393,6 +3022,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2413,6 +3051,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2516,6 +3182,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2536,6 +3211,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2650,6 +3353,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2670,6 +3382,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2784,6 +3524,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2804,6 +3553,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2917,6 +3694,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2937,6 +3723,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3052,6 +3866,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3072,6 +3895,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3187,6 +4038,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3207,6 +4067,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3314,6 +4202,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3334,6 +4231,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3449,6 +4374,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3469,6 +4403,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3584,6 +4546,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3604,6 +4575,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3729,6 +4728,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3749,6 +4757,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3862,6 +4898,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3882,6 +4927,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3997,6 +5070,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4017,6 +5099,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4131,6 +5241,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4151,6 +5270,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4264,6 +5411,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4284,6 +5440,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4397,6 +5581,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4417,6 +5610,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4530,6 +5751,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4550,6 +5780,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4665,6 +5923,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4685,6 +5952,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4800,6 +6095,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4820,6 +6124,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4938,6 +6270,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4958,6 +6299,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5082,6 +6451,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5102,6 +6480,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5235,6 +6641,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5255,6 +6670,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5388,6 +6831,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5408,6 +6860,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5512,6 +6992,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5532,6 +7021,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5645,6 +7162,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5665,6 +7191,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5779,6 +7333,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5799,6 +7362,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5913,6 +7504,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5933,6 +7533,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6045,6 +7673,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6065,6 +7702,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6177,6 +7842,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6197,6 +7871,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6310,6 +8012,15 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6330,6 +8041,34 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7706,6 +9445,7 @@
           "too_large",
           "throttled",
           "unavailable",
+          "storage_full",
           "internal"
         ]
       },
@@ -8163,6 +9903,11 @@
           },
           "task_key": {
             "type": "string"
+          },
+          "telemetry_warning": {
+            "$ref": "#/components/schemas/TelemetryWarning",
+            "description": "A recent telemetry or stream write failed while this trial was running.",
+            "readOnly": true
           }
         },
         "additionalProperties": false
@@ -10018,6 +11763,10 @@
           "expired",
           "failed"
         ]
+      },
+      "TelemetryWarning": {
+        "type": "string",
+        "enum": ["storage_full"]
       },
       "ToolCallingMode": {
         "type": "string",

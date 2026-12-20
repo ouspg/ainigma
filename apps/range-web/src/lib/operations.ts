@@ -50,6 +50,8 @@ export function apiError<T>(result: Reply<T>, missing: string) {
     case "invalid_input":
     case "too_large":
       return "The server rejected the entered values.";
+    case "storage_full":
+      return "The database disk is full. Free space on the database host before retrying.";
     case "throttled":
     case "unavailable": {
       const seconds = Number(result.response.headers.get("Retry-After"));

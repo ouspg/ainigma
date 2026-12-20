@@ -20,6 +20,7 @@ describe("standalone runner adapter boundary", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -28,12 +29,14 @@ describe("standalone runner adapter boundary", () => {
   function mockRangeApi({
     deliverTrace,
     initialTicketLifetimeMs = 45_000,
+    trialTimeoutSeconds = 60,
     renewTicket,
     port = "55400",
     infer,
   }: {
     deliverTrace?: (path: TelemetryPath, body: string, events: { sequence: number }[]) => Response;
     initialTicketLifetimeMs?: number;
+    trialTimeoutSeconds?: number;
     renewTicket?: (signal: AbortSignal, deadline: string) => Promise<Response> | Response;
     port?: string;
     infer?: (input: string) => Response;
@@ -47,7 +50,8 @@ describe("standalone runner adapter boundary", () => {
     const instance = randomUUID();
     const started = Date.now() - 100;
     const started_at = new Date(started).toISOString();
-    const deadline_at = new Date(started + 60_000).toISOString();
+    const deadline = started + trialTimeoutSeconds * 1_000;
+    const deadline_at = new Date(deadline).toISOString();
     const trial = {
       evaluation_id,
       run_id,
@@ -61,7 +65,7 @@ describe("standalone runner adapter boundary", () => {
         model: "test-model",
         harness: "ainigma-acp-v2",
         repetitions: 1,
-        timeout_seconds: 60,
+        timeout_seconds: trialTimeoutSeconds,
       },
     };
     let ready = false;
@@ -141,7 +145,9 @@ describe("standalone runner adapter boundary", () => {
           issuedTicket = true;
           return reply({
             ticket,
-            expires_at: new Date(Date.now() + initialTicketLifetimeMs).toISOString(),
+            expires_at: new Date(
+              Math.min(Date.now() + initialTicketLifetimeMs, deadline),
+            ).toISOString(),
           });
         case "/v1/stream":
         case "/v1/telemetry": {
@@ -168,7 +174,9 @@ describe("standalone runner adapter boundary", () => {
     };
     vi.stubGlobal("fetch", handleRequest);
     const sessions: { workspace: string; origin: string }[] = [];
+    const notices: string[] = [];
     return {
+      notices,
       instance,
       ticket,
       key,
@@ -202,6 +210,7 @@ describe("standalone runner adapter boundary", () => {
         };
         const options = {
           key,
+          onTelemetryNotice: (message: string) => notices.push(message),
           ca: Buffer.from("gateway-ca"),
           proxy: proxy ? { binary: proxy } : (false as const),
           adapters: { "ainigma-acp-v2": adapter },
@@ -448,10 +457,15 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
     try {
       const evaluation = api.run(prepared, { proxy: fake.path });
       if (rejectedPath !== null) {
-        await expect(evaluation).rejects.toThrow("Telemetry delivery failed");
+        await expect(evaluation).rejects.toThrow(/Telemetry delivery failed.*invalid_input/);
         expect(deliveries[rejectedPath]).toHaveLength(1);
         expect(api.submissions).toHaveLength(0);
-        expect(api.closes).toMatchObject([{ outcome: "cancelled" }]);
+        expect(api.closes).toMatchObject([
+          {
+            outcome: "cancelled",
+            reason: expect.stringMatching(/Telemetry delivery failed.*invalid_input/),
+          },
+        ]);
         return;
       }
       await expect(evaluation).resolves.toMatchObject({
@@ -525,6 +539,158 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
     { scenario: "cancels after a terminal activity rejection", rejectedPath: "/v1/telemetry" },
   ] as const)("$scenario", verifyTelemetryDelivery, 25_000);
 
+  function storageFull() {
+    return Response.json(
+      { error: "storage_full" },
+      { status: 507, statusText: "No space at /var/lib/postgres/private" },
+    );
+  }
+
+  it.each([
+    ["/v1/stream", "healthy"],
+    ["/v1/telemetry", "healthy"],
+    ["/v1/stream", "unavailable"],
+    ["/v1/telemetry", "storage_full"],
+  ] as const)(
+    "replays the same event on %s when the other channel is %s",
+    async (outagePath, peer) => {
+      vi.useFakeTimers({ fakeNodeBuiltins: true });
+      const firstAttempt = Promise.withResolvers<void>();
+      const replayed: string[] = [];
+      const accepted: number[] = [];
+      let recovered = false;
+      const api = mockRangeApi({
+        deliverTrace(path, body, events) {
+          const sequence = events.at(-1)?.sequence;
+          if (path === outagePath && sequence === 1) {
+            replayed.push(body);
+            firstAttempt.resolve();
+            if (!recovered) return storageFull();
+          }
+          if (path !== outagePath && !recovered) {
+            if (peer === "unavailable") return Response.json({ error: peer }, { status: 503 });
+            if (peer === "storage_full") return storageFull();
+          }
+          if (path === outagePath) accepted.push(...events.map((event) => event.sequence));
+          return Response.json({ accepted: events.length, sequence });
+        },
+      });
+      const evaluation = api.run({
+        extensions: [
+          {
+            id: "fixture-storage-recovery",
+            async start({ telemetry }) {
+              telemetry.activity({
+                version: 1,
+                type: "tool",
+                phase: "start",
+                attempt_id: "t1",
+                tool_code: "http",
+              });
+              return {
+                async stop() {
+                  telemetry.activity({
+                    version: 1,
+                    type: "tool",
+                    phase: "end",
+                    attempt_id: "t1",
+                    tool_code: "http",
+                    outcome: "success",
+                    duration_ms: 5,
+                  });
+                },
+              };
+            },
+          },
+        ],
+        async run() {
+          return candidate;
+        },
+      });
+      void evaluation.catch(() => undefined);
+      await firstAttempt.promise;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(replayed.length).toBeGreaterThan(1);
+      expect(accepted).toEqual([]);
+      expect(api.notices).toEqual([expect.stringContaining("Free space on the database host now")]);
+      expect(api.submissions).toEqual([]);
+      expect(api.closes).toEqual([]);
+
+      recovered = true;
+      await vi.advanceTimersByTimeAsync(12_000);
+      await expect(evaluation).resolves.toMatchObject({ outcome: "completed", solved: true });
+      expect(new Set(replayed).size).toBe(1);
+      expect(accepted).toEqual([1, 2]);
+      expect(api.notices).toHaveLength(2);
+      expect(api.notices[1]).toContain("telemetry write recovered");
+      expect(api.notices.join(" ")).not.toContain("/var/lib/postgres");
+      expect(api.submissions).toHaveLength(1);
+      expect(api.closes).toMatchObject([{ outcome: "completed" }]);
+    },
+  );
+
+  it("interrupts a storage retry when the parent aborts", async () => {
+    vi.useFakeTimers({ fakeNodeBuiltins: true });
+    const firstAttempt = Promise.withResolvers<void>();
+    const deliverTrace = vi.fn(() => {
+      firstAttempt.resolve();
+      return storageFull();
+    });
+    const api = mockRangeApi({ deliverTrace });
+    const parent = new AbortController();
+    const evaluation = api.run(
+      {
+        async run() {
+          return candidate;
+        },
+      },
+      { signal: parent.signal },
+    );
+    void evaluation.catch(() => undefined);
+    await firstAttempt.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    parent.abort(new Error("Private interruption reason"));
+    const reason = "Evaluation runner interrupted";
+    await expect(evaluation).rejects.toMatchObject({ message: reason });
+    expect(deliverTrace).toHaveBeenCalledOnce();
+    expect(api.submissions).toEqual([]);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
+  });
+
+  it("cancels after 90 seconds of storage errors with an actionable diagnostic", async () => {
+    vi.useFakeTimers({ fakeNodeBuiltins: true });
+    const firstAttempt = Promise.withResolvers<void>();
+    const deliverTrace = vi.fn(() => {
+      firstAttempt.resolve();
+      return storageFull();
+    });
+    const api = mockRangeApi({
+      deliverTrace,
+      trialTimeoutSeconds: 120,
+      initialTicketLifetimeMs: 120_000,
+    });
+    const evaluation = api.run({
+      async run() {
+        return candidate;
+      },
+    });
+    void evaluation.catch(() => undefined);
+    await firstAttempt.promise;
+    await vi.advanceTimersByTimeAsync(89_999);
+    const attempts = deliverTrace.mock.calls.length;
+    expect(attempts).toBeGreaterThan(1);
+    expect(api.submissions).toEqual([]);
+    expect(api.closes).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const reason =
+      "Telemetry delivery failed. Writes did not recover within 90 seconds after the database ran out of space. Free space on the database host and retry the trial.";
+    await expect(evaluation).rejects.toMatchObject({ message: reason });
+    expect(deliverTrace).toHaveBeenCalledTimes(attempts);
+    expect(api.submissions).toEqual([]);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
+  });
+
   it("stops a running harness after exhausting telemetry retries", async () => {
     const deliverTrace = vi.fn(() => {
       throw new TypeError("Connection reset");
@@ -539,12 +705,11 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
       },
       { signal: AbortSignal.timeout(10_000) },
     );
-    await expect(evaluation).rejects.toThrow("Telemetry delivery failed");
+    const reason = "Telemetry delivery failed. The Range API did not respond after retries.";
+    await expect(evaluation).rejects.toMatchObject({ message: reason });
     expect(deliverTrace).toHaveBeenCalledTimes(5);
     expect(api.submissions).toHaveLength(0);
-    expect(api.closes).toMatchObject([
-      { outcome: "cancelled", reason: "Telemetry delivery failed" },
-    ]);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
   }, 12_000);
 
   it("stops on an explicit ticket denial before the old ticket expires", async () => {

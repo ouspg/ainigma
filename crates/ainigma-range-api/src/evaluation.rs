@@ -1,8 +1,10 @@
 //! A plan is immutable. Trial clocks and scores belong to the existing range runs.
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsStr,
     num::NonZeroU32,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -264,6 +266,69 @@ enum TrialStatus {
     Cancelled,
 }
 
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum TelemetryWarning {
+    StorageFull,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TraceChannel {
+    Activity,
+    Stream,
+}
+
+// This advisory signal must work while PostgreSQL cannot accept writes. Never
+// retain credentials, payloads or diagnostics, or change the write's outcome.
+#[derive(Default)]
+pub struct TelemetryWarnings {
+    failures: Mutex<HashMap<(Uuid, TraceChannel), Instant>>,
+}
+
+impl TelemetryWarnings {
+    const TTL: Duration = Duration::from_secs(30);
+    const CAPACITY: usize = 1024;
+
+    pub fn observe<T>(&self, id: Uuid, channel: TraceChannel, result: &Result<T, Error>) {
+        let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        match result {
+            Err(Error::StorageFull) => {
+                let now = Instant::now();
+                failures.retain(|_, until| *until > now);
+                failures.insert((id, channel), now + Self::TTL);
+                if failures.len() > Self::CAPACITY
+                    && let Some((&oldest, _)) = failures.iter().min_by_key(|(_, until)| **until)
+                {
+                    failures.remove(&oldest);
+                }
+            }
+            Ok(_) => {
+                failures.remove(&(id, channel));
+            }
+            Err(_) => {}
+        }
+    }
+
+    // Only annotate runs already selected by the operator's authorized query.
+    pub fn annotate(&self, detail: &mut EvaluationDetail, now: Instant) {
+        let failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        let failed = |id| {
+            [TraceChannel::Activity, TraceChannel::Stream]
+                .into_iter()
+                .any(|channel| {
+                    failures
+                        .get(&(id, channel))
+                        .is_some_and(|until| *until > now)
+                })
+        };
+        for trial in &mut detail.trials {
+            trial.telemetry_warning = (matches!(trial.status, TrialStatus::Running)
+                && trial.run_id.is_some_and(failed))
+            .then_some(TelemetryWarning::StorageFull);
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct EvaluationTrial {
@@ -274,6 +339,14 @@ struct EvaluationTrial {
     #[schema(required = true)]
     run_id: Option<Uuid>,
     status: TrialStatus,
+    /// A recent telemetry or stream write failed while this trial was running.
+    #[serde(
+        default,
+        deserialize_with = "crate::model::reject_derived",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, read_only)]
+    telemetry_warning: Option<TelemetryWarning>,
     #[schema(max_length = 32768)]
     reason: Option<String>,
     #[schema(required = true)]
@@ -633,6 +706,51 @@ mod tests {
         limits["max_active_runs"] = json!(0);
         assert!(decode(limits).is_err());
         assert!(decode(json!([8, 64, 10, 100, 256, 4])).is_err());
+    }
+
+    #[test]
+    fn telemetry_warnings_are_local_to_running_trials_and_recover_per_channel() {
+        let run = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let ended = Uuid::new_v4();
+        let trial = |run_id: Uuid, status: &str| {
+            json!({
+                "configuration_index":0, "repetition":1, "task_key":"fixture", "task_id":run_id,
+                "run_id":run_id, "status":status, "points":0, "max_points":10, "elapsed_ms":500
+            })
+        };
+        let mut input = json!({
+            "evaluation_id":run, "agent_id":run, "release_id":run, "created_at":"2026-01-02T03:04:05Z",
+            "status":"running", "max_parallel_challenges":1, "max_parallel_repetitions":1,
+            "configurations":[{"provider":"chatgpt","model":"small","harness":"codex","repetitions":1,"timeout_seconds":30}],
+            "trials":[trial(run,"running"), trial(other,"running"), trial(ended,"completed")]
+        });
+        let mut detail: EvaluationDetail = serde_json::from_value(input.clone()).unwrap();
+        input["trials"][0]["telemetry_warning"] = json!("storage_full");
+        assert!(serde_json::from_value::<EvaluationDetail>(input).is_err());
+
+        let warnings = TelemetryWarnings::default();
+        let full = Err::<(), _>(Error::StorageFull);
+        warnings.observe(run, TraceChannel::Activity, &full);
+        warnings.observe(run, TraceChannel::Stream, &full);
+        warnings.observe(ended, TraceChannel::Stream, &full);
+        warnings.observe(other, TraceChannel::Stream, &Err::<(), _>(Error::Forbidden));
+        warnings.observe(run, TraceChannel::Stream, &Ok(()));
+        warnings.annotate(&mut detail, Instant::now());
+        let trials = serde_json::to_value(&detail.trials).unwrap();
+        assert_eq!(trials[0]["telemetry_warning"], "storage_full");
+        for i in [1, 2] {
+            assert!(trials[i].get("telemetry_warning").is_none());
+        }
+
+        warnings.observe(run, TraceChannel::Activity, &Ok(()));
+        warnings.annotate(&mut detail, Instant::now());
+        assert!(detail.trials[0].telemetry_warning.is_none());
+        warnings.observe(run, TraceChannel::Stream, &full);
+        warnings.annotate(&mut detail, Instant::now());
+        assert!(detail.trials[0].telemetry_warning.is_some());
+        warnings.annotate(&mut detail, Instant::now() + TelemetryWarnings::TTL);
+        assert!(detail.trials[0].telemetry_warning.is_none());
     }
 
     #[test]

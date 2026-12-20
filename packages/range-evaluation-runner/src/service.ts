@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { components } from "@ainigma/range-client";
 import { z } from "zod";
-import { agentKeySchema, loopbackClient, request, TransientRequestError } from "./lifecycle.ts";
+import {
+  agentKeySchema,
+  loopbackClient,
+  request,
+  storageRetryMs,
+  TransientRequestError,
+} from "./lifecycle.ts";
 import type { StandaloneResult } from "./standalone.ts";
 
 type Lease = components["schemas"]["RunnerLeaseGrant"];
@@ -70,9 +76,10 @@ export async function runRunnerService(options: RunnerServiceOptions): Promise<v
     }
 
     async function renew() {
+      let delay = heartbeatMs;
       while (!active.aborted) {
         try {
-          await sleep(heartbeatMs, undefined, { signal: active });
+          await sleep(delay, undefined, { signal: active });
           if (Date.now() >= expires) return stop.abort();
           const reply = await request(
             active,
@@ -90,10 +97,13 @@ export async function runRunnerService(options: RunnerServiceOptions): Promise<v
           clearTimeout(expiryTimer);
           expires = Date.parse(reply.expires_at);
           armExpiry();
+          delay = heartbeatMs;
         } catch (error) {
           if (active.aborted) return;
           // A transport failure leaves the existing expiry in force. A denial is final.
           if (!(error instanceof TransientRequestError)) return stop.abort();
+          // Don't miss the remaining lease window after storage recovers.
+          if (error.code === "storage_full") delay = Math.min(storageRetryMs, heartbeatMs);
         }
       }
     }

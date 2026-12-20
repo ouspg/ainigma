@@ -261,6 +261,7 @@ export type LiveTrialView = {
   readonly max_points: number;
   readonly elapsed_ms: number | null;
   readonly reason: string | null;
+  readonly telemetryWarning: EvaluationTrial["telemetry_warning"];
   readonly stream: LiveStreamView;
   readonly telemetry: LiveTelemetryView;
   readonly usage: EvaluationUsage | null;
@@ -352,6 +353,7 @@ function trialView(trial: EvaluationTrial, store: EvaluationLiveStore): LiveTria
     max_points: trial.max_points,
     elapsed_ms: trial.elapsed_ms,
     reason,
+    telemetryWarning: trial.status === "running" ? trial.telemetry_warning : undefined,
     stream: {
       status: trace.streamStatus,
       message: traceStatus(
@@ -559,7 +561,12 @@ export function startEvaluationLive(options: EvaluationLiveOptions): () => void 
           options.onMessage("This evaluation is no longer available.", "error");
           return "stop";
         }
-        options.onMessage(retryingMessage, "error");
+        options.onMessage(
+          reply.status === 507
+            ? `Database storage is full. Free space on the database host now. ${retryingMessage}`
+            : retryingMessage,
+          "error",
+        );
         return "retry";
       }
       const evaluation = reply.data;

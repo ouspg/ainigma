@@ -330,6 +330,7 @@ if (import.meta.main) {
       if (parsed.podman && !proxy) throw new Error("Podman harness execution requires the proxy");
       const base = {
         harnesses: parsed.harnesses,
+        onTelemetryNotice: (message: string) => process.stderr.write(message + "\n"),
         ...(parsed.ca === undefined ? {} : { ca: parsed.ca }),
         ...(proxy === undefined ? {} : { proxy }),
         ...(parsed.podman === undefined ? {} : { podman: parsed.podman }),

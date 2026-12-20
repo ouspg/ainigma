@@ -8,7 +8,7 @@ use axum::{
 use serde::Serialize;
 use utoipa::{
     IntoResponses, ToSchema,
-    openapi::{Content, Ref, RefOr, response},
+    openapi::{Content, Ref, RefOr, header::HeaderBuilder, response},
 };
 
 #[derive(Clone, Copy, Serialize, ToSchema)]
@@ -23,6 +23,7 @@ pub enum Error {
     TooLarge,
     Throttled,
     Unavailable,
+    StorageFull,
     Internal,
 }
 
@@ -44,7 +45,17 @@ impl Error {
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Throttled => StatusCode::TOO_MANY_REQUESTS,
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::StorageFull => StatusCode::INSUFFICIENT_STORAGE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    fn retry_after(self) -> Option<&'static str> {
+        match self {
+            Self::Throttled => Some("60"),
+            Self::Unavailable => Some("2"),
+            Self::StorageFull => Some("5"),
+            _ => None,
         }
     }
 }
@@ -52,12 +63,7 @@ impl Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let mut response = (self.status(), Json(Failure { error: self })).into_response();
-        let retry = match self {
-            Self::Throttled => Some("60"),
-            Self::Unavailable => Some("2"),
-            _ => None,
-        };
-        if let Some(seconds) = retry {
+        if let Some(seconds) = self.retry_after() {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static(seconds));
@@ -78,19 +84,28 @@ impl IntoResponses for Error {
             Self::TooLarge,
             Self::Throttled,
             Self::Unavailable,
+            Self::StorageFull,
             Self::Internal,
         ]
         .into_iter()
         .map(|error| {
             let status = error.status();
-            let response = response::ResponseBuilder::new()
+            let mut response = response::ResponseBuilder::new()
                 .description(status.canonical_reason().unwrap_or_default())
                 .content(
                     "application/json",
                     Content::new(Some(Ref::from_schema_name("Failure"))),
-                )
-                .build();
-            (status.as_str().to_owned(), response.into())
+                );
+            if let Some(seconds) = error.retry_after() {
+                response = response.header(
+                    "Retry-After",
+                    HeaderBuilder::new()
+                        .description(Some("Seconds to wait before retrying"))
+                        .example(Some(seconds.into()))
+                        .build(),
+                );
+            }
+            (status.as_str().to_owned(), response.build().into())
         })
         .collect()
     }
@@ -98,9 +113,21 @@ impl IntoResponses for Error {
 
 impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
+        if matches!(
+            error,
+            sqlx::Error::Io(_) | sqlx::Error::PoolClosed | sqlx::Error::PoolTimedOut
+        ) {
+            return Self::Unavailable;
+        }
         // Never return or log driver messages, query parameters, or database detail.
         let code = error.as_database_error().and_then(|e| e.code());
-        match code.as_deref() {
+        Self::from_sqlstate(code.as_deref())
+    }
+}
+
+impl Error {
+    fn from_sqlstate(code: Option<&str>) -> Self {
+        match code {
             Some("PT400") => Self::InvalidInput,
             Some("PT401") => Self::Unauthorized,
             Some("PT403") => Self::Forbidden,
@@ -110,17 +137,56 @@ impl From<sqlx::Error> for Error {
             Some("PT429") => Self::Throttled,
             Some("PT503" | "40001" | "40P01" | "55P03" | "57014" | "57P01") => Self::Unavailable,
             Some(value) if value.starts_with("08") => Self::Unavailable,
-            None if matches!(
-                error,
-                sqlx::Error::Io(_) | sqlx::Error::PoolClosed | sqlx::Error::PoolTimedOut
-            ) =>
-            {
-                Self::Unavailable
+            Some("53100") => {
+                tracing::error!(
+                    "range database storage is full (SQLSTATE 53100), free space on the PostgreSQL volume or expand it"
+                );
+                Self::StorageFull
             }
             _ => {
                 tracing::error!("range database contract failed");
                 Self::Internal
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn disk_full_gives_a_safe_retryable_response_and_actionable_log() {
+        let log = crate::tests::TestLog::start();
+        Error::from_sqlstate(Some("53100"));
+        log.reset();
+        let response = Error::from_sqlstate(Some("53100")).into_response();
+        assert_eq!(response.status(), StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body, json!({"error":"storage_full"}));
+        assert!(log.take().contains("free space on the PostgreSQL volume"));
+
+        assert!(matches!(
+            Error::from_sqlstate(Some("53200")),
+            Error::Internal
+        ));
+        let driver = sqlx::Error::Protocol("secret driver detail 53100".into());
+        assert!(matches!(Error::from(driver), Error::Internal));
+        assert!(!log.take().contains("secret driver detail"));
+
+        let spec = serde_json::to_value(crate::routes::api().1).unwrap();
+        for path in ["/v1/stream", "/v1/telemetry"] {
+            let failure = &spec["paths"][path]["post"]["responses"]["507"];
+            assert_eq!(failure["headers"]["Retry-After"]["example"], "5");
+            assert_eq!(
+                failure["content"]["application/json"]["schema"]["$ref"],
+                "#/components/schemas/Failure"
+            );
         }
     }
 }

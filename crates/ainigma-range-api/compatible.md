@@ -4,7 +4,7 @@ Open **Models & harnesses** and add an endpoint using its display name, API base
 
 Rust discovers models before saving a connection or a connection edit. PostgreSQL stores the endpoint, model settings and public catalog metadata. Supabase Vault encrypts the key and custom header values. The console displays saved header names and accepts new values when editing them. A failed discovery or rotation keeps the existing connection. An endpoint ID stays bound to its original URL, so changing destinations requires a new endpoint. Disconnecting clears the saved credentials and ends access for new requests using that endpoint.
 
-Use a public HTTPS destination. For a service on the development API host, use a literal loopback address and explicit port, such as `http://127.0.0.1:11434/v1`. Rust validates both the URL and the resolved addresses for outbound requests. It uses direct connections and rejects redirects.
+Use a public HTTPS destination. The local HTTP development console also accepts a literal loopback address with an explicit port, such as `http://127.0.0.1:11434/v1`, and the exact base URL `http://10.0.2.2:8081/v1`. Only use HTTP on a trusted network because it sends API keys and prompts without encryption. Rust validates both the URL and the resolved addresses for outbound requests. It uses direct connections and rejects redirects.
 
 Discovery uses `GET {base_url}/models` and accepts up to 256 unique model IDs. Inference uses `POST {base_url}/chat/completions`. The server limits concurrent provider requests and bounds response sizes and execution time.
 

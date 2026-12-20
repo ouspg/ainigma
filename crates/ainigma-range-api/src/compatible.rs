@@ -152,7 +152,7 @@ pub struct Service(Option<Arc<Host>>);
 struct Host {
     owner: Uuid,
     db: PgPool,
-    allow_loopback: bool,
+    allow_dev_endpoints: bool,
     requests: Semaphore,
     chat: crate::chat::Turns,
 }
@@ -355,7 +355,7 @@ impl Host {
 
     async fn discover(&self, entry: &mut Entry, credential: &Credential) -> Result<(), Error> {
         let _slot = self.requests.try_acquire().map_err(|_| Error::Throttled)?;
-        entry.models = Authorized::new(&entry.connection, credential, self.allow_loopback)?
+        entry.models = Authorized::new(&entry.connection, credential, self.allow_dev_endpoints)?
             .discover()
             .await?;
         Ok(())
@@ -464,12 +464,12 @@ fn catalog(entries: Vec<Entry>) -> CompatibleCatalog {
 }
 
 impl Service {
-    pub fn new(owner: Option<Uuid>, db: PgPool, allow_loopback: bool) -> Self {
+    pub fn new(owner: Option<Uuid>, db: PgPool, allow_dev_endpoints: bool) -> Self {
         Self(owner.map(|owner| {
             Arc::new(Host {
                 owner,
                 db,
-                allow_loopback,
+                allow_dev_endpoints,
                 requests: Semaphore::new(4),
                 chat: crate::chat::Turns::default(),
             })
@@ -642,7 +642,7 @@ impl Service {
         let credential = host.credential(&entry).await?;
         let fallback = ModelDefaults::default();
         let defaults = entry.model_defaults.get(model).unwrap_or(&fallback);
-        Authorized::new(&entry.connection, &credential, host.allow_loopback)?
+        Authorized::new(&entry.connection, &credential, host.allow_dev_endpoints)?
             .complete(model, prompt, defaults, effort)
             .await
     }
@@ -680,7 +680,7 @@ impl Service {
         let credential = host.credential(&entry).await?;
         let fallback = ModelDefaults::default();
         let defaults = entry.model_defaults.get(model).unwrap_or(&fallback);
-        Authorized::new(&entry.connection, &credential, host.allow_loopback)?
+        Authorized::new(&entry.connection, &credential, host.allow_dev_endpoints)?
             .complete_chat(mode, model, messages, tools, defaults, effort)
             .await
     }

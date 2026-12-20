@@ -260,9 +260,9 @@ impl Authorized {
     pub fn new(
         connection: &ConnectionSettings,
         credential: &Credential,
-        allow_loopback: bool,
+        allow_dev_endpoints: bool,
     ) -> Result<Self, Error> {
-        let http = endpoint::client(&credential.base_url, allow_loopback)?;
+        let http = endpoint::client(&credential.base_url, allow_dev_endpoints)?;
         let mut headers = HeaderMap::new();
         for (name, value) in [
             (OPENAI_ORGANIZATION_HEADER, &connection.org_id),

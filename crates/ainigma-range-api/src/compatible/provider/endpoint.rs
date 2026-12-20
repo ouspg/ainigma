@@ -11,8 +11,8 @@ use reqwest::{
 
 use crate::error::Error;
 
-pub(super) fn client(base: &str, allow_loopback: bool) -> Result<Client, Error> {
-    if !valid_base(base, allow_loopback) {
+pub(super) fn client(base: &str, allow_dev_endpoints: bool) -> Result<Client, Error> {
+    if !valid_base(base, allow_dev_endpoints) {
         return Err(Error::InvalidInput);
     }
     Client::builder()
@@ -26,7 +26,7 @@ pub(super) fn client(base: &str, allow_loopback: bool) -> Result<Client, Error> 
         .map_err(|_| Error::Unavailable)
 }
 
-fn valid_base(base: &str, allow_loopback: bool) -> bool {
+fn valid_base(base: &str, allow_dev_endpoints: bool) -> bool {
     if base.len() > 512 {
         return false;
     }
@@ -36,11 +36,12 @@ fn valid_base(base: &str, allow_loopback: bool) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    // Hyper connects to IP literals directly, bypassing DNS. Only explicit
-    // loopback literals with a non-default port get the development exception.
+    // Hyper connects to IP literals directly. Trust only the exact development
+    // model endpoint, never its other paths, ports or DNS aliases.
     let allowed = match host {
+        _ if allow_dev_endpoints && base == "http://10.0.2.2:8081/v1" => true,
         "127.0.0.1" | "[::1]" => {
-            allow_loopback && matches!(url.scheme(), "http" | "https") && url.port().is_some()
+            allow_dev_endpoints && matches!(url.scheme(), "http" | "https") && url.port().is_some()
         }
         _ if url.scheme() != "https" => false,
         _ if url.domain().is_some() => valid_dns_name(host),
@@ -192,6 +193,27 @@ mod tests {
     }
 
     #[test]
+    fn local_development_allows_only_the_exact_model_gateway_base() {
+        let base = "http://10.0.2.2:8081/v1";
+        assert!(valid_base(base, true));
+        assert!(!valid_base(base, false));
+
+        for base in [
+            "http://10.0.2.2/v1",
+            "http://10.0.2.2:8080/v1",
+            "http://10.0.2.3:8081/v1",
+            "http://10.0.2.2:8081",
+            "http://10.0.2.2:8081/v2",
+            "http://10.0.2.2:8081/v1/",
+            "http://10.0.2.2:08081/v1",
+            "http://10.0.514:8081/v1",
+            "https://10.0.2.2:8081/v1",
+        ] {
+            assert!(!valid_base(base, true), "{base}");
+        }
+    }
+
+    #[test]
     fn special_addresses_are_rejected_as_literals_and_in_mixed_dns_answers() {
         let public: SocketAddr = "1.1.1.1:0".parse().unwrap();
         let other: SocketAddr = "[2606:4700:4700::1111]:0".parse().unwrap();
@@ -208,6 +230,7 @@ mod tests {
             "0.0.0.0",
             "0.0.0.1",
             "10.0.0.1",
+            "10.0.2.2",
             "100.64.0.1",
             "100.127.255.255",
             "127.0.0.1",

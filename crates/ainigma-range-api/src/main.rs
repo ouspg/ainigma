@@ -127,7 +127,7 @@ async fn main() -> Result<(), &'static str> {
     let ui_origin = origin("RANGE_ORIGIN", "http://localhost:55400")?;
     let catalog_file = env::var_os("RANGE_CATALOG_FILE").map(PathBuf::from);
     let catalog_access = connection::Access::new(&db, &ui_origin, catalog_file.is_some())?;
-    let allow_loopback_providers = ui_origin.starts_with("http://");
+    let allow_dev_endpoints = ui_origin.starts_with("http://");
     let runner_token = match env::var("RANGE_RUNNER_TOKEN") {
         Ok(value) if value.is_empty() => None,
         Ok(value) if ainigma_range_api::hex_digest(&value) => Some(value),
@@ -141,11 +141,7 @@ async fn main() -> Result<(), &'static str> {
         )?,
         origin: ui_origin,
         catalog_file,
-        compatible: compatible::Service::new(
-            catalog_access.owner,
-            db.clone(),
-            allow_loopback_providers,
-        ),
+        compatible: compatible::Service::new(catalog_access.owner, db.clone(), allow_dev_endpoints),
         catalog_access,
         db,
         runner_token,

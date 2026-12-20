@@ -9,5 +9,6 @@ pkgs.writeShellScriptBin "ainigma-range-probe" ''
     RANGE_DATABASE_PORT=${toString databasePort} \
     RANGE_IDLE_SQL=${../scripts/range-idle.sql} \
     RANGE_HEALTH_SQL=${../scripts/range-health.sql} \
+    RANGE_CATALOG_SQL=${../scripts/range-catalog.sql} \
     ${pkgs.coreutils}/bin/timeout 20 ${python}/bin/python3 -I ${../scripts/range-credentials.py} probe
 ''

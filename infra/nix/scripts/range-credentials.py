@@ -282,12 +282,20 @@ def admin_connection(database, lines):
 
 
 def probe(database, lines):
-    # Only the two packaged queries are callable over the forced SSH command.
-    command = sys.stdin.buffer.read(8)
+    # Read past the longest valid request to reject trailing bytes. Only
+    # packaged queries are callable over the forced SSH command.
+    command = sys.stdin.buffer.read(64)
     source = {b"idle\n": "RANGE_IDLE_SQL", b"health\n": "RANGE_HEALTH_SQL"}.get(command)
-    if source is None:
+    if source is not None:
+        query = Path(os.environ[source]).read_text()
+    elif match := re.fullmatch(rb"catalog ([0-9a-f]{40})\n", command):
+        # Like the other probes, this script also sets transaction limits.
+        # PostgreSQL cannot bind parameters in a multi-statement query.
+        query = sql.SQL(Path(os.environ["RANGE_CATALOG_SQL"]).read_text()).format(
+            revision=sql.Literal(match[1].decode("ascii"))
+        )
+    else:
         sys.exit("Unknown range probe")
-    query = Path(os.environ[source]).read_text()
     with admin_connection(database, lines) as db:
         db.read_only = True
         cursor = db.execute(query)

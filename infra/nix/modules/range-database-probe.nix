@@ -1,4 +1,4 @@
-# Optional on an independently managed database host. Only the two packaged,
+# Optional on an independently managed database host. Only the packaged,
 # read-only probes are exposed. No SQL or connection settings come from SSH.
 {
   config,

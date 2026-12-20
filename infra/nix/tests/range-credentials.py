@@ -1,4 +1,4 @@
-"""Run with nix build .#checks.x86_64-linux.range-credentials against a disposable cluster."""
+"""Run with ./ainigma dev build nix checks.x86_64-linux.range-credentials."""
 
 import importlib.util
 import os
@@ -64,6 +64,7 @@ lines.extend(
 (root / "range.env").write_text("\n".join(lines) + "\n")
 os.environ["RANGE_IDLE_SQL"] = str(root / "idle.sql")
 os.environ["RANGE_HEALTH_SQL"] = str(root / "health.sql")
+os.environ["RANGE_CATALOG_SQL"] = str(root / "catalog.sql")
 
 
 def run_probe(command, expected):
@@ -88,9 +89,31 @@ def run_probe(command, expected):
     "set local statement_timeout = '2s'; select false; select current_setting('transaction_read_only') = 'on';"
 )
 (root / "health.sql").write_text("select true; select false;")
+(root / "catalog.sql").write_text(
+    "set transaction read only; select {revision} = repeat('a', 40);"
+)
 run_probe(b"idle\n", b"yes\n")
 run_probe(b"health\n", b"no\n")
-for bad in (b"idle", b"idle\nextra", b"HEALTH\n", b"", b" arbitrary SQL\n"):
+catalog = b"catalog " + b"a" * 40
+run_probe(catalog + b"\n", b"yes\n")
+run_probe(b"catalog " + b"b" * 40 + b"\n", b"no\n")
+for bad in (
+    b"idle",
+    b"idle\nextra",
+    b"HEALTH\n",
+    b"",
+    b" arbitrary SQL\n",
+    catalog,
+    catalog + b"\nextra",
+    catalog + b"\n\n",
+    catalog + b"\r\n",
+    catalog[:-1] + b"\n",
+    catalog + b"a\n",
+    catalog[:-1] + b"A\n",
+    catalog[:-1] + b"g\n",
+    catalog[:-1] + b"'\n",
+    catalog + b"\n" + b"x" * 128,
+):
     run_probe(bad, None)
 for bad in (
     "select true, false",
@@ -103,7 +126,7 @@ for bad in (
 ):
     (root / "idle.sql").write_text(bad)
     run_probe(b"idle\n", None)
-print("Read-only probe, two-command input and exact boolean results verified")
+print("Read-only probes, restricted input and exact boolean results verified")
 for bad in (
     lines + [lines[0]],
     lines[1:],

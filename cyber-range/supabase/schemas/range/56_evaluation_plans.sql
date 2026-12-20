@@ -325,8 +325,7 @@ begin
           else private.range_run_reason(r) end,
         'points', case when t.run_id is not null then private.range_awarded_points(r.profile_id, t.task_id) end,
         'max_points', v.points_numerator,
-        'elapsed_ms', private.range_duration_ms(r.started_at,
-          least(coalesce(r.closed_at, statement_timestamp()), r.deadline_at))) order by t.trial_id)
+        'elapsed_ms', private.range_duration_ms(r.started_at, private.range_run_cutoff(r))) order by t.trial_id)
       from private.range_evaluation_trials t
       join private.tasks a on a.id = t.task_id
       join private.task_versions v on v.id = a.task_version_id

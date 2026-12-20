@@ -135,6 +135,7 @@ alter function private.range_run_status(private.range_runs) owner to ainigma_fun
 alter function private.range_run_reason(private.range_runs) owner to ainigma_function_owner;
 alter function private.range_awarded_points(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_duration_ms(timestamptz, timestamptz) owner to ainigma_function_owner;
+alter function private.range_run_cutoff(private.range_runs) owner to ainigma_function_owner;
 alter function private.range_report(private.range_runs) owner to ainigma_function_owner;
 alter function private.range_run(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_activity(text, jsonb) owner to ainigma_function_owner;
@@ -250,6 +251,7 @@ revoke all on function
   private.range_run_reason(private.range_runs),
   private.range_awarded_points(uuid, uuid),
   private.range_duration_ms(timestamptz, timestamptz),
+  private.range_run_cutoff(private.range_runs),
   private.range_report(private.range_runs),
   private.range_run(text, jsonb),
   private.range_activity(text, jsonb),

@@ -826,6 +826,36 @@ select extensions.is(
   'a managed instance can run until its one-hour trial deadline');
 
 savepoint weighted_answers;
+select t.remember('peer-run', t.value('ainigma_range_api', $$select private.range_start(t.ref('peer-key'),
+  jsonb_build_object('request_id', gen_random_uuid(), 'release_id', t.id('release')))->>'run_id'$$));
+
+savepoint elapsed_tiebreaker;
+select t.act('ainigma_range_api', $$select private.range_close(t.ref(key_name), jsonb_build_object(
+  'run_id', t.id(run_name), 'request_id', gen_random_uuid(), 'outcome', 'completed',
+  'snapshot', t.ref('snapshot-3')::jsonb))
+  from (values ('owner-key', 'run'), ('peer-key', 'peer-run')) as runs(key_name, run_name)$$);
+
+-- The faster run started earlier, so newest-first would reverse their order.
+update private.range_runs set started_at = now() - fixture.age,
+  closed_at = now() - fixture.age + fixture.elapsed
+from (values ('run', interval '1 second', interval '200 milliseconds'),
+  ('peer-run', interval '2 seconds', interval '100 milliseconds')) as fixture(run_name, age, elapsed)
+where run_id = t.id(fixture.run_name);
+select t.is_json('ainigma_range_api', $$select jsonb_agg(jsonb_build_array(
+    value->'rank', value->'points', value->'elapsed_ms') order by ordinality)
+  from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
+    jsonb_build_object('release_id', t.id('release')))->'runs') with ordinality$$,
+  '[[1,0,100],[2,0,200]]', 'equal scores rank and display the shorter elapsed time first');
+
+update private.range_runs set closed_at = started_at + interval '100.999 milliseconds'
+where run_id = t.id('run');
+select t.is_json('ainigma_range_api', $$select jsonb_agg(jsonb_build_array(
+    value->'rank', value->'points', value->'elapsed_ms') order by ordinality)
+  from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
+    jsonb_build_object('release_id', t.id('release')))->'runs') with ordinality$$,
+  '[[1,0,100],[1,0,100]]', 'equal scores and reported elapsed milliseconds share a rank');
+rollback to savepoint elapsed_tiebreaker;
+
 select t.is_json('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('run-body')::jsonb)
   ->'stages'$$, '[{"stage_key":"start","weight":1,"solved":false},
     {"stage_key":"finish","weight":2,"solved":false}]',
@@ -891,8 +921,6 @@ cross join private.task_score_events e where e.profile_id = t.id('profile') and 
 
 -- A peer completing just the second stage earns 200/3. Sorting numerators
 -- alone would place that run ahead of a full score of 100.
-select t.remember('peer-run', t.value('ainigma_range_api', $$select private.range_start(t.ref('peer-key'),
-  jsonb_build_object('request_id', gen_random_uuid(), 'release_id', t.id('release')))->>'run_id'$$));
 select t.remember('peer-generation', t.value('ainigma_range_api', $$select private.range_target(t.ref('peer-key'),
   jsonb_build_object('run_id', t.id('peer-run'), 'request_id', gen_random_uuid()))->>'generation_id'$$));
 select t.act('ainigma_maintenance',
@@ -910,12 +938,17 @@ select t.act('ainigma_range_api', $$select private.range_close(t.ref('peer-key')
 select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), jsonb_build_object(
   'run_id', t.id('run'), 'request_id', gen_random_uuid(), 'outcome', 'completed',
   'snapshot', t.ref('snapshot-3')::jsonb))$$);
+update private.range_runs set started_at = closed_at - case when run_id = t.id('run')
+  then interval '2 minutes' else interval '1 minute' end
+where run_id in (t.id('run'), t.id('peer-run'));
 select t.is_json('ainigma_range_api', $$select jsonb_agg(jsonb_build_array(
-    value->'rank', value->'points', value->'max_points', value->>'solved_at' is not null) order by ordinality)
+    value->'rank', value->'points', value->'max_points', value->'elapsed_ms',
+    value->>'solved_at' is not null) order by ordinality)
   from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
     jsonb_build_object('release_id', t.id('release')))->'runs') with ordinality$$,
-  jsonb_build_array(jsonb_build_array(1, 100, 100, true), jsonb_build_array(2, 200::numeric / 3, 100, false)),
-  'standings preserve partial awards and rank a full solve first after closure');
+  jsonb_build_array(jsonb_build_array(1, 100, 100, 120000, true),
+    jsonb_build_array(2, 200::numeric / 3, 100, 60000, false)),
+  'standings preserve partial awards and rank the higher score first even when it took longer');
 select extensions.ok((select jsonb_array_length(page#>'{observations,0,attempts}') >= 2
     and page#>'{observations,1,attempts}' = '[]'::jsonb
     and not jsonb_path_exists(page, '$.**.answer')

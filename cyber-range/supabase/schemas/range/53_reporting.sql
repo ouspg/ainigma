@@ -59,6 +59,13 @@ begin atomic
   select case when p_start <= p_end then floor(extract(epoch from p_end - p_start) * 1000)::bigint end;
 end;
 
+-- A delayed expiry pass must not add time to a run or change its rank.
+create function private.range_run_cutoff(p_run private.range_runs)
+returns timestamptz language sql stable strict set search_path = ''
+begin atomic
+  select least(coalesce(p_run.closed_at, statement_timestamp()), p_run.deadline_at);
+end;
+
 -- Derive the entire report from the core event and instance history and
 -- the latest cumulative snapshot. Never add cumulative samples together.
 create function private.range_report(p_run private.range_runs)
@@ -74,7 +81,7 @@ as $function$
       on item.contract->>'task_key' = t.task_key
     where r.release_id = p_run.release_id
   ), events as materialized (
-    select least(coalesce(p_run.closed_at, statement_timestamp()), p_run.deadline_at) as cutoff,
+    select private.range_run_cutoff(p_run) as cutoff,
       (select min(t.requested_at) from private.task_generations t where t.profile_id = p_run.profile_id and t.task_id = r.task_id) as requested_at,
       (select min(i.ready_at) from private.task_instances i where i.profile_id = p_run.profile_id and i.task_id = r.task_id) as ready_at,
       progress.solved_at, progress.stages
@@ -210,14 +217,16 @@ begin
         when 'cancelled' then 'cancelled'
         else 'ranked'
       end as bucket,
-      private.range_awarded_points(u.profile_id, coalesce(u.task_id, r.task_id)) as points
+      private.range_awarded_points(u.profile_id, coalesce(u.task_id, r.task_id)) as points,
+      private.range_duration_ms(u.started_at, private.range_run_cutoff(u)) as elapsed_ms
     from private.range_runs u join private.range_releases r using (release_id)
     where u.release_id = v_release
   ), ordered as (
     select evaluation, bucket,
-      rank() over (partition by bucket, assignment order by points desc) as place,
+      rank() over (partition by bucket, assignment order by points desc, elapsed_ms asc) as place,
       row_number() over (partition by bucket order by
         case when bucket = 'ranked' then points end desc,
+        case when bucket = 'ranked' then elapsed_ms end asc,
         (evaluation).started_at desc, (evaluation).run_id) as position
     from cohort
   ), page as (

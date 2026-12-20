@@ -144,9 +144,9 @@ Only bound [proxy runners](benchmark.md#3-inference-proxy) obtain inference cred
 
 Recorded human help, including hints and [operator attempts](#52-flag-submission-transaction), marks the whole run assisted. Starting or observing alone does not.
 
-Rank completed and expired unassisted runs together only for identical releases, tasks, effective limits and brief disclosure rules. Rank by total points (200, 200, 100 → 1, 1, 3). Preserve consistent cohort-wide ranks across pages; prefer a simple query where sufficient. Label filters including assistance. Active results provisional; cancellations separate and unranked.
+Rank completed and expired unassisted runs together only for identical releases, tasks, effective limits and brief disclosure rules. Rank by highest total points first, then shortest elapsed time from run start to closure or deadline, whichever comes first. Runs share a rank when both points and elapsed milliseconds match (1, 1, 3). Preserve cohort-wide ranks across pages. Label filters including assistance. Active results are provisional. List cancellations separately without a rank.
 
-Compare same-release runs side by side, disclosing configuration differences. Time, attempts, usage, cache and pricing never affect points or rank. Benchmark claims require [all trials](benchmark.md#4-report-all-trials).
+Compare same-release runs side by side, disclosing configuration differences. Elapsed time breaks ties without changing points. Attempts, usage, cache and pricing never affect points or rank. Benchmark claims require [all trials](benchmark.md#4-report-all-trials).
 
 ## 6. Target lifecycle and isolation
 

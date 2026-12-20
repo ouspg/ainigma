@@ -93,9 +93,8 @@ DNS and HTTPS access. The switch leaves application services gated on setup.
    verify TOTP. As `ainigma_maintenance`, call
    `private.register_range_operator(user_uuid, 'range')`. Close the tunnel
    and remove the temporary password file.
-5. Install the complete [challenge checkout](../dev/README.md#run-an-older-release)
-   at `/var/lib/ainigma/challenges`, readable by `ainigma-sandbox-worker`.
-   Preserve published Git commits and keep credentials outside this checkout.
+5. Install the [private challenge repository](#private-challenge-repository).
+   Preserve every [published Git commit](../dev/README.md#run-an-older-release).
 6. Activate last. Atomically install the following as `/etc/ainigma-range.env`,
    owned by root with mode 0600. Use the actual console origin without a
    trailing slash and the provisioned operator's UUID.
@@ -141,10 +140,77 @@ slots share sandbox capacity. To run two trials at once, raise one of the
 [parallelism settings](../../cyber-range/README.md#managing-agents-and-reading-results)
 to two. Set `ainigma.rangeRunner.concurrency` to lower the host limit.
 
+### Private challenge repository
+
+The builder reads Git objects directly. On a trusted machine, create a bundle
+from the reviewed `main` branch of the private repository. Keep tags for any
+published commits outside its history. Check the SHA against the successful
+`Challenges` push workflow and transfer the bundle over verified SSH to a
+root-only directory on the encrypted volume.
+
+```sh
+./ainigma dev exec git -C tracks/ainigma-challenges bundle create /secure/challenges.bundle refs/heads/main --tags
+```
+
+On a **new volume**, after verifying the mount, use the following commands
+on the VPS. The first command must succeed with a new directory. Keep secrets
+out of the Git configuration. Remove the temporary bundle copies after verification.
+
+```sh
+sudo mkdir -m 0700 /var/lib/ainigma/challenges &&
+  sudo git clone --bare --branch main /var/lib/ainigma/private/challenges.bundle /var/lib/ainigma/challenges/.git &&
+  sudo git --git-dir=/var/lib/ainigma/challenges/.git rev-parse HEAD &&
+  sudo chown -R root:ainigma-catalog /var/lib/ainigma/challenges &&
+  sudo chmod -R u=rwX,g=rX,o= /var/lib/ainigma/challenges
+```
+
+For an existing checkout, pause both timers and drain the host first. Stage
+the bare repository in a new directory. Verify its `HEAD` matches the running
+commit and that every published SHA resolves with `git cat-file -e`. Stop
+the builder, retain the original directory as a backup, move the staged
+directory into place and start the builder. Check the catalog before enabling
+updates. The updater refuses shallow repositories, linked worktrees and
+ordinary checkouts.
+
+### Automatic challenge updates
+
+Set `ainigma.rangeDeployment.challengeRepository` if the private GitHub
+repository differs from `ouspg/ainigma-challenges`. Protect `main`, require
+review and the `verify` check, and block force pushes, deletion and bypasses.
+Install the private repository's `.github/workflows/challenges.yml` and
+`ci/` together. For a separate database, upgrade the
+[restricted probe](modules/range-database-probe.nix)
+on the database host first.
+
+After first boot, pipe a dedicated repository-only token with Contents and
+Actions read access from the secret manager into the first command on the VPS.
+The platform and challenge timers each require their own credential.
+
+```sh
+sudo systemd-creds encrypt --with-key=host --name=github - /etc/credstore.encrypted/ainigma-challenges-github
+sudo systemctl start ainigma-challenges-deploy.service
+sudo journalctl -u ainigma-challenges-deploy -n 50
+```
+
+Every two minutes the VPS checks the exact `main` SHA for a successful push
+run and `verify` job. It fetches Git objects, waits for an idle range, pauses
+new admissions and rechecks idleness. It advances `HEAD` only along the current
+history, restarts only `ainigma-artifact-builder` and verifies the registered
+revision before resuming admissions. **Publish releases in the console.**
+Existing releases stay pinned. A challenge update needs no platform build.
+
+On failure the updater restores the prior commit and verifies its registration.
+The timer retries interrupted recovery while admission stays closed. Inspect
+the journal and repair any failed dependency. Never delete the maintenance
+marker to skip recovery. After rollback, the VPS skips the SHA recorded in
+`/var/lib/ainigma-deployment/rejected-challenges`. Push a reviewed fix or
+revert to `main` to deploy a new SHA.
+
 ### Updates and recovery
 
-Drain work before manual updates and credential rotation. Stop the
-`ainigma-range-deploy.timer` and wait for any active deployment. Back up
+Drain work before manual updates and credential rotation. Stop both
+`ainigma-range-deploy.timer` and `ainigma-challenges-deploy.timer` and wait
+for any active deployment. Restart the timers after verification. Back up
 the volume, database, `db-config` Vault keys, host credentials and site
 settings under encryption. Preserve the builder salt and verifier peppers.
 Never initialize a restored volume. Existing databases with older migration

@@ -185,6 +185,14 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.fetch.call_count, fetches)
         self.assertFalse(self.marker.exists())
 
+    def test_system_deployment_leaves_challenge_recovery_to_its_owner(self):
+        recovery = json.dumps({"phase": "challenges", "step": "activating", "sha": SHA})
+        self.marker.write_text(recovery)
+        range_deploy.main()
+        self.assertEqual(self.marker.read_text(), recovery)
+        self.release.assert_not_called()
+        self.probe.assert_not_called()
+
     def test_success_and_duplicate_release_is_noop(self):
         range_deploy.main()
 

@@ -1,4 +1,4 @@
-"""One systemd oneshot owns the deployment journal and the system profile."""
+"""Deploy the system profile and share admission control with catalog updates."""
 
 import json
 import os
@@ -114,15 +114,15 @@ def check_http():
     )
 
 
-def workers_ready():
+def workers_ready(workers=WORKERS):
     # A heartbeat from the previous process can pass private.worker_recent for
     # 35 seconds. Only wait out that window for services that actually restarted.
     stamps = run(
-        "systemctl", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", *WORKERS
+        "systemctl", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", *workers
     )
     starts = [int(value) for value in stamps.split()]
     cutoff = (time.monotonic() - 35) * 1_000_000
-    return len(starts) == len(WORKERS) and all(0 < start < cutoff for start in starts)
+    return len(starts) == len(workers) and all(0 < start < cutoff for start in starts)
 
 
 def healthy():
@@ -256,6 +256,9 @@ def deploy(plan, drvs):
 
 def main():
     if MARKER.exists():
+        if json.loads(MARKER.read_text())["phase"] == "challenges":
+            print("Waiting for the challenge updater to recover its checkout")
+            return
         recover()
         return
     sha = release()

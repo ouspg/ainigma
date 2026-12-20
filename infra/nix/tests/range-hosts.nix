@@ -13,6 +13,7 @@ let
     (hosts.ainigma-range.extendModules {
       modules = [
         {
+          ainigma.rangeDeployment.challengeRepository = "example/private-tracks";
           ainigma.rangeDatabase.remote = {
             host = "db.range.example.org";
             authOrigin = "https://auth.range.example.org";
@@ -42,6 +43,15 @@ let
       runner = units.ainigma-range-runner;
       api = units.ainigma-range-api;
       gateway = units.ainigma-range-gateway;
+      platform = units.ainigma-range-deploy;
+      challenges = units.ainigma-challenges-deploy;
+      timers = c.systemd.timers;
+      deployCredentials =
+        name:
+        [ "github:/etc/credstore.encrypted/ainigma-${name}-github" ]
+        ++ pkgs.lib.optional (
+          c.ainigma.rangeDatabase.remote != null
+        ) "probe:/etc/credstore.encrypted/ainigma-range-probe";
       slots = toString c.ainigma.challengeWorkers.maxSandboxes;
       consumers = [
         "ainigma-range-api"
@@ -86,6 +96,31 @@ let
       gateway.serviceConfig.LoadCredential;
     assert pkgs.lib.hasInfix "respond /v1/runner/* 404" c.services.caddy.extraConfig;
     assert !c.system.autoUpgrade.enable;
+    assert timers.ainigma-range-deploy.timerConfig == timers.ainigma-challenges-deploy.timerConfig;
+    assert platform.serviceConfig.LoadCredentialEncrypted == deployCredentials "range";
+    assert challenges.serviceConfig.LoadCredentialEncrypted == deployCredentials "challenges";
+    assert challenges.environment.RANGE_PROBE_HOST == platform.environment.RANGE_PROBE_HOST;
+    assert challenges.environment.RANGE_PROBE == platform.environment.RANGE_PROBE;
+    assert
+      challenges.environment.RANGE_CHALLENGE_ROOT
+      == units.ainigma-artifact-builder.environment.AINIGMA_CHALLENGE_ROOT;
+    assert challenges.serviceConfig.Group == "ainigma-catalog";
+    assert builtins.elem challenges.serviceConfig.Group
+      units.ainigma-artifact-builder.serviceConfig.SupplementaryGroups;
+    assert challenges.serviceConfig.Group != units.ainigma-ingress-worker.serviceConfig.Group;
+    assert challenges.serviceConfig.UMask == "0027";
+    assert challenges.serviceConfig.ProtectSystem == "strict";
+    assert builtins.elem "${c.ainigma.artifactBuilder.source}/.git"
+      challenges.serviceConfig.ReadWritePaths;
+    assert builtins.all
+      (
+        unit:
+        pkgs.lib.hasInfix "flock -n -E 0 /var/lib/ainigma-deployment/deploy.lock " unit.serviceConfig.ExecStart
+      )
+      [
+        platform
+        challenges
+      ];
     assert c.systemd.services.ainigma-range-build.serviceConfig.User == "ainigma-range-build";
     assert !(builtins.elem "ainigma-range-build" c.nix.settings.trusted-users);
     assert
@@ -108,6 +143,13 @@ assert builtins.all (
   ) == [ ]
 ) (builtins.attrValues (builtins.removeAttrs hosts [ "ainigma-range" ]));
 assert local.ainigma.supabase.enable && local.systemd.services ? ainigma-range-register;
+assert
+  local.systemd.services.ainigma-challenges-deploy.environment.RANGE_REPOSITORY
+  == "ouspg/ainigma-challenges";
+assert
+  remote.systemd.services.ainigma-challenges-deploy.environment.RANGE_REPOSITORY
+  == "example/private-tracks";
+assert remote.systemd.services.ainigma-range-deploy.environment.RANGE_REPOSITORY == "ouspg/ainigma";
 assert !remote.ainigma.supabase.enable;
 assert
   !(

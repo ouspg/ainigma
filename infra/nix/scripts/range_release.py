@@ -1,4 +1,4 @@
-"""Resolve a reviewed GitHub release to immutable Nix store paths."""
+"""Validate protected GitHub commits and resolve platform releases to Nix paths."""
 
 import base64
 import json
@@ -48,43 +48,49 @@ def github(path):
         return json.loads(response.read(8 * 1024 * 1024))
 
 
-def release():
-    branch = github("/branches/range-release")
+def release(name="range-release"):
+    branch = github(f"/branches/{name}")
     sha = branch["commit"]["sha"]
     if (
-        branch["name"] != "range-release"
+        branch["name"] != name
         or branch["protected"] is not True
         or not re.fullmatch("[0-9a-f]{40}", sha)
     ):
-        raise ValueError("Expected protected range-release branch")
+        raise ValueError(f"Expected protected {name} branch")
     return sha
 
 
-def approved(sha):
+def approved(sha, *, workflow="rust.yml", branch="range", job="promote"):
     runs = github(
-        f"/actions/workflows/rust.yml/runs?event=push&branch=range&status=success&head_sha={sha}"
+        f"/actions/workflows/{workflow}/runs?event=push&branch={branch}&head_sha={sha}"
     )
-    for item in runs["workflow_runs"][:5]:
-        if (
-            item["event"],
-            item["head_branch"],
-            item["head_sha"],
-            item["conclusion"],
-        ) != ("push", "range", sha, "success"):
-            continue
-        jobs = github(f"/actions/runs/{int(item['id'])}/jobs")
-        if any(
-            job["name"] == "promote" and job["conclusion"] == "success"
-            for job in jobs["jobs"]
-        ):
-            return True
-    return False
+    # Never substitute a previous successful run for a failed or pending rerun.
+    if not runs["workflow_runs"]:
+        return False
+    item = runs["workflow_runs"][0]
+    if (
+        item["event"] != "push"
+        or item["head_branch"] != branch
+        or item["head_sha"] != sha
+        or item["status"] != "completed"
+        or item["conclusion"] != "success"
+    ):
+        return False
+    jobs = github(
+        f"/actions/runs/{int(item['id'])}/attempts/{int(item['run_attempt'])}/jobs"
+    )
+    return any(
+        result["name"] == job
+        and result["status"] == "completed"
+        and result["conclusion"] == "success"
+        for result in jobs["jobs"]
+    )
 
 
-def fetch(sha):
+def git_environment():
     # No credentials in remotes, argv, persisted Git config or error output.
     auth = base64.b64encode(f"x-access-token:{token()}".encode()).decode()
-    env = dict(
+    return dict(
         os.environ,
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL="/dev/null",
@@ -93,6 +99,10 @@ def fetch(sha):
         GIT_CONFIG_KEY_0="http.https://github.com/.extraHeader",
         GIT_CONFIG_VALUE_0=f"Authorization: Basic {auth}",
     )
+
+
+def fetch(sha):
+    env = git_environment()
     if not SOURCE.exists():
         run("git", "init", "--bare", "--initial-branch=range-release", SOURCE, env=env)
     git = (

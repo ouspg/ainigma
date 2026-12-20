@@ -8,11 +8,16 @@
 }:
 let
   cfg = config.ainigma.rangeDeployment;
+  source = config.ainigma.artifactBuilder.source;
   inherit (config.ainigma.rangeDatabase) remote authOrigin;
   state = "/var/lib/ainigma-deployment";
   builder = "ainigma-range-build";
   deploy = "ainigma-range-deploy";
+  challenges = "ainigma-challenges-deploy";
+  catalogReaders = "ainigma-catalog";
   github = "/etc/credstore.encrypted/ainigma-range-github";
+  challengeCredential = "/etc/credstore.encrypted/ainigma-challenges-github";
+  repositoryType = lib.types.strMatching "[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+";
   migrations = ../../../cyber-range/supabase/migrations;
   # Refuse unattended changes to the database contract or its hosting profile.
   databaseRevision = builtins.hashString "sha256" (
@@ -34,16 +39,86 @@ let
     mkdir "$out"
     cp ${../scripts/range_release.py} "$out/range_release.py"
     cp ${../scripts/range_deploy.py} "$out/range_deploy.py"
+    cp ${../scripts/range_challenges.py} "$out/range_challenges.py"
   '';
+  timer = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitInactiveSec = "2min";
+      RandomizedDelaySec = "15s";
+    };
+  };
+  # Both timers control the same admission marker. Skip a tick if the other
+  # updater owns the lock, including throughout activation and crash recovery.
+  deployment =
+    {
+      description,
+      repository,
+      credential,
+      script,
+      serviceConfig,
+      extraPath ? [ ],
+      extraEnvironment ? { },
+    }:
+    {
+      inherit description;
+      after = [
+        "network-online.target"
+        "ainigma-range.target"
+      ];
+      wants = [ "network-online.target" ];
+      unitConfig = {
+        ConditionPathExists = [
+          "/etc/ainigma-range.env"
+          credential
+        ];
+        AssertPathIsMountPoint = "/var/lib/ainigma";
+      };
+      restartIfChanged = false;
+      stopIfChanged = false;
+      path = [
+        pkgs.systemd
+        pkgs.gitMinimal
+        pkgs.openssh
+        pkgs.coreutils
+      ]
+      ++ extraPath;
+      environment = {
+        RANGE_REPOSITORY = repository;
+        RANGE_AUTH_ORIGIN = authOrigin;
+        RANGE_PROBE_HOST = if remote == null then "" else remote.host;
+        RANGE_PROBE = if remote == null then "${rangePackages.range-probe}/bin/ainigma-range-probe" else "";
+      }
+      // extraEnvironment;
+      serviceConfig = serviceConfig // {
+        Type = "oneshot";
+        LimitCORE = 0;
+        LoadCredentialEncrypted = [
+          "github:${credential}"
+        ]
+        ++ lib.optional (remote != null) "probe:/etc/credstore.encrypted/ainigma-range-probe";
+        ExecStart = "${pkgs.util-linux}/bin/flock -n -E 0 ${state}/deploy.lock ${pkgs.python3}/bin/python3 -Esu ${controller}/${script}";
+      };
+    };
 in
 {
   options.ainigma.rangeDeployment.repository = lib.mkOption {
-    type = lib.types.strMatching "[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+";
+    type = repositoryType;
     default = "ouspg/ainigma";
     description = "GitHub repository with the protected range-release branch.";
   };
+  options.ainigma.rangeDeployment.challengeRepository = lib.mkOption {
+    type = repositoryType;
+    default = "ouspg/ainigma-challenges";
+    description = "Private GitHub repository with a protected main branch and challenge verification.";
+  };
 
   config = {
+    # Keep the private Git store out of the group shared with ingress.
+    users.groups.${catalogReaders} = { };
+    systemd.services.ainigma-artifact-builder.serviceConfig.SupplementaryGroups = [ catalogReaders ];
+    environment.systemPackages = [ pkgs.gitMinimal ];
     environment.etc."ainigma/range-database-revision".text = databaseRevision;
     systemd.tmpfiles.rules = [ "d ${state} 0755 root root -" ];
     systemd.services.ainigma-range-api.environment.RANGE_MAINTENANCE_FILE = "${state}/maintenance";
@@ -86,55 +161,42 @@ in
         UMask = "0077";
       };
     };
-    systemd.timers.${deploy} = {
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnBootSec = "2min";
-        OnUnitInactiveSec = "2min";
-        RandomizedDelaySec = "15s";
-      };
-    };
-    systemd.services.${deploy} = {
+    systemd.timers.${deploy} = timer;
+    systemd.timers.${challenges} = timer;
+    systemd.services.${deploy} = deployment {
       description = "Verify and activate an approved Ainigma range release";
-      after = [
-        "network-online.target"
-        "ainigma-range.target"
-      ];
-      wants = [ "network-online.target" ];
-      unitConfig = {
-        ConditionPathExists = [
-          "/etc/ainigma-range.env"
-          github
-        ];
-        AssertPathIsMountPoint = "/var/lib/ainigma";
-      };
-      # An in-progress test switch must reach its health check and commit or roll back.
-      restartIfChanged = false;
-      stopIfChanged = false;
-      path = [
+      repository = cfg.repository;
+      credential = github;
+      script = "range_deploy.py";
+      extraPath = [
         config.nix.package
-        pkgs.systemd
-        pkgs.gitMinimal
-        pkgs.openssh
         pkgs.curl
-        pkgs.coreutils
       ];
-      environment = {
-        RANGE_REPOSITORY = cfg.repository;
-        RANGE_AUTH_ORIGIN = authOrigin;
-        RANGE_PROBE_HOST = if remote == null then "" else remote.host;
-        RANGE_PROBE = if remote == null then "${rangePackages.range-probe}/bin/ainigma-range-probe" else "";
-      };
       serviceConfig = {
-        Type = "oneshot";
         TimeoutStartSec = "130min";
         UMask = "0077";
-        LimitCORE = 0;
-        LoadCredentialEncrypted = [
-          "github:${github}"
-        ]
-        ++ lib.optional (remote != null) "probe:/etc/credstore.encrypted/ainigma-range-probe";
-        ExecStart = "${pkgs.python3}/bin/python3 -Esu ${controller}/range_deploy.py";
+      };
+    };
+    systemd.services.${challenges} = deployment {
+      description = "Refresh the verified Range challenge catalog";
+      repository = cfg.challengeRepository;
+      credential = challengeCredential;
+      script = "range_challenges.py";
+      extraEnvironment.RANGE_CHALLENGE_ROOT = source;
+      serviceConfig = {
+        TimeoutStartSec = "16min";
+        # New objects and refs must be readable by the builder, never writable.
+        Group = catalogReaders;
+        UMask = "0027";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        ReadWritePaths = [
+          state
+          "${source}/.git"
+        ];
       };
     };
   };

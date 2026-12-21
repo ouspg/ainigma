@@ -115,7 +115,7 @@ export function agentRunRow(run: Run) {
   const context = document.createElement("p");
   context.className = "hint";
   context.textContent = timestamp(run.started_at);
-  context.append(" · ", routeLink(`#standings/${run.release_id}`, "Release standings"));
+  context.append(" · ", routeLink(`#standings/${run.release_id}`, "Release scoreboard"));
   row.append(
     headingRow(
       routeLink(`#run/${run.run_id}`, run.run_id),

@@ -1,39 +1,17 @@
 import { createRangeClient, type components } from "@ainigma/range-client";
 
 import { setupAgents } from "./agents.ts";
-import { setupBenchmark } from "./benchmark.ts";
 import { setupEvaluations } from "./evaluations.ts";
 import { setupCatalog } from "./catalog.ts";
-import { setupComparison } from "./comparison.ts";
 import { setupEvidence, setupHistory } from "./history.ts";
 import { controls, element, form, input, markCurrentRoute, message, required } from "./dom.ts";
 import { parseRoute, uuid, type View } from "./format.ts";
 import { apiError, type Binding, type Mutation, type Reply, type Request } from "./operations.ts";
 import { setupReleaseBuilder } from "./release-builder.ts";
 import { followingMessage, followRun, retryingMessage } from "./run-follow.ts";
-import {
-  activityEventLimit,
-  emptyTraceState,
-  mergeTracePage,
-  streamEventLimit,
-  tracePageLoopLimit,
-  tracePageSize,
-  type ActivityEvent,
-  type StreamEvent,
-  type TraceState,
-} from "./run-trace.ts";
-import {
-  clearRunView,
-  renderRun,
-  renderStream,
-  renderTelemetry,
-  setTraceMessage,
-  showRunActivity,
-  showRunStatus,
-  showTraceCount,
-} from "./run-view.ts";
+import { setupTraceReader } from "./trace-reader.ts";
+import { clearRunView, renderRun, showRunActivity, showRunStatus } from "./run-view.ts";
 import { setupScoreboard } from "./scoreboard-view.ts";
-import { clearStandingsView, renderStandings } from "./standings-view.ts";
 
 type Session = components["schemas"]["Session"];
 type Run = components["schemas"]["Run"];
@@ -49,16 +27,12 @@ const signOut = required("sign-out", HTMLButtonElement);
 const refreshRun = required("refresh-run", HTMLButtonElement);
 const cancelRun = required("cancel-run", HTMLButtonElement);
 const cancelRunDialog = required("cancel-run-dialog", HTMLDialogElement);
-const streamDetails = required("run-stream-details", HTMLDetailsElement);
-const telemetryDetails = required("run-telemetry-details", HTMLDetailsElement);
 const channel = new BroadcastChannel("ainigma-operator-session");
 
 let session: ActiveSession | undefined;
 let auth: AbortController | undefined;
 let report: AbortController | undefined;
 let liveRun: AbortController | undefined;
-let streamTrace: TraceState<StreamEvent> = emptyTraceState<StreamEvent>();
-let telemetryTrace: TraceState<ActivityEvent> = emptyTraceState<ActivityEvent>();
 let expiryTimer: number | undefined;
 let view: View | undefined;
 let navigationVersion = 0;
@@ -67,7 +41,7 @@ let cancellableRun: string | undefined;
 let checkingExpiry = false;
 const signedIn = () => session !== undefined && validSession(session);
 const scoreboard = setupScoreboard(api, readAuthorized);
-const benchmark = setupBenchmark(api, readAuthorized);
+const runTrace = setupTraceReader(element("run-trace-inspector"), api, readAuthorized);
 const catalog = setupCatalog(api, readAuthorized, mutate, signedIn);
 const historyView = setupHistory(api, readAuthorized);
 const releaseBuilder = setupReleaseBuilder(api, readAuthorized, mutate, (selectedRelease) => {
@@ -77,16 +51,6 @@ const evaluations = setupEvaluations(api, readAuthorized, mutate, catalog);
 const agents = setupAgents(api, readAuthorized, mutate, signedIn, evaluations.useAgent);
 catalog.onSelection(evaluations.selectionChanged);
 const evidence = setupEvidence(api, readAuthorized);
-const comparison = setupComparison((release) => {
-  const route = parseRoute(window.location.hash);
-  return (
-    session !== undefined &&
-    validSession(session) &&
-    route.view === "standings" &&
-    route.id === release
-  );
-});
-
 function syncRunControls() {
   refreshRun.setAttribute("aria-disabled", String(report !== undefined));
   cancelRun.hidden = cancellableRun === undefined;
@@ -95,6 +59,11 @@ function syncRunControls() {
 
 function showRun(run: Run) {
   renderRun(run);
+  runTrace.show(
+    { run_id: run.run_id, reason: run.reason ?? null, status: run.status },
+    "Unavailable",
+    run,
+  );
   if (run.status !== "running" && cancelRunDialog.open) cancelRunDialog.close();
   cancellableRun = run.status === "running" ? run.run_id : undefined;
   syncRunControls();
@@ -103,8 +72,7 @@ function showRun(run: Run) {
 function clearRun() {
   liveRun?.abort();
   liveRun = undefined;
-  streamTrace = emptyTraceState<StreamEvent>();
-  telemetryTrace = emptyTraceState<ActivityEvent>();
+  runTrace.clear();
   evidence.clear();
   cancellableRun = undefined;
   cancelRunDialog.close();
@@ -115,14 +83,12 @@ function clearRun() {
 
 function clearReports() {
   clearRun();
-  streamDetails.open = false;
-  telemetryDetails.open = false;
+  required("run-lookup", HTMLDetailsElement).open = false;
+  for (const section of document.querySelectorAll<HTMLDetailsElement>("#run-result > details"))
+    section.open = false;
   element("run-actions").hidden = true;
   message("run-cancellation-message", "");
   message("run-message", "");
-  comparison.clear();
-  benchmark.clear();
-  clearStandingsView();
 }
 
 function lock(messageText = "", showSignin = true) {
@@ -136,11 +102,12 @@ function lock(messageText = "", showSignin = true) {
   const hadPendingKey = pendingMutation === "issue" || pendingMutation === "rotate";
   checkingExpiry = false;
   pendingMutation = undefined;
+  document.title = "Ainigma Range · Operator console";
   workspace.hidden = true;
   topbar.hidden = true;
   signin.hidden = !showSignin;
   loginControls.disabled = false;
-  for (const id of ["login", "find-run", "find-standings"]) form(id).reset();
+  for (const id of ["login", "find-run"]) form(id).reset();
   releaseBuilder.clear();
   releaseBuilder.setBusy(false);
   agents.reset();
@@ -419,14 +386,6 @@ async function mutate<T>(
   }
 }
 
-// Keep polling the trace cursors, but only build the long lists when inspected.
-streamDetails.addEventListener("toggle", () => {
-  if (streamDetails.open) renderStream(streamTrace.events);
-});
-telemetryDetails.addEventListener("toggle", () => {
-  if (telemetryDetails.open) renderTelemetry(telemetryTrace.events);
-});
-
 async function loadRunActivity(
   id: string,
   proof: Binding,
@@ -453,96 +412,6 @@ async function loadRunActivity(
   } catch {
     if (!current()) return "stop";
     message("run-activity-message", "Run activity is temporarily unavailable.", "error");
-    return "retry";
-  }
-}
-
-async function loadRunStream(
-  id: string,
-  proof: Binding,
-  current: (response?: Response) => boolean,
-): Promise<"continue" | "retry" | "stop"> {
-  if (!current()) return "stop";
-  try {
-    for (let page = 0; page < tracePageLoopLimit; page += 1) {
-      if (!current()) return "stop";
-      const before = streamTrace;
-      const result = await api.GET("/v1/runs/{run_id}/stream", {
-        ...proof,
-        params: {
-          path: { run_id: id },
-          query: before.cursor === undefined ? {} : { after: before.cursor },
-        },
-      });
-      if (!current(result.response)) return "stop";
-      if (!result.data) {
-        if (result.response.status === 403 || result.response.status === 404) {
-          clearRun();
-          message("run-message", apiError(result, "No run with this ID is available."), "error");
-          return "stop";
-        }
-        setTraceMessage("stream", apiError(result, "Live stream is unavailable."), "error");
-        return "retry";
-      }
-      streamTrace = mergeTracePage(before, result.data, streamEventLimit);
-      showTraceCount("stream", streamTrace);
-      if (streamDetails.open && before.total !== streamTrace.total)
-        renderStream(streamTrace.events);
-      if (result.data.next_after === null) return "continue";
-      if (streamTrace.cursor === before.cursor) return "continue";
-    }
-    return "continue";
-  } catch {
-    if (!current()) return "stop";
-    setTraceMessage("stream", "Live stream is temporarily unavailable.", "error");
-    return "retry";
-  }
-}
-
-async function loadRunTelemetry(
-  id: string,
-  proof: Binding,
-  current: (response?: Response) => boolean,
-  drain: boolean,
-): Promise<"continue" | "retry" | "stop"> {
-  if (!current()) return "stop";
-  try {
-    for (let page = 0; page < tracePageLoopLimit; page += 1) {
-      if (!current()) return "stop";
-      const before = telemetryTrace;
-      const result = await api.GET("/v1/runs/{run_id}/telemetry", {
-        ...proof,
-        params: {
-          path: { run_id: id },
-          query: before.cursor === undefined ? {} : { after: before.cursor },
-        },
-      });
-      if (!current(result.response)) return "stop";
-      if (!result.data) {
-        if (result.response.status === 403 || result.response.status === 404) {
-          clearRun();
-          message("run-message", apiError(result, "No run with this ID is available."), "error");
-          return "stop";
-        }
-        setTraceMessage(
-          "telemetry",
-          apiError(result, "Telemetry activity is unavailable."),
-          "error",
-        );
-        return "retry";
-      }
-      telemetryTrace = mergeTracePage(before, result.data, activityEventLimit);
-      showTraceCount("telemetry", telemetryTrace);
-      if (telemetryDetails.open && before.total !== telemetryTrace.total)
-        renderTelemetry(telemetryTrace.events);
-      if (result.data.next_after === null) return "continue";
-      if (telemetryTrace.cursor === before.cursor) return "continue";
-      if (!drain && result.data.events.length < tracePageSize) return "continue";
-    }
-    return "continue";
-  } catch {
-    if (!current()) return "stop";
-    setTraceMessage("telemetry", "Telemetry activity is temporarily unavailable.", "error");
     return "retry";
   }
 }
@@ -586,11 +455,7 @@ function followRunDetails(
         const activity = await loadRunActivity(id, proof, current);
         if (activity === "stop") return "stop";
         const closed = result.data.status !== "running";
-        const stream = await loadRunStream(id, proof, current);
-        if (stream === "stop") return "stop";
-        const telemetry = await loadRunTelemetry(id, proof, current, closed);
-        if (telemetry === "stop") return "stop";
-        const incomplete = activity === "retry" || stream === "retry" || telemetry === "retry";
+        const incomplete = activity === "retry";
         if (closed) {
           message(
             "run-live-message",
@@ -614,68 +479,40 @@ function followRunDetails(
   );
 }
 
-async function loadReport(kind: "run" | "standings", id: string) {
+async function loadReport(id: string) {
   const current = session;
   const hash = window.location.hash;
   if (!current || !validSession(current)) return;
   report?.abort();
   const controller = new AbortController();
   report = controller;
-  if (kind === "run") {
-    clearRun();
-    element("run-actions").hidden = false;
-  } else clearReports();
-  const status = `${kind}-message`;
-  message(status, kind === "run" ? "Loading run…" : "Loading standings…");
+  clearRun();
+  element("run-actions").hidden = false;
+  const status = "run-message";
+  message(status, "Loading run…");
   const proof = binding(current, AbortSignal.any([current.controller.signal, controller.signal]));
   const isCurrent = (response?: Response) =>
     report === controller && hash === window.location.hash && validSession(current, response);
   try {
-    if (kind === "run") {
-      const result = await api.GET("/v1/runs/{run_id}", {
-        ...proof,
-        params: { path: { run_id: id } },
-      });
-      if (!isCurrent(result.response)) return;
-      if (result.data) {
-        if (result.data.run_id !== id) throw new Error("Run mismatch");
-        const run = result.data;
-        showRun(run);
-        void evidence.load(id);
-        showRunStatus(run);
-        void updateExpiry(current);
-        message("run-activity-message", "Loading run activity…");
-        message("run-stream-message", "Loading live stream…");
-        message("run-telemetry-message", "Loading telemetry activity…");
-        const activity = await loadRunActivity(id, proof, isCurrent);
-        if (activity === "stop") return;
-        const closed = run.status !== "running";
-        const stream = await loadRunStream(id, proof, isCurrent);
-        if (stream === "stop") return;
-        const telemetry = await loadRunTelemetry(id, proof, isCurrent, closed);
-        if (telemetry === "stop") return;
-        if (!closed && isCurrent())
-          followRunDetails(
-            id,
-            current,
-            hash,
-            activity === "retry" || stream === "retry" || telemetry === "retry"
-              ? "retry"
-              : "continue",
-          );
-      } else message(status, apiError(result, "No run with this ID is available."), "error");
+    const result = await api.GET("/v1/runs/{run_id}", {
+      ...proof,
+      params: { path: { run_id: id } },
+    });
+    if (!isCurrent(result.response)) return;
+    if (result.data) {
+      if (result.data.run_id !== id) throw new Error("Run mismatch");
+      const run = result.data;
+      showRun(run);
+      void evidence.load(id);
+      showRunStatus(run);
+      void updateExpiry(current);
+      message("run-activity-message", "Loading run activity…");
+      const activity = await loadRunActivity(id, proof, isCurrent);
+      if (activity === "stop") return;
+      if (run.status === "running" && isCurrent()) followRunDetails(id, current, hash, activity);
     } else {
-      const result = await api.GET("/v1/standings/{release_id}", {
-        ...proof,
-        params: { path: { release_id: id } },
-      });
-      if (!isCurrent(result.response)) return;
-      if (result.data) {
-        renderStandings(result.data, id, benchmark.choice);
-        comparison.show(result.data.runs, id);
-        message("standings-message", "Release standings loaded.");
-        void updateExpiry(current);
-      } else message(status, apiError(result, "No release with this ID is available."), "error");
+      message(status, apiError(result, "No run with this ID is available."), "error");
+      required("run-lookup", HTMLDetailsElement).open = true;
     }
   } catch {
     if (isCurrent()) message(status, "Results are unavailable. Try again.", "error");
@@ -702,7 +539,7 @@ function eligibleCancellation() {
 
 refreshRun.addEventListener("click", () => {
   const route = parseRoute(window.location.hash);
-  if (route.view === "run" && route.id && !report) void loadReport("run", route.id);
+  if (route.view === "run" && route.id && !report) void loadReport(route.id);
 });
 
 cancelRun.addEventListener("click", () => {
@@ -728,7 +565,7 @@ form("confirm-run-cancellation").addEventListener("submit", (event) => {
       if (!stillOnView) return;
       if (data.run_id !== id) throw new Error("Cancellation run mismatch");
       message("run-cancellation-message", "Run cancelled.", "success");
-      void loadReport("run", id);
+      void loadReport(id);
     },
     "No run with this ID is available.",
     undefined,
@@ -750,10 +587,10 @@ form("confirm-run-cancellation").addEventListener("submit", (event) => {
           "Cancellation could not be confirmed. Review the run status before retrying.",
           "error",
         );
-        void loadReport("run", id);
+        void loadReport(id);
       } else if (status === 409 || status === 410) {
         message("run-cancellation-message", "The run has already closed.", "error");
-        void loadReport("run", id);
+        void loadReport(id);
       } else {
         message(
           "run-cancellation-message",
@@ -777,34 +614,52 @@ function navigate(focus = false) {
   evaluations.clear();
   catalog.visit(route.view);
   clearReports();
-  for (const node of views) node.hidden = node.dataset["view"] !== route.view;
-  markCurrentRoute(route.view);
-  if (focus || view !== route.view || route.view === "agents" || route.view === "evaluations")
-    element(`heading-${route.view}`).focus();
-  view = route.view;
-  if (route.view === "run" || route.view === "standings") {
-    input(route.view === "run" ? "run-id" : "release-id").value = route.id ?? "";
-    if (route.id) void loadReport(route.view, route.id);
+  const section = route.view === "standings" ? "scoreboard" : route.view;
+  for (const node of views) node.hidden = node.dataset["view"] !== section;
+  markCurrentRoute(section === "run" ? "scoreboard" : section);
+  if (route.view === "run") {
+    input("run-id").value = route.id ?? "";
+    required("run-lookup", HTMLDetailsElement).open = !route.id;
+    if (route.id) void loadReport(route.id);
   }
   if (route.view === "agents") agents.open(route.id);
   if (route.view === "scoreboard") scoreboard.open(route.id);
+  if (route.view === "standings") scoreboard.openRelease(route.id);
   if (route.view === "evaluations") evaluations.open(route.id);
   if (route.view === "publish") {
     void releaseBuilder.load();
     void historyView.load();
   }
+  const heading =
+    route.view === "evaluations"
+      ? element(
+          !route.id
+            ? "evaluation-history-heading"
+            : route.id === "new"
+              ? "evaluation-plan-heading"
+              : "evaluation-detail-heading",
+        )
+      : element(`heading-${section}`);
+  document.title = `${heading.textContent?.trim() || "Operator console"} · Ainigma Range`;
+  if (
+    focus ||
+    view !== section ||
+    section === "agents" ||
+    section === "evaluations" ||
+    section === "run"
+  )
+    heading.focus();
+  view = section;
 }
 
-for (const kind of ["run", "standings"] as const) {
-  form(`find-${kind}`).addEventListener("submit", (event) => {
-    event.preventDefault();
-    const id = readUuid(kind === "run" ? "run-id" : "release-id", `${kind}-message`);
-    if (!id) return;
-    const hash = `#${kind}/${id}`;
-    if (window.location.hash === hash) void loadReport(kind, id);
-    else window.location.hash = hash;
-  });
-}
+form("find-run").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = readUuid("run-id", "run-message");
+  if (!id) return;
+  const hash = `#run/${id}`;
+  if (window.location.hash === hash) void loadReport(id);
+  else window.location.hash = hash;
+});
 
 window.addEventListener("hashchange", () => navigate());
 document.querySelector(".skip-link")?.addEventListener("click", (event) => {

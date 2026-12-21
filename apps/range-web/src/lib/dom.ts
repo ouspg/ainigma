@@ -61,3 +61,32 @@ export function details(entries: readonly (readonly [string, string])[]) {
 export function setDetails(id: string, entries: readonly (readonly [string, string])[]) {
   element(id).replaceChildren(...details(entries));
 }
+
+// Keep focus and both scroll axes when a live result or usage table changes.
+// Keys are local to this section and stay the same as measurements arrive.
+export function refreshSection(container: HTMLElement, children: HTMLElement[]) {
+  if (
+    children.length === container.childNodes.length &&
+    children.every((node, index) => node.isEqualNode(container.childNodes.item(index)))
+  )
+    return;
+
+  const top = container.scrollTop;
+  const selector = "[data-refresh-key]";
+  const positions = new Map(
+    Array.from(container.querySelectorAll<HTMLElement>(selector), (node) => [
+      node.dataset["refreshKey"],
+      { left: node.scrollLeft, top: node.scrollTop, focused: node === document.activeElement },
+    ]),
+  );
+  container.replaceChildren(...children);
+  container.scrollTop = top;
+  for (const node of container.querySelectorAll<HTMLElement>(selector)) {
+    const old = positions.get(node.dataset["refreshKey"]);
+    if (!old) continue;
+    if (old.left) node.scrollLeft = old.left;
+    if (old.top) node.scrollTop = old.top;
+    if (old.focused && document.activeElement === document.body)
+      node.focus({ preventScroll: true });
+  }
+}

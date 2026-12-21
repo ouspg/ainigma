@@ -104,3 +104,35 @@ export function scoreboardGroups(release: ScoreboardRelease, rows: readonly Scor
     return runs ? [{ task, runs }] : [];
   });
 }
+
+export function assignmentLabel(task: ScoreboardTask) {
+  return `${task.task_key} · v${task.version}`;
+}
+
+const runOrders = {
+  points: (run: ScoreboardRun) => -run.points,
+  elapsed: (run: ScoreboardRun) => run.elapsed_ms,
+  input: (run: ScoreboardRun) => run.input_tokens,
+  output: (run: ScoreboardRun) => run.output_tokens,
+  recent: (run: ScoreboardRun) => -Date.parse(run.started_at),
+};
+
+export function filterScoreboardRuns(rows: readonly ScoreboardRun[], query: string, order: string) {
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const filtered = terms.length
+    ? rows.filter(({ configuration }) => {
+        if (!configuration) return false;
+        const fields = [configuration.model.toLowerCase(), configuration.harness.toLowerCase()];
+        return terms.every((term) => fields.some((field) => field.includes(term)));
+      })
+    : rows;
+  if (!Object.hasOwn(runOrders, order)) return filtered;
+  const metric = runOrders[order as keyof typeof runOrders];
+  return filtered.toSorted((left, right) => {
+    const a = metric(left);
+    const b = metric(right);
+    if (a == null) return b == null ? 0 : 1;
+    if (b == null) return -1;
+    return a - b;
+  });
+}

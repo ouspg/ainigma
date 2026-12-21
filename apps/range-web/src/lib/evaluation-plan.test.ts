@@ -1,6 +1,11 @@
 import { createRangeClient } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
-import { evaluationGroups } from "./evaluation-history.ts";
+import {
+  resultMatrix,
+  evaluationGroups,
+  matchesHistory,
+  type EvaluationSummary,
+} from "./evaluation-history.ts";
 import {
   configurationDescription,
   evaluationTrialCapacity,
@@ -227,7 +232,14 @@ describe("evaluation results", () => {
       max_parallel_repetitions: 2,
       configurations: [first, second],
       trials: [
-        { ...trial, repetition: 2, run_id: null, status: "queued", points: null, elapsed_ms: null },
+        {
+          ...trial,
+          repetition: 2,
+          run_id: "run-two",
+          status: "running",
+          points: null,
+          elapsed_ms: null,
+        },
         { ...trial, configuration_index: 1, points: 15 },
         trial,
         { ...trial, task_id: "challenge-a", task_key: "Alpha", max_points: 900 },
@@ -238,10 +250,15 @@ describe("evaluation results", () => {
         average,
       ],
     });
-    expect(groups[0]?.runs.map((run) => [run.task_key, run.repetition])).toEqual([
-      ["Alpha", 1],
-      ["Beta", 1],
-      ["Beta", 2],
+    expect(
+      groups[0]?.challenges.map(({ trial, planned, inspectRunId }) => [
+        trial.task_key,
+        planned,
+        inspectRunId,
+      ]),
+    ).toEqual([
+      ["Alpha", 1, "run-one"],
+      ["Beta", 2, "run-two"],
     ]);
     expect(
       groups[0]?.challenges.map((item) => [item.trial.max_points, item.average?.mean_points]),
@@ -250,5 +267,35 @@ describe("evaluation results", () => {
       [100, 90],
     ]);
     expect(groups[1]?.challenges[0]?.average?.mean_points).toBe(15);
+    expect(
+      resultMatrix(groups).map(({ name, entries }) => [
+        name,
+        ...entries.map((item) => item?.average?.mean_points),
+      ]),
+    ).toEqual([
+      ["Alpha", 90, undefined],
+      ["Beta", 90, 15],
+    ]);
+  });
+});
+
+describe("evaluation history", () => {
+  it("matches variants and saved release IDs within the selected status", () => {
+    const item: EvaluationSummary = {
+      evaluation_id: "evaluation-1",
+      release_id: "release-1",
+      agent_id: "agent-1",
+      created_at: "2026-01-02T00:00:00Z",
+      status: "running",
+      max_parallel_challenges: 1,
+      max_parallel_repetitions: 1,
+      configurations: [first, { model: "other-model", harness: "shell-harness" }],
+      trial_count: 12,
+      finished_count: 3,
+    };
+    expect(matchesHistory(item, "other-model shell", "running")).toBe(true);
+    expect(matchesHistory(item, "codex release-1", "")).toBe(true);
+    expect(matchesHistory(item, "other-model", "completed")).toBe(false);
+    expect(matchesHistory(item, "codex nonexistent", "")).toBe(false);
   });
 });

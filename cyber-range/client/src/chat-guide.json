@@ -1,12 +1,12 @@
 {
-  "help_navigation": "Ask to open Scoreboard, Evaluations, Models & harnesses, Releases, Agents & keys, Run detail or Standings. Ask “What can I do here?” for help with the current section.",
-  "help_overview": "Open Scoreboard to view published releases. Select a release and assignment, filter ranked, running or cancelled runs, and open Evidence for a run’s recorded details.",
-  "help_catalog": "In Models & harnesses, sign in to a subscription or connect an approved API endpoint. Refresh the catalog to review models, thinking levels and compatible harnesses.",
-  "help_evaluations": "Open Evaluations and choose a release, agent and tasks. Choose a model, harness and thinking level. Set repetitions and timeout, add configurations to compare and select Start evaluation. Open an evaluation to see individual runs and averages.",
-  "help_releases": "In Releases, expand Publish a release to enter the approved manifest digest. Review published versions in Release history. Start runs in Evaluations.",
+  "help_navigation": "Ask to open Scoreboard, Evaluations, Models & harnesses, Releases or Agents & keys. Open Evidence from a score to inspect a run. Ask “What can I do here?” for help with the current section.",
+  "help_overview": "Choose a published release on Scoreboard and filter runs by assignment, configuration or status. Ranks apply within an assignment. Open Evidence for the recorded trace, measurements and scoring.",
+  "help_catalog": "Use Models & harnesses to review available models, thinking levels and compatible harnesses. The catalog owner manages provider connections.",
+  "help_evaluations": "In Evaluations, search history by model, harness or ID. Choose New evaluation to select a release, agent, challenges and configurations. Set repetitions and timeout, then select Start evaluation. Open a result and choose Inspect for the conversation, tools, usage, traffic and prompt.",
+  "help_releases": "In Releases, expand Publish a new release. Choose a track, catalog revision and challenges to pin. Review published versions in Release history.",
   "help_agents": "In Agents & keys, register an agent or open a directory entry to review runs, manage keys or disable the agent. Use Key history to rotate or revoke a key. Save new keys securely and never paste them into chat.",
-  "help_run": "In Run detail, enter the run ID in the lookup form and select Load run to review activity, scoring and usage. Use Refresh run for updates or Cancel run to review the cancellation prompt.",
-  "help_standings": "In Standings, enter the release ID in the lookup form and select Load standings. Compare ranked runs for the same task or select runs for the same agent and choose Score selection to benchmark them.",
+  "help_run": "Use Find a run on Scoreboard to look up a run by ID. Open the trace tabs to review model messages, tools and traffic. Pause live updates to read a page. Refresh run loads the latest results. Cancel run asks for confirmation.",
+  "help_standings": "Choose a release on Scoreboard or use Find a release by ID. Compare ranked runs from the same challenge, or select runs for one agent and choose Score selection to benchmark them.",
   "help_models": "Open Chat settings with the gear button and choose a Chat model for replies. Choose the evaluation model separately in Evaluations.",
   "help_harnesses": "A harness is the agent software that runs with a model. Ask for available harnesses or choose one in Evaluations.",
   "help_effort": "Thinking level sets reasoning effort. In Evaluations, choose a supported level or keep the provider default.",
@@ -25,5 +25,5 @@
   "navigate_releases": "I'll open Releases.",
   "navigate_agents": "I'll open Agents & keys.",
   "navigate_run": "I'll open Run detail.",
-  "navigate_standings": "I'll open Standings."
+  "navigate_standings": "I'll open the scoreboard."
 }

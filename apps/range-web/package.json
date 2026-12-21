@@ -7,7 +7,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "check": "astro check",
-    "test": "vp test src",
+    "test": "vp test src && node --test tests/trace-reader.browser.mjs",
     "pricing:refresh": "node scripts/pricing.ts"
   },
   "dependencies": {

@@ -67,7 +67,7 @@ const assetTypes = new Map([
   [".woff", "font/woff"],
 ]);
 
-test(
+await test(
   "the console sends free-text chat and applies only restricted local tools",
   { timeout: 45_000 },
   async () => {
@@ -108,6 +108,8 @@ test(
                   expires_at: new Date(Date.now() + 3_600_000).toISOString(),
                 },
               });
+            case "GET /v1/releases":
+              return route.fulfill({ json: { releases: [], next_after: null } });
             case "GET /v1/catalog":
               return route.fulfill({ json: catalog });
             case "POST /v1/catalog/chat": {
@@ -217,10 +219,14 @@ test(
           const confirm = page.locator("#chat-confirm-navigation");
           await confirm.waitFor();
           assert.equal(new URL(page.url()).hash, "#run");
-          assert.equal(await confirm.textContent(), "Open Standings");
+          assert.equal(await confirm.textContent(), "Open Scoreboard");
           await confirm.click();
           await page.waitForURL(origin + "/#standings");
-          await page.locator("#view-standings").waitFor();
+          await page.locator("#view-scoreboard").waitFor();
+          await page
+            .locator("#board-message")
+            .getByText("No published releases are available.")
+            .waitFor();
         }
       }
 

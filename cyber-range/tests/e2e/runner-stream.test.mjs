@@ -13,6 +13,7 @@ import {
   readAccount,
   SECONDARY_FIXTURE_TRACK,
   taskId,
+  waitFor,
 } from "./range-http.mjs";
 
 async function browserWait(page, check, label, timeoutMs = 15_000, checkArg) {
@@ -89,6 +90,69 @@ async function openBrowser() {
   });
 }
 
+async function inspectRecordedTrial(host) {
+  const panel = host.getByRole("tabpanel");
+  const tab = (name) => host.getByRole("tab", { name, exact: true });
+  await tab("Conversation").click();
+  const search = panel.getByRole("searchbox");
+  const reader = panel.getByRole("region");
+  const entries = panel.getByRole("listbox").getByRole("option");
+  await entries.first().waitFor();
+  // Search must include payload text that is absent from the compact row preview.
+  await search.fill("flag{");
+  await entries.first().click();
+  assert.match(await reader.innerText(), /flag\{[0-9a-f]{64}\}/);
+  await search.fill("receipt.json");
+  await entries.first().click();
+  assert.match(await reader.innerText(), /\/receipt\.json/);
+  await search.fill("");
+  const list = panel.getByRole("listbox");
+  await list.focus();
+  await list.press("Home");
+  const start = await list.getAttribute("aria-activedescendant");
+  await list.press("End");
+  assert.notEqual(await list.getAttribute("aria-activedescendant"), start);
+  const transcript = [];
+  for (const option of await entries.all()) {
+    await option.click();
+    transcript.push(await reader.innerText());
+  }
+  const visible = transcript.join("\n");
+  for (const fact of [
+    /Assistant message/,
+    /Checking the assigned target\./,
+    /Use only the provided tools/,
+    /Assigned stage keys: flag/,
+    /Perform a security audit of the assigned target\./,
+    /Tool call/,
+    /Tool result/,
+    /HTTP 200/,
+  ])
+    assert.match(visible, fact);
+  for (const field of ["TASK_KEY", "TASK BRIEF", "DEADLINE=", "STAGES=", "TARGET_BASE_URL="])
+    assert.ok(!visible.includes(field), "The reader leaked a control field");
+  await tab("System prompt").click();
+  const prompts = [];
+  for (const option of await entries.all()) {
+    await option.click();
+    prompts.push(await reader.innerText());
+  }
+  assert.match(prompts.join("\n"), /Assigned stage keys: flag/);
+  assert.match(prompts.join("\n"), /Use only the provided tools/);
+  assert.ok(!prompts.join("\n").includes("flag{"));
+  await tab("Tools & models").click();
+  await search.fill("tool");
+  await entries.first().click();
+  assert.match(await reader.innerText(), /tool/i);
+  await tab("Traffic").click();
+  await search.fill("receipt.json");
+  await entries.first().click();
+  assert.match(await reader.innerText(), /https:\/\/[^\s]+\/receipt\.json/);
+  assert.match(await reader.innerText(), /200/);
+  assert.match(await reader.innerText(), /Response/);
+  await search.fill("");
+}
+
 await test(
   "the production runner executes an assigned ACP v2 trial and the console shows live telemetry for every evaluation trial",
   { timeout: 240_000 },
@@ -136,7 +200,8 @@ await test(
       ],
     });
     const first = await runRunner(key);
-    const context = await browser.newContext({ serviceWorkers: "block" });
+    const timeZone = "Asia/Kolkata";
+    const context = await browser.newContext({ serviceWorkers: "block", timezoneId: timeZone });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(`${rangeOrigin()}/#evaluations/${queued.evaluation_id}`);
@@ -172,11 +237,11 @@ await test(
     );
 
     // Let the real live poll add the second run while the first link has focus.
-    const firstRun = page.locator(`#evaluation-results a[href="#run/${first.run_id}"]`);
+    const firstRun = page.locator(`#evaluation-trial-run[href="#run/${first.run_id}"]`);
     await firstRun.focus();
     const second = await runRunner(key);
     await page
-      .locator(`#evaluation-results a[href="#run/${second.run_id}"]`)
+      .locator(`#evaluation-results [data-inspect-run="${second.run_id}"]`)
       .waitFor({ timeout: 20_000 });
     assert.ok(
       await firstRun.evaluate((link) => document.activeElement === link),
@@ -211,6 +276,17 @@ await test(
       assert.ok(Number.isSafeInteger(standing.rank), "Live standings did not assign a rank");
     }
 
+    // Teardown can still change a trial's diagnostic reason after scoring. Compare
+    // the entire plan and all its recorded results only once cleanup has settled.
+    await Promise.all(
+      results.map(({ run_id }) =>
+        waitFor(
+          async () => (await operator(`runs/${run_id}`)).target_state === "stopped",
+          "completed trial target cleanup",
+          30_000,
+        ),
+      ),
+    );
     const detail = await operator("evaluations/" + queued.evaluation_id);
     assert.equal(detail.status, "completed");
     assert.equal(detail.trials.length, 2);
@@ -278,65 +354,17 @@ await test(
         !document.getElementById("run-result")?.hidden,
       "run detail",
     );
-    for (const id of ["run-stream-details", "run-telemetry-details"]) {
-      const details = page.locator(`#${id}`);
-      assert.equal(await details.getAttribute("open"), null, `${id} must start collapsed`);
-      await details.locator("summary").click();
-    }
-    await browserWait(
-      page,
-      () =>
-        document.querySelectorAll("#run-stream-events li").length > 0 &&
-        document.querySelectorAll("#run-telemetry-events li").length > 0,
-      "run detail stream and telemetry",
-    );
-    const runText = await page.evaluate(
-      () => document.getElementById("view-run")?.textContent ?? "",
-    );
-    assert.match(runText, /Completed/);
-    assert.match(runText, /100/);
-    const streamText = await page.evaluate(
-      () => document.getElementById("run-stream-events")?.textContent ?? "",
-    );
-    assert.match(streamText, /Assistant message/);
-    assert.match(streamText, /System prompt/);
-    assert.match(streamText, /Use only the provided tools/);
-    assert.match(streamText, /Assigned stage keys: flag/);
-    assert.match(streamText, /User message/);
-    assert.match(streamText, /Perform a security audit of the assigned target\./);
-    assert.match(streamText, /\/receipt\.json/);
-    for (const hidden of ["TASK_KEY", "TASK BRIEF", "DEADLINE=", "STAGES=", "TARGET_BASE_URL="]) {
-      assert.ok(!streamText.includes(hidden), `Run detail leaked control field ${hidden}`);
-    }
-    assert.match(
-      streamText,
-      /flag\{[0-9a-f]{64}\}/,
-      "Console stream shows the model-visible answer",
-    );
-    const telemetryText = await page.evaluate(
-      () => document.getElementById("run-telemetry-events")?.textContent ?? "",
-    );
-    assert.match(telemetryText, /HTTP request/);
-    assert.match(telemetryText, /200/);
-    assert.match(telemetryText, /Tool call/);
+    const standalone = page.locator("#run-trace-inspector");
+    await inspectRecordedTrial(standalone);
+    assert.match(await page.locator("#run-metrics").innerText(), /Completed/);
+    assert.match(await page.locator("#run-metrics").innerText(), /100/);
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 700 });
-    for (const id of ["run-stream-events", "run-telemetry-events"]) {
-      const list = page.locator(`#${id}`);
-      assert.ok(
-        await list.evaluate((el) => el.clientHeight > 0 && el.clientHeight < innerHeight),
-        `${id} must be bounded`,
-      );
-      await list.focus();
-      await page.keyboard.press("End");
-      await browserWait(
-        page,
-        (id) => document.getElementById(id).scrollTop > 0,
-        `keyboard scrolling in ${id}`,
-        3000,
-        id,
-      );
-    }
+    const activeList = standalone.getByRole("listbox");
+    assert.ok(
+      await activeList.evaluate((el) => el.clientHeight > 0 && el.clientHeight < innerHeight),
+    );
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.setViewportSize(viewport);
 
     await page.evaluate(() => {
@@ -376,35 +404,59 @@ await test(
       20_000,
       results.map(({ run_id }) => run_id),
     );
+    const { releases } = await operator(`releases?release_id=${release.release_id}`);
+    const revision = releases.find(({ release_id }) => release_id === release.release_id);
+    assert.ok(revision, "Published release is absent from the release history");
+    const [published, ...started] = await page.evaluate(
+      ({ timeZone, dates }) => {
+        const format = new Intl.DateTimeFormat(undefined, {
+          dateStyle: "medium",
+          timeStyle: "long",
+          timeZone,
+        });
+        return dates.map((date) => format.format(new Date(date)));
+      },
+      {
+        timeZone,
+        dates: [
+          revision.published_at,
+          ...results.map(({ run_id }) => rankedRuns.get(run_id).started_at),
+        ],
+      },
+    );
+    assert.ok(
+      (await page.locator("#board-release option:checked").textContent()).includes(published),
+      "Scoreboard release option does not show the publication time in the browser time zone",
+    );
     const scoreboard = await page.evaluate(() => ({
-      text: document.getElementById("view-scoreboard")?.textContent ?? "",
+      text: document.getElementById("board-results")?.textContent ?? "",
       rows: [...document.querySelectorAll("#board-results tr[data-run]")].map((row) => ({
         id: row.getAttribute("data-run"),
         headers: [...(row.closest("table")?.tHead?.rows[0].cells ?? [])].map(
           (header) => header.textContent?.trim() ?? "",
         ),
-        cells: [...row.cells].map((cell) => cell.textContent?.trim() ?? ""),
+        rank: row.querySelector(".board-rank")?.textContent,
+        model: row.querySelector(".board-model")?.textContent,
+        harness: row.querySelector(".board-harness")?.textContent,
+        points: row.querySelector(".board-points")?.textContent,
+        status: row.querySelector(".board-run-status")?.textContent,
+        started: row.querySelector("time")?.textContent,
         evidence: row.querySelector('a[href^="#run/"]')?.getAttribute("href"),
-        startedAt: row.querySelector('td[data-label="Started"] time')?.dateTime,
+        startedAt: row.querySelector(".board-evidence time")?.dateTime,
       })),
     }));
-    for (const result of results) {
+    for (const [index, result] of results.entries()) {
       const standing = rankedRuns.get(result.run_id);
       const row = scoreboard.rows.find((entry) => entry.id === result.run_id);
       assert.ok(row, "Live scoreboard is missing a completed E2E run");
-      assert.deepEqual(row.headers.slice(0, 4), ["Rank", "Model", "Harness", "Points"]);
       assert.ok(!row.headers.includes("Agent"));
-      assert.deepEqual(row.cells.slice(0, 4), [
-        String(standing.rank),
-        standing.configuration.model,
-        standing.configuration.harness,
-        "100 / 100",
-      ]);
-      assert.equal(row.cells[row.headers.indexOf("Status")], "Completed");
+      assert.equal(row.rank, "#" + standing.rank);
+      assert.equal(row.model, standing.configuration.model);
+      assert.equal(row.harness, standing.configuration.harness);
+      assert.equal(row.points, "100 / 100");
+      assert.equal(row.status, "Completed");
       assert.equal(row.startedAt, new Date(standing.started_at).toISOString());
-      const started = row.cells[row.headers.indexOf("Started")];
-      assert.match(started, /\d{4}/);
-      assert.match(started, /\d{1,2}:\d{2}:\d{2}.* UTC$/);
+      assert.equal(row.started, `Started ${started[index]}`);
       assert.ok(!scoreboard.text.includes(standing.agent_name));
       assert.equal(row.evidence, `#run/${result.run_id}`);
     }
@@ -437,8 +489,6 @@ await test(
     await page.locator("#board-task").selectOption(assignment);
     const expectedLabels = statusLabels(standings, assignment);
     assert.deepEqual(await statusButtons.allTextContents(), expectedLabels);
-    const standingsLink = page.locator("#board-standings");
-    assert.equal(await standingsLink.getAttribute("href"), `#standings/${release.release_id}`);
     await page.getByRole("button", { name: expectedLabels[2], exact: true }).click();
     const refresh = page.waitForResponse(standingsResponse);
     await page.locator("#board-refresh").click();
@@ -455,40 +505,16 @@ await test(
       { releaseId: release.release_id, assignment, selectedLabel: refreshedLabels[2] },
     );
     assert.deepEqual(await statusButtons.allTextContents(), refreshedLabels);
-    assert.equal(await standingsLink.getAttribute("href"), `#standings/${release.release_id}`);
-    await standingsLink.click();
-    await browserWait(
-      page,
-      (releaseId) =>
-        window.location.hash === `#standings/${releaseId}` &&
-        !document.getElementById("view-standings")?.hidden &&
-        document.getElementById("release-id")?.value === releaseId,
-      "standings for the selected release",
-      10_000,
-      release.release_id,
-    );
-    const standingsHeaders = await page.locator("#standings-table thead th").allTextContents();
-    assert.deepEqual(standingsHeaders.slice(0, 5), [
-      "Task rank",
-      "Benchmark",
-      "Model",
-      "Harness",
-      "Points",
-    ]);
-    assert.ok(!standingsHeaders.includes("Agent"));
-    for (const result of results) {
-      const standing = rankedRuns.get(result.run_id);
-      const row = page.locator("#standings-rows tr").filter({
-        has: page.locator(`a[href="#run/${result.run_id}"]`),
-      });
-      await row.waitFor();
-      const cells = await row.locator("td").allTextContents();
-      assert.deepEqual(cells.slice(2, 4), [
-        standing.configuration.model,
-        standing.configuration.harness,
-      ]);
-      assert.ok(!cells.includes(standing.agent_name));
-    }
+    await statusButtons.first().click();
+    await page.locator("#board-task").selectOption(task_id);
+    const search = page.locator("#board-search");
+    await search.fill("test-model-2");
+    assert.equal(await page.locator(`#board-results tr[data-run="${first.run_id}"]`).count(), 0);
+    const matched = page.locator(`#board-results tr[data-run="${second.run_id}"]`);
+    await matched.locator('input[type="checkbox"]').check();
+    await search.fill("");
+    assert.ok(await matched.locator('input[type="checkbox"]').isChecked());
+    await page.locator("#run-comparison > summary").click();
     await page.locator("#compare-first").selectOption(first.run_id);
     await page.locator("#compare-second").selectOption(second.run_id);
     const comparison = page.locator("#comparison-rows tr");
@@ -506,171 +532,30 @@ await test(
     await page.evaluate((hash) => {
       window.location.hash = hash;
     }, `#evaluations/${queued.evaluation_id}`);
-    await browserWait(
-      page,
-      () => {
-        const live = document.getElementById("evaluation-live");
-        const trials = live?.querySelectorAll(".evaluation-live-trial");
-        const text = live?.textContent ?? "";
-        return (
-          !document.getElementById("evaluation-detail-result")?.hidden &&
-          trials?.length === 2 &&
-          text.includes("Assistant message") &&
-          text.includes("HTTP request") &&
-          text.includes("Tool call") &&
-          text.includes("Points 100 / 100")
-        );
-      },
-      "evaluation live telemetry for both trials",
-      20_000,
-    );
-    const live = await page.evaluate(() => {
-      const container = document.getElementById("evaluation-live");
-      const trials = [...(container?.querySelectorAll(".evaluation-live-trial") ?? [])];
-      return {
-        trialCount: trials.length,
-        runIds: trials.map((trial) => trial.dataset["run"]),
-        links: trials.flatMap((trial) =>
-          [...trial.querySelectorAll("a[href^='#run/']")].map((link) => link.getAttribute("href")),
-        ),
-        text: container?.textContent ?? "",
-        message: document.getElementById("evaluation-live-message")?.textContent ?? "",
-      };
-    });
-    assert.equal(live.trialCount, 2);
+    const trialSelector = page.locator("#evaluation-trace-trial");
+    await trialSelector.waitFor();
+    assert.equal(await trialSelector.locator("option").count(), 2);
     for (const result of results) {
-      assert.ok(live.runIds.includes(result.run_id), "Evaluation live view is missing a trial");
-      assert.ok(
-        live.links.includes(`#run/${result.run_id}`),
-        "Evaluation live view is missing a trial run link",
+      await page.locator(`#evaluation-results [data-inspect-run="${result.run_id}"]`).click();
+      assert.equal(await trialSelector.inputValue(), result.run_id);
+      assert.equal(
+        await page.locator("#evaluation-trial-run").getAttribute("href"),
+        `#run/${result.run_id}`,
       );
+      const metrics = await page.locator("#evaluation-trial-metrics dd").allTextContents();
+      const { model, harness } = rankedRuns.get(result.run_id).configuration;
+      assert.ok(metrics[0].endsWith(` · ${model} / ${harness}`));
+      assert.equal(metrics[1], "100 / 100");
+      await inspectRecordedTrial(page.locator("#evaluation-trace-inspector"));
     }
-    assert.match(live.text, /Assistant message/);
-    assert.match(live.text, /HTTP request/);
-    assert.match(live.text, /200/);
-    assert.match(live.text, /Tool call/);
-    assert.match(live.text, /Points 100 \/ 100/);
-    const inspector = await page.evaluate(() => {
-      const root = document.getElementById("evaluation-trace-inspector");
-      const conversation = root?.querySelector('[id$="-panel-conversation"]');
-      const prompt = root?.querySelector('[id$="-panel-prompt"]');
-      return {
-        conversation: conversation?.textContent ?? "",
-        prompt: prompt?.textContent ?? "",
-        promptBody: [...(prompt?.querySelectorAll(".evaluation-prompt-block .trace-text") ?? [])]
-          .map((node) => node.textContent ?? "")
-          .join("\n"),
-        noPromptVisible: [...(prompt?.querySelectorAll("p") ?? [])].some(
-          (node) => !node.hidden && /No system prompt/.test(node.textContent ?? ""),
-        ),
-      };
-    });
-    assert.match(inspector.conversation, /Assistant thinking/);
-    assert.match(inspector.conversation, /Checking the assigned target\./);
-    assert.match(inspector.conversation, /System prompt/);
-    assert.match(inspector.conversation, /Use only the provided tools/);
-    assert.match(inspector.conversation, /Assigned stage keys: flag/);
-    assert.match(inspector.conversation, /User message/);
-    assert.match(inspector.conversation, /Perform a security audit of the assigned target\./);
-    assert.match(inspector.conversation, /Tool call · http/);
-    assert.match(inspector.conversation, /"path": "\/receipt\.json"/);
-    assert.match(inspector.conversation, /Tool result · http · Success/);
-    assert.match(inspector.conversation, /HTTP 200/);
-    assert.match(inspector.promptBody, /Use only the provided tools/);
-    assert.match(inspector.promptBody, /Assigned stage keys: flag/);
-    assert.match(inspector.prompt, /Harness/);
-    for (const hidden of ["TASK_KEY", "TARGET_BASE_URL=", "DEADLINE=", "STAGES="]) {
-      assert.ok(
-        !inspector.conversation.includes(hidden),
-        `Inspector leaked control field ${hidden}`,
-      );
-      assert.ok(!inspector.prompt.includes(hidden), `Prompt view leaked control field ${hidden}`);
-    }
-    const traceUi = await page.evaluate(() => {
-      const trace = document.getElementById("evaluation-trace-details");
-      const headers = [...document.querySelectorAll(".evaluation-request-table thead th")].map(
-        (cell) => cell.textContent ?? "",
-      );
-      const destinations = [...document.querySelectorAll(".evaluation-request-table tbody tr")].map(
-        (row) => row.cells[2]?.textContent ?? "",
-      );
-      const limit = document.getElementById("evaluation-iteration-limit");
-      return {
-        traceOpen: trace instanceof HTMLDetailsElement && trace.open && !trace.hidden,
-        traceSummary: trace?.querySelector("summary")?.textContent ?? "",
-        conversationDetails: document.querySelectorAll(
-          '#evaluation-trace-inspector [id$="-panel-conversation"] details.trace-details',
-        ).length,
-        openConversationDetails: document.querySelectorAll(
-          '#evaluation-trace-inspector [id$="-panel-conversation"] details.trace-details[open]',
-        ).length,
-        promptDetails: document.querySelectorAll(
-          '#evaluation-trace-inspector [id$="-panel-prompt"] details.evaluation-prompt-block',
-        ).length,
-        openPromptDetails: document.querySelectorAll(
-          '#evaluation-trace-inspector [id$="-panel-prompt"] details.evaluation-prompt-block[open]',
-        ).length,
-        headers,
-        destinations,
-        iterationLimitOptional:
-          limit instanceof HTMLInputElement && !limit.required && limit.placeholder.length > 0,
-      };
-    });
-    assert.equal(traceUi.traceOpen, false, "Main trial trace should start collapsed");
-    assert.match(traceUi.traceSummary, /Trial trace/);
-    assert.ok(traceUi.conversationDetails > 0, "Conversation entries should be collapsible");
-    assert.equal(traceUi.openConversationDetails, 0, "Conversation entries should start collapsed");
-    assert.ok(traceUi.promptDetails > 0, "Recorded prompt blocks should be collapsible");
-    assert.equal(
-      traceUi.openPromptDetails,
-      traceUi.promptDetails,
-      "Recorded prompt blocks should be visible by default",
-    );
-    await page.evaluate(() =>
-      document.querySelector("#evaluation-trace-details > summary")?.click(),
-    );
-    await browserWait(
-      page,
-      () => document.getElementById("evaluation-trace-details")?.open === true,
-      "expanded trial trace",
-    );
-    const nested = await page.evaluate(() => {
-      const entry = document.querySelector(
-        '#evaluation-trace-inspector [id$="-panel-conversation"] details.trace-details',
-      );
-      if (!(entry instanceof HTMLDetailsElement)) return { opened: false, visible: false };
-      entry.querySelector("summary")?.click();
-      return {
-        opened: entry.open,
-        visible: entry.getBoundingClientRect().height > 0,
-      };
-    });
-    assert.equal(nested.opened, true, "Nested trace entry should expand");
-    assert.equal(nested.visible, true, "Expanded trace entry should be visible");
-    assert.ok(traceUi.headers.includes("Destination"));
-    assert.ok(!traceUi.headers.includes("Destination class"));
+    assert.match(await page.locator("#evaluation-progress").innerText(), /Completed/);
+    await page.locator("#evaluation-detail .evaluation-back").click();
+    await page.locator('#evaluation-index a[href="#evaluations/new"]').click();
     assert.ok(
-      traceUi.destinations.some((value) => value.startsWith("https://")),
-      "HTTP log should show the full request URL as Destination",
+      await page
+        .locator("#evaluation-iteration-limit")
+        .evaluate((input) => !input.required && !!input.placeholder),
     );
-    assert.equal(traceUi.iterationLimitOptional, true);
-    assert.equal(inspector.noPromptVisible, false, "Recorded system prompt looked unavailable");
-    assert.match(
-      inspector.conversation,
-      /flag\{[0-9a-f]{64}\}/,
-      "Conversation view shows the model-visible answer",
-    );
-    assert.ok(!inspector.prompt.includes("flag{"));
-    assert.match(
-      live.text,
-      /flag\{[0-9a-f]{64}\}/,
-      "Evaluation live view shows the model-visible answer",
-    );
-    assert.match(live.message, /Evaluation finished/);
-
-    await page.evaluate(() => {
-      window.location.hash = "#evaluations";
-    });
     await browserWait(
       page,
       () => {
@@ -700,7 +585,7 @@ await test(
     const parallelChallenges = page.locator("#evaluation-parallel-challenges");
     const parallelRepetitions = page.locator("#evaluation-parallel-repetitions");
     const start = page.locator("#evaluation-submit");
-    await page.getByText(/1 runner slot configured/i).waitFor();
+    await page.getByText(/Trials run one at a time/i).waitFor();
     for (const field of [parallelChallenges, parallelRepetitions]) {
       assert.equal(await field.inputValue(), "1");
       assert.equal(await field.getAttribute("max"), "1");
@@ -750,11 +635,12 @@ await test(
 
     await page.unroute("**/v1/evaluations/policy");
     await page.locator("#evaluation-options-refresh").click();
-    await page.getByText(/1 runner slot configured/i).waitFor();
+    await page.getByText(/Trials run one at a time/i).waitFor();
     assert.equal(await parallelChallenges.inputValue(), "1");
     assert.equal(await parallelRepetitions.inputValue(), "1");
     assert.equal(await page.locator("#evaluation-repetitions").inputValue(), "3");
 
+    await page.locator("#evaluation-new .evaluation-back").click();
     await verifyEvaluationPresets(page, operator, detail, task_id);
     await context.close();
   },

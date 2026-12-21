@@ -1,6 +1,6 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
 import type { setupCatalog } from "./catalog.ts";
-import { controls, element, form, input, message, required } from "./dom.ts";
+import { controls, element, input, message, required } from "./dom.ts";
 import { setupEvaluationAgents, type Runner } from "./evaluation-agents.ts";
 import { setupEvaluationComparison } from "./evaluation-comparison.ts";
 import {
@@ -53,6 +53,7 @@ export function setupEvaluationDraft(
   let pendingSelection: Configuration | undefined;
   let timeoutWasEdited = false;
   let busy = false;
+  let copiedFrom: string | undefined;
 
   const targets = setupEvaluationTargets(
     api,
@@ -176,21 +177,27 @@ export function setupEvaluationDraft(
     if (taskIds.length > policy.max_tasks)
       return `Select up to ${count(policy.max_tasks)} challenges.`;
     if (comparison.items.length && !comparison.matches(current))
-      return "Add the variant, replace a configuration or reload one before starting.";
+      return "Save the edits, add a variant or reload one of the listed configurations.";
     if (planned.length > policy.max_configurations)
       return `Reduce the plan to ${count(policy.max_configurations)} configurations.`;
-    if (planned.some((item) => !catalog.supports(item)))
-      return "A configuration is unavailable. Reconnect its provider, edit or remove it.";
-    if (planned.some((item) => item.timeout_seconds > release.duration_seconds))
-      return `Reduce the trial timeout to ${count(release.duration_seconds)} seconds or less for this release.`;
-    if (
-      planned.some((item) =>
-        configurationPolicyIssue(policy, item.repetitions, item.iteration_limit),
-      )
-    )
-      return "Reduce repetitions or iterations in configurations that exceed the current limits.";
+    for (const [index, item] of planned.entries()) {
+      const label =
+        planned.length > 1
+          ? `Configuration ${count(index + 1)} (${item.model})`
+          : "The configuration";
+      if (!catalog.supports(item))
+        return `${label} is unavailable. Reconnect its provider, edit or remove it.`;
+      const maxTimeout = Math.min(policy.max_timeout_seconds, release.duration_seconds);
+      if (item.timeout_seconds > maxTimeout)
+        return `${label} exceeds the ${count(maxTimeout)}-second trial timeout limit.`;
+      const issue = configurationPolicyIssue(policy, item.repetitions, item.iteration_limit);
+      if (issue)
+        return planned.length > 1
+          ? `${label} exceeds the repetition or iteration limit. ${issue}`
+          : issue;
+    }
     if (total > policy.max_trials)
-      return `Reduce the number of challenges or repetitions to stay within the ${count(policy.max_trials)}-trial limit.`;
+      return `The trial limit is ${count(policy.max_trials)}. Reduce challenges, repetitions or configurations.`;
     return capacityIssue();
   }
 
@@ -223,16 +230,29 @@ export function setupEvaluationDraft(
     updateParallelismControls(capacityIssue());
 
     const issue = policy ? planIssue(policy, proposed) : "";
-    element("evaluation-plan-message").textContent = issue;
-    element("evaluation-total").textContent = [
+    const planMessage = element("evaluation-plan-message");
+    const planHint = issue || (policy ? "Trial time starts when a runner claims the trial." : "");
+    if (planMessage.textContent !== planHint) planMessage.textContent = planHint;
+    planMessage.dataset["tone"] = issue ? "error" : "neutral";
+    const validTimeout =
+      timeout.validity.valid && (!release || timeout.valueAsNumber <= release.duration_seconds);
+    timeout.ariaInvalid = policy && timeout.value && !validTimeout ? "true" : null;
+    repetitions.ariaInvalid = policy && !repetitions.validity.valid ? "true" : null;
+    iterationLimit.ariaInvalid = policy && !iterationLimit.validity.valid ? "true" : null;
+    const totalText = [
       count(total) + (total === 1 ? " trial" : " trials") + " planned",
       count(taskIds.length) + (taskIds.length === 1 ? " challenge" : " challenges"),
       count(planned.length) + (planned.length === 1 ? " configuration" : " configurations"),
     ].join(" · ");
-    element("evaluation-current-preview").textContent =
+    const totalNode = element("evaluation-total");
+    if (totalNode.textContent !== totalText) totalNode.textContent = totalText;
+    const preview = element("evaluation-current-preview");
+    const previewText =
       current && !comparison.items.length
         ? current.model + " · " + configurationDescription(current)
         : "";
+    if (preview.textContent !== previewText) preview.textContent = previewText;
+    preview.hidden = !previewText;
     submit.disabled = !policy || !!issue || fields.disabled;
   }
 
@@ -259,15 +279,10 @@ export function setupEvaluationDraft(
     parallelLimit.textContent = "";
     parallelHint.textContent = "";
     if (!next || capacity === undefined) return;
-    const slots =
-      next.runner_slots === 1
-        ? "1 runner slot configured."
-        : `${count(next.runner_slots)} runner slots configured.`;
     parallelLimit.textContent =
-      slots +
-      (capacity === 1
-        ? " Trials run one at a time."
-        : ` Challenges × repetitions must be ${count(capacity)} or less.`);
+      capacity === 1
+        ? "Trials run one at a time."
+        : `Up to ${count(capacity)} trial slots. Multiply parallel challenges by parallel repetitions to stay within this limit.`;
     if (capacity > 1)
       parallelHint.textContent =
         "The runner starts distinct challenges first, then uses free slots for repetitions. Evaluations share capacity.";
@@ -326,7 +341,10 @@ export function setupEvaluationDraft(
 
   function open(source?: DraftSource) {
     void loadPolicy();
-    if (source) comparison.set([]);
+    if (source) {
+      comparison.set([]);
+      copiedFrom = undefined;
+    }
     if (source && "evaluation" in source) {
       const copy = source.evaluation;
       const first = copy.configurations[0];
@@ -337,16 +355,14 @@ export function setupEvaluationDraft(
         max_parallel_challenges: copy.max_parallel_challenges,
         max_parallel_repetitions: copy.max_parallel_repetitions,
       });
-      message(
-        "evaluation-copy-message",
-        `Draft copied from ${timestamp(copy.created_at)}. Review the settings before starting a new evaluation.`,
-      );
+      copiedFrom = `Draft copied from ${timestamp(copy.created_at)}. Review the settings before starting a new evaluation.`;
       void agents.load({ id: copy.agent_id });
       void targets.load({ copy });
     } else {
       void agents.load(source ? { id: source.agentId, useSaved: true } : {});
       void targets.load();
     }
+    message("evaluation-copy-message", copiedFrom ?? "");
   }
 
   function clear(reset = false) {
@@ -359,11 +375,14 @@ export function setupEvaluationDraft(
     targets.clear(reset);
     if (reset) {
       busy = false;
+      copiedFrom = undefined;
+      required("evaluation-advanced", HTMLDetailsElement).open = false;
       pendingSelection = undefined;
       timeoutWasEdited = false;
       comparison.set([]);
-      form("evaluation-start").reset();
-      timeout.value = "";
+      for (const field of [repetitions, timeout, iterationLimit, ...parallelFields])
+        field.value = field.defaultValue;
+      for (const field of [showTimeRemaining, showStageCount]) field.checked = field.defaultChecked;
     }
     selectionChanged();
   }

@@ -1,22 +1,14 @@
 import type { components } from "@ainigma/range-client";
 
-import { details, element, message, required, setDetails } from "./dom.ts";
+import { element, message, required, setDetails } from "./dom.ts";
 import { count, runStatus, timestamp } from "./format.ts";
 import { runSummary, runTiming, runUsage } from "./run-evidence.ts";
-import {
-  activityRows,
-  streamEventView,
-  type ActivityEvent,
-  type StreamEvent,
-  type TraceState,
-} from "./run-trace.ts";
-
 type Run = components["schemas"]["Run"];
 type RunEvent = components["schemas"]["RunEvent"];
-type TraceKind = "stream" | "telemetry";
 
 export function clearRunView() {
   element("run-result").hidden = true;
+  element("heading-run").textContent = "Run detail";
   for (const id of [
     "run-metrics",
     "run-stage-rows",
@@ -24,16 +16,11 @@ export function clearRunView() {
     "run-timing",
     "run-usage",
     "run-activity-events",
-    "run-stream-events",
-    "run-telemetry-events",
   ])
     element(id).replaceChildren();
-  for (const id of ["run-activity-events", "run-stream-events", "run-telemetry-events"])
-    element(id).hidden = true;
+  element("run-activity-events").hidden = true;
   message("run-activity-message", "");
   message("run-live-message", "");
-  message("run-stream-message", "");
-  message("run-telemetry-message", "");
   element("run-standings").removeAttribute("href");
   element("run-agent").removeAttribute("href");
 }
@@ -50,6 +37,7 @@ const targetStatus: Record<Run["target_state"], string> = {
 };
 
 export function renderRun(run: Run) {
+  element("heading-run").textContent = run.agent_name;
   const metrics: [string, string][] = [
     ["Target", targetStatus[run.target_state]],
     ...runSummary.map(([label, value]): [string, string] => [label, value(run)]),
@@ -92,7 +80,6 @@ export function renderRun(run: Run) {
     ["Target ready", timestamp(run.ready_at)],
     ["Solved", timestamp(run.solved_at)],
   ];
-  if (run.reason) identities.push(["Reason", run.reason]);
   setDetails("run-identities", identities);
   setDetails(
     "run-timing",
@@ -153,78 +140,4 @@ export function showRunActivity(events: readonly RunEvent[]) {
   const countLabel =
     events.length === 1 ? "1 event" : `${count(events.length)} events · Newest first`;
   message("run-activity-message", events.length ? countLabel : "No activity recorded.");
-}
-
-export function setTraceMessage(
-  kind: TraceKind,
-  value: string,
-  tone: "error" | "success" | "neutral" = "neutral",
-) {
-  const id = `run-${kind}-message`;
-  const node = element(id);
-  if (node.textContent !== value || node.dataset["tone"] !== tone) message(id, value, tone);
-}
-
-export function showTraceCount(
-  kind: TraceKind,
-  { total, events }: TraceState<StreamEvent | ActivityEvent>,
-) {
-  const suffix =
-    total > events.length ? ` · Showing latest ${count(events.length)} of ${count(total)}` : "";
-  setTraceMessage(
-    kind,
-    total
-      ? `${count(total)} ${total === 1 ? "event" : "events"} · Oldest first${suffix}`
-      : "No events recorded.",
-  );
-}
-
-export function renderStream(events: readonly StreamEvent[]) {
-  const list = element("run-stream-events");
-  const items = document.createDocumentFragment();
-  for (const event of events.slice(list.childElementCount)) {
-    const view = streamEventView(event);
-    const item = document.createElement("li");
-    const heading = document.createElement("div");
-    heading.className = "record-heading";
-    const title = document.createElement("strong");
-    const meta = document.createElement("span");
-    title.textContent = view.heading;
-    meta.className = "hint";
-    meta.textContent = view.meta;
-    heading.append(title, meta);
-    item.append(heading);
-    if (view.text !== null) {
-      const text = document.createElement("p");
-      text.className = "trace-text";
-      text.textContent = view.text;
-      item.append(text);
-    }
-    items.append(item);
-  }
-  list.append(items);
-  list.hidden = events.length === 0;
-}
-
-export function renderTelemetry(events: readonly ActivityEvent[]) {
-  const list = element("run-telemetry-events");
-  const rows = activityRows(events);
-  const items = document.createDocumentFragment();
-  for (const row of rows) {
-    const item = document.createElement("li");
-    const heading = document.createElement("div");
-    heading.className = "record-heading";
-    const title = document.createElement("strong");
-    const phase = document.createElement("span");
-    title.textContent = row.heading;
-    phase.className = "hint";
-    phase.textContent = row.phase;
-    heading.append(title, phase);
-    const values = document.createElement("dl");
-    values.append(...details(row.details));
-    item.append(heading, values);
-    items.append(item);
-  }
-  list.replaceChildren(items);
-  list.hidden = rows.length === 0;
 }

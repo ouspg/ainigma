@@ -80,14 +80,20 @@ export async function verifyEvaluationPresets(page, operator, original, taskId) 
     has: page.locator(`a[href="#evaluations/${evaluation_id}"]`),
   });
   await history.waitFor();
+  const search = page.locator("#evaluation-history-search");
+  await search.fill(`missing-${evaluation_id}`);
+  await history.waitFor({ state: "hidden" });
+  await search.fill(evaluation_id);
+  await page.locator("#evaluation-history-status").selectOption(original.status);
+  await history.waitFor();
   const labels = await history.locator(".evaluation-engine").textContent();
   for (const { model, harness } of configurations)
-    assert.ok(labels.includes(model + " · " + harness));
+    assert.ok(labels.includes(model + " / " + harness));
   await history.getByRole("link").click();
   // A transient read failure must never default a rerun to the newer release.
   await page.route("**/v1/releases", (route) => route.abort(), { times: 1 });
   await page.locator("#evaluation-rerun").click();
-  await page.waitForURL(/#evaluations$/);
+  await page.waitForURL(/#evaluations\/new$/);
   await page.locator('#evaluation-release-message[data-tone="error"]').waitFor();
   assert.equal(await page.locator("#evaluation-submit").isDisabled(), true);
   await page.locator("#evaluation-options-refresh").click();
@@ -122,6 +128,7 @@ export async function verifyEvaluationPresets(page, operator, original, taskId) 
   };
   await timeout.fill(String(edited.timeout_seconds));
   await repetitions.fill(String(edited.repetitions));
+  await page.locator("#evaluation-advanced > summary").click();
   await page.locator("#evaluation-iteration-limit").fill(String(edited.iteration_limit));
   await page.locator("#evaluation-show-stage-count").uncheck();
   await page.locator("#evaluation-replace").click();
@@ -192,7 +199,7 @@ export async function verifyEvaluationPresets(page, operator, original, taskId) 
 
     await page.goto(`${rangeOrigin()}/#agents/${agent_id}`);
     await page.locator("#agent-configure").click();
-    await page.waitForURL(/#evaluations$/);
+    await page.waitForURL(/#evaluations\/new$/);
     await assertEditor(page, secondModel, edited);
     assert.equal(await agent.inputValue(), agent_id);
     assert.equal(await rows.count(), 0);

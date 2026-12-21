@@ -1,17 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { loadedUsage } from "./evaluation-inspector-details.ts";
 import {
+  ActivityHistory,
+  activityOutcomeLabel,
   activityRows,
   boundStreamText,
   conversationEntries,
-  emptyTraceState,
+  httpCaptureState,
   httpRequestDiagnostics,
-  mergeTracePage,
   reasonPreview,
   streamEventView,
+  streamOutcomeLabel,
   streamTextLimit,
   type ActivityEvent,
   type ActivityRowView,
+  type HttpExchangeEvent,
   type StreamEvent,
 } from "./run-trace.ts";
 
@@ -46,44 +50,55 @@ function detailMap(row: ActivityRowView | undefined) {
   return Object.fromEntries(row?.details ?? []);
 }
 
-describe("run trace cursors", () => {
-  it("merges incremental pages by sequence without duplicating retried events", () => {
-    const first = mergeTracePage(
-      emptyTraceState<StreamEvent>(),
-      { events: [streamEvent(2), streamEvent(1)], next_after: 2 },
-      10,
-    );
-    expect(first.events.map((event) => event.sequence)).toEqual([1, 2]);
-    expect(first.cursor).toBe(2);
-    expect(first.total).toBe(2);
+function captureEvent(sequence: number, attempt = "attempt-1"): HttpExchangeEvent {
+  return {
+    sequence,
+    session_id: "session-alpha",
+    captured_at: capturedAt,
+    http_exchange: {
+      attempt_id: attempt,
+      url: "https://example.test/",
+      request_headers: [],
+      request_body_truncated: false,
+      response_headers: [],
+      response_body_unavailable: "incomplete",
+      response_body_truncated: false,
+    },
+  };
+}
 
-    const retried = mergeTracePage(
-      first,
-      { events: [streamEvent(1), streamEvent(2), streamEvent(2), streamEvent(3)], next_after: 3 },
-      10,
-    );
-    expect(retried.events.map((event) => event.sequence)).toEqual([1, 2, 3]);
-    expect(retried.cursor).toBe(3);
-    expect(retried.total).toBe(3);
+describe("usage from loaded activity", () => {
+  function request(n: number, fields: Partial<ActivityEvent>) {
+    return activityEvent(n, { kind: "inference", phase: "end", attempt_id: String(n), ...fields });
+  }
+
+  it("totals only fully measured fields and excludes unfinished inference", () => {
+    const rows = activityRows([
+      request(1, { input_tokens: 100, cache_read_tokens: 80, output_tokens: 2, tool_calls: 0 }),
+      request(2, { input_tokens: 20, output_tokens: 1, tool_calls: 0 }),
+      request(3, { phase: "start" }),
+      activityEvent(4, { kind: "tool", phase: "end" }),
+    ]);
+    expect(loadedUsage(rows)).toMatchObject({
+      requests: 2,
+      usage: { input_tokens: 120, output_tokens: 3, cache_read_tokens: null, tool_calls: 0 },
+      uncached: null,
+      cacheHit: null,
+    });
+    expect(loadedUsage(rows.slice(0, 1))).toMatchObject({ uncached: 20, cacheHit: 80 });
   });
 
-  it("keeps the newest bounded events and never moves the cursor backwards", () => {
-    const state = mergeTracePage(
-      emptyTraceState<StreamEvent>(),
-      { events: [streamEvent(1), streamEvent(2), streamEvent(3)], next_after: 3 },
-      2,
-    );
-    expect(state.events.map((event) => event.sequence)).toEqual([2, 3]);
-    expect(state.total).toBe(3);
-
-    const empty = mergeTracePage(state, { events: [], next_after: null }, 2);
-    expect(empty.cursor).toBe(3);
-    expect(empty.events.map((event) => event.sequence)).toEqual([2, 3]);
-
-    const stale = mergeTracePage(state, { events: [streamEvent(1)], next_after: 1 }, 2);
-    expect(stale.cursor).toBe(3);
-    expect(stale.total).toBe(3);
-    expect(stale.events.map((event) => event.sequence)).toEqual([2, 3]);
+  it("leaves impossible cache ratios and unsafe sums unknown", () => {
+    const rows = activityRows([
+      request(1, { input_tokens: 1, cache_read_tokens: 2, output_tokens: Number.MAX_SAFE_INTEGER }),
+      request(2, { input_tokens: 0, cache_read_tokens: 0, output_tokens: 1 }),
+    ]);
+    expect(loadedUsage(rows)).toMatchObject({
+      usage: { output_tokens: null },
+      uncached: null,
+      cacheHit: null,
+    });
+    expect(loadedUsage([]).usage.input_tokens).toBeNull();
   });
 });
 
@@ -137,6 +152,18 @@ describe("stream event rendering", () => {
     );
     expect(iterationEnd.heading).toBe("Iteration 2 ended · Timeout");
     expect(iterationEnd.text).toBe("Model inference failed: provider unavailable");
+  });
+
+  it("keeps shell execution outcome independent of the output text", () => {
+    const text = "HTTP 403";
+    const result = streamEventView(
+      streamEvent(1, { kind: "tool_result", tool_code: "shell", outcome: "success", text }),
+    );
+    expect(result.heading).toBe("Tool result · Shell · Shell completed");
+    expect(result.outcome).toBe("success");
+    expect(streamOutcomeLabel(result)).toBe("Shell completed");
+    expect(result.text).toBe(text);
+    expect(streamOutcomeLabel({ ...result, outcome: "timeout" })).toBe("Timeout");
   });
 
   it("renders prompts, tool names, arguments and results as visible conversation", () => {
@@ -259,7 +286,6 @@ describe("telemetry activity rows", () => {
         duration_ms: 0,
         request_bytes: 0,
         response_bytes: null,
-        outcome: "HTTP error",
         session_id: "session-alpha",
       },
     });
@@ -303,7 +329,6 @@ describe("telemetry activity rows", () => {
         duration_ms: null,
         request_bytes: null,
         response_bytes: null,
-        outcome: "Unknown",
         session_id: "session-alpha",
       },
     });
@@ -315,7 +340,6 @@ describe("telemetry activity rows", () => {
         destination: "External",
         captured_at: endedAt,
         status: null,
-        outcome: "Transport failure",
         session_id: "session-beta",
       },
     });
@@ -341,6 +365,50 @@ describe("telemetry activity rows", () => {
     expect(details["Duration"]).toBe("Unknown");
     expect(details["Attempt"]).toBe("tool-attempt");
     expect(details["Ended"]).toBeUndefined();
+  });
+
+  it("distinguishes proxy denials from captured and unavailable upstream responses", () => {
+    const rows = activityRows(
+      [
+        activityEvent(1, { attempt_id: "denied", method: "OTHER" }),
+        activityEvent(2, {
+          attempt_id: "denied",
+          phase: "end",
+          outcome: "denied",
+          status: 403,
+          duration_ms: 0,
+        }),
+        activityEvent(3, {
+          phase: "end",
+          outcome: "http_error",
+          destination_class: "target",
+          status: 403,
+          duration_ms: 0,
+        }),
+        activityEvent(4, { attempt_id: "pending" }),
+        activityEvent(5, { attempt_id: "unavailable", phase: "end", outcome: "transport_failure" }),
+      ],
+      [captureEvent(1)],
+    ).filter((row) => row.kind === "http");
+    expect(rows.map(httpCaptureState)).toEqual([
+      "proxy_denied",
+      "captured",
+      "awaiting_end",
+      "unavailable",
+    ]);
+    expect(rows.map(activityOutcomeLabel)).toEqual([
+      "Proxy denied",
+      "HTTP error",
+      "Unknown",
+      "Transport failure",
+    ]);
+    expect(detailMap(rows[0])).toMatchObject({
+      "Proxy response status": "403",
+      Method: "OTHER",
+      Destination: "Unknown",
+      Duration: "Unknown",
+    });
+    expect(detailMap(rows[1])).toMatchObject({ Status: "403", Duration: "0 ms" });
   });
 
   it("pairs attempts by session and kind and keeps child attempts opaque", () => {
@@ -405,6 +473,55 @@ describe("telemetry activity rows", () => {
     expect(details["Outcome"]).toBe("Success");
     expect(details["Duration"]).toBe("25 ms");
     expect(details["Started"]).toBeUndefined();
+  });
+});
+
+describe("incremental activity history", () => {
+  it("keeps one row per attempt as independent activity and capture records arrive", () => {
+    const history = new ActivityHistory();
+    const capture = captureEvent(20);
+    expect(history.append([], [capture, capture])).toBe(true);
+    const captureOnly = history.rows[0];
+    expect(history.rows).toHaveLength(1);
+    expect(captureOnly).toMatchObject({
+      phase: "Capture only",
+      outcome: "unknown",
+      duration_ms: null,
+      http: { method: "Unknown", status: null, exchange: capture.http_exchange },
+    });
+    const second = activityEvent(10, { attempt_id: "another-attempt" });
+    expect(history.append([second])).toBe(true);
+    const unaffected = history.rows[1];
+    expect(history.append([], [capture])).toBe(false);
+    expect(history.rows[0]).toBe(captureOnly);
+
+    const end = activityEvent(15, { phase: "end", outcome: "success", duration_ms: 32 });
+    expect(history.append([end])).toBe(true);
+    expect(history.rows[0]).toMatchObject({ phase: "End only", duration_ms: 32 });
+    const start = activityEvent(9, { method: "GET" });
+    expect(history.append([start, second, end])).toBe(true);
+    expect(history.rows[0]).toMatchObject({
+      key: captureOnly?.key,
+      phase: "Start → End",
+      outcome: "success",
+      duration_ms: 32,
+      http: { method: "GET", exchange: capture.http_exchange },
+    });
+    expect(history.rows).toHaveLength(2);
+    expect(history.rows[1]).toBe(unaffected);
+    expect(history.append([start, end], [capture])).toBe(false);
+  });
+
+  it("keeps newer ends and captures when older overlapping records are loaded", () => {
+    const history = new ActivityHistory();
+    const end = activityEvent(10, { phase: "end", outcome: "success", duration_ms: 10 });
+    const capture = captureEvent(20);
+    history.append([end], [capture]);
+    const row = history.rows[0];
+    const olderEnd = activityEvent(9, { phase: "end", outcome: "error", duration_ms: 5 });
+    const olderCapture = captureEvent(19);
+    expect(history.append([olderEnd], [olderCapture])).toBe(false);
+    expect(history.rows[0]).toBe(row);
   });
 });
 

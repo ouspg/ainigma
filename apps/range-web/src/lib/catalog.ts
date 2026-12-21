@@ -198,7 +198,7 @@ export function setupCatalog(
   signedIn: () => boolean,
 ) {
   const isOpen = () => window.location.hash === "#catalog";
-  const choosing = () => location.hash === "#evaluations";
+  const choosing = () => location.hash === "#evaluations/new";
   const picker = setupCatalogPicker(
     () => choosing() && signedIn(),
     () => chat.cancel(),
@@ -350,8 +350,7 @@ export function setupCatalog(
       pending = undefined;
       syncControls();
     }
-    if (!picker.getDraft() && (section === "catalog" || section === "evaluations" || chat.isOpen()))
-      void load();
+    if (!picker.getDraft() && (section === "catalog" || choosing() || chat.isOpen())) void load();
   }
 
   async function load() {
@@ -364,15 +363,28 @@ export function setupCatalog(
     clearContent(true);
     message("catalog-message", "Loading catalog…");
     picker.setStatus("Loading models…");
+    let denied = false;
     try {
       const result = await read((proof) => api.GET("/v1/catalog", proof), controller.signal);
       if (!isCurrent() || !result) return;
       const catalog = result.data;
       if (!catalog) {
-        message("catalog-message", apiError(result, "The catalog is unavailable."), "error");
+        denied = result.response.status === 403;
+        message(
+          "catalog-message",
+          denied
+            ? "This account cannot open the provider catalog. Check the configured catalog owner."
+            : apiError(result, "The catalog is unavailable."),
+          "error",
+        );
         return;
       }
       const ownerManaged = window.isSecureContext && catalog.managed === true;
+      element("catalog-access").textContent = ownerManaged
+        ? "You manage provider connections. Credentials stay out of shared scores."
+        : catalog.managed
+          ? "Open this console over HTTPS to manage provider connections."
+          : "Only the catalog owner can manage provider connections.";
       const providerById = new Map(catalog.providers.map((provider) => [provider.id, provider]));
       const chatgpt = ownerManaged ? providerById.get(chatgptProviderId) : undefined;
       managed = ownerManaged ? { status: chatgpt?.status } : undefined;
@@ -419,7 +431,11 @@ export function setupCatalog(
       if (pending === controller) {
         pending = undefined;
         if (!picker.getDraft()) {
-          picker.setStatus("Models unavailable. Refresh options to try again.");
+          picker.setStatus(
+            denied
+              ? "This account cannot access the provider catalog. Check the catalog owner."
+              : "Models unavailable. Refresh options to try again.",
+          );
           chat.setOptions("unavailable");
         }
         syncControls();

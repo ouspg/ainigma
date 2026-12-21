@@ -148,20 +148,12 @@
   display: grid;
   align-content: center;
   padding-block: 1.2rem;
-  min-height: 9.6rem;
+  min-height: 8.25rem;
   background: var(--canvas);
   border-bottom: 1px solid var(--line);
 }
 .overview-banner h1 {
   width: fit-content;
-}
-.overview-banner h1 span {
-  color: var(--gold);
-  font: italic 0.62em var(--serif);
-}
-.overview-banner .lede {
-  max-width: min(48ch, 57%);
-  margin-bottom: 0;
 }
 .overview-banner .board {
   width: 900px;
@@ -218,17 +210,13 @@
     margin: 0.7rem 0 0.9rem;
   }
   .overview-banner {
-    padding-top: 7.9rem;
+    padding-top: 3.2rem;
   }
   .overview-banner .board {
     left: calc(50% + 300px);
     top: 150px;
   }
   .overview-banner .maze::after {
-    background: linear-gradient(transparent 5rem, var(--canvas) 7.8rem);
-  }
-  .overview-banner .lede {
-    max-width: calc(100% - 2.5rem);
-    font-size: 1rem;
+    background: linear-gradient(transparent, var(--canvas) 4rem);
   }
 }

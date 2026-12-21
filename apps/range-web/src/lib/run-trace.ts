@@ -5,55 +5,14 @@ import { count, duration, timestamp } from "./format.ts";
 export type StreamEvent = components["schemas"]["StreamEvent"];
 export type ActivityEvent = components["schemas"]["ActivityEvent"];
 type HttpExchange = components["schemas"]["HttpExchange"];
-export type HttpExchangeEvent = Pick<StreamEvent, "sequence" | "session_id"> & {
+export type HttpExchangeEvent = Pick<StreamEvent, "sequence" | "session_id" | "captured_at"> & {
   http_exchange: HttpExchange;
 };
 type ToolCode = components["schemas"]["ToolCode"];
 type TraceOutcome = components["schemas"]["TraceOutcome"];
 type DestinationClass = components["schemas"]["DestinationClass"];
 
-// Keep all fetched trace history. The API paginates storage; deletion is explicit.
-export const streamEventLimit = Number.POSITIVE_INFINITY;
-export const activityEventLimit = Number.POSITIVE_INFINITY;
 export const streamTextLimit = 32768;
-export const tracePageSize = 100;
-export const tracePageLoopLimit = Number.POSITIVE_INFINITY;
-
-export type TraceState<T extends { sequence: number }> = {
-  events: T[];
-  cursor: number | undefined;
-  total: number;
-};
-
-export function emptyTraceState<T extends { sequence: number }>(): TraceState<T> {
-  return { events: [], cursor: undefined, total: 0 };
-}
-
-export function mergeTracePage<T extends { sequence: number }>(
-  state: TraceState<T>,
-  page: { events: readonly T[]; next_after: number | null },
-  limit: number,
-): TraceState<T> {
-  const bySequence = new Map<number, T>();
-  for (const event of state.events) bySequence.set(event.sequence, event);
-  let added = 0;
-  for (const event of page.events) {
-    if (state.cursor !== undefined && event.sequence <= state.cursor) continue;
-    if (bySequence.has(event.sequence)) continue;
-    bySequence.set(event.sequence, event);
-    added += 1;
-  }
-  const events = [...bySequence.values()].sort((left, right) => left.sequence - right.sequence);
-  const bounded = events.length > limit ? events.slice(events.length - limit) : events;
-  let cursor = state.cursor;
-  for (const event of page.events) {
-    if (cursor === undefined || event.sequence > cursor) cursor = event.sequence;
-  }
-  if (page.next_after !== null && (cursor === undefined || page.next_after > cursor))
-    cursor = page.next_after;
-  return { events: bounded, cursor, total: state.total + added };
-}
-
 export function boundStreamText(text: string, limit = streamTextLimit): string {
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
@@ -99,6 +58,21 @@ export function toolCodeLabel(value: ToolCode | null | undefined) {
   return value ? toolCodeLabels[value] : "Unknown";
 }
 
+function toolOutcomeLabel(code: ToolCode | null | undefined, outcome: TraceOutcome) {
+  if (code === "shell" && outcome === "success") return "Shell completed";
+  if (code === "shell" && outcome === "error") return "Shell error";
+  return outcomeLabels[outcome];
+}
+
+export function streamOutcomeLabel({
+  kind,
+  tool_code,
+  outcome,
+}: Pick<StreamEvent, "kind" | "tool_code" | "outcome">) {
+  if (kind === "tool_result") return toolOutcomeLabel(tool_code, outcome ?? "unknown");
+  return outcome == null ? null : outcomeLabels[outcome];
+}
+
 const streamKindHeadings: Record<StreamEvent["kind"], string> = {
   session_start: "Session started",
   session_end: "Session ended",
@@ -117,6 +91,11 @@ const streamKindHeadings: Record<StreamEvent["kind"], string> = {
 export type StreamEventView = {
   sequence: number;
   session_id: string;
+  captured_at: string;
+  outcome: TraceOutcome | null;
+  tool_name: string | null;
+  tool_code: ToolCode | null;
+  tool_call_id: string | null;
   kind: StreamEvent["kind"];
   iteration: number | null;
   heading: string;
@@ -126,14 +105,15 @@ export type StreamEventView = {
 
 export function streamEventView(event: StreamEvent): StreamEventView {
   let heading = streamKindHeadings[event.kind];
+  const outcome = streamOutcomeLabel(event);
   const meta: string[] = [];
   if (event.kind === "iteration_start") {
     if (event.iteration != null) heading = `Iteration ${count(event.iteration)} started`;
   } else if (event.kind === "iteration_end") {
     if (event.iteration != null) heading = `Iteration ${count(event.iteration)} ended`;
-    if (event.outcome) heading += ` · ${outcomeLabels[event.outcome]}`;
+    if (outcome) heading += ` · ${outcome}`;
   } else if (event.kind === "session_end") {
-    if (event.outcome) heading += ` · ${outcomeLabels[event.outcome]}`;
+    if (outcome) heading += ` · ${outcome}`;
   } else if (
     event.kind === "assistant_thought" ||
     event.kind === "assistant_message" ||
@@ -144,7 +124,7 @@ export function streamEventView(event: StreamEvent): StreamEventView {
     heading = `Tool call · ${event.tool_name ?? toolCodeLabel(event.tool_code)}`;
     if (event.tool_name) meta.push(`Code ${toolCodeLabel(event.tool_code)}`);
   } else if (event.kind === "tool_result") {
-    heading = `Tool result · ${event.tool_name ?? toolCodeLabel(event.tool_code)} · ${outcomeLabels[event.outcome ?? "unknown"]}`;
+    heading = `Tool result · ${event.tool_name ?? toolCodeLabel(event.tool_code)} · ${outcome ?? outcomeLabels.unknown}`;
     if (event.tool_name) meta.push(`Code ${toolCodeLabel(event.tool_code)}`);
   }
   if (event.tool_call_id) meta.push(`Call ${event.tool_call_id}`);
@@ -167,6 +147,11 @@ export function streamEventView(event: StreamEvent): StreamEventView {
     sequence: event.sequence,
     session_id: event.session_id,
     kind: event.kind,
+    captured_at: event.captured_at,
+    outcome: event.outcome ?? null,
+    tool_name: event.tool_name ?? null,
+    tool_code: event.tool_code ?? null,
+    tool_call_id: event.tool_call_id ?? null,
     iteration: event.iteration ?? null,
     heading,
     meta: meta.join(" · "),
@@ -205,7 +190,6 @@ type HttpActivityView = {
   duration_ms: number | null;
   request_bytes: number | null;
   response_bytes: number | null;
-  outcome: string;
   session_id: string;
   exchange: HttpExchange | null;
 };
@@ -253,7 +237,8 @@ export function httpRequestDiagnostics({
 export type ActivityRowView = {
   key: string;
   heading: string;
-  phase: "Start → End" | "Start only" | "End only";
+  captured_at: string;
+  phase: "Start → End" | "Start only" | "End only" | "Capture only";
   details: readonly (readonly [string, string])[];
   attempt_id: string;
   parent_attempt_id: string | null;
@@ -270,10 +255,27 @@ export type ActivityRowView = {
   tool_calls: number | null;
 } & ({ kind: "http"; http: HttpActivityView } | { kind: "tool" | "inference" });
 
+export function activityOutcomeLabel({
+  kind,
+  tool_code,
+  outcome,
+}: Pick<ActivityRowView, "kind" | "tool_code" | "outcome">) {
+  if (kind === "http" && outcome === "denied") return "Proxy denied";
+  return kind === "tool" ? toolOutcomeLabel(tool_code, outcome) : outcomeLabels[outcome];
+}
+
+export function httpCaptureState(row: Extract<ActivityRowView, { kind: "http" }>) {
+  if (row.outcome === "denied") return "proxy_denied";
+  if (row.http.exchange) return "captured";
+  return row.phase === "Start only" ? "awaiting_end" : "unavailable";
+}
+
 type ActivityGroup = {
+  key: string;
   start?: ActivityEvent;
   end?: ActivityEvent;
-  first: number;
+  capture?: HttpExchangeEvent;
+  index?: number;
 };
 
 function activityKey(session: string, kind: ActivityEvent["kind"], attempt: string) {
@@ -284,51 +286,90 @@ export function activityRows(
   events: readonly ActivityEvent[],
   exchanges: readonly HttpExchangeEvent[] = [],
 ): ActivityRowView[] {
-  const exchangesByKey = new Map(
-    exchanges.map(({ session_id, http_exchange }) => [
-      activityKey(session_id, "http", http_exchange.attempt_id),
-      http_exchange,
-    ]),
-  );
-  const ordered = [...events].sort((left, right) => left.sequence - right.sequence);
-  const groups = new Map<string, ActivityGroup>();
-  for (const event of ordered) {
-    const key = activityKey(event.session_id, event.kind, event.attempt_id);
-    let group = groups.get(key);
-    if (!group) {
-      group = { first: event.sequence };
-      groups.set(key, group);
-    }
-    if (event.phase === "start") {
-      if (!group.start) group.start = event;
-    } else group.end = event;
+  const history = new ActivityHistory();
+  history.append(events, exchanges);
+  return history.rows.slice();
+}
+
+export class ActivityHistory {
+  readonly #groups = new Map<string, ActivityGroup>();
+  readonly #rows: ActivityRowView[] = [];
+
+  get rows(): readonly ActivityRowView[] {
+    return this.#rows;
   }
-  return [...groups.entries()]
-    .sort(([, left], [, right]) => left.first - right.first)
-    .flatMap(([key, group]) => {
-      const base = group.start ?? group.end;
-      if (!base) return [];
-      return [activityRow(key, group.start, group.end, base, exchangesByKey.get(key) ?? null)];
-    });
+
+  #group(key: string) {
+    let group = this.#groups.get(key);
+    if (!group) {
+      group = { key };
+      this.#groups.set(key, group);
+    }
+    return group;
+  }
+
+  append(events: readonly ActivityEvent[], exchanges: readonly HttpExchangeEvent[] = []) {
+    const changed = new Map<ActivityGroup, ActivityEvent | HttpExchangeEvent>();
+    for (const event of [...events].sort((left, right) => left.sequence - right.sequence)) {
+      const group = this.#group(activityKey(event.session_id, event.kind, event.attempt_id));
+      if (event.phase === "start") {
+        if (group.start && group.start.sequence <= event.sequence) continue;
+        group.start = event;
+      } else {
+        if (group.end && group.end.sequence >= event.sequence) continue;
+        group.end = event;
+      }
+      changed.set(group, event);
+    }
+    // The streams have independent sequence numbers. Keep capture-only rows in
+    // their loaded positions when subsequent activity supplies measurements.
+    for (const capture of [...exchanges].sort((left, right) => left.sequence - right.sequence)) {
+      const group = this.#group(
+        activityKey(capture.session_id, "http", capture.http_exchange.attempt_id),
+      );
+      if (group.capture && group.capture.sequence >= capture.sequence) continue;
+      group.capture = capture;
+      changed.set(group, capture);
+    }
+    for (const [group, lastArrival] of changed) {
+      const { key, start, end, capture } = group;
+      const index = group.index ?? this.#rows.length;
+      const base = start ?? end ?? lastArrival;
+      this.#rows[index] = activityRow(key, start, end, base, capture?.http_exchange ?? null);
+      group.index = index;
+    }
+    return changed.size > 0;
+  }
 }
 
 function activityRow(
   key: string,
   start: ActivityEvent | undefined,
   end: ActivityEvent | undefined,
-  base: ActivityEvent,
+  base: ActivityEvent | HttpExchangeEvent,
   exchange: HttpExchange | null,
 ): ActivityRowView {
-  const phase: ActivityRowView["phase"] =
-    start && end ? "Start → End" : start ? "Start only" : "End only";
+  const event = "http_exchange" in base ? undefined : base;
+  const kind = event?.kind ?? "http";
+  const phase: ActivityRowView["phase"] = !event
+    ? "Capture only"
+    : start && end
+      ? "Start → End"
+      : start
+        ? "Start only"
+        : "End only";
   const outcome = end?.outcome ?? "unknown";
-  const outcomeLabel = outcomeLabels[outcome];
-  const durationMs = end?.duration_ms ?? null;
+  const toolCode = kind === "tool" ? (end?.tool_code ?? start?.tool_code ?? null) : null;
+  const denied = kind === "http" && outcome === "denied";
+  const outcomeLabel = activityOutcomeLabel({ kind, tool_code: toolCode, outcome });
+  // The proxy records zero for local denials without measuring a transfer.
+  const durationMs = denied && end?.duration_ms === 0 ? null : (end?.duration_ms ?? null);
+  const attempt = "attempt_id" in base ? base.attempt_id : base.http_exchange.attempt_id;
   const details: [string, string][] = [
     ["Outcome", outcomeLabel],
     ["Duration", duration(durationMs)],
     ["Session", base.session_id],
-    ["Attempt", base.attempt_id],
+    ["Attempt", attempt],
   ];
   const parent = end?.parent_attempt_id ?? start?.parent_attempt_id;
   if (parent) details.push(["Parent attempt", parent]);
@@ -338,14 +379,15 @@ function activityRow(
   const row = {
     key,
     phase,
+    captured_at: base.captured_at,
     details,
-    attempt_id: base.attempt_id,
+    attempt_id: attempt,
     parent_attempt_id: parent ?? null,
     outcome,
     duration_ms: durationMs,
-    tool_code: base.kind === "tool" ? (base.tool_code ?? null) : null,
-    provider: base.kind === "inference" ? (base.provider ?? null) : null,
-    model: base.kind === "inference" ? (base.model ?? null) : null,
+    tool_code: toolCode,
+    provider: event?.kind === "inference" ? (event.provider ?? null) : null,
+    model: event?.kind === "inference" ? (event.model ?? null) : null,
     input_tokens: end?.input_tokens ?? null,
     output_tokens: end?.output_tokens ?? null,
     cache_read_tokens: end?.cache_read_tokens ?? null,
@@ -353,32 +395,35 @@ function activityRow(
     reasoning_tokens: end?.reasoning_tokens ?? null,
     tool_calls: end?.tool_calls ?? null,
   };
-  if (base.kind === "http") {
+  if (!event || event.kind === "http") {
     const http: HttpActivityView = {
-      method: base.method ?? "Unknown",
-      destination: destinationLabels[base.destination_class ?? "unknown"],
+      method: end?.method ?? start?.method ?? "Unknown",
+      destination:
+        destinationLabels[end?.destination_class ?? start?.destination_class ?? "unknown"],
       captured_at: base.captured_at,
       status: end?.status ?? null,
       duration_ms: durationMs,
       request_bytes: end?.request_bytes ?? null,
       response_bytes: end?.response_bytes ?? null,
-      outcome: outcomeLabel,
       session_id: base.session_id,
-      exchange,
+      exchange: denied ? null : exchange,
     };
     details.unshift(
       ["Method", http.method],
-      ["Destination", exchange?.url ?? http.destination],
-      ["Status", http.status === null ? "Unknown" : String(http.status)],
+      ["Destination", http.exchange?.url ?? http.destination],
+      [
+        denied ? "Proxy response status" : "Status",
+        http.status === null ? "Unknown" : String(http.status),
+      ],
       ["Request bytes", count(http.request_bytes)],
       ["Response bytes", count(http.response_bytes)],
     );
-    return { ...row, kind: base.kind, heading: "HTTP request", http };
+    return { ...row, kind: "http", heading: "HTTP request", http };
   }
-  if (base.kind === "tool") {
-    details.unshift(["Tool code", toolCodeLabel(base.tool_code)]);
-    return { ...row, kind: base.kind, heading: "Tool call" };
+  if (event.kind === "tool") {
+    details.unshift(["Tool code", toolCodeLabel(toolCode)]);
+    return { ...row, kind: event.kind, heading: "Tool call" };
   }
-  details.unshift(["Provider", base.provider ?? "Unknown"], ["Model", base.model ?? "Unknown"]);
-  return { ...row, kind: base.kind, heading: "Inference request" };
+  details.unshift(["Provider", event.provider ?? "Unknown"], ["Model", event.model ?? "Unknown"]);
+  return { ...row, kind: event.kind, heading: "Inference request" };
 }

@@ -152,12 +152,13 @@ export function trialCount(taskCount: number, configurations: Configuration[]) {
 }
 
 export function configurationDescription(item: Configuration) {
+  const tools = configurationTools(item).map(harnessToolLabel);
   return [
     item.provider,
     item.harness,
     item.effort ?? "Provider default",
     item.tool_calling ? toolCallingLabel(item.tool_calling) : "Legacy tool calling",
-    "Tools: " + configurationTools(item).map(harnessToolLabel).join(", "),
+    ...(tools.length ? ["Tools: " + tools.join(", ")] : []),
     ...(item.iteration_limit === undefined ? [] : [item.iteration_limit + " iteration limit"]),
     ...(item.show_time_remaining === false ? ["time remaining hidden"] : []),
     ...(item.show_stage_count === false ? ["stage count hidden"] : []),

@@ -26,29 +26,14 @@ export function stageProgress(run: Pick<Run, "stages">): string {
   return `${count(solved)} / ${count(run.stages.length)}`;
 }
 
-function score(run: Run) {
+export function score(run: Run) {
   return `${points(run.points)} / ${points(run.max_points)}`;
 }
 
-function configurationField(run: Run, key: "model" | "harness"): string {
+export function configurationField(run: Run, key: "model" | "harness"): string {
   const value = run.configuration?.[key];
   return typeof value === "string" && value.trim() ? value : "Unavailable";
 }
-
-export const standingConfigurationColumns = [
-  ["Model", (run) => configurationField(run, "model")],
-  ["Harness", (run) => configurationField(run, "harness")],
-] satisfies EvidenceField[];
-
-export const standingColumns = [
-  ["Points", score],
-  ["Stages solved", stageProgress],
-  ["Status", (run) => runStatus[run.status]],
-  ["Elapsed", (run) => duration(run.elapsed_ms)],
-  ["Input tokens", (run) => count(run.input_tokens)],
-  ["Output tokens", (run) => count(run.output_tokens)],
-  ["Cache hit", (run) => hitRate(run.cache_hit_percent, run.input_tokens)],
-] satisfies EvidenceField[];
 
 export const runSummary = [
   ["Run status", (run) => runStatus[run.status]],

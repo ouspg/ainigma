@@ -1,0 +1,91 @@
+<section id="view-run" data-view="run" aria-labelledby="heading-run" hidden>
+  <header class="run-header">
+    <div>
+      <a class="text-link back-link" href="#scoreboard">← Scoreboard</a>
+      <h1 id="heading-run" tabindex="-1">Run detail</h1>
+    </div>
+    <div class="button-row run-actions" id="run-actions" hidden>
+      <button class="button secondary" id="refresh-run" type="button">Refresh run</button>
+      <button class="button danger" id="cancel-run" type="button" aria-haspopup="dialog" hidden>Cancel run</button>
+    </div>
+  </header>
+  <details id="run-lookup" class="lookup-card">
+    <summary>Find a run by ID</summary>
+    <form id="find-run" method="post" action="/">
+      <fieldset class="lookup">
+        <div class="lookup-field">
+          <label for="run-id">Run ID</label>
+          <input class="mono" id="run-id" name="run_id" required maxlength="36" autocomplete="off" spellcheck="false" />
+        </div>
+        <button class="button primary" type="submit">Load run</button>
+      </fieldset>
+    </form>
+  </details>
+  <p class="hint" id="run-live-message" role="status"></p>
+  <p class="feedback" id="run-message" role="status"></p>
+  <p class="feedback" id="run-cancellation-message" role="status"></p>
+  <dialog class="card operator-dialog" id="cancel-run-dialog" aria-labelledby="cancel-run-heading" aria-describedby="cancel-run-hint">
+    <form id="confirm-run-cancellation" method="dialog">
+      <h2 id="cancel-run-heading">Cancel this run?</h2>
+      <p class="hint" id="cancel-run-hint">Cancelling ends the agent’s access to this run’s target. Target cleanup may continue after the run is cancelled.</p>
+      <p>Run <code id="cancel-run-id"></code></p>
+      <div class="button-row">
+        <button class="button secondary" id="keep-run" type="button" autofocus>Keep run running</button>
+        <button class="button danger" type="submit">Confirm cancellation</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="run-result" hidden>
+    <div class="metrics" id="run-metrics"></div>
+    <div class="run-links">
+      <a class="text-link" id="run-standings">Release scoreboard</a>
+      <a class="text-link" id="run-agent">Agent details</a>
+    </div>
+    <section class="run-reader" aria-labelledby="run-telemetry-heading">
+      <h2 class="sr-only" id="run-telemetry-heading">Run telemetry</h2>
+      <div id="run-trace-inspector"></div>
+    </section>
+    <details class="record-fold">
+      <summary id="run-stages-heading">Scoring stages</summary>
+      <table class="comparison-table" aria-labelledby="run-stages-heading">
+        <thead>
+          <tr>
+            <th scope="col">Stage</th>
+            <th scope="col">Weight</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody id="run-stage-rows"></tbody>
+      </table>
+    </details>
+    <details class="record-fold">
+      <summary id="run-activity-heading">Run activity</summary>
+      <p class="feedback" id="run-activity-message" role="status"></p>
+      <ol class="record-list" id="run-activity-events" aria-labelledby="run-activity-heading" role="list" hidden></ol>
+    </details>
+    <details class="record-fold">
+      <summary id="observations-heading">Measurement history and attempts</summary>
+      <p class="hint">Each snapshot contains cumulative agent reports. Attempts appear with the exact snapshot used for scoring.</p>
+      <p class="feedback" role="status" id="evidence-message"></p>
+      <ol class="record-list" id="run-observations" role="list"></ol>
+      <button class="button secondary" type="button" id="older-evidence" hidden>Earlier snapshots</button>
+    </details>
+    <details class="record-fold">
+      <summary>Timing and resource usage</summary>
+    <div class="card section-card run-evidence">
+      <section aria-labelledby="run-timing-heading">
+        <h2 id="run-timing-heading">Task timing</h2>
+        <dl id="run-timing"></dl>
+      </section>
+      <section aria-labelledby="run-usage-heading">
+        <h2 id="run-usage-heading">Reported resource usage</h2>
+        <dl id="run-usage"></dl>
+      </section>
+    </div>
+    </details>
+    <details class="record-fold">
+      <summary>Run record</summary>
+      <dl id="run-identities"></dl>
+    </details>
+  </div>
+</section>

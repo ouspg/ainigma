@@ -193,7 +193,7 @@ export function setupEvaluationTargets(
   function sync(selectedCount: number) {
     const total = selected()?.tasks.length ?? 0;
     element("evaluation-task-count").textContent =
-      ` · ${count(selectedCount)} of ${count(total)} selected`;
+      `${count(selectedCount)} of ${count(total)} selected`;
     toggleTasks.textContent = selectedCount === total ? "Clear selection" : "Select all";
     release.disabled = !!loading || !releases.size;
     more.hidden = !next;

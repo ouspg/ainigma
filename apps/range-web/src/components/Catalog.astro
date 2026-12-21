@@ -9,12 +9,15 @@ import CompatibleModelSettings from "./CompatibleModelSettings.astro";
     <h1 id="heading-catalog" tabindex="-1">Models &amp; harnesses</h1>
     <button class="button secondary" id="refresh-catalog" type="button">Refresh catalog</button>
   </div>
-  <p class="lede">Connect a provider and review the models, thinking levels and harnesses it offers. Choose settings for a run in <a href="#evaluations">Evaluations</a>.</p>
+  <p class="lede">Review available models, thinking levels and harnesses. Choose a combination in <a href="#evaluations/new">New evaluation</a>.</p>
   <p class="feedback" id="catalog-connection-message" role="status"></p>
   <p class="feedback" id="compatible-message" role="status" tabindex="-1"></p>
   <p class="feedback" id="catalog-message" role="status"></p>
   <div id="catalog-content" class="catalog-content" hidden>
-    <p class="hint catalog-snapshot">Last checked <time id="catalog-observed-at"></time></p>
+    <div class="catalog-context">
+      <p class="hint" id="catalog-access"></p>
+      <p class="hint catalog-snapshot">Last checked <time id="catalog-observed-at"></time></p>
+    </div>
     <section class="catalog-section" aria-labelledby="catalog-providers-heading">
       <h2 id="catalog-providers-heading">Model providers</h2>
       <p class="hint" id="catalog-providers-empty" hidden>No providers are configured.</p>

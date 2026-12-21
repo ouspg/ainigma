@@ -1,6 +1,6 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
 import { details, element, message, required } from "./dom.ts";
-import { count, limitTime, timestamp } from "./format.ts";
+import { count, limitTime, localDateTime, timestamp } from "./format.ts";
 import { apiError, type Read } from "./operations.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
@@ -30,7 +30,8 @@ export function releaseOverview(current: Release) {
 export function releaseLabel(release: Release, latest = false) {
   const total = release.tasks.length;
   const challenges = `${count(total)} ${total === 1 ? "challenge" : "challenges"}`;
-  return `${latest ? "Latest · " : ""}${release.track_key} · ${timestamp(release.published_at)} · ${challenges}`;
+  const published = localDateTime.format(new Date(release.published_at));
+  return `${latest ? "Latest · " : ""}${release.track_key} · ${published} · ${challenges}`;
 }
 
 export function setupHistory(api: Client, read: Read) {

@@ -15,6 +15,7 @@ export function setupEvaluationComparison(
   const replace = required("evaluation-replace", HTMLButtonElement);
   const list = element("evaluation-configurations");
   const hint = element("evaluation-configuration-hint");
+  const heading = element("evaluation-editor-heading");
   let items: Configuration[] = [];
   let editing = 0;
 
@@ -27,30 +28,44 @@ export function setupEvaluationComparison(
     const duplicate = configuration && items.some((item) => sameConfiguration(item, configuration));
     const full = items.length >= maximum;
     add.disabled = !configuration || duplicate || full;
-    add.textContent = items.length ? "Add variant" : "Add to comparison";
+    add.textContent = items.length ? "Add as variant" : "Keep for comparison";
     replace.hidden = !items.length || !!duplicate;
     replace.disabled = !configuration;
-    replace.textContent = "Replace configuration " + (editing + 1);
-    hint.textContent = !items.length
-      ? "Run the current settings or keep them to compare variants."
-      : duplicate && !matches(configuration)
-        ? "These settings duplicate another row. Remove the redundant row or edit a different setting."
-        : duplicate
-          ? full
-            ? `The limit is ${count(maximum)} configurations. Edit or remove one to make changes.`
-            : "Change the settings above to add a variant, or start with the listed configurations."
-          : "Apply your edits or choose Edit below to reload a configuration.";
+    replace.textContent = "Save changes";
+    heading.textContent = items.length
+      ? `Editing configuration ${count(editing + 1)}`
+      : "Configuration settings";
+    for (const [index, row] of Array.from(list.children).entries()) {
+      row.toggleAttribute("data-editing", index === editing);
+      const button = row.querySelector("button");
+      if (index === editing) button?.setAttribute("aria-current", "true");
+      else button?.removeAttribute("aria-current");
+    }
+    if (!items.length) {
+      hint.textContent = "Keep these settings to compare them with another configuration.";
+    } else if (duplicate && !matches(configuration)) {
+      hint.textContent =
+        "These edits match an existing configuration. Edit a different setting or reload a configuration.";
+    } else if (matches(configuration)) {
+      hint.textContent = full
+        ? `Configuration limit reached (${count(maximum)}). Edit or remove a configuration to make changes.`
+        : "Change a setting and add it as a variant to compare configurations.";
+    } else {
+      hint.textContent = full
+        ? "Save your edits or remove a configuration to add a variant."
+        : "Save edits to this configuration or keep them as a new variant.";
+    }
   }
 
   function render() {
-    element("evaluation-plan-preview").hidden = !items.length;
+    list.hidden = !items.length;
     list.replaceChildren();
     for (const [index, item] of items.entries()) {
       const row = document.createElement("li");
       const content = document.createElement("div");
       const name = document.createElement("strong");
       name.className = "evaluation-engine";
-      name.textContent = `${index + 1}. ${item.model}`;
+      name.textContent = `${count(index + 1)}. ${item.model}`;
       const metadata = document.createElement("p");
       metadata.className = "hint evaluation-engine";
       metadata.textContent = configurationDescription(item);

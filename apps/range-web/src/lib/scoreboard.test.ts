@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  filterScoreboardRuns,
   scoreboardGroups,
   scoreboardResults,
   validateScoreboard,
@@ -95,6 +96,25 @@ describe("live scoreboard data", () => {
       releaseTotal: 101,
       bounded: true,
     });
+  });
+
+  it("matches visible configuration fields and leaves unavailable runs in unfiltered results", () => {
+    const [first, second] = standings().runs;
+    const visible = { ...first!, configuration: { model: "Model A", harness: "Harness B" } };
+    const rows = [visible, second!];
+    expect(filterScoreboardRuns(rows, "HArNeSS model A", "default")).toEqual([visible]);
+    expect(filterScoreboardRuns(rows, "unavailable", "default")).toEqual([]);
+    expect(filterScoreboardRuns(rows, "  ", "default")).toEqual(rows);
+  });
+
+  it("sorts measured zero before unknown values without rewriting server ranks or ties", () => {
+    const [first, second] = standings().runs;
+    const unknown = { ...first!, input_tokens: null };
+    const zero = { ...second!, input_tokens: 0 };
+    const tied = { ...first!, input_tokens: 0, rank: 3 };
+    const rows = [unknown, zero, tied];
+    expect(filterScoreboardRuns(rows, "", "input")).toEqual([zero, tied, unknown]);
+    expect(rows.map((run) => run.rank)).toEqual([1, 1, 3]);
   });
 
   it("accepts bounded API pages while preserving release-wide totals", () => {

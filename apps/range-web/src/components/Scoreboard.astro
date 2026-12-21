@@ -1,24 +1,74 @@
 ---
+import Benchmark from "./Benchmark.astro";
+import RunComparison from "./RunComparison.astro";
 import "../styles/scoreboard.css";
 ---
 
-<div class="board-toolbar">
-  <button class="button secondary compact" id="board-refresh" type="button">Refresh scoreboard</button>
-  <button class="button secondary compact" id="board-older" type="button" hidden>Load older releases</button>
-</div>
-<p class="feedback" id="board-message" role="status" aria-live="polite"></p>
-<div id="board-browse" hidden>
-  <div class="board-filters">
-    <label>Published release
-      <select id="board-release"></select>
-    </label>
-    <label>Assignment
-      <select id="board-task"></select>
-    </label>
+<div class="scoreboard">
+  <div class="board-controls">
+    <div class="board-release-bar">
+      <label class="board-field" for="board-release">
+        Published release
+        <select id="board-release" disabled></select>
+      </label>
+      <details class="board-filter-panel" id="board-filters" hidden open>
+        <summary>Filter and sort <span id="board-active-filters"></span></summary>
+        <div class="board-filters">
+          <label class="board-field" for="board-task">
+            Assignment
+            <select id="board-task"></select>
+          </label>
+          <label class="board-field" for="board-search">
+            Model or harness
+            <input id="board-search" type="search" placeholder="Search configurations" maxlength="160" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="board-field" for="board-order">
+            Sort runs
+            <select id="board-order">
+              <option value="default">Default order</option>
+              <option value="points">Most points</option>
+              <option value="elapsed">Shortest elapsed</option>
+              <option value="input">Fewest input tokens</option>
+              <option value="output">Fewest output tokens</option>
+              <option value="recent">Most recent</option>
+            </select>
+          </label>
+        </div>
+      </details>
+      <div class="button-row">
+        <button class="button secondary" id="board-older" type="button" hidden>Load older releases</button>
+        <button class="button secondary" id="board-refresh" type="button">Refresh</button>
+      </div>
+    </div>
   </div>
-  <div class="board-toolbar">
-    <div id="board-states" role="group" aria-label="Run status"></div>
-    <p class="hint" id="board-summary"></p>
+  <div class="board-caption">
+    <details class="board-visibility" id="board-visibility">
+      <summary>Who appears here?</summary>
+      <p class="hint">Scores include all operators on this track. Model and harness names appear on your own evaluation runs.</p>
+    </details>
+    <details class="board-lookup" id="board-release-lookup">
+      <summary>Find a release by ID</summary>
+      <form class="board-lookup-form" id="find-standings" method="post" action="/">
+        <label class="board-field" for="release-id">
+          Release ID
+          <input class="mono" id="release-id" name="release_id" required maxlength="36" autocomplete="off" spellcheck="false" />
+        </label>
+        <button class="button secondary" type="submit">Find release</button>
+      </form>
+    </details>
   </div>
-  <div id="board-results"></div>
+  <p class="feedback" id="board-message" role="status"></p>
+  <div id="board-browse" hidden>
+    <div class="board-options">
+      <div class="board-results-bar">
+        <div id="board-states" role="group" aria-label="Run status"></div>
+        <p class="hint" id="board-summary" role="status"></p>
+      </div>
+      <div class="board-tools">
+        <RunComparison />
+        <Benchmark />
+      </div>
+    </div>
+    <div id="board-results"></div>
+  </div>
 </div>

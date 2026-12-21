@@ -10,6 +10,7 @@ export function parseRoute(hash: string): Route {
   if (hash === "#catalog") return { view: "catalog" };
   if (hash === "#publish") return { view: "publish" };
   if (hash === "#evaluations") return { view: "evaluations" };
+  if (hash === "#evaluations/new") return { view: "evaluations", id: "new" };
   if (hash === "#agents") return { view: "agents" };
   if (hash === "#run") return { view: "run" };
   if (hash === "#standings") return { view: "standings" };
@@ -33,7 +34,11 @@ export function parseRoute(hash: string): Route {
 const integer = new Intl.NumberFormat();
 const percentage = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const seconds = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
-const dateTime = new Intl.DateTimeFormat(undefined, {
+export const localDateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "long",
+});
+const utcDateTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "medium",
   timeZone: "UTC",
@@ -51,7 +56,7 @@ export function hitRate(value?: number | null, inputTokens?: number | null): str
 }
 
 export function timestamp(value?: string | null): string {
-  return value == null ? "Unavailable" : `${dateTime.format(new Date(value))} UTC`;
+  return value == null ? "Unavailable" : `${utcDateTime.format(new Date(value))} UTC`;
 }
 
 export function duration(ms: number | null): string {

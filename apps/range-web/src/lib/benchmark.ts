@@ -60,14 +60,14 @@ function showBenchmark(result: Benchmark) {
 }
 
 export function setupBenchmark(api: ReturnType<typeof createRangeClient>, read: Read) {
-  const section = element("benchmark");
+  const section = required("benchmark", HTMLDetailsElement);
   const submit = required("benchmark-submit", HTMLButtonElement);
   const reset = required("benchmark-clear", HTMLButtonElement);
-  const choices = new Map<HTMLInputElement, Standing>();
+  const choices = new Map<string, { input: HTMLInputElement; run: Standing }>();
   let pending: AbortController | undefined;
 
   function selected() {
-    return [...choices].flatMap(([input, run]) => (input.checked ? [run] : []));
+    return [...choices.values()].flatMap(({ input, run }) => (input.checked ? [run] : []));
   }
 
   function clearResult() {
@@ -82,13 +82,14 @@ export function setupBenchmark(api: ReturnType<typeof createRangeClient>, read: 
     clearResult();
     const runs = selected();
     const agent = runs[0];
-    for (const [input, run] of choices) {
+    for (const { input, run } of choices.values()) {
       input.disabled =
         !input.checked &&
         !!agent &&
         (run.agent_id !== agent.agent_id || runs.length >= selectionLimit);
     }
     submit.disabled = reset.disabled = !agent;
+    element("benchmark-count").textContent = agent ? ` · ${count(runs.length)} selected` : "";
     message(
       "benchmark-status",
       agent ? `${count(runs.length)} / ${selectionLimit} selected · ${agent.agent_name}` : "",
@@ -99,12 +100,13 @@ export function setupBenchmark(api: ReturnType<typeof createRangeClient>, read: 
     choices.clear();
     syncSelection();
     section.hidden = true;
+    section.open = false;
   }
 
   reset.addEventListener("click", () => {
-    for (const input of choices.keys()) input.checked = false;
+    for (const { input } of choices.values()) input.checked = false;
     syncSelection();
-    choices.keys().next().value?.focus();
+    section.querySelector("summary")?.focus();
   });
 
   async function score() {
@@ -125,7 +127,11 @@ export function setupBenchmark(api: ReturnType<typeof createRangeClient>, read: 
           }),
         controller.signal,
       );
-      if (pending !== controller || !result) return;
+      if (pending !== controller) return;
+      if (!result) {
+        syncSelection();
+        return;
+      }
       if (result.data) {
         if (
           result.data.agent_id !== first.agent_id ||
@@ -152,11 +158,16 @@ export function setupBenchmark(api: ReturnType<typeof createRangeClient>, read: 
   submit.addEventListener("click", () => void score());
 
   function choice(run: Standing) {
+    const existing = choices.get(run.run_id);
+    if (existing) return existing.input;
+    const runs = selected();
     const input = document.createElement("input");
+    input.disabled =
+      runs.length >= selectionLimit || (runs.length > 0 && runs[0]?.agent_id !== run.agent_id);
     input.type = "checkbox";
     input.setAttribute("aria-label", `Include run ${run.run_id} in benchmark`);
     input.addEventListener("change", syncSelection);
-    choices.set(input, run);
+    choices.set(run.run_id, { input, run });
     section.hidden = false;
     return input;
   }

@@ -15,6 +15,7 @@ describe("operator deep links", () => {
     expect(parseRoute(`#scoreboard/${id}`)).toEqual({ view: "scoreboard", id });
     expect(parseRoute("#evaluations")).toEqual({ view: "evaluations" });
     expect(parseRoute(`#evaluations/${id}`)).toEqual({ view: "evaluations", id });
+    expect(parseRoute("#evaluations/new")).toEqual({ view: "evaluations", id: "new" });
     expect(parseRoute("#publish")).toEqual({ view: "publish" });
     expect(parseRoute("#catalog")).toEqual({ view: "catalog" });
     expect(parseRoute("#agents")).toEqual({ view: "agents" });

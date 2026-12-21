@@ -23,13 +23,13 @@ type Exchange = { text: string; node: HTMLDivElement };
 type Tool = Exclude<Api["ChatTool"], "reply">;
 
 const sections = {
-  overview: ["Scoreboard", "Open Standings"],
+  overview: ["Scoreboard", "Open Evaluations"],
   evaluations: ["Evaluations", "List models"],
   catalog: ["Models & harnesses", "List harnesses"],
   publish: ["Releases", "Open Agents & keys"],
   agents: ["Agents & keys", "Open Releases"],
   run: ["Run detail", "Explain cache hits"],
-  standings: ["Standings", "Explain token usage"],
+  standings: ["Scoreboard", "Explain token usage"],
 } as const satisfies Record<ChatView, readonly [string, string]>;
 
 function chatView(view: View): ChatView {

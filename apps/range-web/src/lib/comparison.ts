@@ -1,32 +1,37 @@
-import type { components } from "@ainigma/range-client";
-
 import { element, message, required, routeLink } from "./dom.ts";
 import { count } from "./format.ts";
-import { runSummary, runTiming, runUsage, standingConfigurationColumns } from "./run-evidence.ts";
-
-type StandingsRun = components["schemas"]["Standing"];
+import { configurationField, runSummary, runTiming, runUsage } from "./run-evidence.ts";
+import {
+  assignmentLabel,
+  scoreboardGroups,
+  type ScoreboardRelease,
+  type ScoreboardRun,
+} from "./scoreboard.ts";
 
 function row(label: string, first: string | Node, second: string | Node) {
   const result = document.createElement("tr");
   const heading = document.createElement("th");
   heading.scope = "row";
   heading.textContent = label;
+  if (typeof first === "string" && typeof second === "string" && first !== second) {
+    result.dataset["difference"] = "true";
+    heading.setAttribute("aria-label", `${label}, values differ`);
+  }
   result.append(heading);
   result.insertCell().append(first);
   result.insertCell().append(second);
   return result;
 }
 
-export function setupComparison(authorized: (release: string) => boolean) {
+export function setupComparison() {
   const first = required("compare-first", HTMLSelectElement);
   const second = required("compare-second", HTMLSelectElement);
   const reset = required("clear-comparison", HTMLButtonElement);
-  const section = element("run-comparison");
+  const section = required("run-comparison", HTMLDetailsElement);
   const table = element("comparison-table");
   const rows = element("comparison-rows");
-  const ranked = new Map<string, StandingsRun>();
-  let release: string | undefined;
-  const prompt = "Choose two ranked runs for the same task.";
+  const ranked = new Map<string, { run: ScoreboardRun; assignment: string }>();
+  const prompt = "Choose two ranked runs for the same assignment.";
 
   function clearSelection() {
     first.value = "";
@@ -41,25 +46,21 @@ export function setupComparison(authorized: (release: string) => boolean) {
   }
 
   function clear() {
-    release = undefined;
     ranked.clear();
     first.replaceChildren();
     second.replaceChildren();
     clearSelection();
+    section.open = false;
     section.hidden = true;
   }
 
   function compare() {
-    if (!release || !authorized(release)) {
-      clear();
-      return;
-    }
-    const left = ranked.get(first.value);
-    const right = ranked.get(second.value);
+    const left = ranked.get(first.value)?.run;
+    const right = ranked.get(second.value)?.run;
     for (const select of [first, second]) {
       const peer = select === first ? right : left;
       for (const option of select.options) {
-        const candidate = ranked.get(option.value);
+        const candidate = ranked.get(option.value)?.run;
         option.disabled =
           peer !== undefined &&
           candidate !== undefined &&
@@ -74,9 +75,8 @@ export function setupComparison(authorized: (release: string) => boolean) {
       return;
     }
     rows.replaceChildren(
-      ...standingConfigurationColumns.map(([label, value]) =>
-        row(label, value(left), value(right)),
-      ),
+      row("Model", configurationField(left, "model"), configurationField(right, "model")),
+      row("Harness", configurationField(left, "harness"), configurationField(right, "harness")),
       row(
         "Run ID",
         routeLink(`#run/${left.run_id}`, left.run_id),
@@ -88,41 +88,39 @@ export function setupComparison(authorized: (release: string) => boolean) {
       ),
     );
     table.hidden = false;
-    message("comparison-status", `Comparison for task ${left.task_id}.`);
+    message(
+      "comparison-status",
+      `${ranked.get(left.run_id)?.assignment}. Highlighted measurements have different displayed values.`,
+    );
   }
 
   first.addEventListener("change", compare);
   second.addEventListener("change", compare);
   reset.addEventListener("click", () => {
-    if (!release || !authorized(release)) {
-      clear();
-      return;
-    }
     clearSelection();
     first.focus();
   });
 
-  function show(runs: readonly StandingsRun[], releaseId: string) {
-    clear();
-    if (!authorized(releaseId)) return;
-    const tasks = Map.groupBy(runs, (run) => run.task_id);
+  function show(release: ScoreboardRelease, standings: readonly ScoreboardRun[]) {
     const options = document.createDocumentFragment();
     options.append(new Option("Select a run", ""));
-    for (const [taskId, taskRuns] of tasks) {
-      if (taskRuns.length < 2) continue;
+    for (const { task, runs } of scoreboardGroups(release, standings)) {
+      if (runs.length < 2) continue;
       const group = document.createElement("optgroup");
-      group.label = `Task ${taskId}`;
-      for (const run of taskRuns) {
-        ranked.set(run.run_id, run);
-        const label = [`Rank ${count(run.rank)}`];
-        if (run.configuration) label.push(run.configuration.model, run.configuration.harness);
-        label.push(run.run_id);
+      group.label = assignmentLabel(task);
+      for (const run of runs) {
+        ranked.set(run.run_id, { run, assignment: group.label });
+        const label = [
+          `Rank ${count(run.rank)}`,
+          configurationField(run, "model"),
+          configurationField(run, "harness"),
+          run.run_id.slice(0, 8),
+        ];
         group.append(new Option(label.join(" · "), run.run_id));
       }
       options.append(group);
     }
-    if (ranked.size < 2) return;
-    release = releaseId;
+    if (!ranked.size) return;
     first.append(options.cloneNode(true));
     second.append(options);
     clearSelection();

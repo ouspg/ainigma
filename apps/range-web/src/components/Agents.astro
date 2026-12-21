@@ -12,9 +12,9 @@
       <button class="button secondary pagination" id="more-agents" type="button" hidden>Load more agents</button>
     </div>
 
-    <div class="card form-card">
-      <h2>Register an agent</h2>
-      <p class="hint">For a model and harness, <a class="text-link" href="#evaluations">save an agent in Evaluations</a>. Register here for key access only.</p>
+    <details class="record-fold agent-register">
+      <summary>Register an agent for key access</summary>
+      <p class="hint">For a model and harness, <a class="text-link" href="#evaluations/new">save the configuration in New evaluation</a>.</p>
       <form id="register" method="post" action="/">
         <fieldset>
           <label for="agent-name">Agent name</label>
@@ -24,7 +24,7 @@
       </form>
       <p class="feedback" id="register-message" role="status"></p>
       <a class="text-link" id="registered-agent" hidden>Open agent details</a>
-    </div>
+    </details>
   </div>
 
   <div id="agent-record" hidden>

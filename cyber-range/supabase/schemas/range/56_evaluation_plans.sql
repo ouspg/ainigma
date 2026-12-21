@@ -283,7 +283,7 @@ begin atomic
   ));
 end;
 
--- Rate sources are bundled at build time and pinned to the original plan.
+-- Server-supplied rate sources are pinned to the original plan.
 -- Only a unique official endpoint and model match is eligible for pricing.
 create function private.range_price_terms(p_owner uuid, p_card jsonb, p_config jsonb)
 returns jsonb language plpgsql stable strict set search_path = ''
@@ -292,11 +292,13 @@ declare
   v_provider text := p_config->>'provider';
   v_source jsonb;
 begin
-  if v_provider like 'compatible-_%' and exists (
-    select from private.range_compatible_endpoints
-    where user_id = p_owner and 'compatible-' || profile = v_provider and revision is not null
-      and rtrim(base_url,'/') = 'https://openrouter.ai/api/v1'
-  ) then v_provider := 'openrouter';
+  if v_provider like 'compatible-_%' then
+    -- Older bundled cards only supported OpenRouter.
+    select coalesce(p_card->'providers', '{"https://openrouter.ai/api/v1":"openrouter"}'::jsonb)
+      ->>rtrim(base_url,'/') into v_provider
+    from private.range_compatible_endpoints
+    where user_id = p_owner and 'compatible-' || profile = v_provider and revision is not null;
+    if v_provider is null then return null; end if;
   elsif v_provider is distinct from 'chatgpt' then return null; end if;
   select case when count(*) = 1 then jsonb_agg(s.value || jsonb_build_object('models',jsonb_build_array(m.value)))->0 end
     into v_source from jsonb_array_elements(p_card->'sources') s

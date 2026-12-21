@@ -772,44 +772,39 @@ async fn create_evaluation(
     Input(JsonObject(input)): Input<JsonObject<EvaluationRequest>>,
 ) -> Result<Json<EvaluationId>, Error> {
     input.validate()?;
-    let rejection = match catalog(State(app.clone()), Operator(token.clone())).await {
-        Ok(Json(catalog)) if input.configurations.iter().all(|c| catalog.supports(c)) => None,
-        Ok(_) => Some(Error::Conflict),
-        Err(Error::Unavailable) => Some(Error::Unavailable),
+    let reason = match catalog(State(app.clone()), Operator(token.clone())).await {
+        Ok(Json(catalog)) if input.configurations.iter().all(|c| catalog.supports(c)) => {
+            // Only the server supplies prices. The request fingerprint excludes
+            // them so retries keep the original snapshot across rate changes.
+            let profiles = catalog.profiles.as_deref().unwrap_or_default();
+            let card = app.pricing.card(&input.configurations, profiles).await;
+            let mut plan = serde_json::to_value(input).map_err(|_| Error::Internal)?;
+            plan["rate_card"] = card;
+            return call(
+                &app.db,
+                "select private.range_evaluation_create($1,$2)",
+                &token,
+                plan,
+            )
+            .await;
+        }
+        Ok(_) => Error::Conflict,
+        Err(Error::Unavailable) => Error::Unavailable,
         Err(error) => return Err(error),
     };
-    if let Some(reason) = rejection {
-        // A successful first response may have been lost. Only return an existing
-        // authorized plan with the exact request fingerprint, never enqueue here.
-        return match call(
-            &app.db,
-            "select private.range_evaluation_replay($1,$2)",
-            &token,
-            input,
-        )
-        .await
-        {
-            Err(Error::NotFound) => Err(reason),
-            result => result,
-        };
-    }
-    call(
+    // A successful first response may have been lost. Only return an existing
+    // authorized plan with the exact request fingerprint, never enqueue here.
+    match call(
         &app.db,
-        "select private.range_evaluation_create($1,$2)",
+        "select private.range_evaluation_replay($1,$2)",
         &token,
-        {
-            // Only the server supplies the immutable rate card. The database excludes it
-            // from the request fingerprint so retries span rate-card changes.
-            let card: RateCard = serde_json::from_str(include_str!(
-                "../../../apps/range-web/src/lib/pricing/rate-card.json"
-            ))
-            .map_err(|_| Error::Internal)?;
-            let mut plan = serde_json::to_value(input).map_err(|_| Error::Internal)?;
-            plan["rate_card"] = json!(card);
-            plan
-        },
+        input,
     )
     .await
+    {
+        Err(Error::NotFound) => Err(reason),
+        result => result,
+    }
 }
 
 #[utoipa::path(get, path = "/v1/evaluations", params(("after" = Option<Uuid>, Query), ("operator_id" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = EvaluationList), Error))]

@@ -274,7 +274,7 @@ Distinguish field availability from attempt coverage. Disclose gaps; preserve su
 
 ### 8.5 Token pricing
 
-Optional version-controlled rate cards. Operators pin approved revision and digest per run/benchmark. Preserve source and rates. Ignore provider quotes. Estimates never affect scores, ranks, eligibility or coverage.
+At evaluation creation the API looks up base text rates from [models.dev v2](https://github.com/anomalyco/models.dev#experimental-v2) for supported official endpoints. It sends only a public provider ID. ChatGPT uses equivalent OpenAI API prices. Self-hosted URLs have no inferred price. The plan pins the matching model, source, digest, retrieval time and rates. Estimates never affect scores or rank.
 
 Use one fully covered source: final direct report or settled proxy. Match exact provider, model and tariff. Multiply disjoint categories by rates per model including failures, retries and shared work. Sum once in exact decimal arithmetic. Show breakdown and **estimated token price** (API-equivalent for subscriptions).
 
@@ -289,9 +289,9 @@ Use one fully covered source: final direct report or settled proxy. Match exact 
 
 The total is `(1400 × 2 + 500 × 0.20 + 100 × 2.50 + 400 × 8) / 1,000,000 = $0.00635`. A known zero count needs no rate. A combined count suffices for categories with equal rates. Missing required counts, unmatched models or unresolved tiers and cache lifetimes make the total unavailable. Explain the gap.
 
-**Optional later import, independent of proxy:** bounded background checks of approved sources, e.g. daily. Prefer machine-readable prices or official [OpenAI](https://developers.openai.com/api/docs/pricing.md) and [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing.md) tables. [OpenRouter rates](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties) only for its routes.
+The API caches each provider in memory for seven days. A failed refresh retains the last valid provider data and can retry after five minutes. Bundled rates cover some models when a live match is unavailable. Each lookup has a two-second total budget. Pricing is optional and historical plans retain their original terms.
 
-Validate units, currency, model mappings and tiers. Record URL, digest, retrieval time and known effective date. Deduplicate, preserve overrides and review before activation. On failure mark stale and retain last approval. Preserve historical estimates. Compare only under one revision, labeling common-card recalculations separately.
+Base estimates use ordinary text rates and the short cache-write tariff where present. They exclude peak, regional, long-context and special pricing. Use these estimates for comparisons.
 
 ## 9. Operations and configuration
 
@@ -361,4 +361,4 @@ Each milestone comprises production increments. Extend affected configuration, d
 1. **One local evaluation.** [Start clean](test-plan.md#first-complete-evaluation). Prove MFA, role isolation, enrollment, test-only catalog publication, leased build, readiness, authorized access, submission, telemetry, replay, expiry and cleanup with production runner and workers.
 2. **Operator workflows and direct trials.** Extend the [console](platform-ui.md) and [runner](agent-harness.md) journey. Compare two harnesses at fixed model, then two models at fixed harness. Account for all trials including failures.
 3. **Full release.** Use independent test-only catalogs for concurrent targets/releases, recovery, holdout visibility, teaching compatibility, TOML/container contracts and [reporting](benchmark.md#5-acceptance) with complete, partial and missing usage. Publish real challenges separately.
-4. **Independent additions.** Manual pricing, then separate rate refresh if useful. Consider proxy only post-MVP if direct measurements cannot provide required assurance. Verify each addition end to end and ordinary evaluations without it.
+4. **Independent additions.** Extend pricing coverage as needed. Consider proxy only post-MVP if direct measurements cannot provide required assurance. Verify each addition end to end and ordinary evaluations without it.

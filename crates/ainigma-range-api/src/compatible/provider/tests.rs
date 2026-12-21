@@ -248,6 +248,7 @@ async fn inference_rejects_bad_results_and_escaped_key_echoes_without_inventing_
         json!({"choices":[{"message":{"content":"unfinished"},"finish_reason":"length"}]}),
         json!({"choices":choices,"usage":{"prompt_tokens":9007199254740992_u64}}),
         json!({"choices":choices,"usage":{"prompt_tokens":1,"prompt_tokens_details":{"cached_tokens":2}}}),
+        json!({"choices":choices,"usage":{"prompt_tokens":2,"prompt_tokens_details":{"cached_tokens":1,"cache_write_tokens":2}}}),
         json!({"choices":choices,"usage":{"completion_tokens":2,"completion_tokens_details":{"reasoning_tokens":3}}}),
     ] {
         assert!(matches!(
@@ -447,7 +448,8 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
             },
             "finish_reason":"tool_calls"
         }],
-        "usage":{"prompt_tokens":5,"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}
+        "usage":{"prompt_tokens":5,"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2},
+            "prompt_tokens_details":{"cached_tokens":2,"cache_write_tokens":3}}
     });
     let completion = fixture
         .reply(
@@ -471,6 +473,8 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
         Some("Considering the next path.")
     );
     assert_eq!(completion.input_tokens, Some(5));
+    assert_eq!(completion.cache_read_tokens, Some(2));
+    assert_eq!(completion.cache_write_tokens, Some(3));
     assert_eq!(completion.output_tokens, Some(3));
     assert_eq!(completion.reasoning_tokens, Some(2));
     let calls = completion.tool_calls.unwrap();

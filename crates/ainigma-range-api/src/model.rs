@@ -16,6 +16,7 @@ use crate::tool_calling::valid_tool_name;
 mod http_exchange;
 #[path = "../../range-http-trace.rs"]
 mod http_trace_policy;
+pub mod pricing;
 use http_exchange::HttpExchange;
 
 // Utoipa requires the same limit as a numeric literal in schema attributes.
@@ -1350,7 +1351,7 @@ pub struct Run {
     pub solved_at: Option<OffsetDateTime>,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ModelRates {
     model: String,

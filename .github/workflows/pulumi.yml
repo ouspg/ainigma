@@ -27,8 +27,8 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: voidzero-dev/setup-vp@v1.21.1
+      - uses: actions/checkout@v7
+      - uses: voidzero-dev/setup-vp@v1.23.1
         with:
           node-version: "24"
           cache: true

@@ -137,6 +137,9 @@ def fetch(sha):
         "http.followRedirects=false",
         "-c",
         "fetch.fsckObjects=true",
+        # Keep Git maintenance inside the deployment lock and fetch timeout.
+        "-c",
+        "gc.autoDetach=false",
     )
     ref = f"refs/heads/{PLATFORM_BRANCH}"
     run(*git, "fetch", "--no-tags", REMOTE, f"{ref}:{ref}", env=env, timeout=300)

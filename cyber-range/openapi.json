@@ -3106,7 +3106,7 @@
     },
     "/v1/evaluations/policy": {
       "get": {
-        "summary": "Current admission limits and configured runner capacity for evaluation plans.",
+        "summary": "Effective admission, worker capacity and execution limits for evaluation plans.",
         "operationId": "evaluation_policy",
         "responses": {
           "200": {
@@ -8672,6 +8672,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "runner_limits": {
+            "$ref": "#/components/schemas/RunnerLimits"
+          },
           "started_at": {
             "type": "string",
             "format": "date-time"
@@ -9914,12 +9917,37 @@
           "max_timeout_seconds",
           "max_trials",
           "max_active_runs",
+          "max_agent_mutations_per_minute",
+          "provisioning_timeout_seconds",
+          "max_absolute_lifetime_seconds",
+          "global_resource_limit",
+          "max_concurrent_provisioning",
+          "runner_lease_seconds",
+          "execution",
           "runner_slots"
         ],
         "properties": {
+          "execution": {
+            "$ref": "#/components/schemas/ExecutionPolicy",
+            "readOnly": true
+          },
+          "global_resource_limit": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_absolute_lifetime_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit",
+            "description": "Maximum lifetime from sandbox allocation, further limited by the trial deadline."
+          },
           "max_active_runs": {
             "$ref": "#/components/schemas/PolicyLimit",
             "description": "Per-agent capacity shared by ordinary runs and evaluation trials."
+          },
+          "max_agent_mutations_per_minute": {
+            "$ref": "#/components/schemas/PolicyLimit",
+            "description": "State changes per agent key in a rolling minute, excluding admissions and inference."
+          },
+          "max_concurrent_provisioning": {
+            "$ref": "#/components/schemas/PolicyLimit"
           },
           "max_configurations": {
             "$ref": "#/components/schemas/PolicyLimit"
@@ -9939,6 +9967,14 @@
           },
           "max_trials": {
             "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "provisioning_timeout_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit",
+            "description": "From the start of provisioning, excluding the artifact queue."
+          },
+          "runner_lease_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit",
+            "description": "Each successful renewal starts a new lease period."
           },
           "runner_slots": {
             "$ref": "#/components/schemas/PolicyLimit",
@@ -10131,6 +10167,12 @@
             "type": ["string", "null"],
             "format": "uuid"
           },
+          "runner_limits": {
+            "$ref": "#/components/schemas/RunnerLimits"
+          },
+          "sandbox_limits": {
+            "$ref": "#/components/schemas/SandboxLimits"
+          },
           "status": {
             "$ref": "#/components/schemas/TrialStatus"
           },
@@ -10145,6 +10187,183 @@
             "$ref": "#/components/schemas/TelemetryWarning",
             "description": "A recent telemetry or stream write failed while this trial was running.",
             "readOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExecutionPolicy": {
+        "type": "object",
+        "description": "Each field is mandatory. Workers consume only the settings they enforce.",
+        "required": [
+          "artifact_build_seconds",
+          "runner_proxy_start_seconds",
+          "runner_command_seconds",
+          "sandbox_ready_seconds",
+          "sandbox_probe_ms",
+          "sandbox_command_seconds",
+          "sandbox_image_seconds",
+          "sandbox_cpus",
+          "sandbox_memory_mib",
+          "sandbox_tmp_mib",
+          "sandbox_run_mib",
+          "sandbox_pids",
+          "sandbox_nofile",
+          "range_request_seconds",
+          "range_handler_seconds",
+          "range_provider_handler_seconds",
+          "provider_connect_seconds",
+          "chatgpt_models_seconds",
+          "target_gateway_ms",
+          "acp_message_bytes",
+          "acp_session_bytes",
+          "acp_session_lines",
+          "container_memory_mib",
+          "container_tmp_mib",
+          "container_pids",
+          "container_cpus",
+          "telemetry_batch_attempts",
+          "chatgpt_turn_seconds",
+          "compatible_request_seconds",
+          "http_tool_seconds",
+          "shell_tool_seconds",
+          "max_inference_attempts",
+          "telemetry_batch_seconds",
+          "telemetry_recovery_seconds",
+          "max_pending_trace_bytes",
+          "max_pending_trace_events",
+          "single_decision_runner_seconds",
+          "single_decision_host_seconds",
+          "single_decision_session_seconds",
+          "single_decision_http_seconds",
+          "single_decision_max_requests",
+          "forwarder_http_seconds"
+        ],
+        "properties": {
+          "acp_message_bytes": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "acp_session_bytes": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "acp_session_lines": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "artifact_build_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "chatgpt_models_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "chatgpt_turn_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "compatible_request_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "container_cpus": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "container_memory_mib": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "container_pids": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "container_tmp_mib": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "forwarder_http_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "http_tool_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_inference_attempts": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_pending_trace_bytes": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "max_pending_trace_events": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "provider_connect_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "range_handler_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "range_provider_handler_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "range_request_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "runner_command_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "runner_proxy_start_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_command_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_cpus": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_image_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_memory_mib": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_nofile": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_pids": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_probe_ms": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_ready_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_run_mib": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_tmp_mib": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "shell_tool_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "single_decision_host_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "single_decision_http_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "single_decision_max_requests": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "single_decision_runner_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "single_decision_session_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "target_gateway_ms": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "telemetry_batch_attempts": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "telemetry_batch_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "telemetry_recovery_seconds": {
+            "$ref": "#/components/schemas/PolicyLimit"
           }
         },
         "additionalProperties": false
@@ -10878,6 +11097,12 @@
             "format": "int32",
             "minimum": 0
           },
+          "runner_limits": {
+            "$ref": "#/components/schemas/RunnerLimits"
+          },
+          "sandbox_limits": {
+            "$ref": "#/components/schemas/SandboxLimits"
+          },
           "version": {
             "type": "string"
           }
@@ -11479,6 +11704,38 @@
         },
         "additionalProperties": false
       },
+      "RunnerLimits": {
+        "type": "object",
+        "description": "Optional per-container ceilings for the evaluation harness and proxy.",
+        "properties": {
+          "cpu_percent": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1
+          },
+          "memory_mib": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 6
+          },
+          "pids": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1
+          },
+          "tmp_mib": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "minProperties": 1
+      },
       "RunnerReleased": {
         "type": "object",
         "required": ["released"],
@@ -11488,6 +11745,26 @@
           }
         },
         "additionalProperties": false
+      },
+      "SandboxLimits": {
+        "type": "object",
+        "description": "Optional ceilings for the task instance, shared with teaching.",
+        "properties": {
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 16,
+            "minimum": 1
+          },
+          "memory_mib": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 65536,
+            "minimum": 64
+          }
+        },
+        "additionalProperties": false,
+        "minProperties": 1
       },
       "SaveAgentRunner": {
         "type": "object",
@@ -12315,6 +12592,12 @@
             "type": ["integer", "null"],
             "format": "int32",
             "minimum": 0
+          },
+          "runner_limits": {
+            "$ref": "#/components/schemas/RunnerLimits"
+          },
+          "sandbox_limits": {
+            "$ref": "#/components/schemas/SandboxLimits"
           },
           "task_id": {
             "type": "string",

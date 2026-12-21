@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import type { HarnessRunContext } from "../adapter.ts";
+import { executionPolicy } from "../execution-policy.ts";
 import type { StreamFields } from "../trace.ts";
 import { createCustomHarnessAdapter, defaultCustomHarnessLauncher } from "./custom.ts";
 
@@ -371,15 +372,14 @@ describe("custom harness adapter trace", () => {
       "\n",
     );
     try {
-      await expect(prepared.run(brief, AbortSignal.timeout(15_000))).rejects.toThrow(
-        "Model inference failed: Range API rejected request (unavailable)",
-      );
-      expect(calls).toBe(10);
+      const failure = `Model inference failed: Range API rejected request (unavailable) (after ${executionPolicy.max_inference_attempts} attempts)`;
+      await expect(prepared.run(brief, AbortSignal.timeout(15_000))).rejects.toThrow(failure);
+      expect(calls).toBe(executionPolicy.max_inference_attempts);
       expect(streams.at(-1)).toMatchObject({
         kind: "iteration_end",
         iteration: 1,
         outcome: "error",
-        text: "Model inference failed: Range API rejected request (unavailable)",
+        text: failure,
       });
     } finally {
       await prepared.dispose?.();

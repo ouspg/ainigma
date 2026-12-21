@@ -5,12 +5,14 @@ export type Route =
 export type View = Route["view"];
 
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const evaluationLimitsRoute = "#evaluations/new/limits";
 
 export function parseRoute(hash: string): Route {
   if (hash === "#catalog") return { view: "catalog" };
   if (hash === "#publish") return { view: "publish" };
   if (hash === "#evaluations") return { view: "evaluations" };
-  if (hash === "#evaluations/new") return { view: "evaluations", id: "new" };
+  if (hash === "#evaluations/new" || hash === evaluationLimitsRoute)
+    return { view: "evaluations", id: "new" };
   if (hash === "#agents") return { view: "agents" };
   if (hash === "#run") return { view: "run" };
   if (hash === "#standings") return { view: "standings" };

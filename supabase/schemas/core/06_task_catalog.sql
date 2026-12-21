@@ -147,6 +147,7 @@ create table private.track_release_tasks (
   task_key private.task_key not null,
   created_at timestamptz not null default clock_timestamp(),
   service jsonb,
+  sandbox_limits jsonb,
   primary key (track_release_id, task_definition_id),
   constraint track_release_tasks_release_fkey foreign key (
     track_release_id,
@@ -472,7 +473,7 @@ begin
     order by value->>'task_key'
   loop
     if not private.jsonb_matches_object_shape(v_item,
-      '{"task_key":"string","task_version":"string"}', '{"service":"object"}') then
+      '{"task_key":"string","task_version":"string"}', '{"service":"object","sandbox_limits":"object"}') then
       raise sqlstate 'PT400' using message = 'invalid_release_task_publication';
     end if;
 
@@ -518,7 +519,8 @@ begin
       task_definition_id,
       task_version_id,
       task_key,
-      service
+      service,
+      sandbox_limits
     )
     values (
       p_track_release_id,
@@ -526,7 +528,8 @@ begin
       v_definition_id,
       v_version_id,
       v_task_key,
-      v_item->'service'
+      v_item->'service',
+      v_item->'sandbox_limits'
     )
     on conflict (track_release_id, task_key) do nothing;
 
@@ -539,6 +542,7 @@ begin
         and release_task.task_key = v_task_key
         and release_task.task_version_id = v_version_id
         and release_task.service is not distinct from v_item->'service'
+        and release_task.sandbox_limits is not distinct from v_item->'sandbox_limits'
     ) then
       raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
     end if;
@@ -598,22 +602,28 @@ returns trigger
 language plpgsql
 set search_path = ''
 as $function$
+declare
+  v_instance boolean;
 begin
-  if new.service is not null and (not private.valid_task_service(new.service) or not exists (
-    select 1 from private.task_versions where id = new.task_version_id and backend = 'instance'
-  )) then
+  if new.service is not null or new.sandbox_limits is not null then
+    select backend = 'instance' into v_instance from private.task_versions where id = new.task_version_id;
+  end if;
+  if new.service is not null and (v_instance is not true or not private.valid_task_service(new.service)) then
     raise sqlstate 'PT400' using message = 'invalid_task_service';
+  end if;
+  if new.sandbox_limits is not null and (v_instance is not true or not private.valid_task_sandbox_limits(new.sandbox_limits)) then
+    raise sqlstate 'PT400' using message = 'invalid_task_sandbox_limits';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
     'task-contract:' || new.task_definition_id::text, 0
   ));
-  -- The first publication pins the service for this version, including
+  -- The first publication pins instance settings for this version, including
   -- legacy absence. A publisher may omit the optional content digest.
   if exists (
     select 1 from private.track_release_tasks as mapping
     where mapping.task_definition_id = new.task_definition_id
       and mapping.task_version_id = new.task_version_id
-      and mapping.service is distinct from new.service
+      and (mapping.service, mapping.sandbox_limits) is distinct from (new.service, new.sandbox_limits)
   ) then
     raise sqlstate 'PT409' using message = 'release_task_mapping_conflict';
   end if;

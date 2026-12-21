@@ -17,7 +17,10 @@ const compiler = new Ajv2020({
 });
 addFormats(compiler);
 compiler.addSchema({ components: document.components }, "range");
-const schemas = {};
+const schemas = {
+  checkRunnerLimits: "range#/components/schemas/RunnerLimits",
+  checkSandboxLimits: "range#/components/schemas/SandboxLimits",
+};
 const validators = [];
 for (const [path, methods] of Object.entries(document.paths)) {
   for (const [method, operation] of Object.entries(methods)) {

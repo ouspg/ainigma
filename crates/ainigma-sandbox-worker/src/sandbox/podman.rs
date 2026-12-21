@@ -12,6 +12,7 @@ use super::{
     spec_label, wait_for_loopback_service,
 };
 use crate::image::{validate_local_image_id, validate_oci_reference};
+use crate::sandbox::POLICY;
 use crate::{
     ImageRef, InstanceId, IsolationProfile, Result, SandboxRuntime, SandboxSpec, WorkerError,
 };
@@ -22,8 +23,6 @@ use std::time::Duration;
 
 const INSTANCE_LABEL: &str = "io.ainigma.sandbox.instance";
 const PROFILE_LABEL: &str = "io.ainigma.sandbox.profile";
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
-const IMAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const USER_NAMESPACE_SIZE: u32 = 65_536;
 // Rootless Podman takes intermediate IDs. ID 0 is the worker itself and
 // ID 1 is its first subordinate ID, regardless of the host's /etc/subuid.
@@ -123,7 +122,7 @@ impl SandboxBackend for PodmanBackend {
                 "--format",
                 "json",
             ],
-            COMMAND_TIMEOUT,
+            POLICY.command,
         )?
         .success("container ls")?;
         let entries: Vec<ListContainer> = serde_json::from_str(&output)
@@ -177,13 +176,13 @@ impl SandboxInstance for PodmanInstance {
                     "container {name} became running during provisioning"
                 )));
             }
-            command(&["rm", &name], COMMAND_TIMEOUT)?.success("rm")?;
+            command(&["rm", &name], POLICY.command)?.success("rm")?;
         }
         ensure_network(self)?;
         let args = create_arguments(&self.scope, spec, &image)?;
-        command_owned(&args, COMMAND_TIMEOUT)?.success("create")?;
+        command_owned(&args, POLICY.command)?.success("create")?;
         spec.isolation.remaining()?;
-        command(&["start", &name], COMMAND_TIMEOUT)?.success("start")?;
+        command(&["start", &name], POLICY.command)?.success("start")?;
         self.reconnect(spec)
     }
 
@@ -200,9 +199,9 @@ impl SandboxInstance for PodmanInstance {
         if !container.state.running {
             return Ok(());
         }
-        let graceful = command(&["stop", "--time", "5", &name], COMMAND_TIMEOUT)?;
+        let graceful = command(&["stop", "--time", "5", &name], POLICY.command)?;
         if graceful.code != 0 {
-            command(&["kill", &name], COMMAND_TIMEOUT)?.success("kill")?;
+            command(&["kill", &name], POLICY.command)?.success("kill")?;
         }
         if inspect_owned_container(self)?.is_some_and(|container| container.state.running) {
             return Err(podman_error(format!(
@@ -220,7 +219,7 @@ impl SandboxInstance for PodmanInstance {
                     "refusing to remove running container {name}"
                 )));
             }
-            command(&["rm", &name], COMMAND_TIMEOUT)?.success("rm")?;
+            command(&["rm", &name], POLICY.command)?.success("rm")?;
         }
         remove_owned_network(self)
     }
@@ -261,11 +260,11 @@ fn prepare_image(image: &ImageRef) -> Result<String> {
     match image {
         ImageRef::Oci(reference) => {
             validate_oci_reference(reference)?;
-            let exists = command(&["image", "exists", reference], COMMAND_TIMEOUT)?;
+            let exists = command(&["image", "exists", reference], POLICY.command)?;
             match exists.code {
                 0 => {}
                 1 => {
-                    command(&["pull", "--quiet", reference], IMAGE_TIMEOUT)?.success("pull")?;
+                    command(&["pull", "--quiet", reference], POLICY.image)?.success("pull")?;
                 }
                 _ => return Err(podman_error(exists.stderr.trim().to_owned())),
             }
@@ -273,7 +272,7 @@ fn prepare_image(image: &ImageRef) -> Result<String> {
         }
         ImageRef::Local(reference) => {
             validate_local_image_id(reference)?;
-            let exists = command(&["image", "exists", reference], COMMAND_TIMEOUT)?;
+            let exists = command(&["image", "exists", reference], POLICY.command)?;
             match exists.code {
                 0 => Ok(reference.clone()),
                 1 => Err(podman_error(format!(
@@ -293,7 +292,7 @@ fn load_archive(path: &Path) -> Result<String> {
     let path = path
         .to_str()
         .ok_or_else(|| WorkerError::InvalidSpec("image archive path is not UTF-8".into()))?;
-    let output = command(&["load", "--input", path], IMAGE_TIMEOUT)?.success("load")?;
+    let output = command(&["load", "--input", path], POLICY.image)?.success("load")?;
     let mut loaded = output.lines().filter_map(|line| {
         ["Loaded image: ", "Loaded image(s): ", "Loaded image ID: "]
             .into_iter()
@@ -311,7 +310,7 @@ fn load_archive(path: &Path) -> Result<String> {
     }
     let inspect = command(
         &["image", "inspect", "--format", "{{.ID}}", reference],
-        COMMAND_TIMEOUT,
+        POLICY.command,
     )?
     .success("image inspect")?;
     loaded_image_id(&inspect).map(str::to_owned)
@@ -355,8 +354,14 @@ fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Res
         "--cap-drop=ALL".into(),
         "--read-only".into(),
         "--read-only-tmpfs=false".into(),
-        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777".into(),
-        "--tmpfs=/run:rw,noexec,nosuid,nodev,size=16m,mode=0755".into(),
+        format!(
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={}m,mode=1777",
+            POLICY.tmp_mib
+        ),
+        format!(
+            "--tmpfs=/run:rw,noexec,nosuid,nodev,size={}m,mode=0755",
+            POLICY.run_mib
+        ),
         "--ipc=private".into(),
         "--pid=private".into(),
         "--uts=private".into(),
@@ -369,8 +374,8 @@ fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Res
         cpus,
         // RLIMIT_NPROC would count unrelated processes owned by the rootless host UID.
         // The container cgroup provides the intended per-sandbox task bound.
-        "--pids-limit=128".into(),
-        "--ulimit=nofile=256:256".into(),
+        format!("--pids-limit={}", POLICY.pids),
+        format!("--ulimit=nofile={0}:{0}", POLICY.nofile),
         "--ulimit=core=0:0".into(),
         "--stop-timeout=5".into(),
         "--network".into(),
@@ -423,7 +428,7 @@ fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Res
 fn ensure_network(instance: &PodmanInstance) -> Result<()> {
     let instance_id = &instance.instance_id;
     let name = instance.scope.network_name(instance_id);
-    let exists = command(&["network", "exists", &name], COMMAND_TIMEOUT)?;
+    let exists = command(&["network", "exists", &name], POLICY.command)?;
     match exists.code {
         0 => validate_owned_network(instance),
         1 => {
@@ -441,7 +446,7 @@ fn ensure_network(instance: &PodmanInstance) -> Result<()> {
                     &format!("{INSTANCE_LABEL}={instance_id}"),
                     &name,
                 ],
-                COMMAND_TIMEOUT,
+                POLICY.command,
             )?
             .success("network create")?;
             validate_owned_network(instance)
@@ -454,7 +459,7 @@ fn validate_owned_network(instance: &PodmanInstance) -> Result<()> {
     let instance_id = &instance.instance_id;
     let name = instance.scope.network_name(instance_id);
     let text =
-        command(&["network", "inspect", &name], COMMAND_TIMEOUT)?.success("network inspect")?;
+        command(&["network", "inspect", &name], POLICY.command)?.success("network inspect")?;
     let entries: Vec<NetworkInspect> = serde_json::from_str(&text)
         .map_err(|error| podman_error(format!("network inspect response: {error}")))?;
     let network = entries
@@ -476,12 +481,12 @@ fn validate_owned_network(instance: &PodmanInstance) -> Result<()> {
 
 fn remove_owned_network(instance: &PodmanInstance) -> Result<()> {
     let name = instance.scope.network_name(&instance.instance_id);
-    let exists = command(&["network", "exists", &name], COMMAND_TIMEOUT)?;
+    let exists = command(&["network", "exists", &name], POLICY.command)?;
     match exists.code {
         1 => Ok(()),
         0 => {
             validate_owned_network(instance)?;
-            command(&["network", "rm", &name], COMMAND_TIMEOUT)?.success("network rm")?;
+            command(&["network", "rm", &name], POLICY.command)?.success("network rm")?;
             Ok(())
         }
         _ => Err(podman_error(exists.stderr.trim().to_owned())),
@@ -491,14 +496,14 @@ fn remove_owned_network(instance: &PodmanInstance) -> Result<()> {
 fn inspect_owned_container(instance: &PodmanInstance) -> Result<Option<ContainerInspect>> {
     let instance_id = &instance.instance_id;
     let name = instance.scope.container_name(instance_id);
-    let exists = command(&["container", "exists", &name], COMMAND_TIMEOUT)?;
+    let exists = command(&["container", "exists", &name], POLICY.command)?;
     match exists.code {
         1 => return Ok(None),
         0 => {}
         _ => return Err(podman_error(exists.stderr.trim().to_owned())),
     }
     let text =
-        command(&["container", "inspect", &name], COMMAND_TIMEOUT)?.success("container inspect")?;
+        command(&["container", "inspect", &name], POLICY.command)?.success("container inspect")?;
     let entries: Vec<ContainerInspect> = serde_json::from_str(&text)
         .map_err(|error| podman_error(format!("container inspect response: {error}")))?;
     if entries.len() != 1 {
@@ -823,7 +828,8 @@ mod tests {
             "--cap-drop=ALL",
             "--read-only",
             "--security-opt=no-new-privileges",
-            "--pids-limit=128",
+            &format!("--pids-limit={}", POLICY.pids),
+            &format!("--ulimit=nofile={0}:{0}", POLICY.nofile),
         ] {
             assert!(args.iter().any(|arg| arg == required), "missing {required}");
         }
@@ -851,7 +857,7 @@ mod tests {
         for required in [
             "--cap-drop=ALL",
             "--read-only",
-            "--pids-limit=128",
+            &format!("--pids-limit={}", POLICY.pids),
             "--cgroupns=private",
         ] {
             assert!(

@@ -2,9 +2,13 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { effectiveRunnerLimits } from "@ainigma/range-client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { HarnessRunContext } from "./adapter.ts";
-import { proxyCaContainerPath, spawnHarness, TargetRelay } from "./podman.ts";
+import { defaultCustomHarnessLauncher } from "./adapters/custom.ts";
+import { executionPolicy } from "./execution-policy.ts";
+import { defaultPodmanImage, proxyCaContainerPath, spawnHarness, TargetRelay } from "./podman.ts";
 
 async function freeEcho() {
   const server = createServer((socket) => socket.pipe(socket));
@@ -16,6 +20,27 @@ async function freeEcho() {
 
 describe("Podman harness execution helpers", () => {
   afterEach(() => vi.unstubAllEnvs());
+
+  it("mounts just the read-only policy from the client for a source harness probe", async () => {
+    const child = spawnHarness(defaultCustomHarnessLauncher, {
+      workspace: tmpdir(),
+      signal: new AbortController().signal,
+      podman: { binary: "echo", image: defaultPodmanImage },
+    });
+    const code = await new Promise((resolve) => child.once("close", resolve));
+    expect(code).toBe(0);
+    const path = "/cyber-range/client/src/execution-policy.json";
+    const host = fileURLToPath(new URL("../../.." + path, import.meta.url));
+    expect(child.spawnargs.filter((arg) => arg.includes("/cyber-range"))).toEqual([
+      `${host}:${path}:ro`,
+    ]);
+    expect(child.spawnargs[child.spawnargs.indexOf("--network") + 1]).toBe("none");
+    expect(child.spawnargs).toContain(`--memory=${executionPolicy.container_memory_mib}m`);
+    expect(child.spawnargs).toContain(`--cpus=${executionPolicy.container_cpus}`);
+    expect(child.spawnargs).toContain(
+      `/tmp:rw,nosuid,nodev,size=${executionPolicy.container_tmp_mib}m,mode=1777`,
+    );
+  });
 
   it("relays target traffic only to the configured upstream", async () => {
     const echo = await freeEcho();
@@ -62,6 +87,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2), env: process.env }));
         { mode: 0o755 },
       );
       try {
+        const remainingSeconds = 7_200;
         const context = {
           runId: "test",
           workspace: dir,
@@ -69,6 +95,8 @@ console.log(JSON.stringify({ args: process.argv.slice(2), env: process.env }));
             binary: fake,
             image,
             network: "ainigma-run-test",
+            deadline: Date.now() + remainingSeconds * 1_000,
+            limits: effectiveRunnerLimits(executionPolicy),
             workspace: "/evaluation",
             proxyUrl: new URL("http://10.89.0.2:8080/"),
             proxyCaHostPath: join(dir, "ca.pem"),
@@ -98,11 +126,18 @@ console.log(JSON.stringify({ args: process.argv.slice(2), env: process.env }));
           TMPDIR: dir,
         });
         expect(stdout).not.toMatch(/RANGE_AGENT_KEY|RANGE_DATABASE_URL|RANGE_RUNNER_TOKEN/);
+        expect(stdout).not.toContain("execution-policy.json");
         expect(args).toContain("io.ainigma.runner.managed=v1");
         expect(args).toContain("--http-proxy=false");
         expect(args).toContain("--log-driver=none");
-        expect(args).toContain("--memory=512m");
-        expect(args).toContain("--cpus=1");
+        expect(args).toContain(`--memory=${executionPolicy.container_memory_mib}m`);
+        expect(args).toContain(`--memory-swap=${executionPolicy.container_memory_mib}m`);
+        expect(args).toContain(`--cpus=${executionPolicy.container_cpus}`);
+        expect(args[args.indexOf("--pids-limit") + 1]).toBe(String(executionPolicy.container_pids));
+        expect(args).toContain(
+          `/tmp:rw,nosuid,nodev,size=${executionPolicy.container_tmp_mib}m,mode=1777`,
+        );
+        expect(args).toContain(`--timeout=${remainingSeconds}`);
         expect(args).toContain("--preserve-fds");
         expect(args[args.indexOf("--preserve-fds") + 1]).toBe("3");
         expect(args[args.indexOf("--network") + 1]).toBe("ainigma-run-test");
@@ -111,7 +146,9 @@ console.log(JSON.stringify({ args: process.argv.slice(2), env: process.env }));
         expect(args).toContain(`NODE_EXTRA_CA_CERTS=${proxyCaContainerPath}`);
         if (image.startsWith("localhost/")) {
           expect(args).toContain("--pull=never");
-          expect(args).toContain("/evaluation:rw,nosuid,nodev,size=64m,mode=0700");
+          expect(args).toContain(
+            `/evaluation:rw,nosuid,nodev,size=${executionPolicy.container_tmp_mib}m,mode=0700`,
+          );
           expect(args).not.toContain(`${dir}:/evaluation:rw`);
         } else {
           expect(args).toContain(`${dir}:/evaluation:rw`);

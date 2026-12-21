@@ -452,9 +452,11 @@ begin
           else private.range_run_reason(r) end,
         'points', case when r.run_id is not null then private.range_awarded_points(r.profile_id, t.task_id) end,
         'max_points', v.points_numerator,
-        'elapsed_ms', private.range_duration_ms(r.started_at, private.range_run_cutoff(r))) order by t.trial_id)
+        'elapsed_ms', private.range_duration_ms(r.started_at, private.range_run_cutoff(r)))
+        || settings.limits order by t.trial_id)
       from private.range_evaluation_trials t
       join private.tasks a on a.id = t.task_id
+      join private.range_release_task_limits(e.release_id) settings on settings.task_key = a.task_key
       join private.task_versions v on v.id = a.task_version_id
       left join private.range_runs r on r.run_id = t.run_id and r.deleted_at is null
       where t.evaluation_id = e.evaluation_id
@@ -564,11 +566,12 @@ begin atomic
   select jsonb_build_object('evaluation_id', e.evaluation_id, 'run_id', r.run_id,
     'task_id', r.task_id, 'task_key', a.task_key, 'release_id', r.release_id,
     'started_at', r.started_at, 'deadline_at', r.deadline_at,
-    'configuration', e.configurations->t.configuration_index)
+    'configuration', e.configurations->t.configuration_index) || (settings.limits - 'sandbox_limits')
   from private.range_evaluation_trials t
   join private.range_evaluations e using (evaluation_id, agent_id)
   join private.range_runs r using (run_id, agent_id, release_id, task_id)
   join private.tasks a on a.id = t.task_id
+  join lateral private.range_release_task_limits(e.release_id) settings on settings.task_key = a.task_key
   where t.agent_id = p_agent_id and r.run_id = p_run_id and e.cancelled_at is null
     and r.status = 'running' and r.deadline_at > clock_timestamp();
 end;

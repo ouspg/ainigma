@@ -462,13 +462,13 @@ select t.remember('instance_op', result ->> 'operation_id'),
   t.remember('instance_token_old', result -> 'claim' ->> 'provision_lease_token'),
   t.remember('instance', result -> 'claim' ->> 'instance_id'),
   t.remember('incarnation', result -> 'claim' ->> 'instance_incarnation'),
-  t.remember('claim_has_service', ((result->'claim') ? 'service')::text)
+  t.remember('claim_has_settings', ((result->'claim') ?| array['service','sandbox_limits'])::text)
 from t.rows(
   'ainigma_instance_worker',
   $$select * from private.claim_next_task_work(t.id('instance_process'), 'provision_instance')$$
 ) as result;
-select extensions.is(t.ref('claim_has_service')::boolean, false,
-  'a legacy teaching release claim omits the service field');
+select extensions.is(t.ref('claim_has_settings')::boolean, false,
+  'a legacy teaching release claim omits service and sandbox limits');
 select extensions.is(
   (select expires_at - authorized_at from private.task_instances where instance_id = t.id('instance')),
   interval '45 minutes', 'a teaching instance honors the ordinary lifetime');

@@ -80,6 +80,29 @@ function trackPages(directory: string): string[] {
 }
 
 describe("TOML task publication", () => {
+  it("pins only declared sandbox limits to the instance task version", () => {
+    const withLimits = (limits: string, backend = "instance") =>
+      fixture.replace(
+        `backend = "${backend}"`,
+        `backend = "${backend}"\nsandbox_limits = { ${limits} }`,
+      );
+    const original = parsed(fixture).tasks[0]!;
+    const limited = parsed(withLimits("memory_mib = 256")).tasks[0]!;
+    expect(original).not.toHaveProperty("sandbox_limits");
+    expect(limited.sandbox_limits).toEqual({ memory_mib: 256 });
+    expect(limited.content_digest).not.toBe(original.content_digest);
+    for (const invalid of [
+      "",
+      "cpus = 0",
+      "cpus = 1.0",
+      "memory_mib = 63",
+      "cpus = 17",
+      "network = true",
+    ])
+      expect(parseTaskContract(withLimits(invalid)).ok).toBe(false);
+    expect(parseTaskContract(withLimits("cpus = 1", "artifact")).ok).toBe(false);
+  });
+
   it("binds the normalized instance service to the published content", () => {
     const withService = (declaration: string) =>
       parsed(fixture.replace('backend = "instance"', `backend = "instance"\n${declaration}`))

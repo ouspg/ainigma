@@ -67,6 +67,7 @@ cross join lateral (values
   (jsonb_set(inventory, '{tasks,1,digest}', to_jsonb(repeat('a',64))), 'same-version source changes fail closed'),
   (jsonb_set(inventory, '{tasks,1,version}', '"1.0.1"'), 'unchanged source cannot substitute a different version'),
   (jsonb_set(inventory, '{tasks,1,service}', t.ref('task-service')::jsonb), 'new contract fields are significant'),
+  (jsonb_set(inventory, '{tasks,1,sandbox_limits}', '{"cpus":2}'), 'sandbox limits are part of the task version'),
   (jsonb_set(inventory, '{tasks,1,stages}', jsonb_build_array(
     inventory#>'{tasks,1,stages,1}', inventory#>'{tasks,1,stages,0}')), 'stage order is part of the selected contract'),
   (jsonb_set(inventory, '{ingress,ticket_ttl_seconds}', '138'), 'an altered release policy does not qualify'),

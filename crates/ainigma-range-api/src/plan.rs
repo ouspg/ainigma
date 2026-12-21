@@ -27,11 +27,12 @@ use crate::{
     tool_calling::{InferenceMessage, InferenceRole, InferenceTool},
 };
 
+use crate::evaluation::EXECUTION;
+
 const CODEX_VERSION: &str = "0.171.0";
 const JSON: &str = "application/json";
 const EVENTS: &str = "text/event-stream";
 const MAX_BYTES: usize = 4 * 1024 * 1024;
-const TURN: Duration = Duration::from_secs(90);
 
 /// Only explicit provider signals can stop a batch for a plan-wide problem.
 /// Keep all diagnostics and transport failures local to the individual turn.
@@ -60,8 +61,8 @@ fn request(access: &Access, body: Option<&Value>) -> Result<RequestBuilder, Erro
         Client::builder()
             .https_only(true)
             .no_proxy()
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(TURN)
+            .connect_timeout(EXECUTION.provider_connect_seconds.seconds())
+            .timeout(EXECUTION.chatgpt_turn_seconds.seconds())
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()
@@ -78,7 +79,7 @@ fn request(access: &Access, body: Option<&Value>) -> Result<RequestBuilder, Erro
                 Access::Plan(_) => format!("{base}/models"),
                 Access::Codex { .. } => format!("{base}/models?client_version={CODEX_VERSION}"),
             })
-            .timeout(Duration::from_secs(8))
+            .timeout(EXECUTION.chatgpt_models_seconds.seconds())
             .header(ACCEPT, JSON)
             .header(CONTENT_TYPE, JSON),
         Some(body) => http
@@ -505,7 +506,7 @@ pub async fn complete(
     prompt: &str,
     schema: Option<&Value>,
 ) -> Result<Completion, Error> {
-    tokio::time::timeout(TURN, async {
+    tokio::time::timeout(EXECUTION.chatgpt_turn_seconds.seconds(), async {
         let body = input(access, model, effort, prompt, schema)?;
 
         validate_selection(&models(access).await?, model, effort).inspect_err(|_| {
@@ -546,7 +547,7 @@ pub async fn complete_chat(
     messages: &[InferenceMessage],
     tools: &[InferenceTool],
 ) -> Result<Completion, Error> {
-    tokio::time::timeout(TURN, async {
+    tokio::time::timeout(EXECUTION.chatgpt_turn_seconds.seconds(), async {
         let body = chat_input(access, model, effort, messages, tools)?;
         validate_selection(&models(access).await?, model, effort).inspect_err(|_| {
             tracing::warn!(

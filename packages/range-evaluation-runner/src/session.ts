@@ -3,6 +3,7 @@ import { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { runAcp } from "./acp.ts";
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 import { usageSchema } from "./lifecycle.ts";
 import type { ModelProvider } from "./model.ts";
@@ -18,7 +19,11 @@ export async function runSession(
 ) {
   parent.throwIfAborted();
   const stop = new AbortController();
-  const signal = AbortSignal.any([parent, stop.signal, AbortSignal.timeout(105_000)]);
+  const signal = AbortSignal.any([
+    parent,
+    stop.signal,
+    AbortSignal.timeout(executionPolicy.single_decision_session_seconds * 1_000),
+  ]);
   const child = spawn(process.execPath, [fileURLToPath(entry)], {
     env: {},
     stdio: ["pipe", "pipe", "ignore", "pipe", "pipe"],

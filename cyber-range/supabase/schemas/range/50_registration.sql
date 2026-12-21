@@ -144,7 +144,7 @@ begin
       select 1 from jsonb_array_elements(p_inventory->'tasks') as t
       where not private.jsonb_matches_object_shape(t,
         '{"key":"string","version":"string","points":"number","stages":"array","digest":"string"}',
-        '{"alias":"string","service":"object"}')
+        '{"alias":"string","service":"object","sandbox_limits":"object","runner_limits":"object"}')
         or t->>'key' !~ '^[a-z][a-z0-9_-]{2,127}$'
         or t->>'alias' !~ '^[a-z0-9_-]{1,128}$'
         or not private.valid_task_semver(t->>'version')
@@ -166,6 +166,16 @@ begin
   end if;
 
   perform private.lock_offering_key(v_track, 'range-publication');
+  -- The image fingerprint excludes runner policy. A Git revision still pins
+  -- that policy for each task, including its absence, across builder restarts.
+  if p_inventory->>'source_revision' is not null and exists (
+    select from private.range_manifests m
+    cross join lateral private.range_manifest_items(m.task, m.image_digest) prior
+    join jsonb_array_elements(v_tasks) incoming
+      on incoming->>'task_key' = prior.contract->>'task_key'
+    where m.track_key = v_track and m.source_revision = p_inventory->>'source_revision'
+      and prior.contract->'runner_limits' is distinct from incoming->'runner_limits'
+  ) then raise sqlstate 'PT409' using message = 'release_source_mismatch'; end if;
   -- Only maintenance can delegate a catalog. Its builder can introduce new
   -- tracks but cannot adopt a previously independent track or another catalog.
   if v_catalog is not null and not private.builder_supports_track(v_labels, v_track) then

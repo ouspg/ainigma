@@ -11,6 +11,7 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 import { runAcp } from "./acp.ts";
 import { inferenceRetryDelayMs, retryableInferenceFailure } from "./custom-harness.ts";
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, sendFrame } from "./frames.ts";
 import { chatRequestSchema, type ChatRequest, type ToolCall } from "./model.ts";
 import { harnessActivitySchema } from "./trace.ts";
@@ -187,6 +188,9 @@ describe("custom HTTP harness over ACP v2", () => {
         "submit_answers",
         "report_unsolved",
       ]);
+      expect(firstRequest.tools[0]?.description).toContain(
+        `Timeout ${executionPolicy.http_tool_seconds}s per request`,
+      );
       const [system, user] = firstRequest.messages;
       expect(system?.role).toBe("system");
       const prompt = system?.content ?? "";
@@ -342,6 +346,9 @@ describe("custom HTTP harness over ACP v2", () => {
     expect(requests[0]?.tools.find((tool) => tool.name === "shell")?.description).toContain(
       "pipefail",
     );
+    expect(requests[0]?.tools.find((tool) => tool.name === "shell")?.description).toContain(
+      `${executionPolicy.shell_tool_seconds}-second timeout`,
+    );
     expect(firstMessages).not.toMatch(/cannot use|no host access|Node\.js/i);
     expect(requests[1]?.messages).toEqual(
       expect.arrayContaining([
@@ -412,12 +419,13 @@ describe("custom HTTP harness over ACP v2", () => {
       tools.map((record) => record.attempt_id),
     );
     expect(tools.map((record) => record.outcome)).toEqual(["error", "error", "error", "timeout"]);
+    const timeout = `HTTP request timed out after ${executionPolicy.http_tool_seconds} seconds.`;
     const results = requests[1]?.messages.filter((message) => message.role === "tool");
     expect(results).toMatchObject([
       { tool_call_id: "missing", content: "HTTP 404\nMissing" },
       { tool_call_id: "unavailable", content: "HTTP 503\nUnavailable" },
       { tool_call_id: "invalid", content: "HTTP request failed: transport_failure" },
-      { tool_call_id: "stalled", content: "HTTP request failed: timeout" },
+      { tool_call_id: "stalled", content: timeout },
     ]);
     for (const result of results ?? []) {
       expect(updates).toContainEqual(
@@ -433,7 +441,7 @@ describe("custom HTTP harness over ACP v2", () => {
       expect.objectContaining({
         sessionUpdate: "tool_call_update",
         status: "failed",
-        rawOutput: "HTTP request failed: timeout",
+        rawOutput: timeout,
         _meta: expect.objectContaining({ "ainigma.dev/tool-outcome": "timeout" }),
       }),
     );
@@ -718,7 +726,7 @@ describe("custom HTTP harness over ACP v2", () => {
     }
   }, 15_000);
 
-  it("fails after ten consecutive model failures", async () => {
+  it("stops at the configured number of consecutive inference failures", async () => {
     const { server, base } = await target();
     const { child, inference, telemetry, closed } = startHarness();
     const signal = AbortSignal.timeout(12_000);
@@ -744,8 +752,8 @@ describe("custom HTTP harness over ACP v2", () => {
       await expect(runAcp(child, brief, signal, (update) => updates.push(update))).rejects.toThrow(
         "ACP session failed",
       );
-      expect(calls).toBe(10);
-      expect(JSON.stringify(updates)).toContain("Model unavailable");
+      expect(calls).toBe(executionPolicy.max_inference_attempts);
+      expect(JSON.stringify(updates)).toContain(`Model unavailable (after ${calls} attempts)`);
       await closed;
       await inferenceTask;
       await telemetryTask;
@@ -855,16 +863,19 @@ describe("custom HTTP harness over ACP v2", () => {
     }
   }, 15_000);
 
-  it("loads with only the runner source directory mounted", async () => {
+  it("loads from isolated runner sources with only the shared policy file from the client", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ainigma-harness-isolated-"));
     try {
       const source = fileURLToPath(new URL(".", import.meta.url));
       const runner = fileURLToPath(new URL("..", import.meta.url));
       const root = fileURLToPath(new URL("../../..", import.meta.url));
-      await cp(source, join(dir, "harness"), { recursive: true });
+      const harness = join(dir, "packages", "range-evaluation-runner", "src");
+      const policy = "cyber-range/client/src/execution-policy.json";
+      await cp(source, harness, { recursive: true });
+      await cp(join(root, policy), join(dir, policy));
       await symlink(join(root, "node_modules"), join(dir, "node_modules"), "dir");
       await symlink(join(runner, "package.json"), join(dir, "package.json"));
-      const child = spawn(process.execPath, [join(dir, "harness", "custom-harness.ts")], {
+      const child = spawn(process.execPath, [join(harness, "custom-harness.ts")], {
         cwd: dir,
         stdio: ["pipe", "pipe", "pipe", "pipe", "pipe", "pipe"],
       });

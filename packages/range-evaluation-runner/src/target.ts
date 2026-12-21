@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { request } from "node:https";
+import { executionPolicy } from "./execution-policy.ts";
 import { instanceSchema, ingressTicketSchema, type Target } from "./lifecycle.ts";
 import { maxTargetRequests, type Activity } from "./protocol.ts";
 
@@ -18,8 +19,9 @@ export function targetHttp(access: Target, record: (event: Activity) => void): T
   let requests = 0;
   async function exchange(method: "GET" | "POST", path: string, body: string): Promise<unknown> {
     const sent = Buffer.byteLength(body);
+    if (++requests > maxTargetRequests)
+      throw new Error(`Single-decision target request limit reached (${maxTargetRequests})`);
     if (
-      ++requests > maxTargetRequests ||
       sent > maxBytes ||
       path.length > 2048 ||
       !/^\/(?!\/)[\x21-\x7e]*$/.test(path) ||
@@ -39,7 +41,10 @@ export function targetHttp(access: Target, record: (event: Activity) => void): T
           lookup: (_host, _opts, done) => done(null, "127.0.0.1", 4),
           ca,
           agent: false,
-          signal: AbortSignal.any([access.signal, AbortSignal.timeout(6000)]),
+          signal: AbortSignal.any([
+            access.signal,
+            AbortSignal.timeout(executionPolicy.single_decision_http_seconds * 1_000),
+          ]),
           headers: {
             "X-Ainigma-Ticket": ticket,
             ...(method === "POST"

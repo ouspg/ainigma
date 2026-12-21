@@ -50,6 +50,8 @@ id = "workflow-first"
 alias = "first"
 name = "Workflow First"
 backend = "instance"
+sandbox_limits = { memory_mib = 256 }
+runner_limits = { cpu_percent = 50 }
 service = { port = 8080, readiness = { type = "http", path = "/ready", status = 200 } }
 points = 37
 stages = [{ id = "flag", weight = 1, required = true, flag = { kind = "pure_random" } }]

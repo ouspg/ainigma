@@ -11,7 +11,20 @@ import "../styles/evaluation-builder.css";
   </div>
   <button class="button secondary compact" id="evaluation-options-refresh" type="button">Refresh options</button>
 </header>
-<p class="feedback" role="status" id="evaluation-policy-message"></p>
+<div class="evaluation-policy">
+  <details id="evaluation-policy" class="evaluation-metadata">
+    <summary>
+      Evaluation limits
+      <span class="hint">The trial clock starts at runner claim after queueing. It includes artifact preparation, sandbox provisioning and harness startup.</span>
+    </summary>
+    <div id="evaluation-policy-content" hidden>
+      <p class="hint" id="evaluation-policy-release"></p>
+      <p class="hint" id="evaluation-policy-provider"></p>
+      <div class="evaluation-policy-grid" id="evaluation-policy-scopes"></div>
+    </div>
+  </details>
+  <p class="feedback" role="status" id="evaluation-policy-message"></p>
+</div>
 <p class="feedback" role="status" id="evaluation-copy-message"></p>
 <form id="evaluation-start" method="post" action="/" novalidate>
   <fieldset disabled>
@@ -29,6 +42,11 @@ import "../styles/evaluation-builder.css";
           <div class="evaluation-block-header">
             <p class="hint" id="evaluation-task-count"></p>
             <button class="button secondary compact" id="evaluation-toggle-tasks" type="button">Select all</button>
+          </div>
+          <div id="evaluation-resource-defaults" hidden>
+            <p class="hint" id="evaluation-runner-defaults"></p>
+            <p class="hint" id="evaluation-sandbox-ceilings"></p>
+            <p class="hint">A 100% runner CPU quota equals one CPU. Challenges can lower deployment caps. Omitted values and higher declarations use the deployment caps. Sandbox workers may apply tighter limits.</p>
           </div>
           <ul id="evaluation-tasks" class="evaluation-tasks" role="list"></ul>
           <p class="hint" id="evaluation-release-limits"></p>

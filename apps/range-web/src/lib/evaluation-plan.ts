@@ -13,6 +13,10 @@ function withinEvaluationLimit(value: number, maximum: number) {
   return Number.isSafeInteger(value) && value >= 1 && value <= maximum;
 }
 
+export function evaluationTimeoutLimit(policy: EvaluationPolicy, releaseDuration: number) {
+  return Math.min(policy.max_timeout_seconds, releaseDuration);
+}
+
 export function evaluationTrialCapacity(policy: EvaluationPolicy) {
   const { max_active_runs, runner_slots } = policy;
   if (

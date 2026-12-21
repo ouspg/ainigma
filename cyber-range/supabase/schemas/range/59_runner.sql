@@ -64,11 +64,17 @@ begin
 end
 $function$;
 
+create function private.range_runner_lease_seconds()
+returns integer language sql immutable set search_path = ''
+begin atomic
+  select 120;
+end;
+
 -- Creation and renewal give the key and lease one identical deadline.
 create function private.range_runner_expiry()
 returns timestamptz language sql volatile set search_path = ''
 begin atomic
-  select clock_timestamp() + interval '120 seconds';
+  select clock_timestamp() + make_interval(secs => private.range_runner_lease_seconds());
 end;
 
 -- Start, bind and lease one trial atomically. A retry may recover a live

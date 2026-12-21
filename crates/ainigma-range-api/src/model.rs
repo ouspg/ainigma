@@ -112,9 +112,79 @@ pub struct LoggedOut {
     pub logged_out: bool,
 }
 
+/// Optional per-container ceilings for the evaluation harness and proxy.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(min_properties = 1)]
+pub struct RunnerLimits {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 1, maximum = 2147483647)]
+    cpu_percent: Option<i32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 6, maximum = 2147483647)]
+    memory_mib: Option<i32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 1, maximum = 2147483647)]
+    tmp_mib: Option<i32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 1, maximum = 2147483647)]
+    pids: Option<i32>,
+}
+
+/// Optional ceilings for the task instance, shared with teaching.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(min_properties = 1)]
+pub struct SandboxLimits {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 1, maximum = 16)]
+    cpus: Option<i32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, minimum = 64, maximum = 65536)]
+    memory_mib: Option<i32>,
+}
+
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegisteredChallenge {
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    runner_limits: Option<crate::model::RunnerLimits>,
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    sandbox_limits: Option<crate::model::SandboxLimits>,
     pub key: String,
     pub version: String,
     pub points: u32,
@@ -161,6 +231,20 @@ pub struct PublishSelection {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VersionedTask {
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    runner_limits: Option<crate::model::RunnerLimits>,
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    sandbox_limits: Option<crate::model::SandboxLimits>,
     pub task_id: Uuid,
     pub task_key: String,
     pub version: String,

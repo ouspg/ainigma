@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { components } from "@ainigma/range-client";
+import { effectiveRunnerLimits, type components } from "@ainigma/range-client";
 import { z } from "zod";
 import type {
   HarnessAdapter,
@@ -17,6 +17,7 @@ import type {
 } from "./adapter.ts";
 import { createCustomHarnessAdapter, customHarnessAdapter } from "./adapters/custom.ts";
 import { chatgpt } from "./chatgpt.ts";
+import { executionPolicy } from "./execution-policy.ts";
 import { TargetForwarder } from "./forwarder.ts";
 import type { HttpExchange } from "./http-capture.ts";
 import {
@@ -35,6 +36,7 @@ import {
   readyInstance,
   request,
   RequestRejected,
+  runnerLimitsRequirePodman,
   storageRetryMs,
   targetUrl,
   TransientRequestError,
@@ -237,10 +239,14 @@ function wireActivity(event: ActivityRecord): ApiActivityEvent {
 
 // An API restart can outlast an immediate retry. Hold each channel's place
 // while replaying an identical batch, which the API deduplicates per run.
-const traceRetryDelaysMs = [250, 500, 1_000, 2_000] as const;
-const storageRecoveryMs = 90_000;
-const maxPendingTraceBytes = 8 * 1024 * 1024;
-const maxPendingTraceEvents = 1024;
+function traceRetryDelayMs(attempt: number) {
+  if (attempt + 1 >= executionPolicy.telemetry_batch_attempts) return undefined;
+  return Math.min(250 * 2 ** attempt, 2_000);
+}
+const traceBatchMs = executionPolicy.telemetry_batch_seconds * 1_000;
+const storageRecoveryMs = executionPolicy.telemetry_recovery_seconds * 1_000;
+const maxPendingTraceBytes = executionPolicy.max_pending_trace_bytes;
+const maxPendingTraceEvents = executionPolicy.max_pending_trace_events;
 
 type SendTrace = (signal: AbortSignal) => Promise<ResponseBody<Api["TraceAccepted"]>>;
 
@@ -317,12 +323,14 @@ class TraceReporter {
 
   private async deliver(send: SendTrace, sequence: number, count: number) {
     while (!this.signal.aborted) {
-      const remaining = this.storageRecovery ? this.storageRecovery.until - Date.now() : 10_000;
+      const remaining = this.storageRecovery
+        ? this.storageRecovery.until - Date.now()
+        : traceBatchMs;
       if (remaining <= 0) break;
-      const timeout = AbortSignal.timeout(Math.min(remaining, 10_000));
+      const timeout = AbortSignal.timeout(Math.min(remaining, traceBatchMs));
       const signal = AbortSignal.any([this.signal, timeout]);
       try {
-        const receipt = await request(signal, () => send(signal), traceRetryDelaysMs);
+        const receipt = await request(signal, () => send(signal), traceRetryDelayMs);
         // An identical replay may insert zero rows, but must cover the last sequence.
         if (
           receipt?.sequence !== sequence ||
@@ -346,16 +354,16 @@ class TraceReporter {
           if (error instanceof TransientRequestError && error.code === "storage_full") {
             this.storageRecovery = { until: Date.now() + storageRecoveryMs, blocked: new Set() };
             this.notice?.(
-              `Trial ${this.runId}: database storage is full. Free space on the database host now. Retrying telemetry for up to 90 seconds.`,
+              `Trial ${this.runId}: database storage is full. Free space on the database host now. Retrying telemetry for up to ${executionPolicy.telemetry_recovery_seconds} seconds.`,
             );
           } else {
             return this.fail(
               error,
               timeout.aborted
-                ? "The Range API did not acknowledge the event within 10 seconds."
+                ? `The Range API did not acknowledge the event within ${executionPolicy.telemetry_batch_seconds} seconds.`
                 : error instanceof TransientRequestError && error.code === "unavailable"
-                  ? "The Range API is unavailable after retries."
-                  : "The Range API did not respond after retries.",
+                  ? `The Range API is unavailable after ${executionPolicy.telemetry_batch_attempts} attempts.`
+                  : `The Range API did not respond after ${executionPolicy.telemetry_batch_attempts} attempts.`,
             );
           }
         }
@@ -366,7 +374,7 @@ class TraceReporter {
     }
     this.fail(
       undefined,
-      "Writes did not recover within 90 seconds after the database ran out of space. Free space on the database host and retry the trial.",
+      `Writes did not recover within ${executionPolicy.telemetry_recovery_seconds} seconds after the database ran out of space. Free space on the database host and retry the trial.`,
     );
   }
 
@@ -621,6 +629,19 @@ function compatibleProvider(
   runId: string,
   provider: string,
 ): ModelProvider {
+  // Inference is not idempotent. Only the harness owns the attempt budget,
+  // including when a paid request may have succeeded but its reply was lost.
+  const inferOnce = (body: Api["EvaluationInference"], signal: AbortSignal) =>
+    request(
+      signal,
+      () =>
+        session.client.POST("/v1/evaluations/inference", {
+          headers: session.headers,
+          signal,
+          body,
+        }),
+      false,
+    );
   return {
     id: provider,
     async infer(brief, signal) {
@@ -628,13 +649,7 @@ function compatibleProvider(
         text,
         thinking: _thinking,
         ...counts
-      } = await request(signal, () =>
-        session.client.POST("/v1/evaluations/inference", {
-          headers: session.headers,
-          signal,
-          body: { run_id: runId, prompt: brief },
-        }),
-      );
+      } = await inferOnce({ run_id: runId, prompt: brief }, signal);
       const usage = usageSchema.parse(
         Object.fromEntries(Object.entries(counts).filter(([, value]) => value !== null)),
       );
@@ -674,12 +689,9 @@ function compatibleProvider(
         description: tool.description,
         inputSchema: tool.inputSchema,
       }));
-      const { text, tool_calls, thinking, ...counts } = await request(signal, () =>
-        session.client.POST("/v1/evaluations/inference", {
-          headers: session.headers,
-          signal,
-          body: { run_id: runId, messages, tools },
-        }),
+      const { text, tool_calls, thinking, ...counts } = await inferOnce(
+        { run_id: runId, messages, tools },
+        signal,
       );
       const usage = usageSchema.parse(
         Object.fromEntries(Object.entries(counts).filter(([, value]) => value !== null)),
@@ -870,8 +882,10 @@ async function executeTrial(
   parent: AbortSignal,
 ): Promise<StandaloneResult> {
   const { client, headers } = session;
-  const { evaluation_id, run_id, task_key, started_at, deadline_at } = trial;
+  const { evaluation_id, run_id, task_key, started_at, deadline_at, runner_limits } = trial;
+  const { podman, proxy: configuredProxy } = options;
   const configuration = trial.configuration;
+  const limits = Object.freeze(effectiveRunnerLimits(executionPolicy, runner_limits));
   if (
     !/^[a-z][a-z0-9_-]{2,127}$/.test(task_key) ||
     !Number.isSafeInteger(configuration.timeout_seconds) ||
@@ -897,15 +911,23 @@ async function executeTrial(
       createCustomHarnessAdapter({ id, launcher }),
     ]),
   );
-  const adapter =
-    options.adapters?.[configuration.harness] ??
-    customAdapters[configuration.harness] ??
-    defaultAdapters[configuration.harness];
-  if (!adapter) throw new Error("Unsupported harness");
+  const managedAdapter =
+    customAdapters[configuration.harness] ?? defaultAdapters[configuration.harness];
+  const adapter = options.adapters?.[configuration.harness] ?? managedAdapter;
   let completed = false;
   const workspace = await mkdtemp(join(tmpdir(), "ainigma-run-"));
   try {
     try {
+      // A full adapter override owns its launcher and can ignore the Podman
+      // context. Only runner-managed launchers enforce task resource limits.
+      if (
+        runner_limits !== undefined &&
+        (!podman || configuredProxy === false || adapter !== managedAdapter)
+      )
+        throw new Error(runnerLimitsRequirePodman);
+      if (!adapter) throw new Error("Unsupported harness");
+      if (podman && configuredProxy === false)
+        throw new Error("Podman harness execution requires the proxy sidecar");
       const report = await run.provision(active);
       const instance = readyInstance(report);
       const credential = await request(
@@ -938,10 +960,6 @@ async function executeTrial(
       const harnessSignal = reporter.signal;
       const usage = new UsageAccumulator();
       const telemetry = new RunnerTelemetry(reporter, usage);
-      const useProxy =
-        options.podman !== undefined || (options.proxy !== undefined && options.proxy !== false);
-      if (options.podman !== undefined && options.proxy === false)
-        throw new Error("Podman harness execution requires the proxy sidecar");
       let proxy: TargetProxy | undefined;
       let forwarder: TargetForwarder | undefined;
       let network: PodmanNetwork | undefined;
@@ -1037,9 +1055,8 @@ async function executeTrial(
         }
       };
       try {
-        if (useProxy) {
-          const proxyOptions: ProxyOptions =
-            options.proxy === false || options.proxy === undefined ? {} : options.proxy;
+        if (podman || configuredProxy) {
+          const proxyOptions: ProxyOptions = configuredProxy || {};
           const sidecar = {
             instance,
             ticket: currentTicket.ticket,
@@ -1050,14 +1067,12 @@ async function executeTrial(
             waitForCapacity: () => reporter.waitForCapacity(),
             onFailure: (error: unknown) => reporter.fail(error),
           };
-          if (options.podman) {
-            const { binary: podmanBinary, image } = harnessRuntime(options.podman);
+          if (podman) {
+            const { binary: podmanBinary, image } = harnessRuntime(podman);
             const proxyImage =
-              options.podman.proxyImage ??
-              process.env["RANGE_PODMAN_PROXY_IMAGE"] ??
-              defaultProxyImage;
+              podman.proxyImage ?? process.env["RANGE_PODMAN_PROXY_IMAGE"] ?? defaultProxyImage;
             const defaultNetwork =
-              options.podman.network ?? process.env["RANGE_PODMAN_NETWORK"] ?? "podman";
+              podman.network ?? process.env["RANGE_PODMAN_NETWORK"] ?? "podman";
             if (!isSupportedPodmanImage(proxyImage)) throw new Error("Invalid Podman image");
             network = await createPodmanNetwork(podmanBinary);
             proxy = await TargetProxy.start({
@@ -1071,6 +1086,8 @@ async function executeTrial(
                 image: proxyImage,
                 defaultNetwork,
                 harnessNetwork: network.name,
+                deadline: run.deadline,
+                limits,
                 containerName: `ainigma-proxy-${randomUUID().replaceAll("-", "").slice(0, 12)}`,
                 containerDir: "/run/ainigma/proxy",
               },
@@ -1079,6 +1096,8 @@ async function executeTrial(
               binary: podmanBinary,
               image,
               network: network.name,
+              deadline: run.deadline,
+              limits,
               workspace: "/evaluation",
               proxyUrl: proxy.url,
               proxyCaHostPath: proxy.caCertPath,
@@ -1234,7 +1253,7 @@ async function executeTrial(
               run_id,
               outcome: "cancelled",
               request_id: randomUUID(),
-              ...cancellationReason(failure),
+              ...cancellationReason(failure, error),
             },
             AbortSignal.timeout(5_000),
           );

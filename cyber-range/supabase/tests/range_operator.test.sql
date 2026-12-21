@@ -2,6 +2,32 @@ begin;
 \ir ../../../supabase/tests/fixtures/toolkit.sql
 select extensions.no_plan();
 
+select t.only($$select private.range_operator_evaluation_policy()$$, array['ainigma_range_api'],
+  'only the Range API can fetch the operator evaluation policy');
+select t.denied('ainigma_range_api', $$select * from private.task_instance_capacity$$,
+  '42501', null, 'the API cannot read instance capacity directly');
+select t.remember('plan-policy', t.value('ainigma_range_api', $$select private.range_evaluation_policy()$$));
+select extensions.ok(not (t.ref('plan-policy')::jsonb ?| array['provisioning_timeout_seconds',
+    'max_absolute_lifetime_seconds', 'global_resource_limit', 'max_concurrent_provisioning',
+    'runner_lease_seconds', 'max_agent_mutations_per_minute']),
+  'the original plan policy remains independent of operational settings');
+select t.row_count('private.task_instance_capacity', '{"capacity_key":true}', 0,
+  'reading the plan policy leaves capacity uninitialized');
+select t.remember('operator-policy', t.value('ainigma_range_api', $$select private.range_operator_evaluation_policy()$$));
+select extensions.is(t.ref('operator-policy')::jsonb, t.ref('plan-policy')::jsonb || (
+  select to_jsonb(limits) from (
+    select provisioning_timeout_seconds, max_absolute_lifetime_seconds,
+      global_resource_limit, max_concurrent_provisioning, private.range_runner_lease_seconds() as runner_lease_seconds,
+      private.range_max_agent_mutations_per_minute() as max_agent_mutations_per_minute
+    from private.task_instance_capacity
+  ) limits), 'the first operator policy read initializes and reports the core defaults');
+select t.act('ainigma_maintenance', $$select private.configure_task_instance_capacity(31, 7, 240, 1800, 4500)$$);
+select t.is_json('ainigma_range_api', $$select private.range_operator_evaluation_policy()$$,
+  t.ref('plan-policy')::jsonb || '{"global_resource_limit":31,"max_concurrent_provisioning":7,
+    "provisioning_timeout_seconds":240,"max_absolute_lifetime_seconds":4500,
+    "runner_lease_seconds":120,"max_agent_mutations_per_minute":120}'::jsonb,
+  'the operator policy includes current capacity and lease limits as numbers');
+
 select t.remember('track', 'public-' || gen_random_uuid());
 select t.remember('provision',
   $$select private.register_range_operator(t.user_id('staff'), t.ref('track'))$$);

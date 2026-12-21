@@ -7,10 +7,7 @@ use std::{
     ffi::OsStr,
     net::Ipv4Addr,
     num::NonZeroU16,
-    os::{
-        linux::net::SocketAddrExt,
-        unix::net::{SocketAddr, UnixListener},
-    },
+    os::unix::net::UnixListener,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -25,7 +22,6 @@ use tokio::{
     net::TcpListener,
     sync::{Mutex, watch},
     task::JoinSet,
-    time::{sleep, timeout},
 };
 use uuid::Uuid;
 
@@ -324,7 +320,17 @@ async fn writer(owner: Uuid) -> Result<UnixListener, Error> {
     writer_with_timeout(owner, Duration::from_secs(5)).await
 }
 
+// Schema generation works on other Unix hosts. Credential writes require the
+// Linux cross-process lock and must fail closed if it is unavailable.
+#[cfg(not(target_os = "linux"))]
+async fn writer_with_timeout(_: Uuid, _: Duration) -> Result<UnixListener, Error> {
+    Err(Error::Unavailable)
+}
+
+#[cfg(target_os = "linux")]
 async fn writer_with_timeout(owner: Uuid, deadline: Duration) -> Result<UnixListener, Error> {
+    use std::os::{linux::net::SocketAddrExt, unix::net::SocketAddr};
+    use tokio::time::{sleep, timeout};
     let address = SocketAddr::from_abstract_name(format!("ainigma-plan-{owner}"))
         .map_err(|_| Error::Unavailable)?;
     timeout(deadline, async {

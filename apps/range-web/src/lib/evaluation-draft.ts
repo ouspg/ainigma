@@ -3,9 +3,11 @@ import type { setupCatalog } from "./catalog.ts";
 import { controls, element, input, message, required } from "./dom.ts";
 import { setupEvaluationAgents, type Runner } from "./evaluation-agents.ts";
 import { setupEvaluationComparison } from "./evaluation-comparison.ts";
+import { setupEvaluationLimits } from "./evaluation-limits.ts";
 import {
   configurationDescription,
   configurationPolicyIssue,
+  evaluationTimeoutLimit,
   evaluationTrialCapacity,
   parallelismPolicyIssue,
   plannedConfigurations,
@@ -47,6 +49,7 @@ export function setupEvaluationDraft(
   const parallelLimit = element("evaluation-parallel-limit");
   const parallelHint = element("evaluation-parallel-hint");
   const parallelMessage = element("evaluation-parallel-message");
+  const limits = setupEvaluationLimits();
 
   let policy: EvaluationPolicy | undefined;
   let policyLoad: AbortController | undefined;
@@ -56,14 +59,7 @@ export function setupEvaluationDraft(
   let busy = false;
   let copiedFrom: string | undefined;
 
-  const targets = setupEvaluationTargets(
-    api,
-    read,
-    (seconds) => {
-      if (!timeoutWasEdited) timeout.value = String(seconds);
-    },
-    selectionChanged,
-  );
+  const targets = setupEvaluationTargets(api, read, selectionChanged);
   const agents = setupEvaluationAgents(
     api,
     read,
@@ -189,7 +185,7 @@ export function setupEvaluationDraft(
           : "The configuration";
       if (!catalog.supports(item))
         return `${label} is unavailable. Reconnect its provider, edit or remove it.`;
-      const maxTimeout = Math.min(policy.max_timeout_seconds, release.duration_seconds);
+      const maxTimeout = evaluationTimeoutLimit(policy, release.duration_seconds);
       if (item.timeout_seconds > maxTimeout)
         return `${label} exceeds the ${count(maxTimeout)}-second trial timeout limit.`;
       const issue = configurationPolicyIssue(policy, item.repetitions, item.iteration_limit);
@@ -216,8 +212,14 @@ export function setupEvaluationDraft(
         "error",
       );
     }
+    const currentRelease = targets.loading ? undefined : targets.selected();
+    const timeoutCap =
+      policy && currentRelease
+        ? evaluationTimeoutLimit(policy, currentRelease.duration_seconds)
+        : undefined;
+    if (!timeoutWasEdited) timeout.value = timeoutCap?.toString() ?? "";
     const proposed = plan();
-    const { current, release, planned, total, taskIds } = proposed;
+    const { current, planned, total, taskIds } = proposed;
     if (current) message("evaluation-selection-message", "");
     fields.disabled = busy || !!policyLoad || !!targets.loading || !!agents.loading;
     refresh.disabled = fields.disabled;
@@ -225,20 +227,23 @@ export function setupEvaluationDraft(
     targets.sync(taskIds.length);
     comparison.sync(current, policy?.max_configurations ?? 0);
     timeout.disabled = !policy;
-    timeout.max = policy ? String(policy.max_timeout_seconds) : "";
-    element("evaluation-timeout-limit").textContent = release
-      ? "Release limit " + limitTime(release.duration_seconds) + "."
-      : "";
+    timeout.max = (timeoutCap ?? policy?.max_timeout_seconds)?.toString() ?? "";
+    element("evaluation-timeout-limit").textContent =
+      timeoutCap === undefined ? "" : "Effective maximum " + limitTime(timeoutCap) + ".";
+    limits.update(
+      policy,
+      currentRelease,
+      comparison.items.length
+        ? comparison.items.map((item) => item.provider)
+        : [picker.getDraft()?.settings.provider],
+    );
     updateParallelismControls(capacityIssue());
 
     const issue = policy ? planIssue(policy, proposed) : "";
     const planMessage = element("evaluation-plan-message");
-    const planHint = issue || (policy ? "Trial time starts when a runner claims the trial." : "");
-    if (planMessage.textContent !== planHint) planMessage.textContent = planHint;
+    if (planMessage.textContent !== issue) planMessage.textContent = issue;
     planMessage.dataset["tone"] = issue ? "error" : "neutral";
-    const validTimeout =
-      timeout.validity.valid && (!release || timeout.valueAsNumber <= release.duration_seconds);
-    timeout.ariaInvalid = policy && timeout.value && !validTimeout ? "true" : null;
+    timeout.ariaInvalid = policy && timeout.value && !timeout.validity.valid ? "true" : null;
     repetitions.ariaInvalid = policy && !repetitions.validity.valid ? "true" : null;
     iterationLimit.ariaInvalid = policy && !iterationLimit.validity.valid ? "true" : null;
     const totalText = [
@@ -269,6 +274,8 @@ export function setupEvaluationDraft(
 
   function setPolicy(next: EvaluationPolicy | undefined) {
     policy = next;
+    limits.setPolicy(next);
+    targets.setExecutionPolicy(next?.execution);
     repetitions.max = next ? String(next.max_repetitions) : "";
     iterationLimit.max = next ? String(next.max_iteration_limit) : "";
     repetitions.disabled = iterationLimit.disabled = !next;
@@ -384,6 +391,7 @@ export function setupEvaluationDraft(
       busy = false;
       copiedFrom = undefined;
       required("evaluation-advanced", HTMLDetailsElement).open = false;
+      required("evaluation-policy", HTMLDetailsElement).open = false;
       pendingSelection = undefined;
       timeoutWasEdited = false;
       explicitParallelism = false;

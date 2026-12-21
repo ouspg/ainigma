@@ -209,9 +209,7 @@ impl RangeSource {
             }
             tasks.insert(task.key().to_owned(), files);
             entry["digest"] = hex(&hasher.finalize()).into();
-            if let Some(alias) = task.range_alias() {
-                entry["alias"] = alias.into();
-            }
+            task.add_release_metadata(entry);
         }
         Ok(Self { inventory, tasks })
     }
@@ -433,6 +431,46 @@ mod tests {
         assert_eq!(fs::read(next.join("entrypoint.sh")).unwrap(), b"exit 1\n");
         assert_eq!(fs::read(next.join("other")).unwrap(), b"unrelated");
         assert!(!next.join("src").exists());
+    }
+
+    #[test]
+    fn task_resources_are_scoped_and_only_sandbox_changes_version_the_task() {
+        use serde_json::json;
+        let project = repository();
+        let root = project.path();
+        let source = two_tasks();
+        let original = load(root, &source).unwrap();
+        let tasks = &original.inventory()["tasks"];
+        let with = |line: &str| source.replacen("points = 37", &format!("points = 37\n{line}"), 1);
+        let runner = load(root, &with("runner_limits = { cpu_percent = 50 }")).unwrap();
+        assert_eq!(
+            runner.inventory()["tasks"][0]["runner_limits"],
+            json!({"cpu_percent":50})
+        );
+        assert_eq!(runner.inventory()["tasks"][0]["digest"], tasks[0]["digest"]);
+        let sandbox = load(root, &with("sandbox_limits = { memory_mib = 256 }")).unwrap();
+        assert_eq!(
+            sandbox.inventory()["tasks"][0]["sandbox_limits"],
+            json!({"memory_mib":256})
+        );
+        assert_ne!(
+            sandbox.inventory()["tasks"][0]["digest"],
+            tasks[0]["digest"]
+        );
+        assert_eq!(sandbox.inventory()["tasks"][1], tasks[1]);
+        for invalid in [
+            "runner_limits = {}",
+            "runner_limits = { pids = 0 }",
+            "runner_limits = { cpus = 1 }",
+            "sandbox_limits = []",
+            "sandbox_limits = { network = 1 }",
+            "sandbox_limits = { memory_mib = 63 }",
+        ] {
+            assert!(
+                TaskBuildContract::parse(&with(invalid)).is_err(),
+                "{invalid}"
+            );
+        }
     }
 
     #[test]

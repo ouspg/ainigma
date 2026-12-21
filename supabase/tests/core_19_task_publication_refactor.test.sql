@@ -368,8 +368,26 @@ select t.remember('service_task', '{
   "submission_deadline":"2099-01-01T00:00:00Z","points":{"numerator":1,"denominator":1},
   "stages":[{"stage_key":"flag","stage_type":"generated_answer","weight":1,"is_required":true,
     "normalizer":"exact-v1","verifier_kind":"generated","max_answer_bytes":128}],
-  "service":{"port":9443,"readiness":{"type":"http","path":"/health/v1/","status":204}}
+  "service":{"port":9443,"readiness":{"type":"http","path":"/health/v1/","status":204}},
+  "sandbox_limits":{"cpus":1,"memory_mib":65536}
 }');
+select t.denied('ainigma_publisher', format(
+  $sql$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(jsonb_set(t.ref('service_task')::jsonb, '{sandbox_limits}', %L::jsonb)), t.id('structured_release'))$sql$,
+  limits), 'PT400', 'invalid_task_sandbox_limits', 'sandbox publication rejects ' || limits)
+from unnest(array['null','{}','{"cpus":null}','{"memory_mib":null,"cpus":1}',
+  '{"cpus":0}','{"cpus":17}','{"cpus":1.5}','{"cpus":"2"}',
+  '{"memory_mib":63}','{"memory_mib":65537}','{"memory_mib":64.1}',
+  '{"memory_mib":"128"}','{"cpus":1,"pids":32}']) as limits;
+select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(jsonb_set(t.ref('service_task')::jsonb - 'service', '{backend}', '"artifact"')),
+    t.id('structured_release'))$$,
+  'PT400', 'invalid_task_sandbox_limits', 'a sandbox limit requires an instance task');
+select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(t.ref('service_task')::jsonb || '{"runner_limits":{"pids":16}}'), t.id('structured_release'))$$,
+  'PT400', 'invalid_task_publication', 'core rejects runner settings');
 select t.denied('ainigma_publisher', format(
   $sql$select private.publish_task_release(t.offering('a'), t.id('service_release'),
     jsonb_build_array(jsonb_set(t.ref('service_task')::jsonb, '{service}', %L::jsonb)), t.id('structured_release'))$sql$,
@@ -424,6 +442,15 @@ select t.denied('ainigma_publisher',
     jsonb_build_array(t.ref('service_task')::jsonb - 'service'), t.id('structured_release'))$$,
   'PT409', 'release_task_mapping_conflict', 'a publication retry cannot omit its service');
 select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('service_release'),
+    jsonb_build_array(t.ref('service_task')::jsonb - 'sandbox_limits'), t.id('structured_release'))$$,
+  'PT409', 'release_task_mapping_conflict', 'a publication retry cannot omit its sandbox limits');
+select t.denied('ainigma_publisher',
+  $$select private.publish_track_release_tasks(t.id('service_release'), jsonb_build_array(jsonb_build_object(
+    'task_key','publication-service','task_version','1.0.0','service',t.ref('service_task')::jsonb->'service',
+    'sandbox_limits',null)))$$,
+  'PT400', 'invalid_task_sandbox_limits', 'the lower-level publisher also rejects explicit null');
+select t.denied('ainigma_publisher',
   $$select private.publish_track_release_tasks(t.id('service_release'),
     '[{"task_key":"publication-service","task_version":"1.0.0","service":{"port":22,"readiness":{"type":"ssh"}}}]')$$,
   'PT409', 'release_task_mapping_conflict', 'the release mapping publisher cannot replace a service');
@@ -439,6 +466,10 @@ select t.remember('changed_service_task',
   jsonb_set(t.ref('service_task')::jsonb, '{service,port}', '8443')::text);
 select t.denied('ainigma_publisher',
   $$select private.publish_task_release(t.offering('a'), t.id('next_service_release'),
+    jsonb_build_array(jsonb_set(t.ref('service_task')::jsonb, '{sandbox_limits,cpus}', '2')), t.id('service_release'))$$,
+  'PT409', 'release_task_mapping_conflict', 'a new release cannot change sandbox limits for the same task version');
+select t.denied('ainigma_publisher',
+  $$select private.publish_task_release(t.offering('a'), t.id('next_service_release'),
     jsonb_build_array(t.ref('changed_service_task')::jsonb), t.id('service_release'))$$,
   'PT409', 'release_task_mapping_conflict', 'a new release cannot change the service of an existing task version');
 select t.denied('ainigma_publisher',
@@ -450,12 +481,16 @@ select t.row_count('private.track_release_tasks',
   'a task version conflict leaves the new release unpublished');
 select t.is('ainigma_publisher',
   $$select private.publish_task_release(t.offering('a'), t.id('next_service_release'),
-    jsonb_build_array(jsonb_set(t.ref('changed_service_task')::jsonb, '{task_version}', '"1.0.1"')),
+    jsonb_build_array(t.ref('changed_service_task')::jsonb ||
+      '{"task_version":"1.0.1","sandbox_limits":{"cpus":16,"memory_mib":64}}'),
     t.id('service_release'))$$,
   0, 'a new task version can change the service while retaining the offering task');
 select extensions.is(
   (select service from private.track_release_tasks
     where track_release_id = t.id('next_service_release') and task_key = 'publication-service'),
   t.ref('changed_service_task')::jsonb->'service', 'the new release pins the new service');
+select extensions.is((select sandbox_limits from private.track_release_tasks
+    where track_release_id = t.id('next_service_release') and task_key = 'publication-service'),
+  '{"cpus":16,"memory_mib":64}'::jsonb, 'only a new task version changes the sandbox limits');
 select * from extensions.finish();
 rollback;

@@ -9,14 +9,26 @@ select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t
 select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('replacement-process'))$$);
 -- The old plan below must lack a compatible source. Adding a sibling alone
 -- would leave the original release buildable from this inventory.
+select t.remember('task-limits', '{"runner_limits":{"pids":64,"cpu_percent":150},"sandbox_limits":{"memory_mib":768}}');
 select t.remember('matrix-manifest', t.value('ainigma_artifact_builder',
   $$select private.register_range_inventory(t.id('replacement-process'),
     jsonb_set(t.ref('inventory')::jsonb, '{tasks}', jsonb_build_array(
       task || jsonb_build_object('version', '1.0.1', 'digest', repeat('c', 64)),
-      (task - 'alias') || jsonb_build_object('key', 'other-answer', 'points', 55, 'digest', repeat('e', 64)))))
+      (task - 'alias') || t.ref('task-limits')::jsonb ||
+        jsonb_build_object('key', 'other-answer', 'points', 55, 'digest', repeat('e', 64)))))
     from (select t.ref('inventory')::jsonb#>'{tasks,0}' as task) fixture$$));
 select t.remember('matrix-release', t.value('ainigma_range_api', $$select private.range_publish(
   t.ref('staff-session'), jsonb_build_object('manifest_digest', t.ref('matrix-manifest')))$$));
+select t.is('ainigma_range_api', $$select private.range_challenges(t.ref('staff-session'), '{}')
+  #>'{manifests,0,tasks,1}' @> t.ref('task-limits')::jsonb$$, true,
+  'catalog discovery reports both task limits');
+select t.is('ainigma_range_api', $$select private.range_release_history(t.ref('staff-session'),
+  jsonb_build_object('release_id', t.ref('matrix-release')::jsonb->'release_id'))
+  #>'{releases,0,tasks,1}' @> t.ref('task-limits')::jsonb$$, true,
+  'the published history reports the selected task limits');
+select extensions.is((select sandbox_limits from private.track_release_tasks
+  where track_release_id = (t.ref('matrix-release')::jsonb->>'release_id')::uuid and task_key = 'other-answer'),
+  t.ref('task-limits')::jsonb->'sandbox_limits', 'the approval pins the sandbox settings in core');
 select t.remember('matrix', jsonb_build_object(
   'agent_id', k.agent_id, 'release_id', release->'release_id', 'request_id', gen_random_uuid(),
   'task_ids', jsonb_build_array(release#>'{tasks,1,task_id}', release#>'{tasks,0,task_id}'),
@@ -174,6 +186,11 @@ cross join unnest(array['0','-1','1.5','"2"','null',
 savepoint parallel;
 select t.remember('parallel-plan', t.value('ainigma_range_api', $$select private.range_evaluation_create(
   t.ref('staff-session'), t.ref('matrix')::jsonb || '{"max_parallel_challenges":2}')$$));
+select t.is('ainigma_range_api', $$select bool_and(case when trial->>'task_key' = 'other-answer'
+    then trial @> t.ref('task-limits')::jsonb else not (trial ?| array['runner_limits','sandbox_limits']) end)
+  from jsonb_array_elements(private.range_evaluation_get(t.ref('staff-session'),
+    t.ref('parallel-plan')::jsonb)->'trials') trial$$, true,
+  'every queued trial gets only the settings on its own approved task');
 select t.is('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
   t.ref('parallel-plan')::jsonb)->>'max_parallel_challenges'$$, '2', 'the plan keeps its chosen limit');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(
@@ -183,6 +200,10 @@ select t.remember('parallel-a', t.value('ainigma_range_api',
   $$select private.range_runner_lease(t.lease_request())->'lease'$$));
 select t.remember('parallel-b', t.value('ainigma_range_api',
   $$select private.range_runner_lease(t.lease_request())->'lease'$$));
+select extensions.ok(t.ref('parallel-a')::jsonb#>'{trial,runner_limits}' = t.ref('task-limits')::jsonb->'runner_limits'
+    and not (t.ref('parallel-a')::jsonb->'trial' ? 'sandbox_limits')
+    and not (t.ref('parallel-b')::jsonb->'trial' ?| array['runner_limits','sandbox_limits']),
+  'a leased runner inherits undeclared limits and never receives sandbox settings');
 select extensions.ok(
   t.ref('parallel-a')::jsonb#>'{trial,task_id}' = t.ref('matrix')::jsonb#>'{task_ids,0}'
   and t.ref('parallel-b')::jsonb#>'{trial,task_id}' = t.ref('matrix')::jsonb#>'{task_ids,1}'
@@ -395,6 +416,8 @@ rollback to savepoint revoked;
 select t.remember('claimed', t.value('ainigma_range_api',
   $$select private.range_evaluation_claim(t.ref('owner-key'), t.ref('claim')::jsonb)$$));
 select t.remember('trial-run', t.ref('claimed')::jsonb#>>'{trial,run_id}');
+select extensions.is(t.ref('claimed')::jsonb#>'{trial,runner_limits}', t.ref('task-limits')::jsonb->'runner_limits',
+  'a standalone claim receives the runner limits pinned to this release');
 select extensions.ok((select deadline_at - started_at = interval '45 seconds'
   and task_id = (t.ref('matrix')::jsonb#>>'{task_ids,0}')::uuid
   and t.ref('claimed')::jsonb#>'{trial,configuration}' = t.ref('matrix')::jsonb#>'{configurations,0}'

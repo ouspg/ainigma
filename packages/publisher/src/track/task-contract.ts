@@ -107,12 +107,19 @@ const serviceSchema = z.strictObject({
     ])
     .default({ type: "tcp" }),
 });
+const sandboxLimitsSchema = z
+  .strictObject({
+    cpus: tomlInteger.pipe(z.int().min(1).max(16)).optional(),
+    memory_mib: tomlInteger.pipe(z.int().min(64).max(65_536)).optional(),
+  })
+  .refine((limits) => limits.cpus !== undefined || limits.memory_mib !== undefined);
 const taskSchema = z.strictObject({
   id: taskKeySchema,
   name: nameSchema,
   version: taskVersionSchema.optional(),
   backend: z.enum(taskBackends),
   service: serviceSchema.optional(),
+  sandbox_limits: sandboxLimitsSchema.optional(),
   points: z.union([tomlInteger.pipe(z.int().nonnegative()), z.string()]),
   required_capabilities: z.array(capabilitySchema).max(32).default([]),
   required_labels: z
@@ -145,6 +152,7 @@ export interface PublishedTask {
   readonly task_version: string;
   readonly backend: TaskEnums["task_backend"];
   readonly service?: z.infer<typeof serviceSchema>;
+  readonly sandbox_limits?: z.infer<typeof sandboxLimitsSchema>;
   readonly category_key: string;
   readonly points: Readonly<{ numerator: number; denominator: number }>;
   readonly required_capabilities: readonly string[];
@@ -246,6 +254,9 @@ export function parseTaskContract(source: string): Result<ParsedTaskContract, Ta
       seenTasks.add(task.id);
       const points = pointsFraction(task.points);
       if (!points.ok) return err({ message: `${task.id}: ${points.error.message}` });
+      if (task.sandbox_limits && task.backend !== "instance") {
+        return err({ message: `${task.id}: only instance tasks can declare sandbox limits.` });
+      }
       if (task.service && task.backend !== "instance") {
         return err({ message: `${task.id}: only instance tasks can declare a service.` });
       }
@@ -319,6 +330,7 @@ export function parseTaskContract(source: string): Result<ParsedTaskContract, Ta
         task_version: task.version ?? parsed.data.version,
         backend: task.backend,
         ...(task.service && { service: task.service }),
+        ...(task.sandbox_limits && { sandbox_limits: task.sandbox_limits }),
         category_key: category.category_key,
         points: points.value,
         required_capabilities: task.required_capabilities,

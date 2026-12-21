@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
-import { validators } from "./validators.generated.js";
-import type { paths } from "./api.generated.ts";
+import policy from "./execution-policy.json" with { type: "json" };
+import { checkRunnerLimits, checkSandboxLimits, validators } from "./validators.generated.js";
+import type { components, paths } from "./api.generated.ts";
 
 export {
   chatGuide,
@@ -12,6 +13,47 @@ export {
   type ChatView,
 } from "./chat.ts";
 export type { paths, components, operations } from "./api.generated.ts";
+
+type Deployment = components["schemas"]["ExecutionPolicy"];
+type RunnerLimits = components["schemas"]["RunnerLimits"];
+type SandboxLimits = components["schemas"]["SandboxLimits"];
+
+/** Per harness or proxy container. One full CPU is 100 percent. */
+export function effectiveRunnerLimits(
+  ceiling: Pick<
+    Deployment,
+    "container_memory_mib" | "container_tmp_mib" | "container_pids" | "container_cpus"
+  >,
+  task?: RunnerLimits,
+): Readonly<Required<RunnerLimits>> {
+  if (task !== undefined && !checkRunnerLimits(task)) throw new Error("Invalid task runner limits");
+  const cpu = ceiling.container_cpus * 100;
+  return {
+    cpu_percent: Math.min(cpu, task?.cpu_percent ?? cpu),
+    memory_mib: Math.min(
+      ceiling.container_memory_mib,
+      task?.memory_mib ?? ceiling.container_memory_mib,
+    ),
+    tmp_mib: Math.min(ceiling.container_tmp_mib, task?.tmp_mib ?? ceiling.container_tmp_mib),
+    pids: Math.min(ceiling.container_pids, task?.pids ?? ceiling.container_pids),
+  };
+}
+
+/** Preview only. The provisioning worker enforces the task and host ceilings. */
+export function effectiveSandboxLimits(
+  ceiling: Pick<Deployment, "sandbox_cpus" | "sandbox_memory_mib">,
+  task?: SandboxLimits,
+): Readonly<Required<SandboxLimits>> {
+  if (task !== undefined && !checkSandboxLimits(task))
+    throw new Error("Invalid task sandbox limits");
+  return {
+    cpus: Math.min(ceiling.sandbox_cpus, task?.cpus ?? ceiling.sandbox_cpus),
+    memory_mib: Math.min(
+      ceiling.sandbox_memory_mib,
+      task?.memory_mib ?? ceiling.sandbox_memory_mib,
+    ),
+  };
+}
 
 async function checkedBody(
   response: Response,
@@ -49,7 +91,7 @@ async function checkedBody(
 // lose the caller's cancellation when Node collects the source Request.
 class RangeRequest extends Request {
   constructor(input: RequestInfo | URL, init?: RequestInit) {
-    const deadline = AbortSignal.timeout(18_000);
+    const deadline = AbortSignal.timeout(policy.range_request_seconds * 1_000);
     const parent = init?.signal ?? (input instanceof Request ? input.signal : undefined);
     super(input, {
       ...init,

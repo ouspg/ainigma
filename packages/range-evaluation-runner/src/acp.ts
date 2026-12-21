@@ -6,15 +6,18 @@ import { Readable, Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { z } from "zod";
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 
 const privateResult = "ainigma.dev/private-result";
 const resultVersion = 1;
 const implementationVersion = "0.1.0";
 const defaultCwd = "/evaluation";
-const maxMessageBytes = 1024 * 1024;
-const maxInputBytes = 64 * maxMessageBytes;
-const maxInputLines = 200_000;
+const maxMessageBytes = executionPolicy.acp_message_bytes;
+const maxInputBytes = executionPolicy.acp_session_bytes;
+const maxInputLines = executionPolicy.acp_session_lines;
+const byteLimit = z.uint32().positive().max(maxInputBytes).default(maxInputBytes);
+const lineLimit = z.uint32().positive().max(maxInputLines).default(maxInputLines);
 const sessionIdentity = z.string().min(1).max(1024);
 const envelope = z.strictObject({
   version: z.literal(resultVersion),
@@ -43,6 +46,7 @@ export interface RunAcpOptions {
   readonly onState?: (update: acp.StateUpdate, sessionId: string) => void;
   /** Stop the session as soon as an explicit result arrives instead of waiting for idle. */
   readonly stopOnResult?: boolean;
+  /** Adapters may only tighten the runner's ACP input limits. */
   readonly maxInputBytes?: number;
   readonly maxInputLines?: number;
 }
@@ -51,7 +55,11 @@ function transport(
   output: Writable,
   input: Readable,
   onUpdate?: () => void,
-  limits: { readonly bytes: number; readonly lines: number } = {
+  limits: {
+    readonly bytes: number;
+    readonly lines: number;
+    readonly onExceeded?: (message: string) => void;
+  } = {
     bytes: maxInputBytes,
     lines: maxInputLines,
   },
@@ -70,8 +78,11 @@ function transport(
       bytes += chunk.byteLength;
       for (const byte of chunk) if (byte === 10) lines++;
       if (bytes > limits.bytes || lines > limits.lines) {
+        const limit = bytes > limits.bytes ? `${limits.bytes} bytes` : `${limits.lines} lines`;
+        const message = `ACP session input exceeded ${limit}.`;
+        limits.onExceeded?.(message);
         await reader.cancel();
-        throw new Error("ACP input limit");
+        throw new Error(message);
       }
       controller.enqueue(chunk);
     },
@@ -157,6 +168,7 @@ export async function runAcp(
   if (requirePrivateResult && !options.result && !(result instanceof Readable))
     throw new Error("Missing ACP result pipe");
   const cwd = parseCwd(options.cwd);
+  let inputFailure: string | undefined;
 
   let sessionId: string | undefined;
   const sessions = new Set<string>();
@@ -245,8 +257,11 @@ export async function runAcp(
     })
     .connect(
       transport(child.stdin, child.stdout, () => pendingUpdates++, {
-        bytes: options.maxInputBytes ?? maxInputBytes,
-        lines: options.maxInputLines ?? maxInputLines,
+        bytes: byteLimit.parse(options.maxInputBytes),
+        lines: lineLimit.parse(options.maxInputLines),
+        onExceeded(message) {
+          inputFailure = message;
+        },
       }),
     );
   const { agent } = connection;
@@ -344,7 +359,9 @@ export async function runAcp(
         ),
       ]).catch(() => connection.close());
     }
-    throw new Error(signal.aborted ? "ACP session cancelled" : "ACP session failed");
+    throw new Error(
+      signal.aborted ? "ACP session cancelled" : (inputFailure ?? "ACP session failed"),
+    );
   } finally {
     stopped.removeEventListener("abort", fail);
     privatePipe?.off("readable", fail);

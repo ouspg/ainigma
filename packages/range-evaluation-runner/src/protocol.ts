@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { executionPolicy } from "./execution-policy.ts";
 import { instanceSchema, usageSchema } from "./lifecycle.ts";
 
 export const identifier = z.string().regex(/^[a-z][a-z0-9_-]{2,127}$/);
@@ -13,7 +14,7 @@ export const answer = z.strictObject({
 });
 
 const count = z.int().nonnegative();
-export const maxTargetRequests = 64;
+export const maxTargetRequests = executionPolicy.single_decision_max_requests;
 export const activity = z
   .array(
     z.strictObject({

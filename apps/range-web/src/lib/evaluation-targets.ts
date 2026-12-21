@@ -1,6 +1,10 @@
 import { ingressDescription } from "./ingress.ts";
 import type { components, createRangeClient } from "@ainigma/range-client";
 import { element, message, required, routeLink } from "./dom.ts";
+import {
+  deploymentResourceLimits,
+  effectiveTaskLimitDetails,
+} from "./evaluation-resource-limits.ts";
 import { count, limitTime } from "./format.ts";
 import { releaseLabel } from "./history.ts";
 import type { Read } from "./operations.ts";
@@ -27,15 +31,19 @@ export function orderedTasks(tasks: VersionedTask[], selected?: Set<string>) {
 export function setupEvaluationTargets(
   api: ReturnType<typeof createRangeClient>,
   read: Read,
-  onRelease: (seconds: number) => void,
   changed: () => void,
 ) {
   const release = required("evaluation-release", HTMLSelectElement);
   const more = required("evaluation-more-releases", HTMLButtonElement);
   const challenges = element("evaluation-challenges");
   const tasks = element("evaluation-tasks");
+  const resourceDefaults = element("evaluation-resource-defaults");
+  const runnerDefaults = element("evaluation-runner-defaults");
+  const sandboxCeilings = element("evaluation-sandbox-ceilings");
   const toggleTasks = required("evaluation-toggle-tasks", HTMLButtonElement);
   const releases = new Map<string, Release>();
+  const limitRows = new Map<VersionedTask, HTMLElement>();
+  let execution: components["schemas"]["ExecutionPolicy"] | undefined;
   let loading: AbortController | undefined;
   let next: string | null = null;
   // Keep the requested benchmark across aborted reads and transient errors.
@@ -53,12 +61,38 @@ export function setupEvaluationTargets(
     );
   }
 
+  function showTaskLimits() {
+    for (const [task, row] of limitRows) {
+      row.replaceChildren(
+        ...effectiveTaskLimitDetails(task, execution).map((text) => {
+          const detail = document.createElement("span");
+          detail.className = "evaluation-task-meta";
+          detail.textContent = text;
+          return detail;
+        }),
+      );
+    }
+  }
+
+  function setExecutionPolicy(next: typeof execution) {
+    execution = next;
+    resourceDefaults.hidden = !next;
+    const defaults = next && deploymentResourceLimits(next);
+    runnerDefaults.textContent = defaults
+      ? "Defaults for each harness and proxy container · " + defaults.runner
+      : "";
+    sandboxCeilings.textContent = defaults
+      ? "Range ceilings for each challenge sandbox · " + defaults.sandbox
+      : "";
+    showTaskLimits();
+  }
+
   function show(taskIds?: Set<string>) {
     const current = selected();
     tasks.replaceChildren();
+    limitRows.clear();
     challenges.hidden = !current;
     if (!current) return;
-    onRelease(current.duration_seconds);
     element("evaluation-release-limits").textContent =
       "Ticket lifetime up to " + limitTime(current.ticket_ttl_seconds);
     const ordered = orderedTasks(current.tasks, taskIds);
@@ -83,10 +117,16 @@ export function setupEvaluationTargets(
       ingress.className = "evaluation-task-meta";
       ingress.textContent = "Ingress · " + ingressDescription(task);
       text.append(metadata, ingress);
+      if (task.runner_limits || task.sandbox_limits) {
+        const limits = document.createElement("span");
+        limitRows.set(task, limits);
+        text.append(limits);
+      }
       label.append(choice, text);
       row.append(label);
       tasks.append(row);
     }
+    showTaskLimits();
   }
 
   function store(item: Release, latest = false) {
@@ -218,6 +258,7 @@ export function setupEvaluationTargets(
     clear,
     selected,
     selectedTasks,
+    setExecutionPolicy,
     sync,
     get loading() {
       return !!loading;

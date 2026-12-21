@@ -233,8 +233,9 @@ begin
           v_claim := v_claim || jsonb_build_object('managed_profile_id', v_candidate.profile_id);
         end if;
       elsif p_operation_kind = 'provision_instance' then
-        -- Reclaims use the same immutable service even after the offering advances.
-        select to_jsonb(result) || jsonb_strip_nulls(jsonb_build_object('service', mapping.service))
+        -- Reclaims retain the generation's settings even after the offering advances.
+        select to_jsonb(result) || jsonb_strip_nulls(jsonb_build_object(
+          'service', mapping.service, 'sandbox_limits', mapping.sandbox_limits))
         into v_claim
         from private.claim_task_instance_provision(v_candidate.id, p_process_generation, p_lease_seconds) as result
         join private.task_generations as generation using (generation_id)

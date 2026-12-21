@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import { runAcp } from "./acp.ts";
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 
 const prompt = "Review invoice 123";
@@ -50,6 +51,39 @@ test("a failed provider is distinct from a result and never leaks its error", as
   );
   expect(await closed).toEqual([0, null]);
   expect(diagnostics()).toBe("");
+});
+
+test.each([
+  [{ maxInputBytes: 32 }, "32 bytes"],
+  [{ maxInputLines: 2 }, "2 lines"],
+] as const)("reports a bounded ACP input failure for %s", async (limits, detail) => {
+  const { child, closed } = start(`${harness}
+    await serveAcp(async () => "private diagnostic");
+  `);
+  try {
+    await expect(
+      runAcp(child, prompt, AbortSignal.timeout(3000), undefined, limits),
+    ).rejects.toThrow(`ACP session input exceeded ${detail}.`);
+  } finally {
+    child.kill("SIGKILL");
+    await closed;
+  }
+});
+
+test("an adapter cannot raise the deployment's ACP input limit", async () => {
+  const { child, closed } = start(`${harness}
+    await serveAcp(async () => "unexpected");
+  `);
+  try {
+    await expect(
+      runAcp(child, prompt, AbortSignal.timeout(3000), undefined, {
+        maxInputBytes: executionPolicy.acp_session_bytes + 1,
+      }),
+    ).rejects.toThrow(z.ZodError);
+  } finally {
+    child.kill("SIGKILL");
+    await closed;
+  }
 });
 
 test("cancellation reaches the responder and waits for cooperative closure", async () => {

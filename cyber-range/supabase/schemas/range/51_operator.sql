@@ -219,6 +219,7 @@ begin
     'manifest_digest', m.digest, 'source_revision', m.source_revision, 'duration_seconds', m.duration_seconds,
     'tasks', (select jsonb_agg(jsonb_build_object('key', value->>'task_key',
         'version', value->>'task_version', 'points', value#>'{points,numerator}', 'alias', value->>'alias')
+        || private.range_task_limits(value)
         order by ordinality)
       from jsonb_array_elements(m.task) with ordinality)) order by m.digest), '[]'::jsonb)
   into v_result from available m;
@@ -274,18 +275,29 @@ begin
   join private.range_releases r using (digest)
   where m.track_key = v_manifest.track_key
     and private.range_hash(private.range_versions(m.task, m.image_digest)::text) = v_versions
-  order by m.digest = v_manifest.digest desc, m.digest limit 1;
+  -- The same versions may have several approvals with different runner
+  -- limits. Prefer an exact replay, including across source revisions.
+  order by m.digest = v_manifest.digest desc,
+    (m.task @> v_manifest.task and v_manifest.task @> m.task) desc, m.digest limit 1;
   if found then
     if v_existing.duration_seconds <> v_manifest.duration_seconds or v_existing.policy <> v_manifest.policy
-      or (jsonb_typeof(v_manifest.task) = 'array' and jsonb_typeof(v_existing.task) = 'array'
-        and not (v_existing.task @> v_manifest.task and v_manifest.task @> v_existing.task))
-      or exists (
-        select contract, image_digest from private.range_manifest_items(v_manifest.task, v_manifest.image_digest)
-        except
-        select contract, image_digest from private.range_manifest_items(v_existing.task, v_existing.image_digest)
-      )
+      or (case when jsonb_typeof(v_manifest.task) = 'array' and jsonb_typeof(v_existing.task) = 'array'
+        then exists (
+          select value - 'runner_limits' from jsonb_array_elements(v_manifest.task)
+          except
+          select value - 'runner_limits' from jsonb_array_elements(v_existing.task)
+        )
+        else exists (
+          select contract - 'runner_limits', image_digest from private.range_manifest_items(v_manifest.task, v_manifest.image_digest)
+          except
+          select contract - 'runner_limits', image_digest from private.range_manifest_items(v_existing.task, v_existing.image_digest)
+        ) end)
     then raise sqlstate 'PT409' using message = 'release_settings_or_content_conflict'; end if;
-    v_manifest := v_existing;
+    if not exists (
+        select contract from private.range_manifest_items(v_manifest.task, v_manifest.image_digest)
+        except
+        select contract from private.range_manifest_items(v_existing.task, v_existing.image_digest)
+    ) then v_manifest := v_existing; end if;
   end if;
   v_key := 'r' || v_manifest.digest;
   select * into v_release from private.range_releases where digest = v_manifest.digest;
@@ -304,8 +316,8 @@ begin
       'Range ' || left(v_manifest.digest, 12), p_operator.user_id);
     perform private.pin_managed_offering(v_release.offering_id);
     select route_key into strict v_route from public.offerings where id = v_release.offering_id;
-    -- Release policy can change without rebuilding the image. Keep the
-    -- request budget and ticket lifetime in the approval digest only.
+    -- Runner limits belong to this approval. Only sandbox settings travel
+    -- into the core task contract and its content digest.
     -- In a mixed release, a task without service retains its legacy version
     -- digest even though a sibling now declares a different port or probe.
     select jsonb_agg(contract || jsonb_build_object('content_digest',
@@ -314,7 +326,10 @@ begin
           then private.range_layer_policy((v_manifest.policy->>'ticket_ttl_seconds')::integer)
           else v_manifest.policy end - 'ticket_ttl_seconds')::text), 'hex'))
       order by item_no)
-    into v_tasks from private.range_manifest_items(v_manifest.task, v_manifest.image_digest);
+    into v_tasks from (
+      select item_no, contract - 'runner_limits' as contract, image_digest
+      from private.range_manifest_items(v_manifest.task, v_manifest.image_digest)
+    ) as core_tasks;
     perform private.publish_task_release(v_route, v_release.release_id, v_tasks, null);
     select id into strict v_release.task_id from private.tasks
     where offering_id = v_release.offering_id and task_key = v_tasks->0->>'task_key';

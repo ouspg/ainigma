@@ -2,6 +2,7 @@ import type { components, createRangeClient } from "@ainigma/range-client";
 import { details, element, message, required } from "./dom.ts";
 import { count, limitTime, localDateTime, timestamp } from "./format.ts";
 import { ingressDescription } from "./ingress.ts";
+import { declaredTaskLimits } from "./evaluation-resource-limits.ts";
 import { apiError, type Read } from "./operations.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
@@ -85,7 +86,9 @@ export function setupHistory(api: Client, read: Read) {
       if (task) {
         const ingress = document.createElement("p");
         ingress.className = "hint";
-        ingress.textContent = "Ingress · " + ingressDescription(task);
+        ingress.textContent = ["Ingress · " + ingressDescription(task), declaredTaskLimits(task)]
+          .filter(Boolean)
+          .join(". ");
         revision.append(ingress);
       }
       row.insertCell().textContent = points;

@@ -203,12 +203,12 @@ in
     sandboxCpus = lib.mkOption {
       type = lib.types.ints.between 1 16;
       default = 1;
-      description = "Fixed CPU count for each admitted sandbox.";
+      description = "CPU ceiling per sandbox. A task may request fewer CPUs.";
     };
     sandboxMemoryMiB = lib.mkOption {
       type = lib.types.ints.between 64 65536;
       default = 512;
-      description = "Fixed memory allocation for each admitted sandbox.";
+      description = "Memory ceiling per sandbox. A task may request less memory.";
     };
     sandboxStorageGiB = lib.mkOption {
       type = lib.types.ints.positive;
@@ -276,11 +276,11 @@ in
       }
       {
         assertion = cfg.sandboxCpus * cfg.maxSandboxes <= cfg.totalSandboxCpus;
-        message = "ainigma.challengeWorkers totalSandboxCpus must cover maxSandboxes at the fixed sandbox profile";
+        message = "ainigma.challengeWorkers totalSandboxCpus must cover maxSandboxes at the CPU ceiling";
       }
       {
         assertion = cfg.sandboxMemoryMiB * cfg.maxSandboxes <= cfg.totalSandboxMemoryMiB;
-        message = "ainigma.challengeWorkers totalSandboxMemoryMiB must cover maxSandboxes at the fixed sandbox profile";
+        message = "ainigma.challengeWorkers totalSandboxMemoryMiB must cover maxSandboxes at the memory ceiling";
       }
       {
         assertion =

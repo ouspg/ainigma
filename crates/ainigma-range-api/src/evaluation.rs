@@ -1,4 +1,5 @@
 //! A plan is immutable. Trial clocks and scores belong to the existing range runs.
+pub(crate) use ainigma_range_api::policy::{EXECUTION, ExecutionPolicy, PolicyLimit};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsStr,
@@ -123,11 +124,9 @@ pub struct AgentRunner {
     max_parallel_repetitions: PolicyLimit,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize, ToSchema)]
-#[serde(transparent)]
-// OpenAPI's signed int32 format cannot represent the full u32 range.
-#[schema(value_type = i64, minimum = 1, maximum = 4294967295_i64)]
-pub struct PolicyLimit(NonZeroU32);
+fn execution_policy() -> ExecutionPolicy {
+    *EXECUTION
+}
 
 fn default_runner_slots() -> PolicyLimit {
     const { PolicyLimit(NonZeroU32::new(4).unwrap()) }
@@ -156,6 +155,22 @@ pub struct EvaluationPolicy {
     pub max_trials: PolicyLimit,
     /// Per-agent capacity shared by ordinary runs and evaluation trials.
     pub max_active_runs: PolicyLimit,
+    /// State changes per agent key in a rolling minute, excluding admissions and inference.
+    pub max_agent_mutations_per_minute: PolicyLimit,
+    /// From the start of provisioning, excluding the artifact queue.
+    pub provisioning_timeout_seconds: PolicyLimit,
+    /// Maximum lifetime from sandbox allocation, further limited by the trial deadline.
+    pub max_absolute_lifetime_seconds: PolicyLimit,
+    pub global_resource_limit: PolicyLimit,
+    pub max_concurrent_provisioning: PolicyLimit,
+    /// Each successful renewal starts a new lease period.
+    pub runner_lease_seconds: PolicyLimit,
+    #[serde(
+        default = "execution_policy",
+        deserialize_with = "crate::model::reject_derived"
+    )]
+    #[schema(required = true, read_only)]
+    pub execution: ExecutionPolicy,
     /// Configured concurrent trial slots across all managed runners.
     #[serde(
         default = "default_runner_slots",
@@ -344,6 +359,20 @@ impl TelemetryWarnings {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct EvaluationTrial {
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    runner_limits: Option<crate::model::RunnerLimits>,
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    sandbox_limits: Option<crate::model::SandboxLimits>,
     /// A removed run remains terminal and cannot be scheduled again.
     deleted: Option<bool>,
     pricing: Option<crate::model::RecordedPricing>,
@@ -467,6 +496,13 @@ pub struct EvaluationAssignment {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssignedTrial {
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    runner_limits: Option<crate::model::RunnerLimits>,
     evaluation_id: Uuid,
     run_id: Uuid,
     task_id: Uuid,
@@ -710,18 +746,28 @@ mod tests {
     }
 
     #[test]
-    fn evaluation_policy_keeps_runner_slots_under_api_control() {
+    fn evaluation_policy_combines_live_capacity_with_deployed_limits() {
         let mut limits = json!({
             "max_configurations": 8, "max_tasks": 64, "max_repetitions": 10,
-            "max_iteration_limit": 100, "max_timeout_seconds": 3600, "max_trials": 256, "max_active_runs": 4
+            "max_iteration_limit": 100, "max_timeout_seconds": 3600, "max_trials": 256, "max_active_runs": 4,
+            "max_agent_mutations_per_minute": 93, "provisioning_timeout_seconds": 77, "max_absolute_lifetime_seconds": 5000,
+            "global_resource_limit": 5, "max_concurrent_provisioning": 3, "runner_lease_seconds": 140
         });
         let decode = serde_json::from_value::<JsonObject<EvaluationPolicy>>;
         let JsonObject(mut policy) = decode(limits.clone()).unwrap();
         policy.runner_slots = runner_slots(Some(OsStr::new("2"))).unwrap();
+        let execution: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../cyber-range/client/src/execution-policy.json"
+        ))
+        .unwrap();
+        limits["execution"] = execution;
         limits["runner_slots"] = json!(2);
         assert_eq!(serde_json::to_value(policy).unwrap(), limits);
         assert!(decode(limits.clone()).is_err());
         limits.as_object_mut().unwrap().remove("runner_slots");
+        assert!(decode(limits.clone()).is_err());
+        limits.as_object_mut().unwrap().remove("execution");
+        assert!(decode(limits.clone()).is_ok());
         limits["max_active_runs"] = json!(0);
         assert!(decode(limits).is_err());
         assert!(decode(json!([8, 64, 10, 100, 256, 4])).is_err());

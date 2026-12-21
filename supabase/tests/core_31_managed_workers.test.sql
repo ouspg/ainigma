@@ -71,7 +71,7 @@ values (t.id('builder'), session_user, 'artifact_builder', 'builder');
 -- build. Only the builder's exact snapshot registration is deployment-specific.
 create function t.queue_sandbox(
   p_name text, p_track text, p_managed boolean, p_source boolean,
-  p_version text default '1.0.0', p_service jsonb default null
+  p_version text default '1.0.0', p_service jsonb default null, p_limits jsonb default null
 )
 returns void language plpgsql set search_path = ''
 as $function$
@@ -96,6 +96,9 @@ begin
   if p_managed then perform private.pin_managed_offering(v_offering); end if;
   if p_service is not null then
     v_contract := v_contract || jsonb_build_object('service', p_service);
+  end if;
+  if p_limits is not null then
+    v_contract := v_contract || jsonb_build_object('sandbox_limits', p_limits);
   end if;
   perform private.publish_task_release(p_track || '-' || p_name, v_release,
     jsonb_build_array(v_contract), null);
@@ -135,11 +138,11 @@ $function$;
 select private.register_track('other-track');
 select t.queue_sandbox('other', 'other-track', true, true);
 select t.remember('course-service', '{"port":2222,"readiness":{"type":"ssh"}}');
-select t.queue_sandbox('course', 'worker-test', false, true, '1.0.1', t.ref('course-service')::jsonb);
+select t.queue_sandbox('course', 'worker-test', false, true, '1.0.1', t.ref('course-service')::jsonb, '{"cpus":2}');
 select t.queue_sandbox('artifact', 'worker-test', true, false);
 select t.remember('managed-service', '{"port":65535,"readiness":{"type":"tcp"}}');
-select t.queue_sandbox('first', 'worker-test', true, true, '1.0.2', t.ref('managed-service')::jsonb);
-select t.queue_sandbox('second', 'worker-test', true, true, '1.0.2', t.ref('managed-service')::jsonb);
+select t.queue_sandbox('first', 'worker-test', true, true, '1.0.2', t.ref('managed-service')::jsonb, '{"memory_mib":768}');
+select t.queue_sandbox('second', 'worker-test', true, true, '1.0.2', t.ref('managed-service')::jsonb, '{"memory_mib":768}');
 update private.worker_hosts set database_login_role = 'test_builder' where worker_host_id = t.id('builder');
 
 -- Neither a compatibility label nor a missing offering is an authorization.
@@ -154,10 +157,11 @@ select t.denied('ainigma_instance_worker', $$select * from private.claim_task_in
 savepoint course_service;
 select t.act('ainigma_maintenance', $$select private.bind_instance_worker_offering(
   t.id('legacy'), t.id('course-offering'))$$);
-select t.returns('ainigma_instance_worker', $$select operation_id, claim->'service' as service
+select t.returns('ainigma_instance_worker', $$select operation_id, claim->'service' as service, claim->'sandbox_limits' as limits
   from private.claim_next_task_work(t.id('process'), 'provision_instance')$$,
-  jsonb_build_object('operation_id', t.id('course-operation'), 'service', t.ref('course-service')::jsonb),
-  'an offering-bound worker claims the SSH service published for the course generation');
+  jsonb_build_object('operation_id', t.id('course-operation'), 'service', t.ref('course-service')::jsonb,
+    'limits', '{"cpus":2}'::jsonb),
+  'a course claim carries its SSH service and CPU limit while leaving memory to the worker');
 rollback to savepoint course_service;
 select t.act('ainigma_maintenance', $$select private.bind_instance_worker_offering(
   t.id('legacy'), t.offering_id('a'))$$);
@@ -184,12 +188,15 @@ select t.remember('operation', work->>'operation_id'),
   t.remember('lease', work#>>'{claim,provision_lease_token}'),
   t.remember('instance', work#>>'{claim,instance_id}'),
   t.remember('incarnation', work#>>'{claim,instance_incarnation}'),
-  t.remember('first-claimed-service', coalesce(work#>'{claim,service}', 'null'::jsonb)::text)
+  t.remember('first-claimed-service', coalesce(work#>'{claim,service}', 'null'::jsonb)::text),
+  t.remember('first-claimed-limits', (work#>'{claim,sandbox_limits}')::text)
 from t.rows('ainigma_instance_worker', $$select * from private.claim_next_task_work(
   t.id('process'), 'provision_instance')$$) as work;
 select extensions.is(t.id('operation'), t.id('first-operation'), 'delivery skips incompatible offerings');
 select extensions.is(t.ref('first-claimed-service')::jsonb, t.ref('managed-service')::jsonb,
   'a scoped worker receives the TCP service pinned to its claimed generation');
+select extensions.is(t.ref('first-claimed-limits')::jsonb, '{"memory_mib":768}'::jsonb,
+  'a scoped claim carries its own pinned memory limit and inherits CPU settings');
 select t.is('ainigma_instance_worker', $$select deadline_epoch is not null from private.get_task_instance_input(
   t.id('operation'), t.id('lease'))$$, true, 'the scoped lease reads its managed image and deadline');
 select t.lives('ainigma_instance_worker', $$select private.renew_task_instance_provision(

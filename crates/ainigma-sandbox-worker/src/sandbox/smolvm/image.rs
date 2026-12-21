@@ -3,6 +3,7 @@
 //! No Drop cleanup: a detached VMM still needs these files.
 
 use super::{ImageLaunch, validate_oci_reference};
+use crate::sandbox::POLICY;
 use crate::sandbox::podman_cli::{CommandOutput, run_podman};
 use crate::sandbox::smolvm::PreparedImage;
 use crate::{InstanceId, Result, WorkerError};
@@ -18,8 +19,6 @@ use std::{
 
 const OWNER: &str = "io.ainigma.vm.instance";
 const SOURCE: &str = "io.ainigma.vm.source";
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
-const PULL_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) fn prepare(instance: &InstanceId, reference: &str) -> Result<PreparedImage> {
     native_host()?;
@@ -81,7 +80,7 @@ impl<H: Host> Store<H> {
             .read(true)
             .write(true)
             .open(locks.join(name))?;
-        let deadline = Instant::now() + PULL_TIMEOUT;
+        let deadline = Instant::now() + POLICY.image;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
@@ -100,11 +99,11 @@ impl<H: Host> Store<H> {
     }
 
     fn command(&self, args: &[&str]) -> Result<String> {
-        self.host.run(args, COMMAND_TIMEOUT)?.success(args[0])
+        self.host.run(args, POLICY.command)?.success(args[0])
     }
 
     fn exists(&self, kind: &str, name: &str) -> Result<bool> {
-        let output = self.host.run(&[kind, "exists", name], COMMAND_TIMEOUT)?;
+        let output = self.host.run(&[kind, "exists", name], POLICY.command)?;
         if output.code == 1 {
             return Ok(false);
         }
@@ -157,7 +156,7 @@ impl<H: Host> Store<H> {
                 let _pull_lock = self.lock(&format!("image-{}", key(reference)))?;
                 if !self.exists("image", reference)? {
                     self.host
-                        .run(&["pull", "--quiet", reference], PULL_TIMEOUT)?
+                        .run(&["pull", "--quiet", reference], POLICY.image)?
                         .success("pull")?;
                 }
                 self.command(&[

@@ -1,12 +1,52 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createRangeClient } from "./index.ts";
+import policy from "./execution-policy.json" with { type: "json" };
+import { createRangeClient, effectiveRunnerLimits, effectiveSandboxLimits } from "./index.ts";
 
 const origin = "http://localhost:55400";
 const runId = "515f7fe2-6752-4dcc-a749-facb4b1f7123";
 const path = { run_id: runId };
 const agent = { agent_id: runId, name: "Example", enabled: true };
+
+it("applies independent per-field ceilings and rejects malformed task limits", () => {
+  const site = {
+    ...policy,
+    container_cpus: 1,
+    container_memory_mib: 512,
+    container_pids: 128,
+    container_tmp_mib: 64,
+    sandbox_cpus: 2,
+    sandbox_memory_mib: 1024,
+  };
+  expect(effectiveRunnerLimits(site, { cpu_percent: 50, pids: 200 })).toEqual({
+    cpu_percent: 50,
+    memory_mib: 512,
+    tmp_mib: 64,
+    pids: 128,
+  });
+  expect(effectiveSandboxLimits(site, { memory_mib: 256, cpus: 4 })).toEqual({
+    cpus: 2,
+    memory_mib: 256,
+  });
+  expect(effectiveSandboxLimits(site)).toEqual({ cpus: 2, memory_mib: 1024 });
+  for (const invalid of [
+    {},
+    { memory_mib: 0 },
+    { memory_mib: 99.1 },
+    { memory_mib: 120, network: true },
+  ]) {
+    expect(() => effectiveRunnerLimits(site, invalid)).toThrow();
+    expect(() => effectiveSandboxLimits(site, invalid)).toThrow();
+  }
+});
+
+it("leaves time for authorization and response delivery around a compatible inference", () => {
+  expect(policy.provider_connect_seconds).toBeLessThan(policy.compatible_request_seconds);
+  expect(policy.compatible_request_seconds).toBeLessThan(policy.range_provider_handler_seconds);
+  expect(policy.range_provider_handler_seconds).toBeLessThan(policy.range_request_seconds);
+  expect(policy.range_handler_seconds).toBeLessThan(policy.range_request_seconds);
+});
 
 it("preserves cancellation of an in-flight renewal across garbage collection", () => {
   // Keep --expose-gc confined to the child exercising Node's real Request implementation.

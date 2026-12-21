@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   agentApi,
@@ -39,6 +40,12 @@ await test(
       await operator("logout", {});
     });
     const policy = await operator("evaluations/policy");
+    assert.deepEqual(
+      policy.execution,
+      JSON.parse(
+        readFileSync(new URL("../client/src/execution-policy.json", import.meta.url), "utf8"),
+      ),
+    );
     assert.equal(policy.max_active_runs, 4);
     assert.equal(policy.runner_slots, Number(process.env.RANGE_RUNNER_CONCURRENCY));
     const task_ids = ["fixture-answer", "staged-fixture", "workflow-first"].map((key) =>
@@ -103,6 +110,10 @@ await test(
     for (const _task of task_ids) {
       const lease = await claim();
       assert.equal(lease.trial.evaluation_id, mixed);
+      assert.deepEqual(
+        lease.trial.runner_limits,
+        lease.trial.task_key === "workflow-first" ? { cpu_percent: 50 } : undefined,
+      );
       spread.add(lease.trial.task_id);
     }
     assert.deepEqual(spread, new Set(task_ids));
@@ -112,6 +123,11 @@ await test(
     assert.equal(await claim(), null);
     assert.equal((await standalone()).trial, null);
     const active = await operator("evaluations/" + mixed);
+    for (const trial of active.trials) {
+      const limited = trial.task_key === "workflow-first";
+      assert.deepEqual(trial.sandbox_limits, limited ? { memory_mib: 256 } : undefined);
+      assert.deepEqual(trial.runner_limits, limited ? { cpu_percent: 50 } : undefined);
+    }
     assert.equal(active.max_parallel_repetitions, 2);
     assert.equal(
       active.trials.filter((trial) => trial.status === "running").length,

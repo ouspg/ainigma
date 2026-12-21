@@ -1,3 +1,4 @@
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 import { runHarness, type Harness } from "./harness.ts";
 import { assignmentSchema, evaluate } from "./lifecycle.ts";
@@ -24,7 +25,10 @@ export async function run<Task, Decision>(
   const cancel = () => stop.abort();
   process.once("SIGTERM", cancel);
   process.once("SIGINT", cancel);
-  const overall = AbortSignal.any([stop.signal, AbortSignal.timeout(140_000)]);
+  const overall = AbortSignal.any([
+    stop.signal,
+    AbortSignal.timeout(executionPolicy.single_decision_runner_seconds * 1_000),
+  ]);
   const input = frames(process.stdin);
   const disconnect = () => {
     process.stdin.destroy();

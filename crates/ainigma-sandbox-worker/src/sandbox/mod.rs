@@ -17,7 +17,68 @@ pub mod smolvm;
 use crate::{InstanceId, Result, SandboxRuntime, SandboxSpec, ServiceSpec, WorkerError};
 use readiness::wait_for_loopback_service;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+/// Subset of the deployment policy relevant to both sandbox engines.
+struct SandboxPolicy {
+    range_cpus: u8,
+    range_memory_mib: u32,
+    tmp_mib: u32,
+    run_mib: u32,
+    pids: u32,
+    nofile: u32,
+    ready: Duration,
+    probe: Duration,
+    command: Duration,
+    image: Duration,
+}
+
+static POLICY: LazyLock<SandboxPolicy> = LazyLock::new(|| {
+    use std::num::NonZeroU32;
+
+    #[derive(serde::Deserialize)]
+    struct Policy {
+        sandbox_cpus: std::num::NonZeroU8,
+        sandbox_memory_mib: NonZeroU32,
+        sandbox_tmp_mib: NonZeroU32,
+        sandbox_run_mib: NonZeroU32,
+        sandbox_pids: NonZeroU32,
+        sandbox_nofile: NonZeroU32,
+        sandbox_ready_seconds: NonZeroU32,
+        sandbox_probe_ms: NonZeroU32,
+        sandbox_command_seconds: NonZeroU32,
+        sandbox_image_seconds: NonZeroU32,
+    }
+
+    let p: Policy = serde_json::from_str(include_str!(
+        "../../../../cyber-range/client/src/execution-policy.json"
+    ))
+    .expect("valid sandbox execution policy");
+    SandboxPolicy {
+        range_cpus: p.sandbox_cpus.get(),
+        range_memory_mib: p.sandbox_memory_mib.get(),
+        tmp_mib: p.sandbox_tmp_mib.get(),
+        run_mib: p.sandbox_run_mib.get(),
+        pids: p.sandbox_pids.get(),
+        nofile: p.sandbox_nofile.get(),
+        ready: Duration::from_secs(p.sandbox_ready_seconds.get().into()),
+        probe: Duration::from_millis(p.sandbox_probe_ms.get().into()),
+        command: Duration::from_secs(p.sandbox_command_seconds.get().into()),
+        image: Duration::from_secs(p.sandbox_image_seconds.get().into()),
+    }
+});
+
+pub(crate) fn allowed_range_resources(resources: crate::ResourceSpec) -> bool {
+    let profile = crate::ResourceSpec {
+        cpus: resources.cpus,
+        memory_mib: resources.memory_mib,
+        ..crate::ResourceSpec::default()
+    };
+    resources == profile
+        && resources.cpus <= POLICY.range_cpus
+        && resources.memory_mib <= POLICY.range_memory_mib
+}
 
 pub use podman::PodmanBackend;
 #[cfg(feature = "smolvm")]

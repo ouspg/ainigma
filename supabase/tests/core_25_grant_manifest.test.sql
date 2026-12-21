@@ -311,6 +311,7 @@ insert into t.expected_privileges (role_name, kind, item) values
   ('ainigma_range_api', 'execute', 'private.range_evaluation_create(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_evaluation_replay(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_evaluation_policy()'),
+  ('ainigma_range_api', 'execute', 'private.range_operator_evaluation_policy()'),
   ('ainigma_range_api', 'execute', 'private.range_evaluation_list(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_evaluation_get(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_evaluation_cancel(text,jsonb)'),

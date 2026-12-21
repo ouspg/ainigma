@@ -1,4 +1,4 @@
-import type { components } from "@ainigma/range-client";
+import type { components, effectiveRunnerLimits } from "@ainigma/range-client";
 import type { Usage } from "./lifecycle.ts";
 import type { ModelProvider } from "./model.ts";
 import type { HarnessActivityRecord, StreamFields } from "./trace.ts";
@@ -22,9 +22,16 @@ export interface HarnessProxy {
   readonly caCertPath: string;
 }
 
-export interface HarnessPodman {
+export interface TrialContainer {
   readonly binary: string;
   readonly image: string;
+  /** Confirmed trial expiry, in milliseconds since the Unix epoch. */
+  readonly deadline: number;
+  /** Deployment limits tightened by this assignment's task limits. */
+  readonly limits: ReturnType<typeof effectiveRunnerLimits>;
+}
+
+export interface HarnessPodman extends TrialContainer {
   readonly network: string;
   /** Workspace path inside the harness container. */
   readonly workspace: string;

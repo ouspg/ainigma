@@ -299,7 +299,7 @@ impl SandboxSpec {
         if matches!(self.isolation, IsolationProfile::RangeHttp { .. })
             && (self.runtime != SandboxRuntime::Podman
                 || !matches!(self.image, ImageRef::Local(_))
-                || self.resources != ResourceSpec::default()
+                || !crate::sandbox::allowed_range_resources(self.resources)
                 || self.service.is_none())
         {
             return Err(WorkerError::InvalidSpec(

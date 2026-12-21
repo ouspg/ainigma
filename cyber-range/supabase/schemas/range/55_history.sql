@@ -62,7 +62,8 @@ begin
         'refill_period_seconds', coalesce(p.refill_period_seconds::integer,
           (i.contract#>>'{ingress_policy,refill_period_seconds}')::integer, 60),
         'rolling_hour_limit', coalesce(p.rolling_hour_limit::integer,
-          (i.contract#>>'{ingress_policy,rolling_hour_limit}')::integer, 1000)) order by i.item_no)
+          (i.contract#>>'{ingress_policy,rolling_hour_limit}')::integer, 1000))
+        || private.range_task_limits(i.contract) order by i.item_no)
       from private.range_manifest_items(h.task, h.image_digest) i
       join private.tasks t on t.track_release_id = h.release_id and t.offering_id = h.offering_id
         and t.task_key = i.contract->>'task_key'

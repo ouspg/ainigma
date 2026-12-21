@@ -7,6 +7,7 @@
 }:
 let
   state = "/var/lib/ainigma";
+  execution = builtins.fromJSON (builtins.readFile ../../../cyber-range/client/src/execution-policy.json);
   workerState = "/var/lib/ainigma-sandbox-worker";
   # Public configuration, installed only after migrations and registration.
   site = "/etc/ainigma-range.env";
@@ -92,6 +93,8 @@ in
   };
   ainigma.challengeWorkers = {
     enable = true;
+    sandboxCpus = execution.sandbox_cpus;
+    sandboxMemoryMiB = execution.sandbox_memory_mib;
     admissionEnabled = true;
     publicHost = "challenge.local.test";
     ingressListenAddress = "127.0.0.1";

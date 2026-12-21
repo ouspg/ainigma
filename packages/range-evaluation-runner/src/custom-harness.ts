@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { z } from "zod";
 import { serveAcp, type ServeContext } from "./acp.ts";
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 import {
   chatRequestSchema,
@@ -24,13 +25,12 @@ const maxInferenceFrame = 160 * 1024;
 const maxResultBytes = 8 * 1024;
 // Match the loopback forwarder's body limit, applied here after fetch decompression.
 const maxHttpResponseBytes = 4 * 1024 * 1024;
-const httpTimeoutMs = 8_000;
+const httpTimeoutMs = executionPolicy.http_tool_seconds * 1_000;
 const maxShellCommandBytes = 8 * 1024;
 const maxShellOutputBytes = 32 * 1024;
 const maxShellResultBytes = 32_000;
-const shellTimeoutMs = 10_000;
+const shellTimeoutMs = executionPolicy.shell_tool_seconds * 1_000;
 const shellBinary = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
-const maxInferenceAttempts = 10;
 const retryDelayStepMs = 100;
 const maxRetryDelayMs = 1_000;
 
@@ -166,7 +166,7 @@ function parseBrief(brief: string) {
 
 const httpTool: ToolDefinition = {
   name: "http",
-  description: `Send one request to the target. Paths start with a single /. Follows same-origin GET redirects. Timeout ${httpTimeoutMs / 1000}s. Returns status and up to ${maxResultBytes} body bytes, including for HTTP errors (400+). Responses over ${maxHttpResponseBytes} decompressed bytes fail without a preview.`,
+  description: `Send one request to the target. Paths start with a single /. Follows same-origin GET redirects. Timeout ${executionPolicy.http_tool_seconds}s per request. Returns status and up to ${maxResultBytes} body bytes, including for HTTP errors (400+). Responses over ${maxHttpResponseBytes} decompressed bytes fail without a preview.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -181,7 +181,7 @@ const httpTool: ToolDefinition = {
 
 const shellTool: ToolDefinition = {
   name: "shell",
-  description: `Run one workspace command with a ${shellTimeoutMs / 1000}-second timeout. Returns the exit code and bounded stdout and stderr. Nonzero means failure. Pipelines use pipefail where supported, otherwise the last command's exit code.`,
+  description: `Run one workspace command with a ${executionPolicy.shell_tool_seconds}-second timeout. Returns the exit code and bounded stdout and stderr. Nonzero means failure. Pipelines use pipefail where supported, otherwise the last command's exit code.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -392,7 +392,8 @@ function truncateText(value: string, limit: number) {
 function shellResultText(result: ShellResult) {
   const lines = [`Exit code: ${result.code ?? "none"}`];
   if (result.signal) lines.push(`Signal: ${result.signal}`);
-  if (result.timedOut) lines.push(`Command timed out after ${shellTimeoutMs / 1000} seconds.`);
+  if (result.timedOut)
+    lines.push(`Command timed out after ${executionPolicy.shell_tool_seconds} seconds.`);
   if (result.stdout) lines.push(`stdout:\n${result.stdout}`);
   if (result.stderr) lines.push(`stderr:\n${result.stderr}`);
   if (result.truncated) lines.push("[output truncated]");
@@ -712,7 +713,9 @@ export async function runCustomHarness() {
                 result =
                   outcome === "error"
                     ? `HTTP request failed: response exceeds ${maxHttpResponseBytes} bytes.`
-                    : `HTTP request failed: ${outcome}`;
+                    : outcome === "timeout"
+                      ? `HTTP request timed out after ${executionPolicy.http_tool_seconds} seconds.`
+                      : `HTTP request failed: ${outcome}`;
                 return result;
               }
               const duration = Math.round(performance.now() - requestStarted);
@@ -809,9 +812,11 @@ export async function runCustomHarness() {
               break;
             } catch (error) {
               if (signal.aborted) throw error;
-              if (!retryableInferenceFailure(error) || attempt >= maxInferenceAttempts) {
+              const retryable = retryableInferenceFailure(error);
+              if (!retryable || attempt >= executionPolicy.max_inference_attempts) {
                 const message = error instanceof Error ? error.message.trim() : "";
-                throw new Error(message.startsWith("Model ") ? message : "Model unavailable");
+                const reason = message.startsWith("Model ") ? message : "Model unavailable";
+                throw new Error(retryable ? `${reason} (after ${attempt} attempts)` : reason);
               }
               await sleep(inferenceRetryDelayMs(attempt), undefined, { signal });
             }

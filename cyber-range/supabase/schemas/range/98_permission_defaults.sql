@@ -80,12 +80,15 @@ alter function private.range_layer_policy(integer) owner to ainigma_function_own
 alter function private.range_inventory_policy(integer, jsonb) owner to ainigma_function_owner;
 alter function private.range_http_stage(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_valid_ingress_policy(jsonb) owner to ainigma_function_owner;
+alter function private.range_valid_runner_limits(jsonb) owner to ainigma_function_owner;
+alter function private.range_task_limits(jsonb) owner to ainigma_function_owner;
 alter function private.range_valid_http_task(jsonb) owner to ainigma_function_owner;
 alter function private.range_http_task(jsonb, text, jsonb) owner to ainigma_function_owner;
 alter function private.range_manifest_items(jsonb, text) owner to ainigma_function_owner;
 alter function private.range_source_digest(jsonb) owner to ainigma_function_owner;
 alter function private.range_valid_manifest(jsonb, text) owner to ainigma_function_owner;
 alter function private.range_versions(jsonb, text) owner to ainigma_function_owner;
+alter function private.range_release_task_limits(uuid) owner to ainigma_function_owner;
 alter function private.range_record_manifest(text, text, integer, jsonb, integer) owner to ainigma_function_owner;
 alter function private.range_link_release_sources(uuid, text) owner to ainigma_function_owner;
 alter function private.register_range_inventory(uuid, jsonb) owner to ainigma_function_owner;
@@ -125,6 +128,8 @@ alter function private.range_finish(private.range_runs, text, uuid) owner to ain
 alter function private.range_cancel(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_expire() owner to ainigma_function_owner;
 alter function private.range_evaluation_policy() owner to ainigma_function_owner;
+alter function private.range_max_agent_mutations_per_minute() owner to ainigma_function_owner;
+alter function private.range_operator_evaluation_policy() owner to ainigma_function_owner;
 alter function private.range_agent_has_capacity(uuid) owner to ainigma_function_owner;
 alter function private.range_task_blocker(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_begin_run(uuid, private.range_releases, private.range_manifests, jsonb, integer) owner to ainigma_function_owner;
@@ -200,6 +205,7 @@ alter function private.range_compatible_remove(uuid, text, uuid) owner to ainigm
 alter function private.range_runner_trial(private.range_runner_leases) owner to ainigma_function_owner;
 alter function private.range_runner_revoke(private.range_runner_leases) owner to ainigma_function_owner;
 alter function private.range_runner_cleanup() owner to ainigma_function_owner;
+alter function private.range_runner_lease_seconds() owner to ainigma_function_owner;
 alter function private.range_runner_expiry() owner to ainigma_function_owner;
 alter function private.range_runner_lease(jsonb) owner to ainigma_function_owner;
 alter function private.range_runner_heartbeat(jsonb) owner to ainigma_function_owner;
@@ -212,12 +218,15 @@ revoke all on function
   private.range_inventory_policy(integer, jsonb),
   private.range_http_stage(text, jsonb),
   private.range_valid_ingress_policy(jsonb),
+  private.range_valid_runner_limits(jsonb),
+  private.range_task_limits(jsonb),
   private.range_valid_http_task(jsonb),
   private.range_http_task(jsonb, text, jsonb),
   private.range_manifest_items(jsonb, text),
   private.range_source_digest(jsonb),
   private.range_valid_manifest(jsonb, text),
   private.range_versions(jsonb, text),
+  private.range_release_task_limits(uuid),
   private.range_record_manifest(text, text, integer, jsonb, integer),
   private.range_link_release_sources(uuid, text),
   private.register_range_inventory(uuid, jsonb),
@@ -257,6 +266,8 @@ revoke all on function
   private.range_cancel(text, jsonb),
   private.range_expire(),
   private.range_evaluation_policy(),
+  private.range_max_agent_mutations_per_minute(),
+  private.range_operator_evaluation_policy(),
   private.range_agent_has_capacity(uuid),
   private.range_task_blocker(uuid, uuid),
   private.range_begin_run(uuid, private.range_releases, private.range_manifests, jsonb, integer),
@@ -333,6 +344,7 @@ revoke all on function
   private.range_runner_trial(private.range_runner_leases),
   private.range_runner_revoke(private.range_runner_leases),
   private.range_runner_cleanup(),
+  private.range_runner_lease_seconds(),
   private.range_runner_expiry(),
   private.range_runner_lease(jsonb),
   private.range_runner_heartbeat(jsonb),

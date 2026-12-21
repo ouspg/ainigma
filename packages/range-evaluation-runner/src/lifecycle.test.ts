@@ -255,6 +255,18 @@ describe("queued evaluations", () => {
     expect(bodies("/v1/runs")).toEqual([]);
   });
 
+  it("cancels a task with runner limits before launching a single-decision participant", async () => {
+    const { trial, bodies } = queued("running");
+    trial.runner_limits = { pids: 32 };
+    const start = vi.fn(launch);
+    const reason = "Task runner limits require a runner-managed Podman harness and proxy.";
+    await expect(runNext(claim, start, signal)).rejects.toThrow(reason);
+    expect(start).not.toHaveBeenCalled();
+    expect(bodies("/v1/targets")).toEqual([]);
+    expect(bodies(inferencePath)).toEqual([]);
+    expect(bodies("/v1/close")).toMatchObject([{ run_id, outcome: "cancelled", reason }]);
+  });
+
   it("uses the selected ChatGPT model and effort independently of defaults", async () => {
     const { trial, bodies } = queued();
     Object.assign(trial.configuration, { provider: "chatgpt", model: "fixture-model" });

@@ -7,7 +7,7 @@
 
 use crate::MAX_DOWNLOAD_OUTPUTS;
 use crate::download::{valid_download_name, valid_media_type, valid_output_key};
-use ainigma_task_service::TaskService;
+use ainigma_task_service::{SandboxLimits, TaskService};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -125,6 +125,8 @@ pub struct TaskContract {
 #[derive(Clone, Debug)]
 struct RangeTask {
     alias: Option<String>,
+    sandbox_limits: Option<SandboxLimits>,
+    runner_limits: Option<BTreeMap<String, i32>>,
     points: u32,
     /// Validated paths relative to the build directory, including the entrypoint.
     inputs: BTreeSet<String>,
@@ -295,6 +297,8 @@ struct TaskInput {
     backend: TaskBackend,
     // Serde also accepts positional arrays for structs. Require a TOML table.
     service: Option<toml::Table>,
+    sandbox_limits: Option<SandboxLimits>,
+    runner_limits: Option<BTreeMap<String, i32>>,
     // Teaching points can be fractional and are validated by the publisher.
     points: Option<toml::Value>,
     #[serde(default)]
@@ -474,8 +478,20 @@ impl TaskInput {
                 self.id
             ));
         }
+        if let Some(limits) = &self.runner_limits
+            && (limits.is_empty()
+                || limits.iter().any(|(key, value)| match key.as_str() {
+                    "memory_mib" => *value < 6,
+                    "cpu_percent" | "pids" | "tmp_mib" => *value <= 0,
+                    _ => true,
+                }))
+        {
+            return invalid(format!("invalid runner limits for '{}'", self.id));
+        }
         Ok(RangeTask {
             alias: self.alias.clone(),
+            sandbox_limits: self.sandbox_limits,
+            runner_limits: self.runner_limits.clone(),
             points,
             inputs,
         })
@@ -593,9 +609,15 @@ impl TaskBuildContract {
                         return invalid(format!("duplicate task id or alias '{alias}'"));
                     }
                 }
+                if item.sandbox_limits.is_some() && item.backend != TaskBackend::Instance {
+                    return invalid("sandbox_limits requires an instance task".to_owned());
+                }
                 let range = if ingress.is_some() {
                     Some(item.range_metadata()?)
                 } else {
+                    if item.runner_limits.is_some() {
+                        return invalid("runner_limits requires a range contract".to_owned());
+                    }
                     if item
                         .build
                         .as_ref()
@@ -706,8 +728,17 @@ impl TaskContract {
         self.range.as_ref().map(|range| &range.inputs)
     }
 
-    pub(crate) fn range_alias(&self) -> Option<&str> {
-        self.range.as_ref()?.alias.as_deref()
+    // Selectors and evaluation limits are pinned by the release, independently
+    // of the image the builder produces.
+    pub(crate) fn add_release_metadata(&self, entry: &mut Value) {
+        if let Some(range) = &self.range {
+            if let Some(alias) = &range.alias {
+                entry["alias"] = json!(alias);
+            }
+            if let Some(limits) = &range.runner_limits {
+                entry["runner_limits"] = json!(limits);
+            }
+        }
     }
 
     fn inventory_entry(&self) -> Result<Value, ContractError> {
@@ -729,6 +760,9 @@ impl TaskContract {
         });
         if let Some(service) = &self.service {
             entry["service"] = json!(service);
+        }
+        if let Some(limits) = range.sandbox_limits {
+            entry["sandbox_limits"] = json!(limits);
         }
         Ok(entry)
     }

@@ -1,5 +1,6 @@
 ---
 import EvaluationBuilder from "./EvaluationBuilder.astro";
+import { evaluationLimitsRoute } from "../lib/format.ts";
 import "../styles/evaluations.css";
 ---
 
@@ -69,7 +70,10 @@ import "../styles/evaluations.css";
         <h1 id="evaluation-detail-heading" tabindex="-1">Evaluation</h1>
         <p class="hint" id="evaluation-detail-subtitle"></p>
       </div>
-      <button class="button secondary compact" id="evaluation-detail-refresh" type="button">Refresh evaluation</button>
+      <div class="button-row">
+        <a class="text-link" href={evaluationLimitsRoute}>Current evaluation limits</a>
+        <button class="button secondary compact" id="evaluation-detail-refresh" type="button">Refresh evaluation</button>
+      </div>
     </header>
     <p class="feedback" role="status" id="evaluation-detail-message"></p>
     <p class="feedback evaluation-storage-alert" role="alert" id="evaluation-storage-alert"></p>
@@ -88,6 +92,11 @@ import "../styles/evaluations.css";
         <details class="evaluation-metadata">
           <summary>Evaluation details</summary>
           <dl id="evaluation-record"></dl>
+        </details>
+        <details class="evaluation-metadata" id="evaluation-declared-limits" hidden>
+          <summary>Declared challenge limits</summary>
+          <p class="hint">Limits declared by the challenge versions in this evaluation.</p>
+          <dl id="evaluation-declared-limit-tasks"></dl>
         </details>
         <p class="feedback" role="status" id="evaluation-cancel-message"></p>
         <p class="feedback" role="status" id="evaluation-delete-message"></p>

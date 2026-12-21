@@ -35,7 +35,7 @@ begin
   if exists (select 1 from jsonb_array_elements(p_tasks) as item(value)
     where not private.jsonb_matches_object_shape(item.value,
       '{"task_key":"string","task_version":"string","backend":"string","category_key":"string","points":"object","stages":"array"}',
-      '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string","ingress_policy":"object","service":"object"}'))
+      '{"required_capabilities":"array","required_labels":"object","content_digest":"string","submission_deadline":"string","ingress_policy":"object","service":"object","sandbox_limits":"object"}'))
     or (select count(*) <> count(distinct value->>'task_key') from jsonb_array_elements(p_tasks)) then
     raise sqlstate 'PT400' using message = 'invalid_task_publication';
   end if;
@@ -96,9 +96,9 @@ begin
       <> jsonb_array_length(v_item->'stages') then
       raise sqlstate 'PT409' using message = 'task_stage_set_mismatch';
     end if;
-    v_mapping := v_mapping || (jsonb_build_object('task_key', v_item->>'task_key',
-      'task_version', v_item->>'task_version') || case when v_item ? 'service'
-        then jsonb_build_object('service', v_item->'service') else '{}'::jsonb end);
+    -- Preserve explicit nulls so the mapping validator can reject them.
+    select v_mapping || jsonb_object_agg(key, value) into v_mapping
+    from jsonb_each(v_item) where key in ('task_key', 'task_version', 'service', 'sandbox_limits');
     v_offering_tasks := v_offering_tasks || jsonb_build_object('task_key', v_item->>'task_key',
       'category_key', v_item->>'category_key', 'submission_deadline', v_item->>'submission_deadline',
       'ingress_policy', coalesce(nullif(v_item->'ingress_policy', 'null'::jsonb), '{}'::jsonb));

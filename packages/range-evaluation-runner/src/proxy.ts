@@ -9,12 +9,15 @@ import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { components } from "@ainigma/range-client";
+import type { TrialContainer } from "./adapter.ts";
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, readFrame } from "./frames.ts";
 import { ingressTicketSchema, instanceSchema, targetUrl } from "./lifecycle.ts";
 import { httpDetailsSchema, type HttpExchange } from "./http-capture.ts";
 import {
   podmanEnvironment,
   podmanRunArgs,
+  podmanTrialTimeoutSeconds,
   proxyContainerAddress,
   removePodmanContainer,
   TargetRelay,
@@ -121,10 +124,7 @@ export interface ProxyOptions {
   readonly onEvent?: (event: ProxyEvent) => void;
 }
 
-export interface ProxyContainerOptions {
-  /** Podman executable. */
-  readonly binary: string;
-  readonly image: string;
+export interface ProxyContainerOptions extends TrialContainer {
   readonly defaultNetwork: string;
   readonly harnessNetwork: string;
   readonly containerName: string;
@@ -362,7 +362,12 @@ export class TargetProxy {
       if (container) {
         const outbound = config.providers.length > 0 || config.external.length > 0;
         const args = [
-          ...podmanRunArgs(container.image, container.containerName, 3600),
+          ...podmanRunArgs(
+            container.image,
+            container.containerName,
+            podmanTrialTimeoutSeconds(container.deadline),
+            container.limits,
+          ),
           "--network",
           container.harnessNetwork,
           ...(outbound ? ["--network", container.defaultNetwork] : ["--dns=none"]),
@@ -406,7 +411,15 @@ export class TargetProxy {
       const startup = Promise.withResolvers<never>();
       const abort = () => startup.reject(new Error("Proxy sidecar cancelled"));
       const failed = () => startup.reject(new Error("Proxy sidecar failed to start"));
-      const timer = setTimeout(() => startup.reject(new Error("Proxy sidecar timed out")), 10_000);
+      const timer = setTimeout(
+        () =>
+          startup.reject(
+            new Error(
+              `Proxy sidecar startup timed out after ${executionPolicy.runner_proxy_start_seconds} seconds.`,
+            ),
+          ),
+        executionPolicy.runner_proxy_start_seconds * 1_000,
+      );
       spawned.once("error", failed);
       parent.addEventListener("abort", abort, { once: true });
       const first = await Promise.race([

@@ -276,7 +276,7 @@
   margin-bottom: 0.7rem;
 }
 
-#evaluation-record :is(dt, dd) {
+:is(#evaluation-record, #evaluation-declared-limit-tasks) :is(dt, dd) {
   font-size: 0.8125rem;
   font-family: var(--sans);
 }

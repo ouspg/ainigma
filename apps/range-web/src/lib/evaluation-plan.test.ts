@@ -1,6 +1,11 @@
 import { createRangeClient } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  evaluationPolicyScopes,
+  evaluationProviderScope,
+  evaluationReleaseLimits,
+} from "./evaluation-limits.ts";
+import {
   resultMatrix,
   evaluationGroups,
   evaluationTrialCounts,
@@ -19,6 +24,11 @@ import {
   type EvaluationPolicy,
   type HarnessTool,
 } from "./evaluation-plan.ts";
+import {
+  declaredTaskLimitDetails,
+  deploymentResourceLimits,
+  effectiveTaskLimitDetails,
+} from "./evaluation-resource-limits.ts";
 
 const settings = {
   provider: "chatgpt",
@@ -41,6 +51,53 @@ const first: Configuration = {
 };
 const second: Configuration = { ...first, effort: "high", repetitions: 3 };
 const policy: EvaluationPolicy = {
+  execution: {
+    acp_message_bytes: 4096,
+    acp_session_bytes: 16384,
+    acp_session_lines: 512,
+    artifact_build_seconds: 2400,
+    chatgpt_models_seconds: 9,
+    chatgpt_turn_seconds: 75,
+    compatible_request_seconds: 13,
+    container_cpus: 2,
+    container_memory_mib: 384,
+    container_pids: 128,
+    container_tmp_mib: 96,
+    forwarder_http_seconds: 5,
+    http_tool_seconds: 7,
+    shell_tool_seconds: 12,
+    max_inference_attempts: 6,
+    max_pending_trace_bytes: 4096,
+    max_pending_trace_events: 256,
+    provider_connect_seconds: 4,
+    range_handler_seconds: 14,
+    range_provider_handler_seconds: 15,
+    range_request_seconds: 19,
+    runner_command_seconds: 21,
+    runner_proxy_start_seconds: 11,
+    sandbox_command_seconds: 31,
+    sandbox_cpus: 4,
+    sandbox_image_seconds: 303,
+    sandbox_memory_mib: 4096,
+    sandbox_tmp_mib: 96,
+    sandbox_run_mib: 32,
+    sandbox_pids: 192,
+    sandbox_nofile: 512,
+    sandbox_probe_ms: 250,
+    sandbox_ready_seconds: 33,
+    target_gateway_ms: 4200,
+    telemetry_batch_attempts: 4,
+    telemetry_batch_seconds: 15,
+    telemetry_recovery_seconds: 95,
+    single_decision_runner_seconds: 130,
+    single_decision_host_seconds: 135,
+    single_decision_session_seconds: 103,
+    single_decision_http_seconds: 4,
+    single_decision_max_requests: 60,
+  },
+  global_resource_limit: 16,
+  max_agent_mutations_per_minute: 45,
+  max_absolute_lifetime_seconds: 5400,
   max_configurations: 4,
   max_tasks: 12,
   max_repetitions: 5,
@@ -48,8 +105,51 @@ const policy: EvaluationPolicy = {
   max_trials: 30,
   max_timeout_seconds: 3600,
   max_active_runs: 3,
+  max_concurrent_provisioning: 3,
+  provisioning_timeout_seconds: 420,
+  runner_lease_seconds: 180,
   runner_slots: 4,
 };
+
+describe("challenge resource limits", () => {
+  it("shows shared ceilings once and scopes declared caps to their resource", () => {
+    const execution = policy.execution;
+    expect(deploymentResourceLimits(execution)).toEqual({
+      runner: "Memory 384 MiB · Temporary storage 96 MiB · Processes 128 · CPU quota 200%",
+      sandbox: "CPUs 4 · Memory 4,096 MiB",
+    });
+    expect(effectiveTaskLimitDetails({}, execution)).toEqual([]);
+    expect(effectiveTaskLimitDetails({ sandbox_limits: { cpus: 2 } }, execution)).toEqual([
+      "Range sandbox caps · CPUs 2",
+    ]);
+    const task = {
+      runner_limits: { memory_mib: 192, cpu_percent: 250 },
+      sandbox_limits: { cpus: 8, memory_mib: 1024 },
+    };
+    expect(effectiveTaskLimitDetails(task, execution)).toEqual([
+      "Runner container caps · Memory 192 MiB · CPU quota 200% (deployment ceiling, declared 250%)",
+      "Range sandbox caps · CPUs 4 (deployment ceiling, declared 8) · Memory 1,024 MiB",
+    ]);
+    const updated = { ...execution, sandbox_cpus: 12, container_memory_mib: 128 };
+    expect(effectiveTaskLimitDetails(task, updated)).toEqual([
+      "Runner container caps · Memory 128 MiB (deployment ceiling, declared 192 MiB) · CPU quota 200% (deployment ceiling, declared 250%)",
+      "Range sandbox caps · CPUs 8 · Memory 1,024 MiB",
+    ]);
+    expect(effectiveTaskLimitDetails(task)).toEqual([]);
+  });
+
+  it("shows each historical challenge declaration once with its original values", () => {
+    const trial = {
+      task_id: "challenge-a",
+      task_key: "alpha",
+      runner_limits: { cpu_percent: 250 },
+      sandbox_limits: { cpus: 8 },
+    };
+    expect(
+      declaredTaskLimitDetails([trial, trial, { task_id: "challenge-b", task_key: "beta" }]),
+    ).toEqual([["alpha", "Runner container · CPU quota 250%. Challenge sandbox · CPUs 8"]]);
+  });
+});
 
 describe("evaluation policy", () => {
   it("rejects missing and malformed server limits through the range client", async () => {
@@ -68,6 +168,96 @@ describe("evaluation policy", () => {
         await expect(read({ ...policy, [key]: value })).rejects.toThrow("Invalid range response");
       }
     }
+    for (const key of Object.keys(policy.execution) as (keyof EvaluationPolicy["execution"])[]) {
+      const partial: Partial<EvaluationPolicy["execution"]> = { ...policy.execution };
+      delete partial[key];
+      await expect(read({ ...policy, execution: partial })).rejects.toThrow(
+        "Invalid range response",
+      );
+      await expect(
+        read({ ...policy, execution: { ...policy.execution, [key]: 0 } }),
+      ).rejects.toThrow("Invalid range response");
+    }
+  });
+
+  it("displays current server limits by scope and clears them when policy is unavailable", () => {
+    const updated = {
+      ...policy,
+      runner_slots: 2,
+      runner_lease_seconds: 240,
+      provisioning_timeout_seconds: 600,
+      execution: { ...policy.execution, compatible_request_seconds: 24 },
+    };
+    const displayed = (value?: EvaluationPolicy) =>
+      Object.fromEntries(evaluationPolicyScopes(value).flatMap((scope) => scope.limits));
+    expect(displayed(policy)["OpenAI-compatible per request"]).toBe("13 s");
+    expect(displayed(updated)).toMatchObject({
+      "Max simultaneous trials in the builder": "2",
+      "Renewable runner lease": "4 min",
+      "Max provisioning time": "10 min",
+      "ChatGPT per turn": "1m 15s",
+      "OpenAI-compatible per request": "24 s",
+      "Per target request via local forwarder": "5 s",
+      "Per HTTP request": "4 s",
+    });
+    expect(displayed()).toEqual({});
+  });
+
+  it("displays each execution policy value from the server", () => {
+    const values = (source: EvaluationPolicy) =>
+      evaluationPolicyScopes(source).flatMap((scope) => scope.limits.map(([, value]) => value));
+    const initial = values(policy);
+    for (const key of Object.keys(policy.execution) as (keyof EvaluationPolicy["execution"])[]) {
+      const updated = values({ ...policy, execution: { ...policy.execution, [key]: 12345 } });
+      expect(
+        updated.filter((value, index) => value !== initial[index]),
+        key,
+      ).toHaveLength(1);
+    }
+  });
+
+  it("displays each top-level server limit", () => {
+    const initial = evaluationPolicyScopes(policy);
+    for (const [key, value] of Object.entries(policy)) {
+      if (typeof value === "number")
+        expect(evaluationPolicyScopes({ ...policy, [key]: value + 1000 }), key).not.toEqual(
+          initial,
+        );
+    }
+  });
+
+  it("describes the tighter cap for the selected release", () => {
+    const release = {
+      release_id: "00000000-0000-4000-8000-000000000001",
+      previous_release_id: null,
+      track_key: "trial-track",
+      version_digest: "a".repeat(64),
+      source_revision: "revision",
+      published_at: "2026-01-01T10:00:00Z",
+      duration_seconds: 600,
+      ticket_ttl_seconds: 240,
+      tasks: [],
+      removed: [],
+    };
+    expect(evaluationReleaseLimits(policy, release)).toContain("trial-track");
+    expect(evaluationReleaseLimits(policy, release)).toContain(
+      "Effective trial timeout cap 10 min",
+    );
+    expect(evaluationReleaseLimits(policy, { ...release, duration_seconds: 5400 })).toContain(
+      "Effective trial timeout cap 60 min",
+    );
+    expect(evaluationReleaseLimits(policy)).toMatch(/^Choose a published release/);
+  });
+
+  it("identifies provider scope for both single- and multi-provider plans", () => {
+    expect(evaluationProviderScope(["chatgpt"])).toMatch(/^ChatGPT limits apply/);
+    expect(evaluationProviderScope(["compatible-local"])).toMatch(
+      /^OpenAI-compatible limits apply/,
+    );
+    expect(evaluationProviderScope(["chatgpt", "compatible-local"])).toContain(
+      "Both ChatGPT and OpenAI-compatible models are selected.",
+    );
+    expect(evaluationProviderScope([undefined])).toMatch(/^Choose a model/);
   });
 
   it("requires whole positive values for both parallel limits", () => {

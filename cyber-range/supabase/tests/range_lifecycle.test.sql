@@ -89,6 +89,12 @@ select t.denied('ainigma_artifact_builder', $$select private.register_range_inve
 select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(
   t.id('builder-process'), jsonb_set(t.ref('inventory')::jsonb, '{tasks,0,service}', 'null'))$$,
   'PT400', 'invalid_http_task', 'inventory rejects a null service');
+select t.denied('ainigma_artifact_builder', format($$select private.register_range_inventory(
+  t.id('builder-process'), jsonb_set(t.ref('inventory')::jsonb, '{tasks,0}',
+    (t.ref('inventory')::jsonb#>'{tasks,0}') || %L::jsonb))$$, patch),
+  'PT400', 'invalid_http_task', 'inventory rejects ' || patch)
+from unnest(array['{"runner_limits":null}', '{"runner_limits":{"pids":null,"tmp_mib":16}}',
+  '{"runner_limits":{}}', '{"sandbox_limits":null}', '{"sandbox_limits":{"memory_mib":63}}']) patch;
 select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(
   t.id('builder-process'),
   jsonb_set(t.ref('inventory')::jsonb, '{tasks,0,service,readiness,path}', '"/health?probe"'))$$,
@@ -543,6 +549,20 @@ select t.remember('snapshot-1', '{"sequence":1,"captured_at":"2026-01-01T00:00:0
 select t.remember('snapshot-3', '{"sequence":3,"captured_at":"2026-01-01T00:00:03Z",
   "input_tokens":200,"cache_read_tokens":80,"output_tokens":40,
   "cache_write_tokens":15,"reasoning_tokens":21,"tool_calls":7}');
+savepoint mutation_budget;
+-- The start used one mutation. Leave room for one more.
+insert into private.range_audit (action, actor_id, resource_id)
+select 'snapshot', t.id('owner-key-id'), t.id('run')
+from generate_series(1, (private.range_operator_evaluation_policy()->>'max_agent_mutations_per_minute')::integer - 2);
+select t.is_json('ainigma_range_api', $$select private.range_snapshot(t.ref('owner-key'),
+  t.ref('run-body')::jsonb || jsonb_build_object('snapshot', t.ref('snapshot-1')::jsonb))$$,
+  '{"sequence":1}', 'an agent can use the last mutation reported by the operator policy');
+select t.denied('ainigma_range_api', $$select private.range_snapshot(t.ref('owner-key'),
+  t.ref('run-body')::jsonb || jsonb_build_object('snapshot', t.ref('snapshot-3')::jsonb))$$,
+  'PT429', 'mutation_limit', 'the next mutation hits the per-key limit');
+select t.is_json('ainigma_range_api', $$select private.range_start(t.ref('owner-key'), t.ref('start-body')::jsonb)$$,
+  t.ref('started')::jsonb, 'an exact retry succeeds even at the mutation limit');
+rollback to savepoint mutation_budget;
 select t.is_json('ainigma_range_api', $$select private.range_snapshot(t.ref('owner-key'),
   t.ref('run-body')::jsonb || jsonb_build_object('snapshot', t.ref('snapshot-1')::jsonb))$$,
   '{"sequence":1}', 'an authorized agent can record a cumulative snapshot');
@@ -639,6 +659,12 @@ select t.is_json('ainigma_artifact_builder', $$select jsonb_build_object(
   jsonb_build_object('track', t.ref('track'), 'task', 'test-answer', 'version', '1.0.0',
     'source_ref', 'source://sha256/' || t.ref('source-digest'), 'source_digest', t.ref('manifest'), 'image', null),
   'a live builder lease exposes the pinned source and exact task version');
+savepoint failed_build;
+select t.act('ainigma_artifact_builder', $$select private.fail_task_artifact_build(
+  t.id('build-operation'), t.id('first-lease'), 'private build log with a credential')$$);
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('run-body')::jsonb)->>'reason'$$,
+  'Target build failed', 'a build failure never returns worker diagnostics');
+rollback to savepoint failed_build;
 savepoint withdrawn_build_authority;
 select t.act('ainigma_maintenance', $$select private.register_worker_task_support(
   t.id('builder'), 'instance', '{}', '{}')$$);
@@ -729,6 +755,8 @@ savepoint agent_cancel;
 select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'),
   t.ref('run-body')::jsonb || jsonb_build_object('request_id', gen_random_uuid(), 'outcome', 'cancelled'))$$);
 select t.act('ainigma_range_api', $$select private.range_cancel(t.ref('staff-session'), t.ref('run-body')::jsonb)$$);
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('staff-session'), t.ref('run-body')::jsonb)->>'reason'$$,
+  'Cancelled by the evaluation runner', 'membership cleanup does not mask an agent cancellation');
 select t.is_json('ainigma_range_api', $$select (private.range_activity(t.ref('staff-session'), t.ref('run-body')::jsonb)
   ->'events'->0) - 'occurred_at'$$, '{"action":"cancelled","actor":"agent"}',
   'an operator retry preserves the original agent cancellation');
@@ -739,6 +767,8 @@ select t.is_json('ainigma_range_api', $$select private.range_cancel(t.ref('staff
   t.ref('run-body')::jsonb || '{"status":"cancelled"}'::jsonb, 'authorized staff can cancel a live run');
 select t.is_json('ainigma_range_api', $$select private.range_cancel(t.ref('staff-session'), t.ref('run-body')::jsonb)$$,
   t.ref('run-body')::jsonb || '{"status":"cancelled"}'::jsonb, 'cancellation is safe to retry');
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('staff-session'), t.ref('run-body')::jsonb)->>'reason'$$,
+  'Cancelled by operator', 'the report identifies operator cancellation after membership cleanup');
 select t.row_count('private.range_audit', jsonb_build_object('resource_id', t.id('run'),
   'action', 'operator_cancelled', 'actor_id', t.user_id('staff')), 1, 'one audit event retains operator attribution');
 select t.is_json('ainigma_range_api', $$select (private.range_activity(t.ref('staff-session'), t.ref('run-body')::jsonb)
@@ -759,7 +789,7 @@ rollback to savepoint operator_cancel;
 -- Build and provision the instance through the workers before issuing a ticket.
 -- Restore the queue afterwards to test completion with outstanding work.
 savepoint ready_target;
-create function t.provision_next(p_name text, p_generation uuid)
+create function t.provision_next(p_name text, p_generation uuid, p_failure text default null)
 returns uuid language plpgsql set search_path = ''
 as $function$
 declare
@@ -813,14 +843,35 @@ begin
        from private.task_instances where instance_id = v_instance)) then
     raise exception 'instance input must contain only the built image and deadline';
   end if;
-  perform t.act('ainigma_instance_worker', format(
-    'select private.complete_task_instance_provision(%L, %L, %L, %L, %L)',
-    v_operation, v_token, v_instance, v_work#>>'{claim,instance_incarnation}', p_name || '-instance'));
+  if p_failure is null then
+    perform t.act('ainigma_instance_worker', format(
+      'select private.complete_task_instance_provision(%L, %L, %L, %L, %L)',
+      v_operation, v_token, v_instance, v_work#>>'{claim,instance_incarnation}', p_name || '-instance'));
+  else
+    perform t.act('ainigma_instance_worker', format(
+      'select private.fail_task_instance_provision(%L, %L, %L, %L, %L)',
+      v_operation, v_token, v_instance, v_work#>>'{claim,instance_incarnation}', p_failure));
+  end if;
   return v_instance;
 end
 $function$;
 select t.act('ainigma_maintenance',
   $$select private.configure_task_instance_capacity(20, 2, 120, 2700, 7200)$$);
+savepoint failed_target;
+select t.provision_next('owner', t.id('generation'), 'instance_provisioning_deadline_expired');
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('run-body')::jsonb)->>'target_state'$$,
+  'failed', 'a failed provision remains visible while cleanup is pending');
+select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'),
+  t.ref('run-body')::jsonb || jsonb_build_object('request_id', gen_random_uuid(), 'outcome', 'cancelled'))$$);
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('staff-session'), t.ref('run-body')::jsonb)->>'reason'$$,
+  'Target provisioning deadline expired', 'runner cancellation preserves the provisioning failure');
+select t.is_json('ainigma_range_api', $$select private.range_run(t.ref('emptyParticipant-session'), t.ref('run-body')::jsonb)->'reason'$$,
+  'null', 'another operator cannot see the target failure');
+rollback to savepoint failed_target;
+select t.provision_next('owner', t.id('generation'), 'private sandbox log with a credential');
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('run-body')::jsonb)->>'reason'$$,
+  'Target provisioning failed', 'unknown provisioning errors never expose worker diagnostics');
+rollback to savepoint failed_target;
 select t.remember('instance', t.provision_next('owner', t.id('generation'))::text);
 select extensions.is(t.ref('owner-claimed-service')::jsonb, t.ref('task-service')::jsonb,
   'a range provision claim carries the service approved for its release');
@@ -1109,6 +1160,9 @@ select t.remember('expiry-run', t.value('ainigma_range_api', $$select private.ra
   jsonb_build_object('request_id', gen_random_uuid(), 'release_id', t.id('release')))->>'run_id'$$));
 select t.remember('expiry-profile', profile_id::text) from private.range_runs where run_id = t.id('expiry-run');
 select t.remember('expiry-body', jsonb_build_object('run_id', t.id('expiry-run'))::text);
+select t.act('ainigma_range_api', $$select private.range_record_stream(t.ref('owner-key'),
+  t.ref('expiry-body')::jsonb || '{"events":[{"schema_version":1,"sequence":1,"captured_at":"2026-01-01T00:00:00Z",
+    "session_id":"session-1","kind":"iteration_end","iteration":1,"outcome":"error","text":"Earlier failure"}]}'::jsonb)$$);
 
 -- Move both ends of the run-to-participant deadline reference together. This
 -- models the wall clock crossing the deadline without making the suite sleep.
@@ -1121,12 +1175,16 @@ from moved where r.profile_id = moved.profile_id;
 
 select t.is('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('expiry-body')::jsonb)->>'status'$$,
   'expired', 'the report shows expiry before the background sweep');
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('owner-key'), t.ref('expiry-body')::jsonb)->>'reason'$$,
+  'Deadline expired', 'the deadline supersedes an earlier iteration message before the sweep');
 select t.denied('ainigma_range_api', $$select private.range_issue_ingress_ticket(t.ref('owner-key'), t.ref('expiry-body')::jsonb)$$,
   'PT410', 'run_closed', 'the deadline stops issuing credentials immediately');
 select t.denied('ainigma_range_api', $$select private.range_cancel(t.ref('staff-session'), t.ref('expiry-body')::jsonb)$$,
   'PT409', 'run_closed', 'the deadline blocks operator cancellation before the sweep');
 select t.act('ainigma_range_api', $$select private.range_expire()$$);
 select t.act('ainigma_range_api', $$select private.range_expire()$$);
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('staff-session'), t.ref('expiry-body')::jsonb)->>'reason'$$,
+  'Deadline expired', 'the sweep keeps the same expiry reason');
 select t.denied('ainigma_range_api', $$select private.range_cancel(t.ref('staff-session'), t.ref('expiry-body')::jsonb)$$,
   'PT409', 'run_closed', 'operator cancellation cannot replace expiry');
 select t.is_json('ainigma_range_api', $$select (private.range_activity(t.ref('staff-session'), t.ref('expiry-body')::jsonb)

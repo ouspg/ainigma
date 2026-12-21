@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { executionPolicy } from "./execution-policy.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 import {
   agentSession,
@@ -8,6 +9,7 @@ import {
   observeRun,
   readyInstance,
   request,
+  runnerLimitsRequirePodman,
   until,
 } from "./lifecycle.ts";
 import { publicBrief, type Harness } from "./harness.ts";
@@ -63,7 +65,11 @@ export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
     const { stdin, stdout, stderr } = child;
     if (!stdin || !stdout || !stderr) throw new Error("Missing runner pipes");
     const stop = new AbortController();
-    const signal = AbortSignal.any([parent, stop.signal, AbortSignal.timeout(145_000)]);
+    const signal = AbortSignal.any([
+      parent,
+      stop.signal,
+      AbortSignal.timeout(executionPolicy.single_decision_host_seconds * 1_000),
+    ]);
     let phase = "startup";
     const failed = () => stop.abort();
     stdin.on("error", failed);
@@ -200,7 +206,10 @@ export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
     const run = observeRun(session, trial);
     const active = until(parent, run.deadline);
     await run.checkUnstarted(active);
+    const requiresPodman = trial.runner_limits !== undefined;
     try {
+      // The single-decision participant is launched directly on this host.
+      if (requiresPodman) throw new Error(runnerLimitsRequirePodman);
       const { provider, model, effort, harness: method, timeout_seconds } = configuration;
       if (
         !identifier.safeParse(task_key).success ||
@@ -238,7 +247,15 @@ export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
       // failures too, without changing a result already recorded by the API.
       const cleanup = AbortSignal.timeout(5_000);
       if ((await run.read(cleanup)).status === "running") {
-        await run.close({ run_id, outcome: "cancelled", request_id: randomUUID() }, cleanup);
+        await run.close(
+          {
+            run_id,
+            outcome: "cancelled",
+            request_id: randomUUID(),
+            ...(requiresPodman ? { reason: runnerLimitsRequirePodman } : {}),
+          },
+          cleanup,
+        );
       }
       throw error;
     }

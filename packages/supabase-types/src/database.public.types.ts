@@ -202,7 +202,7 @@ isOneToOne: false
             }[]
                            },
 "receive_external_platform_webhook":
-{ Args: { "p_action": unknown,"p_delivery_id": unknown,"p_event_name": unknown,"p_payload": Json,"p_provider_kind": unknown }; Returns: boolean
+{ Args: { "p_action": string,"p_delivery_id": string,"p_event_name": string,"p_payload": Json,"p_provider_kind": string }; Returns: boolean
                            },
 "reject_offering_access_requests":
 { Args: { "p_decision_reason"?: string,"p_offering_route_key": string,"p_request_ids"?: (string)[] }; Returns: number

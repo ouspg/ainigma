@@ -56,7 +56,17 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Mirrors private.valid_task_buildable. Larger catalogs poll in batches.
 const MAX_BUILDABLE_VERSIONS: usize = 256;
 /// Hard bound on one blocking build, even with a healthy lease.
-const JOB_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+static JOB_TIMEOUT: std::sync::LazyLock<Duration> = std::sync::LazyLock::new(|| {
+    #[derive(serde::Deserialize)]
+    struct BuildPolicy {
+        artifact_build_seconds: std::num::NonZeroU32,
+    }
+    let policy: BuildPolicy = serde_json::from_str(include_str!(
+        "../../../cyber-range/client/src/execution-policy.json"
+    ))
+    .expect("valid artifact build policy");
+    Duration::from_secs(policy.artifact_build_seconds.get().into())
+});
 const STORAGE_REQUEST_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const STORAGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const STORAGE_UPLOAD_ATTEMPTS: usize = 3;
@@ -685,7 +695,7 @@ async fn run_build<B: TaskBuild + 'static>(
             None
         }
         result = &mut task => return Some(result.unwrap_or_else(|error| Err(error.to_string()))),
-        () = sleep(JOB_TIMEOUT) => Some(Err("build timeout".to_owned())),
+        () = sleep(*JOB_TIMEOUT) => Some(Err("build timeout".to_owned())),
     };
     // A dropped spawn_blocking handle does not stop the subprocess. Wait for
     // its group to be killed and reaped before removing scratch or moving on.

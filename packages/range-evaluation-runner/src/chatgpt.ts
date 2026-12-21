@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { executionPolicy } from "./execution-policy.ts";
 import { usageSchema } from "./lifecycle.ts";
 import {
   chatRequestSchema,
@@ -173,13 +174,18 @@ type ChatTurn = (
   signal: AbortSignal,
 ) => Promise<ModelResponse>;
 
-function publicFailure(error: unknown, signal: AbortSignal): never {
+function publicFailure(error: unknown, parent: AbortSignal, signal: AbortSignal): never {
   if (error instanceof PlanLimit)
     throw new PlanLimit("Check ChatGPT usage at https://chatgpt.com/settings/usage");
   if (error instanceof PlanUnavailable) throw new PlanUnavailable("ChatGPT plan unavailable");
   if (error instanceof SignInRequired)
     throw new SignInRequired("Connect ChatGPT in the operator catalog");
-  throw new Error(signal.aborted ? "ChatGPT cancelled or timed out" : "ChatGPT inference failed");
+  if (parent.aborted) throw new Error("ChatGPT cancelled or timed out");
+  if (signal.aborted)
+    throw new Error(
+      `ChatGPT turn timed out after ${executionPolicy.chatgpt_turn_seconds} seconds.`,
+    );
+  throw new Error("ChatGPT inference failed");
 }
 
 export function planProvider(
@@ -191,11 +197,12 @@ export function planProvider(
   const parsed = modelSelection.safeParse(requested);
   if (!parsed.success) throw new Error("Invalid " + name + " model");
   const selection = parsed.data;
+  const turnMs = executionPolicy.chatgpt_turn_seconds * 1_000;
   return {
     id: "chatgpt:" + selection.model,
     ...(selection.effort === undefined ? {} : { effort: selection.effort }),
     async infer(prompt, parent) {
-      const signal = AbortSignal.any([parent, AbortSignal.timeout(90_000)]);
+      const signal = AbortSignal.any([parent, AbortSignal.timeout(turnMs)]);
       try {
         signal.throwIfAborted();
         if (typeof prompt !== "string" || Buffer.byteLength(prompt) > 32 * 1024 || !prompt.trim())
@@ -204,14 +211,14 @@ export function planProvider(
         signal.throwIfAborted();
         return response;
       } catch (error) {
-        publicFailure(error, signal);
+        publicFailure(error, parent, signal);
       }
     },
     ...(chatTurn === undefined
       ? {}
       : {
           async chat(request: ChatRequest, parent: AbortSignal) {
-            const signal = AbortSignal.any([parent, AbortSignal.timeout(90_000)]);
+            const signal = AbortSignal.any([parent, AbortSignal.timeout(turnMs)]);
             try {
               signal.throwIfAborted();
               const parsedRequest = chatRequestSchema.safeParse(request);
@@ -220,7 +227,7 @@ export function planProvider(
               signal.throwIfAborted();
               return response;
             } catch (error) {
-              publicFailure(error, signal);
+              publicFailure(error, parent, signal);
             }
           },
         }),

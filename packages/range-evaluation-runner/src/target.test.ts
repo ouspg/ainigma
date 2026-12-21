@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type { RequestOptions } from "node:https";
 import { Readable } from "node:stream";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { executionPolicy } from "./execution-policy.ts";
 import { ingressTicketSchema, instanceSchema } from "./lifecycle.ts";
 import { targetHttp } from "./target.ts";
 
@@ -83,6 +84,17 @@ it("rejects foreign destinations and oversized requests before opening a connect
   }
   await expect(http.post("/review", "é".repeat(9000))).rejects.toThrow("Invalid target request");
   expect(request).not.toHaveBeenCalled();
+});
+
+it("stops single-decision requests at the shared policy limit before dispatch", async () => {
+  const http = targetHttp(access, vi.fn());
+  const limit = executionPolicy.single_decision_max_requests;
+  for (let count = 0; count < limit; count++) {
+    respond(200, Buffer.from("{}"));
+    await http.get("/input");
+  }
+  await expect(http.get("/input")).rejects.toThrow(`request limit reached (${limit})`);
+  expect(request).toHaveBeenCalledTimes(limit);
 });
 
 it("rejects redirects, invalid content and oversized responses without retrying", async () => {

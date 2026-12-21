@@ -1,7 +1,48 @@
 //! The service a task exposes. Only the worker assigns its loopback endpoint.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::num::NonZeroU16;
+
+/// A task may narrow the worker's CPU and RAM allocation. No other sandbox
+/// configuration (notably networking or host paths) is accepted from a task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "BTreeMap<String, u32>")]
+pub struct SandboxLimits {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpus: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_mib: Option<u32>,
+}
+
+impl TryFrom<BTreeMap<String, u32>> for SandboxLimits {
+    type Error = &'static str;
+
+    fn try_from(mut limits: BTreeMap<String, u32>) -> Result<Self, Self::Error> {
+        let cpus = limits.remove("cpus");
+        let memory_mib = limits.remove("memory_mib");
+        if !limits.is_empty()
+            || (cpus.is_none() && memory_mib.is_none())
+            || cpus.is_some_and(|n| !(1..=16).contains(&n))
+            || memory_mib.is_some_and(|n| !(64..=65_536).contains(&n))
+        {
+            return Err("invalid instance sandbox limits");
+        }
+        Ok(Self {
+            cpus: cpus.map(|n| n as u8),
+            memory_mib,
+        })
+    }
+}
+
+impl SandboxLimits {
+    pub fn constrain(self, cpus: u8, memory_mib: u32) -> (u8, u32) {
+        (
+            cpus.min(self.cpus.unwrap_or(cpus)),
+            memory_mib.min(self.memory_mib.unwrap_or(memory_mib)),
+        )
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -1,6 +1,7 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
 import { controls, element, form, message, required } from "./dom.ts";
 import { count, limitTime } from "./format.ts";
+import { declaredTaskLimits } from "./evaluation-resource-limits.ts";
 import { apiError, type Mutate, type Read } from "./operations.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
@@ -123,7 +124,15 @@ export function setupReleaseBuilder(
         label.append(checkbox, title);
         name.append(label);
         row.append(name);
-        row.insertCell().textContent = task.version;
+        const version = row.insertCell();
+        version.textContent = task.version;
+        const declaration = declaredTaskLimits(task);
+        if (declaration) {
+          const limits = document.createElement("p");
+          limits.className = "hint";
+          limits.textContent = declaration;
+          version.append(limits);
+        }
         row.insertCell().textContent = count(task.points);
         return checkbox;
       }) ?? [];

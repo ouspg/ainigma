@@ -9,6 +9,7 @@ import {
 import { request as httpsRequest } from "node:https";
 import { performance } from "node:perf_hooks";
 import { TLSSocket } from "node:tls";
+import { executionPolicy } from "./execution-policy.ts";
 import {
   captureExchange,
   nodeHttpVersion,
@@ -334,7 +335,10 @@ export class TargetForwarder {
           method,
           path,
           agent: false,
-          signal: AbortSignal.any([this.access.signal, AbortSignal.timeout(6_000)]),
+          signal: AbortSignal.any([
+            this.access.signal,
+            AbortSignal.timeout(executionPolicy.forwarder_http_seconds * 1_000),
+          ]),
           headers,
         };
         const replyHandler = (reply: IncomingMessage) => {

@@ -117,6 +117,27 @@ begin atomic
       <= coalesce(p_policy->'cooldown_max_seconds', '60'::jsonb);
 end;
 
+create function private.range_valid_runner_limits(p_limits jsonb)
+returns boolean language sql immutable strict set search_path = ''
+begin atomic
+  select case when jsonb_typeof(p_limits) = 'object' and p_limits <> '{}'::jsonb then
+    not exists (
+      select from jsonb_each(p_limits)
+      where key not in ('memory_mib', 'tmp_mib', 'pids', 'cpu_percent')
+        or not private.jsonb_is_nonnegative_integer(value)
+        or value not between '1'::jsonb and '2147483647'::jsonb
+        or (key = 'memory_mib' and value < '6'::jsonb)
+    ) else false end;
+end;
+
+-- Only copy declared fields. Explicit nulls must reach the validator.
+create function private.range_task_limits(p_task jsonb)
+returns jsonb language sql immutable strict set search_path = ''
+begin atomic
+  select coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
+  from jsonb_each(p_task) where key in ('runner_limits', 'sandbox_limits');
+end;
+
 -- Validate the stored form independently of the installer. Existing immutable
 -- approvals can omit the ingress policy and already carry an explicit stage.
 create function private.range_valid_http_task(p_task jsonb)
@@ -124,9 +145,11 @@ returns boolean language sql immutable strict set search_path = ''
 begin atomic
   select case when private.jsonb_matches_object_shape(p_task,
     '{"task_key":"string","task_version":"string","backend":"string","category_key":"string","points":"object","stages":"array"}',
-    '{"ingress_policy":"object","service":"object"}') then
+    '{"ingress_policy":"object","service":"object","sandbox_limits":"object","runner_limits":"object"}') then
     p_task->>'backend' = 'instance' and p_task->>'category_key' = 'http'
     and (not p_task ? 'service' or private.valid_task_service(p_task->'service'))
+    and (not p_task ? 'sandbox_limits' or private.valid_task_sandbox_limits(p_task->'sandbox_limits'))
+    and (not p_task ? 'runner_limits' or private.range_valid_runner_limits(p_task->'runner_limits'))
     and private.jsonb_is_nonnegative_integer(p_task#>'{points,numerator}')
     and p_task#>'{points,numerator}' between '1'::jsonb and '1000000'::jsonb
     and (p_task->'points') - 'numerator' = '{"denominator":1}'::jsonb
@@ -154,7 +177,7 @@ declare
 begin
   if not private.jsonb_matches_object_shape(p_task,
     '{"key":"string","digest":"string","points":"number","stages":"array"}',
-    '{"service":"object"}') then
+    '{"service":"object","sandbox_limits":"object","runner_limits":"object"}') then
     raise sqlstate 'PT400' using message = 'invalid_http_task';
   end if;
   if jsonb_array_length(p_task->'stages') not between 1 and 64 or exists (
@@ -171,6 +194,7 @@ begin
   if p_task ? 'service' then
     v_contract := v_contract || jsonb_build_object('service', p_task->'service');
   end if;
+  v_contract := v_contract || private.range_task_limits(p_task);
   if private.range_valid_http_task(v_contract) is not true then
     raise sqlstate 'PT400' using message = 'invalid_http_task';
   end if;
@@ -248,8 +272,7 @@ create table private.range_manifests (
 create trigger range_manifests_immutable before update or delete on private.range_manifests
 for each row execute function private.reject_mutation();
 
--- A source commit attests to the build. Only the task inventory identifies a
--- release within its track. Object keys also make selection order irrelevant.
+-- Group approvals by task versions, independent of task order and revision.
 create function private.range_versions(p_task jsonb, p_image_digest text)
 returns jsonb language sql immutable strict set search_path = ''
 begin atomic
@@ -265,6 +288,18 @@ create table private.range_releases (
 );
 create trigger range_releases_immutable before update or delete on private.range_releases
 for each row execute function private.reject_mutation();
+
+-- A plan and every live claim read from the same immutable approval.
+create function private.range_release_task_limits(p_release_id uuid)
+returns table (task_key text, limits jsonb)
+language sql stable strict set search_path = ''
+begin atomic
+  select item.contract->>'task_key', private.range_task_limits(item.contract)
+  from private.range_releases r
+  join private.range_manifests m using (digest)
+  cross join lateral private.range_manifest_items(m.task, m.image_digest) item
+  where r.release_id = p_release_id;
+end;
 
 create table private.range_agents (
   agent_id uuid primary key default gen_random_uuid(),

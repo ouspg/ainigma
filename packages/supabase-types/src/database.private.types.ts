@@ -1267,14 +1267,14 @@ isOneToOne: false
                   ]
                 },"track_release_tasks": {
                   Row: {
-                    "created_at": string,"service": Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
+                    "created_at": string,"sandbox_limits": Json | null,"service": Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"service"?: Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
+                    "created_at"?: string,"sandbox_limits"?: Json | null,"service"?: Json | null,"task_definition_id": string,"task_key": string,"task_version_id": string,"track_key": string,"track_release_id": string
                   }
                   Update: {
-                    "created_at"?: string,"service"?: Json | null,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string
+                    "created_at"?: string,"sandbox_limits"?: Json | null,"service"?: Json | null,"task_definition_id"?: string,"task_key"?: string,"task_version_id"?: string,"track_key"?: string,"track_release_id"?: string
                   }
                   Relationships: [
                     {
@@ -1466,7 +1466,7 @@ isOneToOne: false
                   ]
                 },"task_submission_details": {
                   Row: {
-                    "answer_available": boolean | null,"attempt_number": number | null,"automatic_points_awarded_denominator": number,"automatic_points_awarded_numerator": number,"completion_source": Database["private"]['Enums']["task_completion_source"] | null,"current_completed": boolean | null,"current_points_awarded_denominator": number | null,"current_points_awarded_numerator": number | null,"generation_id": string,"offering_id": string,"profile_id": string,"review_completed": boolean | null,"review_credit_denominator": number | null,"review_credit_numerator": number | null,"review_event_id": number | null,"review_feedback": string | null,"review_points_awarded_denominator": number | null,"review_points_awarded_numerator": number | null,"reviewed_at": string | null,"reviewer_profile_id": string | null,"reviewer_role": Database["private"]['Enums']["offering_membership_role"] | null,"scoring_mode": Database["private"]['Enums']["task_scoring_mode"],"stage_key": string,"submission_id": string,"submitted_answer": string | null,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": Database["private"]['Enums']["task_submission_verdict"]
+                    "answer_available": boolean | null,"attempt_number": number,"automatic_points_awarded_denominator": number,"automatic_points_awarded_numerator": number,"completion_source": Database["private"]['Enums']["task_completion_source"] | null,"current_completed": boolean | null,"current_points_awarded_denominator": number,"current_points_awarded_numerator": number,"generation_id": string,"offering_id": string,"profile_id": string,"review_completed": boolean | null,"review_credit_denominator": number | null,"review_credit_numerator": number | null,"review_event_id": number | null,"review_feedback": string | null,"review_points_awarded_denominator": number | null,"review_points_awarded_numerator": number | null,"reviewed_at": string | null,"reviewer_profile_id": string | null,"reviewer_role": Database["private"]['Enums']["offering_membership_role"] | null,"scoring_mode": Database["private"]['Enums']["task_scoring_mode"],"stage_key": string,"submission_id": string,"submitted_answer": string | null,"submitted_at": string,"task_id": string,"task_key": string,"task_version": string,"verdict": Database["private"]['Enums']["task_submission_verdict"]
                   }
                   ComputedFields: never
                   Relationships: [
@@ -1551,8 +1551,8 @@ isOneToOne: false
             }[]
                            },
 "claim_external_platform_webhook":
-{ Args: { "p_provider_kind": unknown }; Returns: {
-              "action": string,"attempt_count": unknown,"delivery_id": string,"event_name": string,"lease_token": string,"payload": Json,"provider_kind": string
+{ Args: { "p_provider_kind": string }; Returns: {
+              "action": string,"attempt_count": number,"delivery_id": string,"event_name": string,"lease_token": string,"payload": Json,"provider_kind": string
             }[]
                            },
 "claim_next_task_work":
@@ -1562,7 +1562,7 @@ isOneToOne: false
                            },
 "claim_offering_repository_provisioning":
 { Args: { "p_limit"?: number,"p_offering_id"?: string,"p_profile_id"?: string,"p_provider_kind"?: string }; Returns: {
-              "access_request_id": string,"attempt_count": unknown,"external_group_handle": unknown,"external_group_id": unknown,"external_repository_id": unknown,"external_repository_url": string,"external_user_handle": string,"external_user_id": unknown,"lease_token": string,"offering_id": string,"offering_key": unknown,"profile_id": string,"provider_issuer": unknown,"provider_kind": string,"repository_name": string,"repository_template_name": unknown,"repository_template_owner": unknown
+              "access_request_id": string,"attempt_count": number,"external_group_handle": string,"external_group_id": string,"external_repository_id": string,"external_repository_url": string,"external_user_handle": string,"external_user_id": string,"lease_token": string,"offering_id": string,"offering_key": string,"profile_id": string,"provider_issuer": string,"provider_kind": string,"repository_name": string,"repository_template_name": string,"repository_template_owner": string
             }[]
                            },
 "claim_task_artifact_build":
@@ -1597,7 +1597,7 @@ isOneToOne: false
 { Args: { "p_error": string,"p_invitation_id": string,"p_member_login": string,"p_message_id": number,"p_offering_id": string,"p_profile_id": string,"p_receipt": number,"p_retryable": boolean }; Returns: undefined
                            },
 "complete_external_platform_webhook":
-{ Args: { "p_delivery_id": unknown,"p_lease_token": string,"p_provider_kind": unknown }; Returns: undefined
+{ Args: { "p_delivery_id": string,"p_lease_token": string,"p_provider_kind": string }; Returns: undefined
                            },
 "complete_offering_repository_provisioning":
 { Args: { "p_external_repository_id": string,"p_external_repository_url": string,"p_lease_token": string,"p_offering_id": string,"p_profile_id": string,"p_repository_name": string }; Returns: undefined
@@ -1730,7 +1730,7 @@ isOneToOne: false
                            },
 "list_external_offering_access_to_reconcile":
 { Args: Record<PropertyKey, never>; Returns: {
-              "access_request_id": string,"expected_external_group_handle": unknown,"expected_external_group_id": unknown,"external_email": unknown,"external_invitation_id": unknown,"external_user_handle": string,"external_user_id": unknown,"invitation_expired": boolean,"invitation_method": Database["private"]['Enums']["external_invitation_method"],"invitation_target": unknown,"offering_id": string,"offering_key": string,"profile_id": string,"provider_issuer": unknown,"provider_kind": string,"state": Database["private"]['Enums']["external_offering_access_state"]
+              "access_request_id": string,"expected_external_group_handle": string,"expected_external_group_id": string,"external_email": string,"external_invitation_id": string,"external_user_handle": string,"external_user_id": string,"invitation_expired": boolean,"invitation_method": Database["private"]['Enums']["external_invitation_method"],"invitation_target": string,"offering_id": string,"offering_key": string,"profile_id": string,"provider_issuer": string,"provider_kind": string,"state": Database["private"]['Enums']["external_offering_access_state"]
             }[]
                            },
 "list_ready_task_instances":
@@ -1930,7 +1930,7 @@ isOneToOne: false
 { Args: { "p_vault_secret_id": string }; Returns: string
                            },
 "register_task_version":
-{ Args: { "p_backend": Database["private"]['Enums']["task_backend"],"p_content_digest"?: string,"p_points_denominator"?: number,"p_points_numerator": number,"p_required_capabilities"?: (unknown)[],"p_required_labels"?: Json,"p_task_definition_id": string,"p_task_version": string }; Returns: string
+{ Args: { "p_backend": Database["private"]['Enums']["task_backend"],"p_content_digest"?: string,"p_points_denominator"?: number,"p_points_numerator": number,"p_required_capabilities"?: (string)[],"p_required_labels"?: Json,"p_task_definition_id": string,"p_task_version": string }; Returns: string
                            },
 "register_task_version_stage":
 { Args: { "p_allow_generated_answer_reuse"?: boolean,"p_is_required"?: boolean,"p_max_answer_bytes"?: number,"p_normalizer"?: Database["private"]['Enums']["task_normalizer"],"p_scoring_mode"?: Database["private"]['Enums']["task_scoring_mode"],"p_stage_key": string,"p_stage_type": Database["private"]['Enums']["task_stage_type"],"p_task_version_id": string,"p_verifier_kind"?: Database["private"]['Enums']["task_verifier_kind"],"p_weight"?: number }; Returns: string
@@ -1948,7 +1948,7 @@ isOneToOne: false
 { Args: { "p_enabled"?: boolean,"p_endpoint_generation": string,"p_endpoint_id": string,"p_expected_peer_uid"?: number,"p_remote_host"?: string,"p_remote_peer_identity"?: string,"p_remote_port"?: number,"p_transport": Database["private"]['Enums']["ingress_transport_kind"],"p_unix_socket_path"?: string,"p_worker_host_id": string }; Returns: string
                            },
 "register_worker_task_support":
-{ Args: { "p_capabilities"?: (unknown)[],"p_labels"?: Json,"p_task_backend": Database["private"]['Enums']["task_backend"],"p_worker_host_id": string }; Returns: undefined
+{ Args: { "p_capabilities"?: (string)[],"p_labels"?: Json,"p_task_backend": Database["private"]['Enums']["task_backend"],"p_worker_host_id": string }; Returns: undefined
                            },
 "renew_ingress_sessions":
 { Args: { "p_process_generation": string,"p_reports": Json }; Returns: {
@@ -2047,7 +2047,7 @@ isOneToOne: false
 { Args: { "p_identity_id": string }; Returns: string
                            },
 "task_digest_matches":
-{ Args: { "p_left": unknown,"p_right": unknown }; Returns: boolean
+{ Args: { "p_left": string,"p_right": string }; Returns: boolean
                            },
 "task_download_object_name":
 { Args: { "p_generation_id": string,"p_object_digest": string,"p_output_key": string }; Returns: string
@@ -2077,7 +2077,7 @@ isOneToOne: false
                            },
 "task_stage_scores":
 { Args: { "p_offering_id": string,"p_profile_id": string,"p_task_id"?: string }; Returns: {
-              "available_points_denominator": number,"available_points_numerator": number,"bookmarked": boolean,"completed": boolean,"completion_source": Database["private"]['Enums']["task_completion_source"],"earned_points_denominator": number,"earned_points_numerator": number,"generation_locked": boolean,"has_activity": boolean,"is_required": boolean,"stage_id": string,"stage_key": unknown,"stage_type": Database["private"]['Enums']["task_stage_type"],"task_id": string,"weight": number
+              "available_points_denominator": number,"available_points_numerator": number,"bookmarked": boolean,"completed": boolean,"completion_source": Database["private"]['Enums']["task_completion_source"],"earned_points_denominator": number,"earned_points_numerator": number,"generation_locked": boolean,"has_activity": boolean,"is_required": boolean,"stage_id": string,"stage_key": string,"stage_type": Database["private"]['Enums']["task_stage_type"],"task_id": string,"weight": number
             }[]
                            },
 "task_submission_fingerprint":
@@ -2087,7 +2087,7 @@ isOneToOne: false
 { Args: { "p_buildable": Json,"p_version_id": string }; Returns: boolean
                            },
 "task_version_compatible":
-{ Args: { "p_declared": unknown,"p_version": unknown }; Returns: boolean
+{ Args: { "p_declared": string,"p_version": string }; Returns: boolean
                            },
 "task_version_stage_points":
 { Args: { "p_credit_denominator": number,"p_credit_numerator": number,"p_stage_id": string,"p_task_version_id": string }; Returns: Database["private"]['CompositeTypes']["rational_value"]
@@ -2131,10 +2131,13 @@ isOneToOne: false
 { Args: { "p_buildable": Json }; Returns: boolean
                            },
 "valid_task_capabilities":
-{ Args: { "p_capabilities": (unknown)[] }; Returns: boolean
+{ Args: { "p_capabilities": (string)[] }; Returns: boolean
                            },
 "valid_task_labels":
 { Args: { "p_labels": Json }; Returns: boolean
+                           },
+"valid_task_sandbox_limits":
+{ Args: { "p_limits": Json }; Returns: boolean
                            },
 "valid_task_semver":
 { Args: { "p_value": string }; Returns: boolean
@@ -2177,11 +2180,11 @@ isOneToOne: false
           }
           CompositeTypes: {
             "exact_fraction_input": {
-                        "numerator": unknown,"denominator": unknown
+                        "numerator": number | null,"denominator": number | null
                       },"rational_value": {
                         "numerator": number | null,"denominator": number | null
                       },"task_stage_input": {
-                        "stage_key": unknown,"stage_type": Database["private"]['Enums']["task_stage_type"] | null,"weight": unknown,"is_required": boolean | null,"scoring_mode": Database["private"]['Enums']["task_scoring_mode"] | null,"normalizer": Database["private"]['Enums']["task_normalizer"] | null,"verifier_kind": Database["private"]['Enums']["task_verifier_kind"] | null,"max_answer_bytes": unknown,"shared_answer": string | null,"pepper_id": string | null,"allow_generated_answer_reuse": boolean | null
+                        "stage_key": string | null,"stage_type": Database["private"]['Enums']["task_stage_type"] | null,"weight": number | null,"is_required": boolean | null,"scoring_mode": Database["private"]['Enums']["task_scoring_mode"] | null,"normalizer": Database["private"]['Enums']["task_normalizer"] | null,"verifier_kind": Database["private"]['Enums']["task_verifier_kind"] | null,"max_answer_bytes": number | null,"shared_answer": string | null,"pepper_id": string | null,"allow_generated_answer_reuse": boolean | null
                       }
           }
         }

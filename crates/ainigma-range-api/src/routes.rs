@@ -255,9 +255,9 @@ async fn dispatch(app: &App, request: Request, next: Next) -> Result<Response, E
     {
         return Err(Error::InvalidInput);
     }
-    // Allow time for session revalidation and a bounded provider call
-    // within the server's 18-second connection lifetime.
-    let seconds = if request.method() == Method::POST
+    // Leave room for session revalidation around a bounded provider call.
+    let policy = &crate::evaluation::EXECUTION;
+    let limit = if request.method() == Method::POST
         && matches!(
             request.uri().path(),
             "/v1/catalog/connection"
@@ -265,11 +265,11 @@ async fn dispatch(app: &App, request: Request, next: Next) -> Result<Response, E
                 | "/v1/catalog/compatible"
                 | "/v1/evaluations/inference"
         ) {
-        17
+        policy.range_provider_handler_seconds
     } else {
-        12
+        policy.range_handler_seconds
     };
-    timeout(Duration::from_secs(seconds), next.run(request))
+    timeout(limit.seconds(), next.run(request))
         .await
         .map_err(|_| Error::Unavailable)
 }
@@ -745,7 +745,7 @@ async fn assign_run(
     .await
 }
 
-/// Current admission limits and configured runner capacity for evaluation plans.
+/// Effective admission, worker capacity and execution limits for evaluation plans.
 #[utoipa::path(get, path = "/v1/evaluations/policy", responses((status = 200, description = "Success", body = EvaluationPolicy), Error))]
 async fn evaluation_policy(
     State(app): State<App>,
@@ -754,7 +754,7 @@ async fn evaluation_policy(
     live_operator(&app.db, &token).await?;
     let DbJson(JsonObject(policy)) = timeout(
         Duration::from_secs(5),
-        sqlx::query_scalar("select private.range_evaluation_policy()").fetch_one(&app.db),
+        sqlx::query_scalar("select private.range_operator_evaluation_policy()").fetch_one(&app.db),
     )
     .await
     .map_err(|_| Error::Unavailable)??;

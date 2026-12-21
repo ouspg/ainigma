@@ -1,18 +1,17 @@
 //! Service readiness on the worker-owned ingress route. Both engines run
 //! these checks on bounded provisioning threads, including on reconnect.
 
+use crate::sandbox::POLICY;
 use crate::{Result, SandboxSpec, WorkerError};
 use ainigma_task_service::{HttpPath, HttpStatus, Readiness};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-const READY_TIMEOUT: Duration = Duration::from_secs(30);
-const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 const RETRY_DELAY: Duration = Duration::from_millis(50);
 
 pub(super) fn wait_for_loopback_service(spec: &SandboxSpec, runtime: &'static str) -> Result<()> {
-    wait_for_service(spec, runtime, READY_TIMEOUT)
+    wait_for_service(spec, runtime, POLICY.ready)
 }
 
 fn wait_for_service(spec: &SandboxSpec, runtime: &'static str, timeout: Duration) -> Result<()> {
@@ -25,7 +24,7 @@ fn wait_for_service(spec: &SandboxSpec, runtime: &'static str, timeout: Duration
     let deadline = Instant::now() + timeout;
     let mut last_error = io::ErrorKind::TimedOut;
     while Instant::now() < deadline {
-        let attempt = deadline.min(Instant::now() + PROBE_TIMEOUT);
+        let attempt = deadline.min(Instant::now() + POLICY.probe);
         match probe(address, &service.readiness, attempt) {
             Ok(()) if Instant::now() < attempt => return Ok(()),
             Ok(()) => last_error = io::ErrorKind::TimedOut,
@@ -163,17 +162,29 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn tcp_requires_the_allocated_loopback_port_to_accept_a_connection() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    #[tokio::test]
+    async fn tcp_requires_the_allocated_loopback_port_to_accept_a_connection() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let spec = service(listener.local_addr().unwrap().port(), Readiness::Tcp {});
-        wait_for_service(&spec, "test", Duration::from_secs(1)).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let (mut client, _) = listener.accept().unwrap();
-        client.set_read_timeout(Some(PROBE_TIMEOUT)).unwrap();
-        assert_eq!(client.read(&mut [0]).unwrap(), 0, "TCP must send no data");
+        let probe = tokio::task::spawn_blocking(move || {
+            wait_for_service(&spec, "test", Duration::from_secs(1))
+        });
+        // A successful connect can precede both accept readiness and EOF.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let (mut client, _) = listener.accept().await.unwrap();
+            assert_eq!(
+                client.read(&mut [0]).await.unwrap(),
+                0,
+                "TCP must send no data"
+            );
+        })
+        .await
+        .unwrap();
+        probe.await.unwrap().unwrap();
         assert_eq!(
-            listener.accept().unwrap_err().kind(),
+            listener.into_std().unwrap().accept().unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
 
@@ -210,7 +221,7 @@ mod tests {
         let timeout = if replies.len() > 1 {
             Duration::from_secs(2)
         } else {
-            PROBE_TIMEOUT
+            POLICY.probe
         };
         let client = tokio::task::spawn_blocking(move || wait_for_service(&spec, "test", timeout));
         let server = async {

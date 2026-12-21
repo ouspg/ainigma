@@ -8,7 +8,9 @@
   craneLib = crane.mkLib pkgs;
   packageInfo = member: (builtins.fromTOML (builtins.readFile (root + "/${member}/Cargo.toml"))).package;
 
+  executionPolicy = root + "/cyber-range/client/src/execution-policy.json";
   rangeApiInputs = lib.fileset.unions [
+    executionPolicy
     (root + "/cyber-range/client/src/chat-guide.json")
     (root + "/apps/range-web/src/lib/pricing/rate-card.json")
   ];
@@ -16,7 +18,8 @@
     (root + "/crates/range-http-trace.rs")
     (root + "/cyber-range/client/src/http-trace-policy.json")
   ];
-  artifactBuilderTestInputs = lib.fileset.unions [
+  artifactBuilderInputs = lib.fileset.unions [
+    executionPolicy
     (root + "/tracks/software-hardware-security/track.toml")
     (root + "/crates/ainigma-artifact-builder/src/snapshots/ainigma_artifact_builder__contract__tests__repository_track_contract_snapshot.snap")
   ];
@@ -46,7 +49,7 @@
   rustSource = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions (
-      [ workspaceManifests externalAccessInputs artifactBuilderTestInputs rangeApiInputs rangeHttpTrace ]
+      [ workspaceManifests externalAccessInputs artifactBuilderInputs rangeApiInputs rangeHttpTrace ]
       ++ map memberSources workspaceMembers
     );
   };
@@ -62,7 +65,7 @@
       sources = memberSources "crates/${worker}";
     in
       if worker == "ainigma-range-gateway" then
-        lib.fileset.unions [ gatewaySource (rangeSrc + "/lib.rs") ]
+        lib.fileset.unions [ gatewaySource (rangeSrc + "/lib.rs") (rangeSrc + "/policy.rs") executionPolicy ]
       else if worker == "ainigma-range-api" then
         lib.fileset.difference sources gatewaySource
       else
@@ -73,10 +76,10 @@
       [ workspaceManifests (binarySources worker) ]
       ++ lib.optional (builtins.elem worker [ "ainigma-artifact-builder" "ainigma-sandbox-worker" ])
         (craneLib.fileset.rust (root + "/crates/ainigma-task-service/src"))
-      ++ lib.optional (worker == "ainigma-artifact-builder") artifactBuilderTestInputs
+      ++ lib.optional (worker == "ainigma-artifact-builder") artifactBuilderInputs
       ++ lib.optional (worker == "ainigma-range-api") rangeApiInputs
       ++ lib.optional (builtins.elem worker [ "ainigma-range-api" "ainigma-range-proxy" ]) rangeHttpTrace
-      ++ lib.optional (worker == "ainigma-sandbox-worker") ingressLibrary
+      ++ lib.optionals (worker == "ainigma-sandbox-worker") [ ingressLibrary executionPolicy ]
       ++ lib.optional (worker == "ainigma-external-access-worker") externalAccessInputs
     );
   };

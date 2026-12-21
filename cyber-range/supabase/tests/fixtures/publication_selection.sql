@@ -77,6 +77,53 @@ select t.is_json('ainigma_range_api', $$select private.range_publish_selection(t
   t.ref('selection-body')::jsonb || '{"task_keys":["test-answer"]}')$$,
   t.ref('published')::jsonb, 'selection reuses an existing release of the same version and content');
 
+savepoint runner_approval;
+select t.remember('limited-process', gen_random_uuid()::text);
+select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('limited-process'))$$);
+select t.act('ainigma_artifact_builder', $$select private.heartbeat_worker_process(t.id('limited-process'))$$);
+select t.remember('limited-inventory', jsonb_set(t.ref('selection-inventory')::jsonb,
+  '{tasks,1,runner_limits}', '{"memory_mib":1024}')::text);
+select t.remember('limited-manifest', t.value('ainigma_artifact_builder',
+  $$select private.register_range_inventory(t.id('limited-process'), t.ref('limited-inventory')::jsonb)$$));
+select t.remember('limited-body', (t.ref('selection-body')::jsonb ||
+  jsonb_build_object('manifest_digest', t.ref('limited-manifest')))::text);
+select t.remember('limited-release', t.value('ainigma_range_api', $$select private.range_publish_selection(
+  t.ref('staff-session'), t.ref('limited-body')::jsonb)->>'release_id'$$));
+select extensions.ok((select original.release_id <> limited.release_id and original.digest <> limited.digest
+    and old_manifest.image_digest = new_manifest.image_digest and original_task.task_version_id = limited_task.task_version_id
+    and not (old_manifest.task->1 ? 'runner_limits') and new_manifest.task#>'{1,runner_limits}' = '{"memory_mib":1024}'::jsonb
+  from private.range_releases original
+  join private.range_manifests old_manifest on old_manifest.digest = original.digest
+  join private.track_release_tasks original_task on original_task.track_release_id = original.release_id
+  join private.range_releases limited on limited.release_id = t.id('limited-release')
+  join private.range_manifests new_manifest on new_manifest.digest = limited.digest
+  join private.track_release_tasks limited_task on limited_task.track_release_id = limited.release_id
+    and limited_task.task_key = original_task.task_key
+  where original.release_id = t.id('selection-release') and original_task.task_key = 'zulu-answer'),
+  'runner limits change the selected approval while reusing the exact image and task version');
+select extensions.ok(not private.range_release_registered(t.id('selection-release')),
+  'an inventory with altered limits cannot attest to the original selection');
+select t.is_json('ainigma_range_api', $$select private.range_release_history(t.ref('staff-session'),
+  jsonb_build_object('release_id', t.id('limited-release')))#>'{releases,0,tasks,1,runner_limits}'$$,
+  '{"memory_mib":1024}', 'a partial selection retains the limit on the correct task after sorting');
+select t.is('ainigma_range_api', $$select private.range_release_history(t.ref('staff-session'),
+  jsonb_build_object('release_id', t.id('selection-release')))#>'{releases,0,tasks,1}' ? 'runner_limits'$$,
+  false, 'the previous approval still inherits every runner setting');
+select t.remember('revision-process', gen_random_uuid()::text);
+select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('revision-process'))$$);
+select t.remember('revision-manifest', t.value('ainigma_artifact_builder',
+  $$select private.register_range_inventory(t.id('revision-process'),
+    t.ref('limited-inventory')::jsonb || jsonb_build_object('source_revision',repeat('c',40)))$$));
+select t.is('ainigma_range_api', $$select private.range_publish_selection(t.ref('staff-session'),
+  t.ref('selection-body')::jsonb || jsonb_build_object('manifest_digest', t.ref('revision-manifest')))->>'release_id'$$,
+  t.ref('limited-release'), 'a source revision replay reuses the approval with matching runner limits');
+select t.remember('conflicting-process', gen_random_uuid()::text);
+select t.act('ainigma_artifact_builder', $$select private.start_worker_process(t.id('conflicting-process'))$$);
+select t.denied('ainigma_artifact_builder', $$select private.register_range_inventory(t.id('conflicting-process'),
+  t.ref('selection-inventory')::jsonb || jsonb_build_object('source_revision',repeat('c',40)))$$,
+  'PT409', 'release_source_mismatch', 'a replacement builder cannot drop runner limits from the same Git revision');
+rollback to savepoint runner_approval;
+
 savepoint selection_full;
 select t.remember('selected-all', t.value('ainigma_range_api', $$select private.range_publish_selection(
   t.ref('staff-session'), t.ref('selection-body')::jsonb || '{"task_keys":["alpha-answer","test-answer","zulu-answer"]}')$$));

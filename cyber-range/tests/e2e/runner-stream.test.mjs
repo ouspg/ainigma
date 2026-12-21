@@ -586,6 +586,12 @@ await test(
     assert.match(ingressMeta, /20 burst requests/);
     assert.match(ingressMeta, /60 requests per 1 min/);
     assert.match(ingressMeta, /\b1,?000 requests per hour/);
+    await page
+      .locator("#evaluation-tasks li")
+      .filter({ hasText: "workflow-first" })
+      .filter({ hasText: "CPU quota 50%" })
+      .filter({ hasText: "Memory 256 MiB" })
+      .waitFor();
 
     const parallelChallenges = page.locator("#evaluation-parallel-challenges");
     const parallelRepetitions = page.locator("#evaluation-parallel-repetitions");
@@ -600,7 +606,10 @@ await test(
     await page.route("**/v1/evaluations/policy", async (route) => {
       const response = await route.fetch();
       assert.equal(response.status(), 200);
-      await route.fulfill({ response, json: { ...(await response.json()), runner_slots: 4 } });
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), runner_slots: 4, provisioning_timeout_seconds: 420 },
+      });
     });
     await page.locator("#evaluation-options-refresh").click();
     await page
@@ -609,6 +618,11 @@ await test(
       .waitFor();
     assert.equal(await parallelChallenges.inputValue(), "4");
     assert.equal(await parallelRepetitions.inputValue(), "1");
+    // The operator sees the refreshed live worker limit before launching a plan.
+    const limits = page.locator("#evaluation-policy");
+    await limits.locator("summary").click();
+    const provisioning = limits.locator("dl > div").filter({ hasText: "Max provisioning time" });
+    assert.equal(await provisioning.locator("dd").innerText(), "7 min");
 
     // The total number of attempts stays independent of simultaneous attempts.
     await page.locator("#evaluation-release").selectOption(release.release_id);

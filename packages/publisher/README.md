@@ -28,7 +28,9 @@ tasks and both Week 4 download tasks. A new task needs a TOML
 entry and its build assets, not a publisher code branch. Scored stages can use
 legacy `pure_random` flags or private answers returned by a seeded builder;
 repeatable generated indicators must opt into `allow_generated_answer_reuse`.
-Static and unscored read-only tasks may omit stages.
+Static and unscored read-only tasks may omit stages. Instance tasks can
+declare [CPU and memory limits](../../crates/ainigma-artifact-builder/README.md#task-resource-limits)
+in `track.toml`. The worker allocation remains the ceiling.
 
 ## Offering database authentication
 

@@ -55,8 +55,13 @@ select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.leas
 
 select pg_sleep(0.01);
 select t.remember('lease-expiry', t.ref('lease-1')::jsonb#>>'{lease,expires_at}');
+select t.remember('heartbeat-start', clock_timestamp()::text);
 select t.remember('heartbeat-1', t.value('ainigma_range_api',
   $$select private.range_runner_heartbeat(jsonb_build_object('lease_id', t.ref('lease-1-id')))$$));
+select extensions.ok((t.ref('heartbeat-1')::jsonb->>'expires_at')::timestamptz
+    - make_interval(secs => (private.range_operator_evaluation_policy()->>'runner_lease_seconds')::integer)
+    between t.ref('heartbeat-start')::timestamptz and clock_timestamp(),
+  'heartbeat renews for the lease duration reported to operators');
 select extensions.ok(
   (t.ref('heartbeat-1')::jsonb->>'valid')::boolean
     and (t.ref('heartbeat-1')::jsonb->>'expires_at')::timestamptz > t.ref('lease-expiry')::timestamptz

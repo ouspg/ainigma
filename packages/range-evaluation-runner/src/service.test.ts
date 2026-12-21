@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { components } from "@ainigma/range-client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { StandaloneResult } from "./standalone.ts";
+import { maxTimerMs } from "./execution-policy.ts";
 import { agentSession } from "./lifecycle.ts";
 import { runnerConcurrency, runRunnerService } from "./service.ts";
 
@@ -209,6 +210,38 @@ describe("runner lease service", () => {
     ]);
   });
 
+  it("renews a short replayed lease before the normal heartbeat and accepts a long renewal", async () => {
+    vi.useFakeTimers({ fakeNodeBuiltins: true });
+    const controller = new AbortController();
+    const grant = lease(6_000);
+    const heartbeats: unknown[] = [];
+    api((path, body) => {
+      if (path === "/v1/runner/lease") return { lease: grant };
+      if (path === "/v1/runner/heartbeat") {
+        heartbeats.push(body);
+        return { valid: true, expires_at: expiry(7_200_000) };
+      }
+      if (path === "/v1/runner/release") {
+        controller.abort();
+        return { released: true };
+      }
+      throw new Error("Unexpected path " + path);
+    });
+    const onResult = vi.fn();
+    const running = runRunnerService({
+      ...singleSlot(controller),
+      async run(_key, trial, signal) {
+        await sleep(7_000, undefined, { signal });
+        return result(trial);
+      },
+      onResult,
+    });
+    await vi.advanceTimersByTimeAsync(7_000);
+    await running;
+    expect(heartbeats).toEqual([{ lease_id: grant.lease_id }]);
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(result(grant.trial));
+  });
+
   it("keeps the assignment active while a heartbeat waits for database storage to recover", async () => {
     vi.useFakeTimers({ fakeNodeBuiltins: true });
     const controller = new AbortController();
@@ -395,11 +428,13 @@ describe("runner lease service", () => {
     expect(onResult).not.toHaveBeenCalled();
   });
 
-  it.each(["expired", "shutdown"] as const)(
+  it.each(["expired", "timer overflow", "shutdown"] as const)(
     "releases a grant without starting work after %s",
     async (reason) => {
       const controller = new AbortController();
-      const grant = lease(reason === "expired" ? -100 : 120_000);
+      const grant = lease(
+        reason === "expired" ? -100 : reason === "timer overflow" ? maxTimerMs + 60_000 : 120_000,
+      );
       const released: unknown[] = [];
       api((path, body) => {
         if (path === "/v1/runner/lease") {

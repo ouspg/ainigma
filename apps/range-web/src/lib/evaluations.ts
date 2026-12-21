@@ -1,5 +1,14 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
-import { element, form, input, message, refreshSection, required, setDetails } from "./dom.ts";
+import {
+  details,
+  element,
+  form,
+  input,
+  message,
+  refreshSection,
+  required,
+  setDetails,
+} from "./dom.ts";
 import {
   setupEvaluationDraft,
   type DraftSource,
@@ -21,7 +30,8 @@ import {
   type Evaluation,
   type TrialSummary,
 } from "./evaluation-live.ts";
-import { count, duration, timestamp, uuid } from "./format.ts";
+import { declaredTaskLimitDetails } from "./evaluation-resource-limits.ts";
+import { count, duration, evaluationLimitsRoute, timestamp, uuid } from "./format.ts";
 import { apiError, type Mutate, type Read, type Reply } from "./operations.ts";
 import { ingressDescription } from "./ingress.ts";
 import { operatorLabel } from "./operator.ts";
@@ -60,6 +70,8 @@ export function setupEvaluations(
   const results = element("evaluation-results");
   const progress = element("evaluation-progress");
   const record = element("evaluation-record");
+  const declaredLimits = required("evaluation-declared-limits", HTMLDetailsElement);
+  const declaredTasks = element("evaluation-declared-limit-tasks");
   const rerun = required("evaluation-rerun", HTMLButtonElement);
   const storageAlert = element("evaluation-storage-alert");
   const liveEmpty = element("evaluation-live-empty");
@@ -274,7 +286,7 @@ export function setupEvaluations(
       ({ trial }) => trial.telemetryWarning === "storage_full",
     );
     const alert = storageFull
-      ? "Database storage is full. Free space on the database host. The runner retries telemetry for up to 90 seconds, or until the trial deadline or runner lease expires."
+      ? "Database storage is full. Free space on the database host. Telemetry retries are bounded by the recovery window, trial deadline and runner lease."
       : "";
     if (storageAlert.textContent !== alert) storageAlert.textContent = alert;
   }
@@ -304,6 +316,9 @@ export function setupEvaluations(
     }
     detailData = data;
     detailVerified = true;
+    const declarations = declaredTaskLimitDetails(data.trials);
+    declaredLimits.hidden = !declarations.length;
+    refreshSection(declaredTasks, details(declarations));
     refreshSection(progress, evaluationProgress(data));
     refreshSection(results, evaluationResults(data));
     result.hidden = false;
@@ -322,6 +337,9 @@ export function setupEvaluations(
     clearInspection();
     result.hidden = true;
     record.replaceChildren();
+    declaredLimits.open = false;
+    declaredLimits.hidden = true;
+    declaredTasks.replaceChildren();
     progress.replaceChildren();
     results.replaceChildren();
     element("evaluation-detail-heading").textContent = "Evaluation";
@@ -358,6 +376,8 @@ export function setupEvaluations(
     builder.hidden = id !== "new";
     detail.hidden = id === undefined || id === "new";
     if (id === "new") {
+      if (window.location.hash === evaluationLimitsRoute)
+        required("evaluation-policy", HTMLDetailsElement).open = true;
       draft.open(source);
       source = undefined;
       if (pending)

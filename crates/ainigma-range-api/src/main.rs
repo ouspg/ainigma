@@ -165,7 +165,7 @@ async fn main() -> Result<(), &'static str> {
     };
     let router = routes::router(app.clone(), ui);
     let result = tokio::select! {
-        result = serve(listener, Duration::from_secs(18), |stream| http(stream, router.clone())) => result,
+        result = serve(listener, evaluation::EXECUTION.range_request_seconds.seconds(), |stream| http(stream, router.clone())) => result,
         _ = expiry(&app.db) => Err("expiry loop ended"),
     };
     app.catalog_access.drain().await?;

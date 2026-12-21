@@ -42,6 +42,40 @@ self-contained Git checkout readable by the service account outside its
 protected home directories. Ordinary Git flake inputs omit the Git metadata
 the builder needs to resolve commits.
 
+## Task resource limits
+
+Most tasks inherit the worker's resource allocation. To lower a limit, put
+the optional fields directly under the affected `[[categories.tasks]]` entry,
+before any nested tables. Each field takes the smaller of the deployment
+ceiling and the task value. Omitted fields inherit the ceiling. There is no
+track-wide override.
+
+In teaching `track.toml` and Range `challenge.toml`, an instance task can
+limit its target sandbox to 1–16 whole CPUs and 64–65,536 MiB of memory.
+Declare one or both fields. Changing these limits requires a new task version.
+
+```toml
+sandbox_limits = { cpus = 1, memory_mib = 256 }
+```
+
+Range also accepts a separate budget for each of the evaluation harness
+and proxy containers. It applies to each container individually. CPU is
+measured in percent of one CPU. Temporary storage is per temporary mount.
+Changing only these limits requires a new release. Existing releases stay pinned.
+
+```toml
+runner_limits = { cpu_percent = 50, memory_mib = 384, tmp_mib = 32, pids = 128 }
+```
+
+Use positive integers and at least 6 MiB for runner memory. An empty table,
+an unknown field or a limit on a resource the task cannot control is invalid.
+Choose values that leave enough room for startup. A very small memory budget
+can terminate the process before the task is ready.
+
+Upgrade both projects' database schemas and all relevant workers, runners and
+APIs before publishing tasks with limits. Older workers can ignore the new
+claim fields. Drain old workers before permitting these publications.
+
 ## Instance services
 
 Use the same schema 3 service declaration in a teaching `track.toml` or a

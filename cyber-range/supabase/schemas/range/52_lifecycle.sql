@@ -162,6 +162,36 @@ begin atomic
            "max_iteration_limit":1000000,"max_timeout_seconds":3600,"max_trials":100,"max_active_runs":4}'::jsonb;
 end;
 
+create function private.range_max_agent_mutations_per_minute()
+returns integer language sql immutable set search_path = ''
+begin atomic
+  select 120;
+end;
+
+create function private.range_operator_evaluation_policy()
+returns jsonb language plpgsql security definer set search_path = ''
+as $function$
+declare
+  v_capacity private.task_instance_capacity;
+begin
+  select * into v_capacity from private.task_instance_capacity where capacity_key;
+  if not found then
+    -- Core initializes this singleton lazily. Read back the winner if another
+    -- session configured capacity before our insert.
+    insert into private.task_instance_capacity default values
+      on conflict (capacity_key) do nothing;
+    select * into strict v_capacity from private.task_instance_capacity where capacity_key;
+  end if;
+  return private.range_evaluation_policy() || jsonb_build_object(
+    'provisioning_timeout_seconds', v_capacity.provisioning_timeout_seconds,
+    'max_absolute_lifetime_seconds', v_capacity.max_absolute_lifetime_seconds,
+    'global_resource_limit', v_capacity.global_resource_limit,
+    'max_concurrent_provisioning', v_capacity.max_concurrent_provisioning,
+    'runner_lease_seconds', private.range_runner_lease_seconds(),
+    'max_agent_mutations_per_minute', private.range_max_agent_mutations_per_minute());
+end
+$function$;
+
 -- Count ordinary runs and evaluation trials alike until participant cleanup.
 create function private.range_agent_has_capacity(p_agent_id uuid)
 returns boolean language sql stable set search_path = ''
@@ -340,7 +370,8 @@ begin
   end if;
   if (select count(*) from private.range_audit
       where actor_id = v_key.key_id and action not in ('admit', 'evaluation_inference')
-        and occurred_at > statement_timestamp() - interval '1 minute') >= 120 then
+        and occurred_at > statement_timestamp() - interval '1 minute')
+      >= private.range_max_agent_mutations_per_minute() then
     raise sqlstate 'PT429' using message = 'mutation_limit';
   end if;
   if p_operation = 'start' then

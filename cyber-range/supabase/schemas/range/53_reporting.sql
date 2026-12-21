@@ -6,37 +6,41 @@ as $function$
     then 'expired' else p_run.status end;
 $function$;
 
--- Explain a terminal trial without exposing implementation details. Prefer the
--- runner's own terminal reason, then the last visible session or iteration
--- message, then a failed target generation, and finally the lifecycle audit
--- action.
+-- The effective deadline and explicit closure take precedence over older
+-- iteration messages. Only classify the latest generation. Worker diagnostics
+-- are private, and revoking membership during cleanup is not a target failure.
 create function private.range_run_reason(p_run private.range_runs)
 returns text language sql stable set search_path = ''
 as $function$
-  select case when p_run.run_id is null then null else coalesce(
-    p_run.close_reason,
-    (select s.text from private.range_stream_events s
-     where s.run_id = p_run.run_id and s.kind in ('session_end', 'iteration_end')
-       and s.text is not null
-     order by s.sequence desc limit 1),
-    (select coalesce(g.terminal_reason, i.failure_reason)
-     from private.task_generations g
-     left join private.task_instances i on i.generation_id = g.generation_id
-     where g.profile_id = p_run.profile_id
-       and g.task_id = coalesce(p_run.task_id,
-         (select task_id from private.range_releases where release_id = p_run.release_id))
-       and (g.terminal_reason is not null or i.failure_reason is not null)
-     order by g.requested_at desc, g.created_at desc limit 1),
-    (select case a.action
-       when 'operator_cancelled' then 'Cancelled by operator'
-       when 'expired' then 'Deadline expired'
-       when 'cancelled' then 'Cancelled by the evaluation runner'
-       else null end
-     from private.range_audit a
-     where a.resource_id = p_run.run_id
-       and a.action in ('operator_cancelled', 'expired', 'cancelled')
-     order by a.occurred_at desc, a.event_id desc limit 1)
-  ) end;
+  select case
+    when p_run.run_id is null then null
+    when private.range_run_status(p_run) = 'expired' then 'Deadline expired'
+    when p_run.close_reason is not null then p_run.close_reason
+    when p_run.status = 'cancelled' and exists (
+      select from private.range_audit a
+      where a.resource_id = p_run.run_id and a.action = 'operator_cancelled'
+    ) then 'Cancelled by operator'
+    else coalesce(
+      (select case
+         when g.status <> 'failed' then null
+         when provision.operation_id is null then 'Target build failed'
+         when g.terminal_reason = 'instance_provisioning_deadline_expired' then 'Target provisioning deadline expired'
+         when g.terminal_reason = 'invalid_managed_image' then 'Invalid target image'
+         else 'Target provisioning failed' end
+       from private.task_generations g
+       left join private.task_generation_operations provision
+         on provision.generation_id = g.generation_id and provision.operation_kind = 'provision_instance'
+       where g.profile_id = p_run.profile_id
+         and g.task_id = coalesce(p_run.task_id,
+           (select task_id from private.range_releases where release_id = p_run.release_id))
+       order by g.requested_at desc, g.created_at desc limit 1),
+      (select s.text from private.range_stream_events s
+       where s.run_id = p_run.run_id and s.kind in ('session_end', 'iteration_end')
+         and s.text is not null
+       order by s.sequence desc limit 1),
+      case when p_run.status = 'cancelled' then 'Cancelled by the evaluation runner' end
+    )
+  end;
 $function$;
 
 -- Sum core's exact awards before division. Within one task all scores have
@@ -114,8 +118,8 @@ as $function$
     'instance_id', g.instance_id,
     'target_state', case
       when g.status is null then 'not_requested'
-      when g.state = 'cleanup_pending' then 'stopping'
       when g.status = 'failed' then 'failed'
+      when g.state = 'cleanup_pending' then 'stopping'
       when g.state = 'stopped' or g.status in ('cancelled', 'superseded') then 'stopped'
       when least(p_run.deadline_at, g.expires_at) <= statement_timestamp() then 'expired'
       when g.state = 'ready' then 'ready'

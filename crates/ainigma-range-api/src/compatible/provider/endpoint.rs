@@ -1,7 +1,6 @@
 use std::{
     io,
     net::{IpAddr, SocketAddr},
-    time::Duration,
 };
 
 use reqwest::{
@@ -9,15 +8,15 @@ use reqwest::{
     dns::{Addrs, Name, Resolve, Resolving},
 };
 
-use crate::error::Error;
+use crate::{error::Error, evaluation::EXECUTION};
 
 pub(super) fn client(base: &str, allow_dev_endpoints: bool) -> Result<Client, Error> {
     if !valid_base(base, allow_dev_endpoints) {
         return Err(Error::InvalidInput);
     }
     Client::builder()
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(11))
+        .connect_timeout(EXECUTION.provider_connect_seconds.seconds())
+        .timeout(EXECUTION.compatible_request_seconds.seconds())
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .no_proxy()

@@ -573,7 +573,7 @@ fn run_entrypoint(
     for (key, value) in parameters {
         command.env(format!("AINIGMA_PARAM_{key}"), value);
     }
-    let (status, captured) = run_build_command(command, abort, crate::JOB_TIMEOUT)?;
+    let (status, captured) = run_build_command(command, abort, *crate::JOB_TIMEOUT)?;
     if status.success() {
         return Ok(());
     }

@@ -26,6 +26,16 @@ select extensions.ok(private.range_valid_manifest('{
     "verifier_kind":"generated","max_answer_bytes":128}]
 }', repeat('a',64)), 'earlier immutable single-stage approvals remain valid without an ingress policy');
 
+select extensions.ok(private.range_valid_http_task(t.ref('contract')::jsonb || jsonb_build_object(
+    'runner_limits', limits::jsonb)), 'runner limits accept ' || limits)
+from unnest(array['{"memory_mib":6}', '{"cpu_percent":1}', '{"tmp_mib":2147483647}',
+  '{"pids":1,"memory_mib":2147483647,"cpu_percent":200,"tmp_mib":1}']) as limits;
+select extensions.ok(private.range_valid_http_task(t.ref('contract')::jsonb || jsonb_build_object(
+    'runner_limits', limits::jsonb)) is false, 'runner limits reject ' || limits)
+from unnest(array['null','{}','[]','{"memory_mib":5}','{"tmp_mib":0}','{"cpu_percent":0}',
+    '{"pids":-1}','{"tmp_mib":2147483648}','{"cpu_percent":1.5}','{"pids":"1"}',
+    '{"memory_mib":128,"cpu_percent":null}','{"memory_mib":128,"cpus":2}']) as limits;
+
 select extensions.throws_ok(format('select private.range_http_task(%L, %L, %L)',
   candidate, '1.0.0', t.ref('ingress')), 'PT400', null, description)
 from (select t.ref('declaration')::jsonb as task) fixture
@@ -57,6 +67,8 @@ cross join lateral (values
   (jsonb_set(task, '{stages,0,weight}', '0'), 'weights must be positive'),
   (jsonb_set(task, '{stages,0,weight}', '1000001'), 'weights are bounded'),
   (jsonb_set(task, '{stages,0,weight}', '1.5'), 'stored weights must be integers'),
+  (jsonb_set(task, '{sandbox_limits}', 'null'), 'sandbox limits cannot be null'),
+  (jsonb_set(task, '{sandbox_limits}', '{"cpus":17}'), 'sandbox limits must satisfy the core contract'),
   (jsonb_set(task, '{stages,0,verifier_kind}', '"shared"'), 'only generated verification is allowed'),
   (jsonb_set(task, '{stages,0,allow_generated_answer_reuse}', 'false'), 'replacement requires managed reuse'),
   (jsonb_set(task, '{stages,0,shared_answer}', '"unexpected"'), 'approvals cannot store answer material')

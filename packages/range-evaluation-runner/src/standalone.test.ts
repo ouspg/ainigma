@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fakeProxy } from "./proxy-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { HarnessAdapter, PreparedHarness } from "./adapter.ts";
+import { executionPolicy, maxTimerMs } from "./execution-policy.ts";
 import { TargetForwarder } from "./forwarder.ts";
 import { runAssignedTrial, runStandalone } from "./standalone.ts";
 
@@ -29,12 +30,14 @@ describe("standalone runner adapter boundary", () => {
 
   function mockRangeApi({
     deliverTrace,
+    provisioningFailure,
     initialTicketLifetimeMs = 45_000,
     trialTimeoutSeconds = 60,
     renewTicket,
     port = "55400",
     infer,
   }: {
+    provisioningFailure?: string;
     deliverTrace?: (
       path: TelemetryPath,
       body: string,
@@ -139,6 +142,10 @@ describe("standalone runner adapter boundary", () => {
           return reply(report);
         case "/v1/targets":
           ready = true;
+          if (provisioningFailure) {
+            Object.assign(report, { target_state: "failed", reason: provisioningFailure });
+            return reply({ generation_id: randomUUID() });
+          }
           report.target_state = "ready";
           report.requested_at = started_at;
           report.ready_at = new Date().toISOString();
@@ -226,6 +233,228 @@ describe("standalone runner adapter boundary", () => {
       },
     };
   }
+
+  it("uses the confirmed deadline for an assigned trial longer than one hour", async () => {
+    const api = mockRangeApi({ trialTimeoutSeconds: 7_200 });
+    await expect(
+      api.run(
+        {
+          async run() {
+            return candidate;
+          },
+        },
+        { assigned: true },
+      ),
+    ).resolves.toMatchObject({
+      outcome: "completed",
+      solved: true,
+    });
+    expect(api.claims).toEqual([]);
+    expect(api.submissions).toHaveLength(1);
+  });
+
+  it("rejects a deadline that cannot be represented by a Node timer before starting work", async () => {
+    const api = mockRangeApi({ trialTimeoutSeconds: Math.ceil(maxTimerMs / 1_000) + 60 });
+    const run = vi.fn(async () => candidate);
+    await expect(api.run({ run }, { assigned: true })).rejects.toThrow(
+      "Invalid or expired deadline",
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(api.submissions).toEqual([]);
+  });
+
+  it("preserves the server's target failure reason without reflecting its text into a new write", async () => {
+    const api = mockRangeApi({ provisioningFailure: "Private target diagnostic" });
+    const run = vi.fn(async () => candidate);
+    await expect(api.run({ run })).rejects.toThrow(/^Target provisioning failed$/);
+    expect(run).not.toHaveBeenCalled();
+    expect(api.closes).toMatchObject([{ outcome: "cancelled" }]);
+    expect(api.closes[0]).not.toHaveProperty("reason");
+  });
+
+  it.each([
+    { memory_mib: 5 },
+    { pids: 0 },
+    { cpu_percent: 0.1 },
+    { tmp_mib: 2_147_483_648 },
+    { memory_mib: null },
+    { unknown: 5 },
+    null,
+  ])(
+    "rejects malformed assigned runner limits before contacting the target (%j)",
+    async (runner_limits) => {
+      const api = mockRangeApi();
+      Object.assign(api.trial, { runner_limits });
+      const fetch = vi.fn(api.handleRequest);
+      vi.stubGlobal("fetch", fetch);
+      await expect(
+        api.run(
+          {
+            async run() {
+              return candidate;
+            },
+          },
+          { assigned: true },
+        ),
+      ).rejects.toThrow("Invalid task runner limits");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  const defaults = {
+    memory_mib: executionPolicy.container_memory_mib,
+    tmp_mib: executionPolicy.container_tmp_mib,
+    pids: executionPolicy.container_pids,
+    cpu_percent: executionPolicy.container_cpus * 100,
+  };
+  const strict = { memory_mib: 128, tmp_mib: 12, pids: 48, cpu_percent: 37 };
+  it.each(["claimed forwarder", "leased host proxy", "disabled proxy", "adapter override"])(
+    "cancels a task with runner limits before provisioning via %s",
+    async (mode) => {
+      const api = mockRangeApi();
+      Object.assign(api.trial, { runner_limits: { cpu_percent: defaults.cpu_percent + 1 } });
+      const fetch = vi.fn(api.handleRequest);
+      vi.stubGlobal("fetch", fetch);
+      const override = {
+        id: api.trial.configuration.harness,
+        prepare: vi.fn<HarnessAdapter["prepare"]>(),
+        probe: vi.fn<HarnessAdapter["probe"]>(),
+      };
+      const options = { key: api.key, ca: Buffer.from("gateway-ca") };
+      const signal = AbortSignal.timeout(5_000);
+      const evaluation =
+        mode === "claimed forwarder"
+          ? runStandalone({ ...options, requestId: randomUUID(), proxy: false }, signal)
+          : runAssignedTrial(
+              {
+                ...options,
+                proxy: mode === "disabled proxy" ? false : {},
+                ...(mode === "leased host proxy" ? {} : { podman: { binary: "/unused" } }),
+                ...(mode === "adapter override" ? { adapters: { [override.id]: override } } : {}),
+              },
+              api.trial,
+              signal,
+            );
+      const reason = "Task runner limits require a runner-managed Podman harness and proxy.";
+      await expect(evaluation).rejects.toThrow(reason);
+      expect(override.prepare).not.toHaveBeenCalled();
+      expect(fetch.mock.calls.map(([request]) => new URL(request.url).pathname)).not.toContain(
+        "/v1/targets",
+      );
+      expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
+      expect(api.submissions).toEqual([]);
+    },
+  );
+
+  it.each([
+    { mode: "claimed", limits: strict, expected: strict },
+    {
+      mode: "leased",
+      limits: { memory_mib: defaults.memory_mib + 1, cpu_percent: 55 },
+      expected: { ...defaults, cpu_percent: 55 },
+    },
+    { mode: "default", limits: undefined, expected: defaults },
+  ])(
+    "applies the $mode trial's limits to both Podman containers",
+    async ({ mode, limits, expected }) => {
+      const api = mockRangeApi({
+        infer: () =>
+          Response.json({
+            text: "",
+            tool_calls: [
+              {
+                id: "finish",
+                name: "submit_answers",
+                arguments: { answers: { flag: "fixture-answer" } },
+              },
+            ],
+            input_tokens: 10,
+            output_tokens: 5,
+            cache_read_tokens: 0,
+            reasoning_tokens: null,
+          }),
+      });
+      api.trial.configuration.provider = "compatible-lab";
+      if (limits) Object.assign(api.trial, { runner_limits: limits });
+      const dir = await mkdtemp(join(tmpdir(), "ainigma-trial-limits-"));
+      try {
+        const binary = join(dir, "podman.mjs");
+        // Capture real engine arguments and run the actual ACP harness on its
+        // private pipes. Only the container engine and proxy are simulated.
+        await writeFile(
+          binary,
+          `#!/usr/bin/env node
+import { readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const proxy = new URL("./proxy.json", import.meta.url);
+if (args[0] === "inspect") {
+  const setup = JSON.parse(readFileSync(proxy));
+  console.log(JSON.stringify({ [setup[setup.indexOf("--network") + 1]]: { IPAddress: "10.89.0.2" } }));
+} else if (args[0] === "run" && args.includes("/run/ainigma/proxy-bin")) {
+  writeFileSync(proxy, JSON.stringify(args));
+  const volume = args.find(arg => arg.endsWith(":/run/ainigma/proxy:rw"));
+  writeFileSync(volume.split(":")[0] + "/proxy-ca.pem", "test-ca");
+  console.log(JSON.stringify({ event: "ready", version: 1, listen: "0.0.0.0:45678" }));
+  setInterval(() => {}, 10000);
+} else if (args[0] === "run") {
+  writeFileSync(new URL("./harness.json", import.meta.url), JSON.stringify(args));
+  const { runCustomHarness } = await import(${JSON.stringify(new URL("./custom-harness.ts", import.meta.url).href)});
+  await runCustomHarness();
+}
+`,
+          { mode: 0o755 },
+        );
+        const options = {
+          key: api.key,
+          ca: Buffer.from("gateway-ca"),
+          podman: { binary, image: "localhost/test-harness", proxyImage: "localhost/test-proxy" },
+          proxy: { binary },
+        };
+        const signal = AbortSignal.timeout(10_000);
+        const result =
+          mode === "claimed"
+            ? await runStandalone({ ...options, requestId: randomUUID() }, signal)
+            : await runAssignedTrial(options, api.trial, signal);
+        expect(result?.outcome).toBe("completed");
+        expect(api.claims).toHaveLength(mode === "claimed" ? 1 : 0);
+        for (const role of ["proxy", "harness"]) {
+          const args: string[] = JSON.parse(await readFile(join(dir, role + ".json"), "utf8"));
+          expect(args).toContain(`--memory=${expected.memory_mib}m`);
+          expect(args).toContain(`--memory-swap=${expected.memory_mib}m`);
+          expect(args).toContain(`--cpus=${expected.cpu_percent / 100}`);
+          expect(args[args.indexOf("--pids-limit") + 1]).toBe(String(expected.pids));
+          expect(args).toContain(`/tmp:rw,nosuid,nodev,size=${expected.tmp_mib}m,mode=1777`);
+          if (role === "harness")
+            expect(args).toContain(
+              `/evaluation:rw,nosuid,nodev,size=${expected.tmp_mib}m,mode=0700`,
+            );
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+    15_000,
+  );
+
+  it("sends one compatible request per harness attempt even when every reply is lost", async () => {
+    const infer = vi.fn(() => {
+      throw new TypeError("Lost paid response");
+    });
+    const api = mockRangeApi({ infer });
+    api.trial.configuration.provider = "compatible-lab";
+    await expect(
+      runAssignedTrial(
+        { key: api.key, ca: Buffer.from("gateway-ca"), proxy: false },
+        api.trial,
+        AbortSignal.timeout(15_000),
+      ),
+    ).rejects.toThrow(
+      `Range API outcome unknown (after ${executionPolicy.max_inference_attempts} attempts)`,
+    );
+    expect(infer).toHaveBeenCalledTimes(executionPolicy.max_inference_attempts);
+    expect(api.submissions).toEqual([]);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled" }]);
+  }, 20_000);
 
   // Run with the loaded Nix images, RANGE_PODMAN_{BIN,IMAGE,PROXY_IMAGE},
   // RANGE_PROXY_BIN and RANGE_PODMAN_TEST_HARNESS set to the bundled .mjs.
@@ -697,8 +926,16 @@ console.log(JSON.stringify({version:1, event:"ready", listen:"127.0.0.1:45678"})
   });
 
   it.each([
-    { count: 1025, text: "small", reason: /safety limit of 1024 pending events/ },
-    { count: 256, text: "a".repeat(32768), reason: /safety limit of 8388608 buffered bytes/ },
+    {
+      count: executionPolicy.max_pending_trace_events + 1,
+      text: "small",
+      reason: `safety limit of ${executionPolicy.max_pending_trace_events} pending events`,
+    },
+    {
+      count: Math.ceil(executionPolicy.max_pending_trace_bytes / 32768),
+      text: "a".repeat(32768),
+      reason: `safety limit of ${executionPolicy.max_pending_trace_bytes} buffered bytes`,
+    },
     // JSON escaping can push a valid text field over the wire limit by itself.
     {
       count: 1,
@@ -851,17 +1088,18 @@ console.log(JSON.stringify({version:1, event:"ready", listen:"127.0.0.1:45678"})
     expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
   });
 
-  it("cancels after 90 seconds of storage errors with an actionable diagnostic", async () => {
+  it("cancels when the storage recovery window ends with an actionable diagnostic", async () => {
     vi.useFakeTimers({ fakeNodeBuiltins: true });
     const firstAttempt = Promise.withResolvers<void>();
     const deliverTrace = vi.fn(() => {
       firstAttempt.resolve();
       return storageFull();
     });
+    const recoverySeconds = executionPolicy.telemetry_recovery_seconds;
     const api = mockRangeApi({
       deliverTrace,
-      trialTimeoutSeconds: 120,
-      initialTicketLifetimeMs: 120_000,
+      trialTimeoutSeconds: recoverySeconds + 30,
+      initialTicketLifetimeMs: (recoverySeconds + 30) * 1_000,
     });
     const evaluation = api.run({
       async run() {
@@ -870,15 +1108,14 @@ console.log(JSON.stringify({version:1, event:"ready", listen:"127.0.0.1:45678"})
     });
     void evaluation.catch(() => undefined);
     await firstAttempt.promise;
-    await vi.advanceTimersByTimeAsync(89_999);
+    await vi.advanceTimersByTimeAsync(recoverySeconds * 1_000 - 1);
     const attempts = deliverTrace.mock.calls.length;
     expect(attempts).toBeGreaterThan(1);
     expect(api.submissions).toEqual([]);
     expect(api.closes).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(1);
-    const reason =
-      "Telemetry delivery failed. Writes did not recover within 90 seconds after the database ran out of space. Free space on the database host and retry the trial.";
+    const reason = `Telemetry delivery failed. Writes did not recover within ${recoverySeconds} seconds after the database ran out of space. Free space on the database host and retry the trial.`;
     await expect(evaluation).rejects.toMatchObject({ message: reason });
     expect(deliverTrace).toHaveBeenCalledTimes(attempts);
     expect(api.submissions).toEqual([]);
@@ -899,9 +1136,9 @@ console.log(JSON.stringify({version:1, event:"ready", listen:"127.0.0.1:45678"})
       },
       { signal: AbortSignal.timeout(10_000) },
     );
-    const reason = "Telemetry delivery failed. The Range API did not respond after retries.";
+    const reason = `Telemetry delivery failed. The Range API did not respond after ${executionPolicy.telemetry_batch_attempts} attempts.`;
     await expect(evaluation).rejects.toMatchObject({ message: reason });
-    expect(deliverTrace).toHaveBeenCalledTimes(5);
+    expect(deliverTrace).toHaveBeenCalledTimes(executionPolicy.telemetry_batch_attempts);
     expect(api.submissions).toHaveLength(0);
     expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
   }, 12_000);

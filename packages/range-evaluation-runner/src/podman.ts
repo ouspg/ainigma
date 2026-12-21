@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createServer, connect, isIP, type Server, type Socket } from "node:net";
+import { fileURLToPath } from "node:url";
+import { effectiveRunnerLimits } from "@ainigma/range-client";
 import type {
   HarnessPodman,
   HarnessProxy,
@@ -10,14 +12,16 @@ import type {
   HarnessRunContext,
 } from "./adapter.ts";
 import type { ProbeLauncher } from "./probe.ts";
+import { executionPolicy } from "./execution-policy.ts";
+import { remainingMs } from "./lifecycle.ts";
 
 export const defaultPodmanImage = "docker.io/library/node:24.22.3-bookworm-slim";
 export const defaultProxyImage = "docker.io/library/node:24.22.3-bookworm-slim";
 export const proxyCaContainerPath = "/run/ainigma-proxy-ca.pem";
 
 const MAX_COMMAND_OUTPUT = 64 * 1024;
-const PODMAN_TIMEOUT_MS = 20_000;
 const runnerLabel = "io.ainigma.runner.managed=v1";
+const deploymentLimits = effectiveRunnerLimits(executionPolicy);
 
 export function harnessRuntime(options: { readonly binary?: string; readonly image?: string }) {
   const binary = options.binary ?? process.env["RANGE_PODMAN_BIN"] ?? "podman";
@@ -33,8 +37,24 @@ export function podmanEnvironment(): NodeJS.ProcessEnv {
   return { PATH, HOME, XDG_RUNTIME_DIR, CONTAINERS_CONF, TMPDIR };
 }
 
-export function podmanRunArgs(image: string, name: string, timeoutSeconds: number): string[] {
-  if (!isSupportedPodmanImage(image) || !validPodmanName(name))
+// Podman accepts whole seconds. The runner's cancellation signal still
+// enforces the exact trial deadline while the container is running.
+export function podmanTrialTimeoutSeconds(deadline: number) {
+  return Math.ceil(remainingMs(deadline) / 1_000);
+}
+
+export function podmanRunArgs(
+  image: string,
+  name: string,
+  timeoutSeconds: number,
+  limits = deploymentLimits,
+): string[] {
+  if (
+    !isSupportedPodmanImage(image) ||
+    !validPodmanName(name) ||
+    !Number.isSafeInteger(timeoutSeconds) ||
+    timeoutSeconds <= 0
+  )
     throw new Error("Invalid Podman run");
   return [
     "run",
@@ -54,12 +74,12 @@ export function podmanRunArgs(image: string, name: string, timeoutSeconds: numbe
     "--security-opt",
     "label=disable",
     "--tmpfs",
-    "/tmp:rw,nosuid,nodev,size=64m,mode=1777",
+    `/tmp:rw,nosuid,nodev,size=${limits.tmp_mib}m,mode=1777`,
     "--pids-limit",
-    "256",
-    "--cpus=1",
-    "--memory=512m",
-    "--memory-swap=512m",
+    String(limits.pids),
+    `--cpus=${limits.cpu_percent / 100}`,
+    `--memory=${limits.memory_mib}m`,
+    `--memory-swap=${limits.memory_mib}m`,
     "--log-driver=none",
     "--http-proxy=false",
     "--no-hosts",
@@ -168,8 +188,12 @@ export async function podmanCommand(
     };
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      finish(new Error("Podman command timed out"));
-    }, PODMAN_TIMEOUT_MS);
+      finish(
+        new Error(
+          `Podman command timed out after ${executionPolicy.runner_command_seconds} seconds.`,
+        ),
+      );
+    }, executionPolicy.runner_command_seconds * 1_000);
     child.once("error", () => finish(new Error("Podman unavailable")));
     child.once("close", (code) => {
       if (code === 0) finish();
@@ -315,6 +339,16 @@ function autoNodeMounts(script: string): {
   const directory = dirname(script);
   const basename = script.slice(directory.length + (directory.endsWith("/") ? 0 : 1));
   const mounts: PodmanMount[] = [{ host: directory, target: "/harness", readOnly: true }];
+  // The packaged harness bundles its policy. The source entry imports this
+  // one file outside its directory, so never mount the entire client tree.
+  if (resolve(script) === fileURLToPath(new URL("./custom-harness.ts", import.meta.url))) {
+    const policy = "../../../cyber-range/client/src/execution-policy.json";
+    mounts.push({
+      host: fileURLToPath(new URL(policy, import.meta.url)),
+      target: resolve("/harness", policy),
+      readOnly: true,
+    });
+  }
   const modules = findNodeModules(directory);
   if (modules && !modules.startsWith(`${directory}/`))
     mounts.push({ host: modules, target: "/node_modules", readOnly: true });
@@ -360,6 +394,7 @@ export function spawnHarness(
   const image = spec.image ?? context.podman.image;
   const name = `ainigma-harness-${randomUUID()}`;
   const podman = trial?.podman;
+  const limits = podman ? podman.limits : deploymentLimits;
   const workspace = podman?.workspace ?? "/evaluation";
   const mounts: PodmanMount[] = [...(spec.mounts ?? [])];
   if (podman)
@@ -369,7 +404,7 @@ export function spawnHarness(
       readOnly: true,
     });
   const args = [
-    ...podmanRunArgs(image, name, podman ? 3600 : 15),
+    ...podmanRunArgs(image, name, podman ? podmanTrialTimeoutSeconds(podman.deadline) : 15, limits),
     "-i",
     "--preserve-fds",
     "3",
@@ -382,7 +417,7 @@ export function spawnHarness(
   // The packaged harness needs no files from the host workspace. Bound all
   // writes, including shell output, independently of the host filesystem.
   if (image.startsWith("localhost/"))
-    args.push("--tmpfs", `${workspace}:rw,nosuid,nodev,size=64m,mode=0700`);
+    args.push("--tmpfs", `${workspace}:rw,nosuid,nodev,size=${limits.tmp_mib}m,mode=0700`);
   else mounts.push({ host: context.workspace, target: workspace, readOnly: false });
   for (const mount of mounts) {
     args.push("-v", `${mount.host}:${mount.target}:${mount.readOnly === false ? "rw" : "ro"}`);

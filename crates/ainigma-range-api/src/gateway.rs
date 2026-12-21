@@ -33,7 +33,15 @@ use tokio_rustls::{
 use tower_http::set_header::SetResponseHeaderLayer;
 use uuid::Uuid;
 
-const LIFETIME: Duration = Duration::from_millis(3900);
+fn gateway_lifetime() -> Duration {
+    Duration::from_millis(
+        ainigma_range_api::policy::EXECUTION
+            .target_gateway_ms
+            .0
+            .get()
+            .into(),
+    )
+}
 const MAX_REQUEST: usize = 1024 * 1024;
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 const TICKET_HEADER: &str = "x-ainigma-ticket";
@@ -297,7 +305,7 @@ fn remaining(reply: &[u8]) -> Result<Duration, StatusCode> {
         .map_err(|_| UPSTREAM)?
         .parse::<u64>()
         .map_err(|_| UPSTREAM)?;
-    Ok(Duration::from_millis(ms).min(LIFETIME))
+    Ok(Duration::from_millis(ms).min(gateway_lifetime()))
 }
 
 async fn exchange(
@@ -376,7 +384,7 @@ async fn connection(stream: TcpStream, acceptor: TlsAcceptor, ingress_port: u16)
     let Some(instance) = stream.get_ref().1.server_name().and_then(instance_name) else {
         return;
     };
-    let (expires, deadline) = watch::channel(Instant::now() + LIFETIME);
+    let (expires, deadline) = watch::channel(Instant::now() + gateway_lifetime());
     let router = router(Gateway {
         instance,
         ingress_port,
@@ -433,7 +441,7 @@ async fn main() -> Result<(), &'static str> {
         .await
         .map_err(|_| "cannot bind gateway")?;
     tracing::info!("range HTTPS gateway listening");
-    serve(listener, LIFETIME, |stream| {
+    serve(listener, gateway_lifetime(), |stream| {
         connection(stream, acceptor.clone(), port)
     })
     .await
@@ -470,7 +478,7 @@ mod tests {
         Gateway {
             instance,
             ingress_port: 31338,
-            expires: watch::channel(Instant::now() + LIFETIME).0,
+            expires: watch::channel(Instant::now() + gateway_lifetime()).0,
         }
     }
 
@@ -695,7 +703,7 @@ mod tests {
 
     #[tokio::test]
     async fn expiry_closes_a_stalled_client_during_the_final_response() {
-        let (expires, deadline) = watch::channel(Instant::now() + LIFETIME);
+        let (expires, deadline) = watch::channel(Instant::now() + gateway_lifetime());
         let router = Router::new().fallback(move || async move {
             expires.send_replace(Instant::now() + Duration::from_millis(25));
             vec![1_u8; 4096]

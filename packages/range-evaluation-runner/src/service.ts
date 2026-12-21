@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { components } from "@ainigma/range-client";
 import { z } from "zod";
+import { maxTimerMs } from "./execution-policy.ts";
 import {
   agentKeySchema,
   loopbackClient,
+  remainingMs,
   request,
   storageRetryMs,
   TransientRequestError,
@@ -13,6 +15,8 @@ import type { StandaloneResult } from "./standalone.ts";
 
 type Lease = components["schemas"]["RunnerLeaseGrant"];
 const tokenSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const heartbeatRequestMs = 8_000;
+const minHeartbeatMs = 1_000;
 export const maxRunnerConcurrency = 8;
 
 export function runnerConcurrency(value: string | number = 4): number {
@@ -53,10 +57,18 @@ function runnerClient(token: string) {
 
 export async function runRunnerService(options: RunnerServiceOptions): Promise<void> {
   const concurrency = runnerConcurrency(options.concurrency);
-  if (!Number.isSafeInteger(options.intervalMs) || options.intervalMs < 1)
+  if (
+    !Number.isSafeInteger(options.intervalMs) ||
+    options.intervalMs < 1 ||
+    options.intervalMs > maxTimerMs
+  )
     throw new Error("Invalid poll interval");
   const heartbeatMs = options.heartbeatMs ?? 30_000;
-  if (!Number.isSafeInteger(heartbeatMs) || heartbeatMs < 1_000 || heartbeatMs >= 120_000)
+  if (
+    !Number.isSafeInteger(heartbeatMs) ||
+    heartbeatMs < minHeartbeatMs ||
+    heartbeatMs > maxTimerMs
+  )
     throw new Error("Invalid heartbeat interval");
   const { client, headers } = runnerClient(options.token);
   const { signal } = options;
@@ -68,25 +80,27 @@ export async function runRunnerService(options: RunnerServiceOptions): Promise<v
     let expires = Date.parse(lease.expires_at);
     let expiryTimer: NodeJS.Timeout | undefined;
     function armExpiry() {
-      const remaining = expires - Date.now();
-      if (!Number.isFinite(remaining) || remaining <= 0 || remaining > 3_600_000)
-        throw new Error("Invalid or expired runner lease");
       // A stalled heartbeat cannot keep the trial alive past the last confirmed expiry.
-      expiryTimer = setTimeout(() => stop.abort(), remaining);
+      expiryTimer = setTimeout(() => stop.abort(), remainingMs(expires));
     }
 
     async function renew() {
       let delay = heartbeatMs;
       while (!active.aborted) {
         try {
-          await sleep(delay, undefined, { signal: active });
+          // A replayed grant can have less than one heartbeat interval left.
+          // Reserve time for the request without polling faster than once per second.
+          const remaining = remainingMs(expires);
+          const reserve = Math.min(heartbeatRequestMs, Math.floor(remaining / 2));
+          const wait = Math.min(delay, Math.max(minHeartbeatMs, remaining - reserve));
+          await sleep(wait, undefined, { signal: active });
           if (Date.now() >= expires) return stop.abort();
           const reply = await request(
             active,
             () =>
               client.POST("/v1/runner/heartbeat", {
                 headers,
-                signal: AbortSignal.any([active, AbortSignal.timeout(8_000)]),
+                signal: AbortSignal.any([active, AbortSignal.timeout(heartbeatRequestMs)]),
                 body: { lease_id: lease.lease_id },
               }),
             false,

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 
 use super::*;
+use tokio::time::timeout;
 
 fn fixture() -> Value {
     json!({
@@ -117,6 +118,22 @@ fn callback_requires_a_valid_browser_port_before_overriding_the_listener() {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+#[tokio::test]
+async fn writers_fail_closed_without_abstract_sockets() {
+    let mut service = subscription();
+    Arc::get_mut(&mut service.core).unwrap().vault = Vault::Fixture(Some(fixture().to_string()));
+    assert!(matches!(
+        writer(Uuid::new_v4()).await,
+        Err(Error::Unavailable)
+    ));
+    assert!(matches!(
+        service.access().await,
+        Err(AccessError::Unavailable)
+    ));
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn shutdown_drains_the_owner_writer_and_does_not_block_another_owner() {
     let service = subscription();
@@ -139,6 +156,7 @@ async fn shutdown_drains_the_owner_writer_and_does_not_block_another_owner() {
     assert!(writer(owner).await.is_ok());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn current_access_checks_vault_each_time_without_rotating() {
     let mut service = subscription();

@@ -286,7 +286,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Current admission limits and configured runner capacity for evaluation plans. */
+        /** Effective admission, worker capacity and execution limits for evaluation plans. */
         get: operations["evaluation_policy"];
         put?: never;
         post?: never;
@@ -911,6 +911,7 @@ export interface components {
             release_id: string;
             /** Format: uuid */
             run_id: string;
+            runner_limits?: components["schemas"]["RunnerLimits"];
             /** Format: date-time */
             started_at: string;
             /** Format: uuid */
@@ -1276,8 +1277,15 @@ export interface components {
             operator_name: string;
         };
         EvaluationPolicy: {
+            readonly execution: components["schemas"]["ExecutionPolicy"];
+            global_resource_limit: components["schemas"]["PolicyLimit"];
+            /** @description Maximum lifetime from sandbox allocation, further limited by the trial deadline. */
+            max_absolute_lifetime_seconds: components["schemas"]["PolicyLimit"];
             /** @description Per-agent capacity shared by ordinary runs and evaluation trials. */
             max_active_runs: components["schemas"]["PolicyLimit"];
+            /** @description State changes per agent key in a rolling minute, excluding admissions and inference. */
+            max_agent_mutations_per_minute: components["schemas"]["PolicyLimit"];
+            max_concurrent_provisioning: components["schemas"]["PolicyLimit"];
             max_configurations: components["schemas"]["PolicyLimit"];
             max_iteration_limit: components["schemas"]["PolicyLimit"];
             max_repetitions: components["schemas"]["PolicyLimit"];
@@ -1285,6 +1293,10 @@ export interface components {
             /** @description Ceiling for saved settings. Plans also respect the selected release duration. */
             max_timeout_seconds: components["schemas"]["PolicyLimit"];
             max_trials: components["schemas"]["PolicyLimit"];
+            /** @description From the start of provisioning, excluding the artifact queue. */
+            provisioning_timeout_seconds: components["schemas"]["PolicyLimit"];
+            /** @description Each successful renewal starts a new lease period. */
+            runner_lease_seconds: components["schemas"]["PolicyLimit"];
             /** @description Configured concurrent trial slots across all managed runners. */
             readonly runner_slots: components["schemas"]["PolicyLimit"];
         };
@@ -1351,12 +1363,59 @@ export interface components {
             repetition: number;
             /** Format: uuid */
             run_id: string | null;
+            runner_limits?: components["schemas"]["RunnerLimits"];
+            sandbox_limits?: components["schemas"]["SandboxLimits"];
             status: components["schemas"]["TrialStatus"];
             /** Format: uuid */
             task_id: string;
             task_key: string;
             /** @description A recent telemetry or stream write failed while this trial was running. */
             readonly telemetry_warning?: components["schemas"]["TelemetryWarning"];
+        };
+        /** @description Each field is mandatory. Workers consume only the settings they enforce. */
+        ExecutionPolicy: {
+            acp_message_bytes: components["schemas"]["PolicyLimit"];
+            acp_session_bytes: components["schemas"]["PolicyLimit"];
+            acp_session_lines: components["schemas"]["PolicyLimit"];
+            artifact_build_seconds: components["schemas"]["PolicyLimit"];
+            chatgpt_models_seconds: components["schemas"]["PolicyLimit"];
+            chatgpt_turn_seconds: components["schemas"]["PolicyLimit"];
+            compatible_request_seconds: components["schemas"]["PolicyLimit"];
+            container_cpus: components["schemas"]["PolicyLimit"];
+            container_memory_mib: components["schemas"]["PolicyLimit"];
+            container_pids: components["schemas"]["PolicyLimit"];
+            container_tmp_mib: components["schemas"]["PolicyLimit"];
+            forwarder_http_seconds: components["schemas"]["PolicyLimit"];
+            http_tool_seconds: components["schemas"]["PolicyLimit"];
+            max_inference_attempts: components["schemas"]["PolicyLimit"];
+            max_pending_trace_bytes: components["schemas"]["PolicyLimit"];
+            max_pending_trace_events: components["schemas"]["PolicyLimit"];
+            provider_connect_seconds: components["schemas"]["PolicyLimit"];
+            range_handler_seconds: components["schemas"]["PolicyLimit"];
+            range_provider_handler_seconds: components["schemas"]["PolicyLimit"];
+            range_request_seconds: components["schemas"]["PolicyLimit"];
+            runner_command_seconds: components["schemas"]["PolicyLimit"];
+            runner_proxy_start_seconds: components["schemas"]["PolicyLimit"];
+            sandbox_command_seconds: components["schemas"]["PolicyLimit"];
+            sandbox_cpus: components["schemas"]["PolicyLimit"];
+            sandbox_image_seconds: components["schemas"]["PolicyLimit"];
+            sandbox_memory_mib: components["schemas"]["PolicyLimit"];
+            sandbox_nofile: components["schemas"]["PolicyLimit"];
+            sandbox_pids: components["schemas"]["PolicyLimit"];
+            sandbox_probe_ms: components["schemas"]["PolicyLimit"];
+            sandbox_ready_seconds: components["schemas"]["PolicyLimit"];
+            sandbox_run_mib: components["schemas"]["PolicyLimit"];
+            sandbox_tmp_mib: components["schemas"]["PolicyLimit"];
+            shell_tool_seconds: components["schemas"]["PolicyLimit"];
+            single_decision_host_seconds: components["schemas"]["PolicyLimit"];
+            single_decision_http_seconds: components["schemas"]["PolicyLimit"];
+            single_decision_max_requests: components["schemas"]["PolicyLimit"];
+            single_decision_runner_seconds: components["schemas"]["PolicyLimit"];
+            single_decision_session_seconds: components["schemas"]["PolicyLimit"];
+            target_gateway_ms: components["schemas"]["PolicyLimit"];
+            telemetry_batch_attempts: components["schemas"]["PolicyLimit"];
+            telemetry_batch_seconds: components["schemas"]["PolicyLimit"];
+            telemetry_recovery_seconds: components["schemas"]["PolicyLimit"];
         };
         Failure: {
             error: components["schemas"]["Error"];
@@ -1611,6 +1670,8 @@ export interface components {
             key: string;
             /** Format: int32 */
             points: number;
+            runner_limits?: components["schemas"]["RunnerLimits"];
+            sandbox_limits?: components["schemas"]["SandboxLimits"];
             version: string;
         };
         RegisteredChallenges: {
@@ -1817,8 +1878,26 @@ export interface components {
         RunnerLeaseResponse: {
             lease: components["schemas"]["RunnerLeaseGrant"] | null;
         };
+        /** @description Optional per-container ceilings for the evaluation harness and proxy. */
+        RunnerLimits: {
+            /** Format: int32 */
+            cpu_percent?: number;
+            /** Format: int32 */
+            memory_mib?: number;
+            /** Format: int32 */
+            pids?: number;
+            /** Format: int32 */
+            tmp_mib?: number;
+        };
         RunnerReleased: {
             released: boolean;
+        };
+        /** @description Optional ceilings for the task instance, shared with teaching. */
+        SandboxLimits: {
+            /** Format: int32 */
+            cpus?: number;
+            /** Format: int32 */
+            memory_mib?: number;
         };
         SaveAgentRunner: {
             /**
@@ -2107,6 +2186,8 @@ export interface components {
             refill_tokens: number | null;
             /** Format: int32 */
             rolling_hour_limit: number | null;
+            runner_limits?: components["schemas"]["RunnerLimits"];
+            sandbox_limits?: components["schemas"]["SandboxLimits"];
             /** Format: uuid */
             task_id: string;
             task_key: string;

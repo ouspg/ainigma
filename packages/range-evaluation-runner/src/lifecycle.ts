@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRangeClient, type components } from "@ainigma/range-client";
 import { z } from "zod";
+import { maxTimerMs } from "./execution-policy.ts";
 
 type Api = components["schemas"];
 const id = z.uuid().lowercase();
@@ -88,7 +89,10 @@ type Result = Readonly<
 
 // Only locally authored diagnostics and generated, validated API error codes can escape.
 class EvaluationError extends Error {}
+class ReportedProvisioningFailure extends EvaluationError {}
 export const storageRetryMs = 5_000;
+export const runnerLimitsRequirePodman =
+  "Task runner limits require a runner-managed Podman harness and proxy.";
 export class RequestRejected extends EvaluationError {
   constructor(code: Api["Failure"]["error"]) {
     super(`Range API rejected request (${code})`);
@@ -109,7 +113,10 @@ export class TransientRequestError extends EvaluationError {
   }
 }
 
-export function cancellationReason(message: string) {
+export function cancellationReason(message: string, cause: unknown) {
+  // A close reason takes precedence over the server's target failure reason.
+  // Leave the latter in place without reflecting remote text into a new write.
+  if (cause instanceof ReportedProvisioningFailure) return {};
   const reason = message.replaceAll("\0", " ").trim().slice(0, 2000).trim();
   return reason ? { reason } : {};
 }
@@ -118,12 +125,16 @@ function checkActive(signal: AbortSignal) {
   if (signal.aborted) throw new EvaluationError("Evaluation cancelled or timed out");
 }
 
-export function until(signal: AbortSignal, expires: number) {
+export function remainingMs(expires: number) {
   const remaining = expires - Date.now();
-  if (!Number.isFinite(remaining) || remaining <= 0 || remaining > 3_600_000) {
+  if (!Number.isSafeInteger(remaining) || remaining <= 0 || remaining > maxTimerMs) {
     throw new EvaluationError("Invalid or expired deadline");
   }
-  return AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
+  return remaining;
+}
+
+export function until(signal: AbortSignal, expires: number) {
+  return AbortSignal.any([signal, AbortSignal.timeout(remainingMs(expires))]);
 }
 
 export type ResponseBody<T> = { data: T; error?: never } | { data?: never; error: Api["Failure"] };
@@ -133,7 +144,7 @@ export type ResponseBody<T> = { data: T; error?: never } | { data?: never; error
 export async function request<T>(
   signal: AbortSignal,
   send: () => Promise<ResponseBody<T>>,
-  retryDelaysMs: readonly number[] | false = [0],
+  retryDelaysMs: readonly number[] | ((attempt: number) => number | undefined) | false = [0],
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     checkActive(signal);
@@ -141,7 +152,12 @@ export async function request<T>(
     if (reply && !reply.error) return reply.data;
     checkActive(signal);
     const code = reply?.error.error;
-    const delay = retryDelaysMs === false ? undefined : retryDelaysMs[attempt];
+    const delay =
+      typeof retryDelaysMs === "function"
+        ? retryDelaysMs(attempt)
+        : retryDelaysMs === false
+          ? undefined
+          : retryDelaysMs[attempt];
     // Keep confirmed leases alive during storage pressure. Only the owner of
     // an idempotent operation can decide whether to wait and replay it.
     if (code === "storage_full") throw new TransientRequestError(code);
@@ -159,7 +175,10 @@ export function targetUrl(instance: Target["instance"]) {
 }
 
 export function readyInstance(run: Api["Run"]) {
-  if (run.target_state === "failed") throw new EvaluationError("Target provisioning failed");
+  if (run.target_state === "failed") {
+    const Failure = run.reason?.trim() ? ReportedProvisioningFailure : EvaluationError;
+    throw new Failure("Target provisioning failed");
+  }
   const instance = instanceSchema.safeParse(run.instance_id);
   if (
     run.target_state !== "ready" ||
@@ -382,7 +401,7 @@ export async function evaluate(
           run_id,
           request_id: randomUUID(),
           outcome: "cancelled",
-          ...cancellationReason(failure.message),
+          ...cancellationReason(failure.message, error),
         },
         AbortSignal.timeout(5_000),
       );

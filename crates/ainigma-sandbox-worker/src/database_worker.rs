@@ -17,7 +17,7 @@ use ainigma_ingress_worker::{
     relay::{RelayCloseReason, relay_buffered_metered},
     worker_protocol::{read_session_prelude, write_worker_error, write_worker_ready},
 };
-use ainigma_task_service::TaskService;
+use ainigma_task_service::{SandboxLimits, TaskService};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::{
@@ -1488,6 +1488,7 @@ struct ProvisionClaim {
     instance_incarnation: Uuid,
     lease_token: Uuid,
     service: Option<TaskService>,
+    sandbox_limits: Option<SandboxLimits>,
 }
 
 impl ProvisionClaim {
@@ -1504,6 +1505,13 @@ impl ProvisionClaim {
             instance_id: json_uuid(&claim, "instance_id")?,
             instance_incarnation: json_uuid(&claim, "instance_incarnation")?,
             lease_token: json_uuid(&claim, "provision_lease_token")?,
+            sandbox_limits: claim
+                .get("sandbox_limits")
+                .map(SandboxLimits::deserialize)
+                .transpose()
+                .map_err(|_| {
+                    DatabaseWorkerError::LocalState("claim contained invalid sandbox limits".into())
+                })?,
             // Only an absent field denotes a legacy release. A malformed
             // declaration must never silently select a weaker probe.
             service: claim
@@ -1663,7 +1671,7 @@ fn spec_from_claim(
         }
         Some(_) => return Err("unsupported range isolation profile".into()),
     };
-    let spec = SandboxSpec {
+    let mut spec = SandboxSpec {
         lab: LabId {
             instance: claim.instance_id,
             incarnation: claim.instance_incarnation,
@@ -1671,8 +1679,6 @@ fn spec_from_claim(
         runtime: config.supervisor.runtime,
         isolation,
         image,
-        // Worker configuration owns resources. Range deliveries additionally
-        // require an exact match to the approved isolation profile.
         resources: config.resources,
         service: Some(match &claim.service {
             Some(service) => ServiceSpec {
@@ -1683,7 +1689,13 @@ fn spec_from_claim(
             None => ServiceSpec::legacy(isolation, config.guest_port),
         }),
     };
+    // Validate the host profile first. A restrictive task must never make an
+    // invalid host profile acceptable. Only CPU and RAM can be reduced.
     spec.validate().map_err(|error| error.to_string())?;
+    if let Some(limits) = claim.sandbox_limits {
+        let r = &mut spec.resources;
+        (r.cpus, r.memory_mib) = limits.constrain(r.cpus, r.memory_mib);
+    }
     Ok(spec)
 }
 
@@ -2690,10 +2702,60 @@ mod tests {
     }
 
     #[test]
+    fn task_limits_only_tighten_the_worker_profile_on_both_delivery_paths() {
+        use serde_json::json;
+        let mut row = json!({
+            "instance_id": lab(1).instance,
+            "instance_incarnation": lab(1).incarnation,
+            "provision_lease_token": Uuid::new_v4(),
+        });
+        let parse = |row| ProvisionClaim::from_json(Uuid::new_v4(), row);
+        assert!(parse(row.clone()).unwrap().sandbox_limits.is_none());
+        for invalid in [
+            json!(null),
+            json!({}),
+            json!([1, 128]),
+            json!({"cpus":0}),
+            json!({"cpus":1,"network":1}),
+            json!({"memory_mib":63}),
+            json!({"memory_mib":null}),
+        ] {
+            row["sandbox_limits"] = invalid;
+            assert!(parse(row.clone()).is_err());
+        }
+        for deadline_epoch in [None, Some(4_000_000_000)] {
+            let input = WorkInput {
+                image_ref: format!("sha256:{}", "a".repeat(64)),
+                image_digest: "a".repeat(64),
+                deadline_epoch,
+            };
+            let mut config = DatabaseWorkerConfig::for_test(PathBuf::new());
+            if deadline_epoch.is_none() {
+                config.resources.cpus = 4;
+            }
+            row["sandbox_limits"] = json!({"cpus":2, "memory_mib":256});
+            let limited = spec_from_claim(&parse(row.clone()).unwrap(), &input, &config).unwrap();
+            assert_eq!(
+                limited.resources,
+                ResourceSpec {
+                    cpus: config.resources.cpus.min(2),
+                    memory_mib: 256,
+                    ..config.resources
+                }
+            );
+            limited.validate().unwrap();
+            row["sandbox_limits"] = json!({"memory_mib":65536});
+            let capped = spec_from_claim(&parse(row.clone()).unwrap(), &input, &config).unwrap();
+            assert_eq!(capped.resources, config.resources);
+        }
+    }
+
+    #[test]
     fn generation_image_needs_a_matching_local_digest_and_live_range_policy() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let claim = ProvisionClaim {
+            sandbox_limits: None,
             operation_id: Uuid::new_v4(),
             instance_id: lab(1).instance,
             instance_incarnation: lab(1).incarnation,
@@ -2819,6 +2881,7 @@ mod tests {
     #[test]
     fn a_superseded_provision_drops_only_provision_work() {
         let provision = ProvisionClaim {
+            sandbox_limits: None,
             operation_id: Uuid::new_v4(),
             instance_id: lab(1).instance,
             instance_incarnation: lab(1).incarnation,

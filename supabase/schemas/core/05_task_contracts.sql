@@ -50,6 +50,20 @@ begin atomic
     end;
 end;
 
+-- Unspecified resources inherit the worker's deployment limits.
+create function private.valid_task_sandbox_limits(p_limits jsonb)
+returns boolean language sql immutable strict set search_path = ''
+begin atomic
+  select private.jsonb_matches_object_shape(p_limits, '{}', '{"cpus":"number","memory_mib":"number"}')
+    and p_limits <> '{}'::jsonb
+    and (not p_limits ? 'cpus' or (
+      private.jsonb_is_nonnegative_integer(p_limits->'cpus')
+      and p_limits->'cpus' between '1'::jsonb and '16'::jsonb))
+    and (not p_limits ? 'memory_mib' or (
+      private.jsonb_is_nonnegative_integer(p_limits->'memory_mib')
+      and p_limits->'memory_mib' between '64'::jsonb and '65536'::jsonb));
+end;
+
 -- Worker leases share one bounded retry/recovery contract across artifact and
 -- instance operations. Keep the bound here instead of copying it into each RPC.
 create function private.valid_worker_lease_seconds(p_lease_seconds integer)

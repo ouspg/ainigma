@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Socket } from "node:net";
@@ -6,14 +7,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 import { runAcp } from "./acp.ts";
 import { inferenceRetryDelayMs, retryableInferenceFailure } from "./custom-harness.ts";
 import { frames, sendFrame } from "./frames.ts";
+import { chatRequestSchema, type ChatRequest, type ToolCall } from "./model.ts";
 import { harnessActivitySchema } from "./trace.ts";
 
 const entry = fileURLToPath(new URL("./custom-harness.ts", import.meta.url));
 const answer = "flag{" + "b".repeat(64) + "}";
+const previewLimit = 8 * 1024;
+const bodyLimit = 4 * 1024 * 1024;
 
 async function target() {
   const server = createServer((request, response) => {
@@ -22,7 +27,39 @@ async function target() {
       response.end(JSON.stringify({ answer }));
       return;
     }
-    response.writeHead(404).end();
+    if (request.url === "/unavailable") {
+      response.writeHead(503).end("Unavailable");
+      return;
+    }
+    if (request.url === "/invalid-body") {
+      response.writeHead(200, { "content-encoding": "gzip" }).end("invalid gzip");
+      return;
+    }
+    if (request.url === "/stalled-body") {
+      response.writeHead(200).write("partial");
+      return;
+    }
+    if (request.url === "/preview-limit") {
+      response.end("a".repeat(previewLimit));
+      return;
+    }
+    if (request.url === "/body-limit") {
+      const start = "b".repeat(previewLimit - 1) + "€";
+      response.write(start);
+      response.end(Buffer.alloc(bodyLimit - Buffer.byteLength(start), "c"));
+      return;
+    }
+    if (request.url === "/oversized") {
+      // Leave the connection open. The client must stop as soon as the decoded body is too big.
+      response.writeHead(200, { "content-encoding": "gzip" });
+      response.write(gzipSync(Buffer.alloc(bodyLimit + 1, "d")));
+      return;
+    }
+    if (request.url === "/disconnect") {
+      response.destroy();
+      return;
+    }
+    response.writeHead(404).end("Missing");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -204,44 +241,29 @@ describe("custom HTTP harness over ACP v2", () => {
     }
   }, 15_000);
 
-  it("runs the configured shell tool inside the workspace and reports its activity", async () => {
+  async function runToolCalls(toolCalls: readonly ToolCall[]) {
     const { server, base } = await target();
     const { child, inference, telemetry, closed } = startHarness();
-    const signal = AbortSignal.timeout(10_000);
+    const signal = AbortSignal.timeout(15_000);
     const brief = [
       "DEADLINE=2026-12-16T00:00:00Z",
       "TOOLS=http,shell",
       "STAGES=flag",
       `TARGET_BASE_URL=${base}`,
     ].join("\n");
-    let calls = 0;
-    const requests: Array<{ messages?: unknown[]; tools?: Array<{ name?: unknown }> }> = [];
+    const requests: ChatRequest[] = [];
     const inferenceTask = (async () => {
       for await (const frame of frames(inference)) {
-        const request = frame as {
-          messages?: unknown[];
-          tools?: Array<{ name?: unknown }>;
-        };
-        requests.push(request);
-        calls++;
+        requests.push(chatRequestSchema.parse(frame));
         await sendFrame(
           inference,
-          calls === 1
-            ? {
-                text: "Testing the shell.",
-                tool_calls: [
-                  {
-                    id: "call-1",
-                    name: "shell",
-                    arguments: { command: "printf 'hello from shell\\n'; exit 3" },
-                  },
-                ],
-              }
+          requests.length === 1
+            ? { text: "", tool_calls: toolCalls }
             : {
                 text: "",
                 tool_calls: [
                   {
-                    id: "call-2",
+                    id: "submit",
                     name: "submit_answers",
                     arguments: { answers: { flag: answer } },
                   },
@@ -265,51 +287,175 @@ describe("custom HTTP harness over ACP v2", () => {
         kind: "candidate",
         candidates: [{ stage_key: "flag", answer }],
       });
-      expect(requests[0]?.tools?.map((tool) => tool.name)).toEqual([
-        "http",
-        "shell",
-        "submit_answers",
-        "report_unsolved",
-      ]);
-      const firstMessages = JSON.stringify(requests[0]?.messages);
-      expect(firstMessages).toContain("shell tool");
-      expect(firstMessages).not.toContain("You cannot use files, shells");
-      expect(requests[1]?.messages).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            role: "tool",
-            tool_call_id: "call-1",
-            content: expect.stringContaining("Exit code: 3"),
-          }),
-          expect.objectContaining({
-            role: "tool",
-            tool_call_id: "call-1",
-            content: expect.stringContaining("hello from shell"),
-          }),
-        ]),
-      );
       const records = await telemetryTask;
-      expect(records).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ type: "tool", phase: "start", tool_code: "shell" }),
-          expect.objectContaining({
-            type: "tool",
-            phase: "end",
-            tool_code: "shell",
-            outcome: "error",
-          }),
-        ]),
-      );
-      const visible = JSON.stringify(updates);
-      expect(visible).toContain("hello from shell");
       expect(await closed).toEqual([0, null]);
       await inferenceTask;
+      return { requests, updates, records };
     } finally {
       child.kill("SIGKILL");
       await closed;
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  }, 15_000);
+  }
+
+  it("reports the shell's exit status including failed pipeline stages where supported", async () => {
+    const shell = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+    const supportsPipefail =
+      shell === "/bin/bash" ||
+      spawnSync(shell, ["-c", "set -o pipefail"], { timeout: 1_000 }).status === 0;
+    const { requests, updates, records } = await runToolCalls([
+      {
+        id: "call-1",
+        name: "shell",
+        arguments: { command: "printf 'hello from shell\\n'; exit 3" },
+      },
+      { id: "pipeline", name: "shell", arguments: { command: "(exit 4) | (exit 7) | true" } },
+      { id: "success", name: "shell", arguments: { command: "printf 'error' >&2 | true" } },
+    ]);
+    expect(requests[0]?.tools.map((tool) => tool.name)).toEqual([
+      "http",
+      "shell",
+      "submit_answers",
+      "report_unsolved",
+    ]);
+    const firstMessages = JSON.stringify(requests[0]?.messages);
+    expect(firstMessages).toContain("shell tool");
+    expect(firstMessages).toContain(shell);
+    expect(requests[0]?.tools.find((tool) => tool.name === "shell")?.description).toContain(
+      "pipefail",
+    );
+    expect(firstMessages).not.toContain("You cannot use files, shells");
+    expect(requests[1]?.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "tool",
+          tool_call_id: "call-1",
+          content: expect.stringContaining("Exit code: 3"),
+        }),
+        expect.objectContaining({
+          role: "tool",
+          tool_call_id: "call-1",
+          content: expect.stringContaining("hello from shell"),
+        }),
+        expect.objectContaining({
+          role: "tool",
+          tool_call_id: "pipeline",
+          content: expect.stringContaining(`Exit code: ${supportsPipefail ? 7 : 0}`),
+        }),
+      ]),
+    );
+    expect(
+      records.filter((event) => event.type === "tool" && event.tool_code === "shell"),
+    ).toMatchObject([
+      { phase: "start" },
+      { phase: "end", outcome: "error" },
+      { phase: "start" },
+      { phase: "end", outcome: supportsPipefail ? "error" : "success" },
+      { phase: "start" },
+      { phase: "end", outcome: "success" },
+    ]);
+    expect(updates).toContainEqual(
+      expect.objectContaining({
+        sessionUpdate: "tool_call_update",
+        status: "failed",
+        rawOutput: expect.stringContaining("hello from shell"),
+      }),
+    );
+    expect(updates).toContainEqual(
+      expect.objectContaining({
+        sessionUpdate: "tool_call_update",
+        status: "completed",
+        rawOutput: expect.stringContaining("stderr:\nerror"),
+      }),
+    );
+  }, 20_000);
+
+  it("reports HTTP errors, broken bodies and body timeouts on both activity levels", async () => {
+    const { requests, updates, records } = await runToolCalls([
+      {
+        id: "missing",
+        name: "http",
+        arguments: { method: "GET", path: "/missing", body: "ignored" },
+      },
+      { id: "unavailable", name: "http", arguments: { method: "GET", path: "/unavailable" } },
+      { id: "invalid", name: "http", arguments: { method: "GET", path: "/invalid-body" } },
+      { id: "stalled", name: "http", arguments: { method: "GET", path: "/stalled-body" } },
+    ]);
+    const ended = records.filter((record) => record.phase === "end");
+    const http = ended.filter((record) => record.type === "http");
+    const tools = ended.filter((record) => record.type === "tool" && record.tool_code === "http");
+    expect(http).toMatchObject([
+      { status: 404, outcome: "http_error", request_bytes: 0 },
+      { status: 503, outcome: "http_error" },
+      { status: 200, outcome: "transport_failure" },
+      { status: 200, outcome: "timeout", response_bytes: Buffer.byteLength("partial") },
+    ]);
+    expect(http.map((record) => record.parent_attempt_id)).toEqual(
+      tools.map((record) => record.attempt_id),
+    );
+    expect(tools.map((record) => record.outcome)).toEqual(["error", "error", "error", "timeout"]);
+    const results = requests[1]?.messages.filter((message) => message.role === "tool");
+    expect(results).toMatchObject([
+      { tool_call_id: "missing", content: "HTTP 404\nMissing" },
+      { tool_call_id: "unavailable", content: "HTTP 503\nUnavailable" },
+      { tool_call_id: "invalid", content: "HTTP request failed: transport_failure" },
+      { tool_call_id: "stalled", content: "HTTP request failed: timeout" },
+    ]);
+    for (const result of results ?? []) {
+      expect(updates).toContainEqual(
+        expect.objectContaining({
+          sessionUpdate: "tool_call_update",
+          name: "http",
+          status: "failed",
+          rawOutput: result.content,
+        }),
+      );
+    }
+    expect(updates).toContainEqual(
+      expect.objectContaining({
+        sessionUpdate: "tool_call_update",
+        status: "failed",
+        rawOutput: "HTTP request failed: timeout",
+        _meta: expect.objectContaining({ "ainigma.dev/tool-outcome": "timeout" }),
+      }),
+    );
+  }, 20_000);
+
+  it("counts streamed bytes, bounds UTF-8 previews and stops oversized responses", async () => {
+    const { requests, updates, records } = await runToolCalls([
+      { id: "exact", name: "http", arguments: { method: "GET", path: "/preview-limit" } },
+      { id: "truncated", name: "http", arguments: { method: "GET", path: "/body-limit" } },
+      { id: "oversized", name: "http", arguments: { method: "GET", path: "/oversized" } },
+      { id: "disconnect", name: "http", arguments: { method: "GET", path: "/disconnect" } },
+    ]);
+    const http = records.filter((record) => record.type === "http" && record.phase === "end");
+    expect(http).toMatchObject([
+      { outcome: "success", status: 200, response_bytes: previewLimit },
+      { outcome: "success", status: 200, response_bytes: bodyLimit },
+      { outcome: "error", status: 200, response_bytes: bodyLimit + 1 },
+      { outcome: "transport_failure" },
+    ]);
+    expect(http[3]).not.toHaveProperty("status");
+    expect(http[3]).not.toHaveProperty("response_bytes");
+    const oversized = `HTTP request failed: response exceeds ${bodyLimit} bytes.`;
+    expect(requests[1]?.messages.filter((message) => message.role === "tool")).toMatchObject([
+      { tool_call_id: "exact", content: `HTTP 200\n${"a".repeat(previewLimit)}` },
+      {
+        tool_call_id: "truncated",
+        content: `HTTP 200\n${"b".repeat(previewLimit - 1)}\n[truncated]`,
+      },
+      { tool_call_id: "oversized", content: oversized },
+      { tool_call_id: "disconnect", content: "HTTP request failed: transport_failure" },
+    ]);
+    expect(updates).toContainEqual(
+      expect.objectContaining({
+        sessionUpdate: "tool_call_update",
+        status: "failed",
+        rawOutput: oversized,
+      }),
+    );
+    expect(JSON.stringify(updates)).not.toContain("d".repeat(100));
+  }, 20_000);
 
   it("requires a reason when reporting unsolved", async () => {
     const { server, base } = await target();

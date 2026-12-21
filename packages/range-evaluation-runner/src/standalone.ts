@@ -236,13 +236,21 @@ function wireActivity(event: ActivityRecord): ApiActivityEvent {
 }
 
 // An API restart can outlast an immediate retry. Hold each channel's place
-// while replaying the identical event, which the API deduplicates per run.
+// while replaying an identical batch, which the API deduplicates per run.
 const traceRetryDelaysMs = [250, 500, 1_000, 2_000] as const;
 const storageRecoveryMs = 90_000;
 const maxPendingTraceBytes = 8 * 1024 * 1024;
 const maxPendingTraceEvents = 1024;
 
 type SendTrace = (signal: AbortSignal) => Promise<ResponseBody<Api["TraceAccepted"]>>;
+
+type TraceChannel<T> = {
+  readonly maxEvents: number;
+  readonly maxBytes: number;
+  readonly post: (events: T[], signal: AbortSignal) => ReturnType<SendTrace>;
+  tail?: { events: T[]; bytes: number };
+  delivered: Promise<void>;
+};
 
 class TraceReporter {
   private readonly session: ReturnType<typeof agentSession>;
@@ -255,10 +263,32 @@ class TraceReporter {
   private pendingEvents = 0;
   private streamSequence = 0;
   private activitySequence = 0;
-  private streamChain: Promise<void> = Promise.resolve();
-  private activityChain: Promise<void> = Promise.resolve();
+  private readonly envelopeBytes: number;
+  // Keep the API's body limits as well as the per-route event caps.
+  private readonly stream: TraceChannel<ApiStreamEvent> = {
+    maxEvents: 32,
+    maxBytes: 192 * 1024,
+    delivered: Promise.resolve(),
+    post: (events, signal) =>
+      this.session.client.POST("/v1/stream", {
+        headers: this.session.headers,
+        signal,
+        body: { run_id: this.runId, events },
+      }),
+  };
+  private readonly activity: TraceChannel<ApiActivityEvent> = {
+    maxEvents: 64,
+    maxBytes: 16 * 1024,
+    delivered: Promise.resolve(),
+    post: (events, signal) =>
+      this.session.client.POST("/v1/telemetry", {
+        headers: this.session.headers,
+        signal,
+        body: { run_id: this.runId, events },
+      }),
+  };
   // Both channels write to the same database. Each has at most one in-flight
-  // event, and a success on one must not reset the other channel's deadline.
+  // batch, and a success on one must not reset the other channel's deadline.
   private storageRecovery: { until: number; blocked: Set<SendTrace> } | undefined;
   private tools = 0;
   private sawTool = false;
@@ -272,6 +302,7 @@ class TraceReporter {
   ) {
     this.session = session;
     this.runId = runId;
+    this.envelopeBytes = Buffer.byteLength(JSON.stringify({ run_id: runId, events: [] }));
     this.sessionId = sessionId;
     this.notice = notice;
     this.signal = AbortSignal.any([signal, this.deliveryFailed.signal]);
@@ -284,14 +315,25 @@ class TraceReporter {
     this.notice?.(`Trial ${this.runId}: ${message}`);
   }
 
-  private async deliver(send: SendTrace) {
+  private async deliver(send: SendTrace, sequence: number, count: number) {
     while (!this.signal.aborted) {
       const remaining = this.storageRecovery ? this.storageRecovery.until - Date.now() : 10_000;
       if (remaining <= 0) break;
       const timeout = AbortSignal.timeout(Math.min(remaining, 10_000));
       const signal = AbortSignal.any([this.signal, timeout]);
       try {
-        await request(signal, () => send(signal), traceRetryDelaysMs);
+        const receipt = await request(signal, () => send(signal), traceRetryDelaysMs);
+        // An identical replay may insert zero rows, but must cover the last sequence.
+        if (
+          receipt?.sequence !== sequence ||
+          !Number.isInteger(receipt.accepted) ||
+          receipt.accepted < 0 ||
+          receipt.accepted > count
+        )
+          return this.fail(
+            undefined,
+            "The Range API did not acknowledge the complete telemetry batch.",
+          );
         if (this.storageRecovery?.blocked.delete(send) && !this.storageRecovery.blocked.size) {
           this.storageRecovery = undefined;
           this.notice?.(`Trial ${this.runId}: telemetry write recovered.`);
@@ -328,31 +370,69 @@ class TraceReporter {
     );
   }
 
-  // A proxy can still emit records while the harness waits for storage. Never
-  // allow a stalled channel to buffer an unbounded number of requests.
-  private enqueue(chain: Promise<void>, event: ApiStreamEvent | ApiActivityEvent, send: SendTrace) {
-    if (this.signal.aborted) return chain;
+  // Backpressure the proxy before the hard limit, leaving room for adapter
+  // events. Wait only for batches that were queued when we reached this point.
+  waitForCapacity() {
+    if (
+      this.pendingEvents >= maxPendingTraceEvents / 2 ||
+      this.pendingBytes >= maxPendingTraceBytes / 2
+    )
+      return this.flush();
+    return undefined;
+  }
+
+  private enqueue<T extends ApiStreamEvent | ApiActivityEvent>(channel: TraceChannel<T>, event: T) {
+    if (this.signal.aborted) return;
     const bytes = Buffer.byteLength(JSON.stringify(event));
+    const budget = channel.maxBytes - this.envelopeBytes;
+    if (bytes > budget)
+      return this.fail(undefined, "One telemetry event exceeded the API request size limit.");
     if (
       this.pendingEvents >= maxPendingTraceEvents ||
       this.pendingBytes + bytes > maxPendingTraceBytes
     ) {
-      this.fail(
+      const limit =
+        this.pendingEvents >= maxPendingTraceEvents
+          ? `${maxPendingTraceEvents} pending events`
+          : `${maxPendingTraceBytes} buffered bytes`;
+      return this.fail(
         undefined,
-        "The telemetry backlog reached its safety limit. Check database storage and API availability.",
+        `The telemetry backlog reached its safety limit of ${limit}. Events arrived faster than the runner could deliver them.`,
       );
-      return chain;
     }
     this.pendingEvents++;
     this.pendingBytes += bytes;
-    return chain.then(async () => {
-      try {
-        await this.deliver(send);
-      } finally {
-        this.pendingEvents--;
-        this.pendingBytes -= bytes;
-      }
-    });
+    const tail = channel.tail;
+    // Adding the next event needs one comma per existing element.
+    if (
+      tail &&
+      tail.events.length < channel.maxEvents &&
+      tail.bytes + bytes + tail.events.length <= budget
+    ) {
+      tail.events.push(event);
+      tail.bytes += bytes;
+      return;
+    }
+
+    const batch = { events: [event], bytes };
+    channel.tail = batch;
+    channel.delivered = channel.delivered
+      .then(async () => {
+        // Seal the batch before the first write. Retries reuse it byte for byte.
+        if (channel.tail === batch) delete channel.tail;
+        try {
+          if (!this.signal.aborted)
+            await this.deliver(
+              (signal) => channel.post(batch.events, signal),
+              batch.events.at(-1)!.sequence,
+              batch.events.length,
+            );
+        } finally {
+          this.pendingEvents -= batch.events.length;
+          this.pendingBytes -= batch.bytes;
+        }
+      })
+      .catch((error: unknown) => this.fail(error));
   }
 
   enqueueStream(
@@ -367,25 +447,11 @@ class TraceReporter {
         ...fields,
       }),
     );
-    this.streamChain = this.enqueue(this.streamChain, event, (signal) =>
-      this.session.client.POST("/v1/stream", {
-        headers: this.session.headers,
-        signal,
-        body: { run_id: this.runId, events: [event] },
-      }),
-    );
+    this.enqueue(this.stream, event);
   }
 
   private postActivity(event: ActivityRecord) {
-    const wire = wireActivity(event);
-    this.activityChain = this.enqueue(this.activityChain, wire, (signal) =>
-      this.session.client.POST("/v1/telemetry", {
-        headers: this.session.headers,
-        signal,
-        body: { run_id: this.runId, events: [wire] },
-      }),
-    );
-    return this.activityChain;
+    this.enqueue(this.activity, wireActivity(event));
   }
 
   enqueueHarness(record: HarnessActivityRecord) {
@@ -510,7 +576,7 @@ class TraceReporter {
   }
 
   async flush() {
-    await Promise.all([this.streamChain, this.activityChain]);
+    await Promise.all([this.stream.delivered, this.activity.delivered]);
     this.signal.throwIfAborted();
   }
 }
@@ -531,9 +597,7 @@ class RunnerTelemetry implements HarnessTelemetry {
 
   activity(record: HarnessActivityRecord) {
     try {
-      void this.reporter
-        .enqueueHarness(record)
-        .catch((error: unknown) => this.reporter.fail(error));
+      this.reporter.enqueueHarness(record);
     } catch (error) {
       this.reporter.fail(error);
     }
@@ -951,9 +1015,11 @@ async function executeTrial(
             await sleep(lifetime - margin, undefined, { signal }).catch(() => undefined);
             while (!signal.aborted) {
               const now = Date.now();
+              // Prefer a quiet moment for rotation, but a long-lived request or a
+              // missing end event must never consume the entire renewal window.
               if (
-                activeTargetRequests > 0 ||
-                (now - targetIdleSince < 300 && currentTicket.expires - now > 3_000)
+                expires - now > 3_000 &&
+                (activeTargetRequests > 0 || now - targetIdleSince < 300)
               ) {
                 await sleep(250, undefined, { signal }).catch(() => undefined);
                 continue;
@@ -980,6 +1046,16 @@ async function executeTrial(
         if (useProxy) {
           const proxyOptions: ProxyOptions =
             options.proxy === false || options.proxy === undefined ? {} : options.proxy;
+          const sidecar = {
+            instance,
+            ticket: currentTicket.ticket,
+            gatewayCa: gatewayCa(options),
+            signal: harnessSignal,
+            onActivity,
+            onExchange,
+            waitForCapacity: () => reporter.waitForCapacity(),
+            onFailure: (error: unknown) => reporter.fail(error),
+          };
           if (options.podman) {
             const { binary: podmanBinary, image } = harnessRuntime(options.podman);
             const proxyImage =
@@ -991,17 +1067,11 @@ async function executeTrial(
             if (!isSupportedPodmanImage(proxyImage)) throw new Error("Invalid Podman image");
             network = await createPodmanNetwork(podmanBinary);
             proxy = await TargetProxy.start({
-              instance,
-              ticket: currentTicket.ticket,
-              gatewayCa: gatewayCa(options),
+              ...sidecar,
               options: {
                 ...proxyOptions,
                 listen: proxyOptions.listen ?? "0.0.0.0:0",
               },
-              signal: harnessSignal,
-              onActivity,
-              onExchange,
-              onFailure: (error) => reporter.fail(error),
               container: {
                 binary: podmanBinary,
                 image: proxyImage,
@@ -1021,16 +1091,7 @@ async function executeTrial(
               proxyCaContainerPath,
             };
           } else {
-            proxy = await TargetProxy.start({
-              instance,
-              ticket: currentTicket.ticket,
-              gatewayCa: gatewayCa(options),
-              options: proxyOptions,
-              signal: harnessSignal,
-              onActivity,
-              onExchange,
-              onFailure: (error) => reporter.fail(error),
-            });
+            proxy = await TargetProxy.start({ ...sidecar, options: proxyOptions });
           }
         } else {
           forwarder = new TargetForwarder(

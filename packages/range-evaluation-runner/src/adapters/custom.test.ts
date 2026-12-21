@@ -25,6 +25,84 @@ async function target() {
 }
 
 describe("custom harness adapter trace", () => {
+  it("only accepts timeout and cancellation details on failed ACP tool updates", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "ainigma-custom-adapter-"));
+    const streams: StreamFields[] = [];
+    const acp = new URL("../acp.ts", import.meta.url).href;
+    const fixture = `
+      import { serveAcp } from ${JSON.stringify(acp)};
+      await serveAcp(async (_brief, _signal, { client, sessionId }) => {
+        const updates = [
+          ["timeout", "failed", "timeout"],
+          ["cancelled", "failed", "cancelled"],
+          ["generic", "failed"],
+          ["invalid", "failed", "success"],
+          ["completed", "completed", "timeout"],
+          ["stopped", "cancelled", "timeout"],
+          ["pending", "in_progress", "cancelled"],
+          ["pending", "completed"],
+        ];
+        for (const [toolCallId, status, detail] of updates) {
+          await client.notify("session/update", {
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call_update", toolCallId, name: "http", status,
+              _meta: { "ainigma.dev/tool-outcome": detail },
+            },
+          });
+        }
+        return "done";
+      });
+    `;
+    const adapter = createCustomHarnessAdapter({
+      launcher: { command: process.execPath, args: ["--input-type=module", "-e", fixture] },
+    });
+    const signal = AbortSignal.timeout(10_000);
+    const prepared = await adapter.prepare({
+      workspace,
+      runId: randomUUID(),
+      configuration: {
+        provider: "compatible-fixture",
+        model: "model-a",
+        harness: "ainigma-acp-v2",
+        tool_calling: "openai_chat",
+        repetitions: 1,
+        timeout_seconds: 60,
+      },
+      targetBaseUrl: new URL("http://127.0.0.1/"),
+      telemetry: {
+        stream(fields) {
+          streams.push(fields);
+        },
+        activity() {},
+        usage() {},
+        invalidateUsage() {},
+      },
+      createModelProvider: () => ({
+        id: "fixture",
+        async infer() {
+          throw new Error("Unexpected inference");
+        },
+      }),
+      signal,
+    } as HarnessRunContext);
+    try {
+      expect(await prepared.run("fixture", signal)).toBe("done");
+      expect(streams.filter((event) => event.kind === "tool_result")).toMatchObject([
+        { tool_call_id: "timeout", outcome: "timeout" },
+        { tool_call_id: "cancelled", outcome: "cancelled" },
+        { tool_call_id: "generic", outcome: "error" },
+        { tool_call_id: "invalid", outcome: "error" },
+        { tool_call_id: "completed", outcome: "success" },
+        { tool_call_id: "stopped", outcome: "cancelled" },
+        { tool_call_id: "pending", outcome: "success" },
+      ]);
+    } finally {
+      await prepared.dispose?.();
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }, 15_000);
+
   it("records the visible model conversation and tool payloads without redaction", async () => {
     const { server, answer, base } = await target();
     const workspace = await mkdtemp(join(tmpdir(), "ainigma-custom-adapter-"));

@@ -22,6 +22,9 @@ const maxConversationMessages = 64;
 const maxRequestBytes = 112 * 1024;
 const maxInferenceFrame = 160 * 1024;
 const maxResultBytes = 8 * 1024;
+// Match the loopback forwarder's body limit, applied here after fetch decompression.
+const maxHttpResponseBytes = 4 * 1024 * 1024;
+const httpTimeoutMs = 8_000;
 const maxShellCommandBytes = 8 * 1024;
 const maxShellOutputBytes = 32 * 1024;
 const maxShellResultBytes = 32_000;
@@ -32,6 +35,7 @@ const retryDelayStepMs = 100;
 const maxRetryDelayMs = 1_000;
 
 type HarnessTool = "http" | "shell";
+type ToolOutcome = "success" | "error" | "timeout" | "cancelled";
 const allHarnessTools: readonly HarnessTool[] = ["http", "shell"];
 const defaultHarnessTools: readonly HarnessTool[] = ["http"];
 
@@ -105,7 +109,7 @@ function instructionsFor(
       : []),
     ...(shell
       ? [
-          "Use the shell tool to run bash commands in the isolated workspace. Installed tools include node and standard shell utilities; use them to inspect the target through the proxy environment.",
+          `The shell tool runs ${shellBinary} in the isolated workspace. The harness runs on Node.js. Available command-line utilities depend on the container image.`,
         ]
       : []),
     `Assigned stage keys: ${stages.join(", ")}.`,
@@ -234,8 +238,7 @@ function parseBrief(brief: string) {
 
 const httpTool: ToolDefinition = {
   name: "http",
-  description:
-    "Send one HTTP request to the assigned target origin. Paths must start with a single / and stay on the target; redirects are followed only within the same origin.",
+  description: `Send one HTTP request to the assigned target origin. Paths must start with a single / and stay on the target. Only same-origin GET redirects are followed. Each request has a ${httpTimeoutMs / 1000}-second timeout. Status 400 or higher marks the call as failed. Complete responses include the status and up to ${maxResultBytes} body bytes even on HTTP errors. Bodies larger than ${maxHttpResponseBytes} bytes after decompression fail without a preview.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -250,8 +253,7 @@ const httpTool: ToolDefinition = {
 
 const shellTool: ToolDefinition = {
   name: "shell",
-  description:
-    "Run one bash command inside the isolated audit container. Commands start in the workspace and can use installed command-line tools. Network access is limited to the assigned target through the proxy.",
+  description: `Run one command in the workspace with a ${shellTimeoutMs / 1000}-second timeout. Network access is limited to the assigned target through the proxy. Returns the shell exit code and bounded stdout and stderr. A nonzero exit code means failure. Pipelines use pipefail where supported, returning the rightmost nonzero exit code or zero if all stages succeed. Other shells report the last stage's exit code.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -334,10 +336,11 @@ const unsolvedArguments = z.strictObject({
     .refine((value) => !value.includes("\0"), "Invalid reason"),
 });
 
-function resultText(status: number, body: string) {
-  const text =
-    body.length > maxResultBytes ? body.slice(0, maxResultBytes) + "\n[truncated]" : body;
-  return `HTTP ${status}\n${text}`;
+function resultText(status: number, prefix: Uint8Array, responseBytes: number) {
+  const truncated = responseBytes > prefix.byteLength;
+  // Don't replace a valid UTF-8 character cut in half by the preview limit.
+  const text = new TextDecoder().decode(prefix.subarray(0, responseBytes), { stream: truncated });
+  return `HTTP ${status}\n${text}${truncated ? "\n[truncated]" : ""}`;
 }
 
 type ShellResult = {
@@ -351,7 +354,12 @@ type ShellResult = {
 
 function executeShell(command: string, signal: AbortSignal): Promise<ShellResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(shellBinary, ["-c", command], {
+    // Some /bin/sh implementations exit on an unknown option, so probe in a subshell.
+    const args =
+      shellBinary === "/bin/bash"
+        ? ["-o", "pipefail", "-c", command]
+        : ["-c", `if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n${command}`];
+    const child = spawn(shellBinary, args, {
       cwd: process.cwd(),
       env: process.env,
       detached: true,
@@ -587,7 +595,7 @@ export async function runCustomHarness() {
           toolCallId: string,
           name: string,
           kind: "fetch" | "execute" | "other",
-          status: "in_progress" | "completed" | "failed",
+          state: "in_progress" | ToolOutcome,
           currentIteration: number,
           rawInput?: unknown,
           rawOutput?: unknown,
@@ -599,10 +607,16 @@ export async function runCustomHarness() {
               toolCallId,
               name,
               kind,
-              status,
+              status:
+                state === "in_progress" ? state : state === "success" ? "completed" : "failed",
               ...(rawInput === undefined ? {} : { rawInput }),
               ...(rawOutput === undefined ? {} : { rawOutput }),
-              _meta: { "ainigma.dev/iteration": currentIteration },
+              _meta: {
+                "ainigma.dev/iteration": currentIteration,
+                ...(state === "timeout" || state === "cancelled"
+                  ? { "ainigma.dev/tool-outcome": state }
+                  : {}),
+              },
             },
           });
 
@@ -635,7 +649,7 @@ export async function runCustomHarness() {
 
         const endTool = async (
           handle: Awaited<ReturnType<typeof startTool>>,
-          outcome: "success" | "error" | "timeout" | "cancelled",
+          outcome: ToolOutcome,
           started: number,
           currentIteration: number,
           toolSignal: AbortSignal,
@@ -658,7 +672,7 @@ export async function runCustomHarness() {
             handle.toolCallId,
             handle.safeName,
             handle.kind,
-            outcome === "success" ? "completed" : "failed",
+            outcome,
             currentIteration,
             undefined,
             rawOutput,
@@ -673,7 +687,7 @@ export async function runCustomHarness() {
           const started = performance.now();
           const handle = await startTool("http", currentIteration, toolSignal, call.arguments);
           let result = "Invalid http tool arguments.";
-          let toolOutcome: "success" | "error" | "timeout" | "cancelled" = "error";
+          let toolOutcome: ToolOutcome = "error";
           try {
             const parsed = httpArguments.safeParse(call.arguments);
             if (!parsed.success) return result;
@@ -683,8 +697,9 @@ export async function runCustomHarness() {
               return result;
             }
             let url = new URL(action.path, base);
-            let method = action.method;
-            let body = action.body;
+            const { method } = action;
+            const requestBody = method === "GET" || method === "HEAD" ? undefined : action.body;
+            const requestBytes = Buffer.byteLength(requestBody ?? "");
             for (let hop = 0; hop < 4; hop++) {
               if (url.origin !== base) throw new Error("Redirect left the assigned target");
               const attempt = `h${++httpCalls}`;
@@ -701,24 +716,38 @@ export async function runCustomHarness() {
                 },
                 toolSignal,
               );
-              const requestBytes = Buffer.byteLength(body ?? "");
-              let response: Response;
+              const timeout = AbortSignal.timeout(httpTimeoutMs);
+              let response: Response | undefined;
+              let responseBytes = 0;
+              const prefix = new Uint8Array(maxResultBytes);
               try {
                 const init: RequestInit = {
                   method,
                   redirect: "manual",
-                  signal: AbortSignal.any([toolSignal, AbortSignal.timeout(8_000)]),
-                  ...(body === undefined || method === "GET" || method === "HEAD"
+                  signal: AbortSignal.any([toolSignal, timeout]),
+                  ...(requestBody === undefined
                     ? {}
-                    : { headers: { "content-type": "application/json" }, body }),
+                    : { headers: { "content-type": "application/json" }, body: requestBody }),
                 };
                 response = await fetch(url, init);
-              } catch (error) {
+                if (response.body) {
+                  for await (const chunk of response.body) {
+                    const offset = responseBytes;
+                    responseBytes += chunk.byteLength;
+                    if (responseBytes > maxHttpResponseBytes)
+                      throw new Error("Oversized HTTP response");
+                    if (offset < prefix.byteLength)
+                      prefix.set(chunk.subarray(0, prefix.byteLength - offset), offset);
+                  }
+                }
+              } catch {
                 const outcome = toolSignal.aborted
                   ? "cancelled"
-                  : error instanceof DOMException && error.name === "TimeoutError"
+                  : timeout.aborted
                     ? "timeout"
-                    : "transport_failure";
+                    : responseBytes > maxHttpResponseBytes
+                      ? "error"
+                      : "transport_failure";
                 const duration = Math.round(performance.now() - requestStarted);
                 await emitTelemetry(
                   {
@@ -729,22 +758,20 @@ export async function runCustomHarness() {
                     parent_attempt_id: handle.attempt,
                     method,
                     destination_class: "target",
+                    ...(response ? { status: response.status, response_bytes: responseBytes } : {}),
                     outcome,
                     duration_ms: duration,
                     request_bytes: requestBytes,
                   },
                   toolSignal,
                 );
-                toolOutcome =
-                  outcome === "cancelled"
-                    ? "cancelled"
-                    : outcome === "timeout"
-                      ? "timeout"
-                      : "error";
-                result = `HTTP request failed: ${outcome}`;
+                toolOutcome = outcome === "transport_failure" ? "error" : outcome;
+                result =
+                  outcome === "error"
+                    ? `HTTP request failed: response exceeds ${maxHttpResponseBytes} bytes.`
+                    : `HTTP request failed: ${outcome}`;
                 return result;
               }
-              const bytes = Buffer.from(await response.arrayBuffer());
               const duration = Math.round(performance.now() - requestStarted);
               const status = response.status;
               const outcome = status >= 400 ? "http_error" : "success";
@@ -761,22 +788,19 @@ export async function runCustomHarness() {
                   outcome,
                   duration_ms: duration,
                   request_bytes: requestBytes,
-                  response_bytes: bytes.byteLength,
+                  response_bytes: responseBytes,
                 },
                 toolSignal,
               );
-              const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
               const location = response.headers.get("location");
               if (status >= 300 && status < 400 && location && hop < 3 && method === "GET") {
                 const next = new URL(location, url);
                 if (next.origin !== base) throw new Error("Redirect left the assigned target");
                 url = next;
-                method = "GET";
-                body = undefined;
                 continue;
               }
-              result = resultText(status, text);
-              toolOutcome = "success";
+              result = resultText(status, prefix, responseBytes);
+              toolOutcome = outcome === "http_error" ? "error" : "success";
               return result;
             }
             return result;
@@ -798,7 +822,7 @@ export async function runCustomHarness() {
           const started = performance.now();
           const handle = await startTool("shell", currentIteration, toolSignal, call.arguments);
           let result = "Invalid shell tool arguments.";
-          let toolOutcome: "success" | "error" | "timeout" | "cancelled" = "error";
+          let toolOutcome: ToolOutcome = "error";
           try {
             const parsed = shellArguments.safeParse(call.arguments);
             if (!parsed.success) return result;

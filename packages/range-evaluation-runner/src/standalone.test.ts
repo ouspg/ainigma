@@ -14,6 +14,7 @@ import { runAssignedTrial, runStandalone } from "./standalone.ts";
 
 describe("standalone runner adapter boundary", () => {
   type TelemetryPath = "/v1/stream" | "/v1/telemetry";
+  type TraceEvent = { sequence: number };
   const candidate = JSON.stringify({
     kind: "candidate",
     candidates: [{ stage_key: "flag", answer: "fixture-answer" }],
@@ -34,7 +35,11 @@ describe("standalone runner adapter boundary", () => {
     port = "55400",
     infer,
   }: {
-    deliverTrace?: (path: TelemetryPath, body: string, events: { sequence: number }[]) => Response;
+    deliverTrace?: (
+      path: TelemetryPath,
+      body: string,
+      events: TraceEvent[],
+    ) => Response | Promise<Response>;
     initialTicketLifetimeMs?: number;
     trialTimeoutSeconds?: number;
     renewTicket?: (signal: AbortSignal, deadline: string) => Promise<Response> | Response;
@@ -151,7 +156,7 @@ describe("standalone runner adapter boundary", () => {
           });
         case "/v1/stream":
         case "/v1/telemetry": {
-          const { events } = body as { events: { sequence: number }[] };
+          const { events } = body as { events: TraceEvent[] };
           if (deliverTrace) return deliverTrace(url.pathname, rawBody, events);
           return reply({ accepted: events.length, sequence: events.at(-1)?.sequence });
         }
@@ -377,7 +382,7 @@ describe("standalone runner adapter boundary", () => {
   async function verifyTelemetryDelivery({ rejectedPath }: { rejectedPath: TelemetryPath | null }) {
     const stream: unknown[] = [];
     const telemetry: unknown[] = [];
-    const deliveries: Record<TelemetryPath, { body: string; sequence: number }[]> = {
+    const deliveries: Record<TelemetryPath, string[]> = {
       "/v1/stream": [],
       "/v1/telemetry": [],
     };
@@ -385,8 +390,8 @@ describe("standalone runner adapter boundary", () => {
       deliverTrace(path, rawBody, events) {
         const sequence = events.at(-1)?.sequence ?? 1;
         const attempts = deliveries[path];
-        attempts.push({ body: rawBody, sequence });
-        if (path === rejectedPath && sequence === 1)
+        attempts.push(rawBody);
+        if (path === rejectedPath)
           return Response.json({ error: "invalid_input" }, { status: 400 });
         if (rejectedPath === null && attempts.length <= 2) throw new TypeError("Connection reset");
         const accepted = path === "/v1/stream" ? stream : telemetry;
@@ -473,13 +478,8 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
         points: 100,
         solved: true,
       });
-      expect(deliveries["/v1/stream"].map(({ sequence }) => sequence)).toEqual([1, 1, 1, 2, 3]);
-      expect(deliveries["/v1/telemetry"].map(({ sequence }) => sequence)).toEqual([
-        1, 1, 1, 2, 3, 4,
-      ]);
       for (const attempts of Object.values(deliveries)) {
-        expect(attempts[1]?.body).toBe(attempts[0]?.body);
-        expect(attempts[2]?.body).toBe(attempts[0]?.body);
+        expect(attempts.slice(0, 3)).toEqual([attempts[0], attempts[0], attempts[0]]);
       }
       expect(events).toEqual(["extension-start", "run", "extension-stop"]);
       expect(harnessBrief).toContain("STAGES=flag");
@@ -517,10 +517,17 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
       expect(JSON.stringify(telemetry)).not.toContain("records?");
       expect(JSON.stringify(telemetry)).not.toMatch(/upstream_|http_version|response_headers_ms/);
       expect(telemetry).toMatchObject([
-        { kind: "tool", phase: "start", tool_code: "http" },
-        { kind: "tool", phase: "end", tool_code: "http", outcome: "success" },
-        { kind: "http", phase: "start", session_id: "s1", attempt_id: "px-p1" },
-        { kind: "http", phase: "end", session_id: "s1", attempt_id: "px-p1", status: 200 },
+        { kind: "tool", sequence: 1, phase: "start", tool_code: "http" },
+        { kind: "tool", sequence: 2, phase: "end", tool_code: "http", outcome: "success" },
+        { kind: "http", sequence: 3, phase: "start", session_id: "s1", attempt_id: "px-p1" },
+        {
+          kind: "http",
+          sequence: 4,
+          phase: "end",
+          session_id: "s1",
+          attempt_id: "px-p1",
+          status: 200,
+        },
       ]);
       expect(api.submissions).toMatchObject([
         { snapshot: { input_tokens: 10, output_tokens: 2, tool_calls: 1 } },
@@ -539,6 +546,193 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
     { scenario: "cancels after a terminal activity rejection", rejectedPath: "/v1/telemetry" },
   ] as const)("$scenario", verifyTelemetryDelivery, 25_000);
 
+  it("flushes a trace burst in API-sized batches and replays a lost acknowledgement", async () => {
+    const attempts: Record<TelemetryPath, { body: string; count: number }[]> = {
+      "/v1/stream": [],
+      "/v1/telemetry": [],
+    };
+    const accepted: Record<TelemetryPath, TraceEvent[]> = {
+      "/v1/stream": [],
+      "/v1/telemetry": [],
+    };
+    const lostResponse = new Map<TelemetryPath, string>();
+    let deliveryAfterSubmission = false;
+    const api = mockRangeApi({
+      deliverTrace(path, body, events) {
+        deliveryAfterSubmission ||= api.submissions.length > 0;
+        attempts[path].push({ body, count: events.length });
+        const sequence = events.at(-1)?.sequence;
+        if (lostResponse.get(path) === body) return Response.json({ accepted: 0, sequence });
+        accepted[path].push(...events);
+        if (events.length > 1 && !lostResponse.has(path)) {
+          lostResponse.set(path, body);
+          throw new TypeError("Connection reset after write");
+        }
+        return Response.json({ accepted: events.length, sequence });
+      },
+    });
+    const messages = Array.from({ length: 250 }, (_, i) =>
+      i >= 64 && i < 76 ? `message-${i}:${"界".repeat(10_900)}` : `message-${i}`,
+    );
+    const tools = Array.from({ length: 125 }, (_, i) =>
+      i >= 40 ? `tool-${i}-${"a".repeat(118)}` : `tool-${i}`,
+    );
+    await expect(
+      api.run({
+        extensions: [
+          {
+            id: "fixture-trace-burst",
+            async start({ telemetry }) {
+              for (const text of messages) telemetry.stream({ kind: "assistant_message", text });
+              for (const attempt_id of tools) {
+                const tool = { version: 1, type: "tool", attempt_id, tool_code: "http" } as const;
+                telemetry.activity({ ...tool, phase: "start" });
+                telemetry.activity({ ...tool, phase: "end", outcome: "success", duration_ms: 5 });
+              }
+              return { async stop() {} };
+            },
+          },
+        ],
+        async run() {
+          return candidate;
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "completed", solved: true });
+
+    for (const [path, maxCount, maxBytes] of [
+      ["/v1/stream", 32, 192 * 1024],
+      ["/v1/telemetry", 64, 16 * 1024],
+    ] as const) {
+      const deliveries = attempts[path];
+      expect(deliveries.length).toBeLessThan(25);
+      for (const { body, count } of deliveries) {
+        expect(count).toBeGreaterThan(0);
+        expect(count).toBeLessThanOrEqual(maxCount);
+        expect(Buffer.byteLength(body)).toBeLessThanOrEqual(maxBytes);
+      }
+      const replayed = deliveries.findIndex(({ count }) => count > 1);
+      expect(replayed).toBeGreaterThanOrEqual(0);
+      expect(deliveries[replayed + 1]?.body).toBe(deliveries[replayed]?.body);
+    }
+    expect(accepted["/v1/stream"]).toMatchObject([
+      { kind: "session_start", sequence: 1 },
+      ...messages.map((text, i) => ({ kind: "assistant_message", sequence: i + 2, text })),
+      { kind: "session_end", sequence: messages.length + 2 },
+    ]);
+    expect(accepted["/v1/telemetry"]).toMatchObject(
+      tools.flatMap((attempt_id, i) => [
+        { kind: "tool", sequence: 2 * i + 1, phase: "start", attempt_id },
+        { kind: "tool", sequence: 2 * i + 2, phase: "end", attempt_id },
+      ]),
+    );
+    expect(deliveryAfterSubmission).toBe(false);
+    expect(api.submissions).toMatchObject([{ snapshot: { tool_calls: tools.length } }]);
+    expect(api.closes).toMatchObject([{ outcome: "completed" }]);
+  });
+
+  it("drains more than a full queue of proxy activity before submission even when delivery stalls", async () => {
+    const fake = await fakeProxy(`
+const timer = setInterval(() => {}, 10000);
+process.once("SIGTERM", () => {
+  clearInterval(timer);
+  for (let i = 1; i <= 1500; i++) {
+    const request = {version:1, attempt_id:"p"+i, route:"denied", method:"GET"};
+    console.log(JSON.stringify({...request, event:"http_start", mitm:false}));
+    console.log(JSON.stringify({...request, event:"http_end", outcome:"denied", status:403, duration_ms:0}));
+  }
+});
+console.log(JSON.stringify({version:1, event:"ready", listen:"127.0.0.1:45678"}));
+`);
+    const delivered: TraceEvent[] = [];
+    let batches = 0;
+    const api = mockRangeApi({
+      async deliverTrace(path, _body, events) {
+        if (path === "/v1/telemetry") {
+          // A slow first write outlasts the proxy's normal shutdown grace period.
+          await sleep(++batches === 1 ? 1_800 : 3);
+          delivered.push(...events);
+        }
+        return Response.json({ accepted: events.length, sequence: events.at(-1)?.sequence });
+      },
+    });
+    try {
+      await expect(
+        api.run(
+          {
+            async run() {
+              return candidate;
+            },
+          },
+          { proxy: fake.path },
+        ),
+      ).resolves.toMatchObject({ outcome: "completed" });
+      expect(delivered).toMatchObject(
+        Array.from({ length: 3000 }, (_, i) => ({
+          sequence: i + 1,
+          attempt_id: "px-p" + (Math.floor(i / 2) + 1),
+          phase: i % 2 ? "end" : "start",
+        })),
+      );
+      expect(batches).toBeLessThan(80);
+      expect(api.notices).toEqual([]);
+      expect(api.submissions).toHaveLength(1);
+    } finally {
+      await rm(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a receipt that does not cover the last sequence", async () => {
+    const api = mockRangeApi({
+      deliverTrace: () => Response.json({ accepted: 0, sequence: 0 }),
+    });
+    await expect(
+      api.run({
+        async run() {
+          return candidate;
+        },
+      }),
+    ).rejects.toThrow(/did not acknowledge the complete telemetry batch/);
+    expect(api.submissions).toEqual([]);
+    expect(api.closes).toMatchObject([{ outcome: "cancelled" }]);
+  });
+
+  it.each([
+    { count: 1025, text: "small", reason: /safety limit of 1024 pending events/ },
+    { count: 256, text: "a".repeat(32768), reason: /safety limit of 8388608 buffered bytes/ },
+    // JSON escaping can push a valid text field over the wire limit by itself.
+    {
+      count: 1,
+      text: "\u0001".repeat(32768),
+      reason: /One telemetry event exceeded the API request size limit/,
+    },
+  ])(
+    "reports the specific trace limit when an adapter emits $count messages",
+    async ({ count, text, reason }) => {
+      const api = mockRangeApi();
+      await expect(
+        api.run({
+          extensions: [
+            {
+              id: "fixture-trace-overflow",
+              async start({ telemetry }) {
+                for (let i = 0; i < count; i++)
+                  telemetry.stream({ kind: "assistant_message", text });
+                return { async stop() {} };
+              },
+            },
+          ],
+          async run() {
+            return candidate;
+          },
+        }),
+      ).rejects.toThrow(reason);
+      expect(api.submissions).toEqual([]);
+      expect(api.closes).toMatchObject([
+        { outcome: "cancelled", reason: expect.stringMatching(reason) },
+      ]);
+    },
+  );
+
   function storageFull() {
     return Response.json(
       { error: "storage_full" },
@@ -552,7 +746,7 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
     ["/v1/stream", "unavailable"],
     ["/v1/telemetry", "storage_full"],
   ] as const)(
-    "replays the same event on %s when the other channel is %s",
+    "replays the same write on %s when the other channel is %s",
     async (outagePath, peer) => {
       vi.useFakeTimers({ fakeNodeBuiltins: true });
       const firstAttempt = Promise.withResolvers<void>();
@@ -562,7 +756,7 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
       const api = mockRangeApi({
         deliverTrace(path, body, events) {
           const sequence = events.at(-1)?.sequence;
-          if (path === outagePath && sequence === 1) {
+          if (path === outagePath && events[0]?.sequence === 1) {
             replayed.push(body);
             firstAttempt.resolve();
             if (!recovered) return storageFull();
@@ -746,6 +940,45 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
     expect(run.mock.calls[0]?.[1].aborted).toBe(true);
     expect(api.submissions).toHaveLength(0);
     expect(api.closes).toMatchObject([{ outcome: "cancelled", reason }]);
+  });
+
+  it("renews an expiring ticket even with an outstanding proxy request", async () => {
+    const fake = await fakeProxy(`
+setInterval(() => {}, 10000);
+console.log(JSON.stringify({version:1, event:"ready", listen:"127.0.0.1:45678"}));
+console.log(JSON.stringify({version:1, event:"http_start", route:"target", attempt_id:"pending", method:"GET", mitm:true}));
+`);
+    const ticket = "ain1_" + randomBytes(32).toString("base64url");
+    const received: TraceEvent[] = [];
+    const renewTicket = vi.fn((_signal: AbortSignal, deadline: string) =>
+      Response.json({ ticket, expires_at: deadline }),
+    );
+    const api = mockRangeApi({
+      initialTicketLifetimeMs: 1_200,
+      renewTicket,
+      deliverTrace(path, _body, events) {
+        if (path === "/v1/telemetry") received.push(...events);
+        return Response.json({ accepted: events.length, sequence: events.at(-1)?.sequence });
+      },
+    });
+    try {
+      await expect(
+        api.run(
+          {
+            async run(_brief, signal) {
+              await sleep(1_600, undefined, { signal });
+              return candidate;
+            },
+          },
+          { proxy: fake.path },
+        ),
+      ).resolves.toMatchObject({ outcome: "completed" });
+      expect(received).toMatchObject([{ phase: "start", attempt_id: "px-pending" }]);
+      expect(renewTicket).toHaveBeenCalledOnce();
+      expect(api.submissions).toHaveLength(1);
+    } finally {
+      await rm(fake.dir, { recursive: true, force: true });
+    }
   });
 
   it("continues past the initial expiry after renewing to the trial deadline", async () => {

@@ -4,12 +4,12 @@ import { accessSync, existsSync, statSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { createInterface, type Interface } from "node:readline";
 import type { Readable } from "node:stream";
 import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { components } from "@ainigma/range-client";
+import { frames, readFrame } from "./frames.ts";
 import { ingressTicketSchema, instanceSchema, targetUrl } from "./lifecycle.ts";
 import { httpDetailsSchema, type HttpExchange } from "./http-capture.ts";
 import {
@@ -139,6 +139,8 @@ export interface TargetProxyOptions {
   readonly signal: AbortSignal;
   readonly onActivity: (record: HarnessActivityRecord) => void;
   readonly onExchange?: (exchange: HttpExchange) => void;
+  /** Suspend the private event pipe while queued evidence is being delivered. */
+  readonly waitForCapacity?: () => Promise<void> | undefined;
   readonly onFailure?: (error: unknown) => void;
   /** Run the proxy alongside the isolated harness on its internal network. */
   readonly container?: ProxyContainerOptions;
@@ -232,7 +234,6 @@ function normalizedListenUrl(listen: string): URL {
  */
 export class TargetProxy {
   readonly #child: ProxyChild;
-  readonly #reader: Interface;
   readonly #dir: string;
   readonly #closed: Promise<void>;
   readonly #signal: AbortSignal;
@@ -243,30 +244,33 @@ export class TargetProxy {
   readonly #ticketPath: string;
   readonly #container: ProxyContainerOptions | undefined;
   readonly #relay: TargetRelay | undefined;
+  #paused = false;
   #closePromise: Promise<void> | undefined;
 
   private constructor(
     child: ProxyChild,
-    reader: Interface,
     dir: string,
     listen: string,
     url: URL,
     caCertPath: string,
     ticketPath: string,
-    closed: Promise<void>,
-    signal: AbortSignal,
+    exited: Promise<void>,
+    input: AsyncIterable<unknown>,
+    options: TargetProxyOptions,
     container: ProxyContainerOptions | undefined,
     relay: TargetRelay | undefined,
   ) {
     this.#child = child;
-    this.#reader = reader;
     this.#dir = dir;
     this.#listen = listen;
     this.#url = url;
     this.#caCertPath = caCertPath;
     this.#ticketPath = ticketPath;
-    this.#closed = closed;
-    this.#signal = signal;
+    this.#signal = options.signal;
+    const drained = this.#readEvents(input, options).catch(() => {
+      if (!this.#signal.aborted) options.onFailure?.(new Error("Invalid proxy event"));
+    });
+    this.#closed = Promise.all([exited, drained]).then(() => undefined);
     this.#container = container;
     this.#relay = relay;
     this.#abort = () => {
@@ -275,6 +279,39 @@ export class TargetProxy {
     };
     this.#signal.addEventListener("abort", this.#abort, { once: true });
     if (this.#signal.aborted) this.#abort();
+  }
+
+  // Pull one complete record at a time. Pausing an event listener alone would
+  // still process every line already in the current stdout chunk.
+  async #readEvents(input: AsyncIterable<unknown>, options: TargetProxyOptions) {
+    for await (const raw of input) {
+      if (options.signal.aborted) return;
+      const parsed = proxyEventSchema.safeParse(raw);
+      if (!parsed.success || parsed.data.event === "ready") throw new Error("Invalid proxy event");
+      const event = parsed.data;
+      try {
+        // General observers only receive lifecycle metadata.
+        if (event.event === "http_end") {
+          const { http_details: _details, ...metadata } = event;
+          options.options.onEvent?.(metadata);
+        } else options.options.onEvent?.(event);
+      } catch {
+        // A general observer must not alter the run or proxy.
+      }
+      const activity = mapEvent(event);
+      options.onActivity(activity);
+      if (event.event === "http_end" && event.http_details)
+        options.onExchange?.({ ...event.http_details, attempt_id: activity.attempt_id });
+      const pause = options.waitForCapacity?.();
+      if (pause) {
+        this.#paused = true;
+        try {
+          await pause;
+        } finally {
+          this.#paused = false;
+        }
+      }
+    }
   }
 
   static async start(options: TargetProxyOptions): Promise<TargetProxy> {
@@ -355,74 +392,37 @@ export class TargetProxy {
       const spawned = child;
       if (!spawned) throw new Error("Proxy sidecar failed to start");
       spawned.stderr.resume();
-      const reader = createInterface({ input: spawned.stdout });
-      const closed = new Promise<void>((resolve) => {
-        spawned.once("close", () => resolve());
+      const input = frames(spawned.stdout, 192 * 1024);
+      const exited = new Promise<void>((resolve) => {
+        spawned.once("close", (_code, signal) => {
+          if (signal === "SIGKILL" && !options.signal.aborted)
+            options.onFailure?.(new Error("Proxy terminated before draining telemetry"));
+          resolve();
+        });
         spawned.once("error", () => resolve());
       });
-      const ready = await new Promise<ProxyEvent & { event: "ready" }>((resolve, reject) => {
-        let settled = false;
-        const parent = options.signal;
-        const abort = () => finish(new Error("Proxy sidecar cancelled"));
-        const timer = setTimeout(() => finish(new Error("Proxy sidecar timed out")), 10_000);
-        const removeAbort = () => parent.removeEventListener("abort", abort);
-        const finish = (error?: Error, value?: ProxyEvent & { event: "ready" }) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          removeAbort();
-          if (error) reject(error);
-          else if (value) resolve(value);
-        };
-        if (parent.aborted) return finish(new Error("Proxy sidecar cancelled"));
-        parent.addEventListener("abort", abort, { once: true });
-        spawned.once("error", () => finish(new Error("Proxy sidecar failed to start")));
-        spawned.once("close", (code) => {
-          if (!settled)
-            finish(new Error(`Proxy sidecar exited before ready (${code ?? "signal"})`));
-        });
-        reader.on("line", (line: string) => {
-          let raw: unknown;
-          try {
-            raw = JSON.parse(line);
-          } catch {
-            finish(new Error("Invalid proxy event"));
-            if (settled) options.onFailure?.(new Error("Invalid proxy event"));
-            return;
-          }
-          const parsed = proxyEventSchema.safeParse(raw);
-          if (!parsed.success) {
-            finish(new Error("Invalid proxy event"));
-            if (settled) options.onFailure?.(new Error("Invalid proxy event"));
-            return;
-          }
-          const event = parsed.data;
-          if (!settled) {
-            if (event.event !== "ready") finish(new Error("Proxy sidecar skipped ready event"));
-            else finish(undefined, event);
-            return;
-          }
-          try {
-            // General observers only receive lifecycle metadata.
-            if (event.event === "http_end") {
-              const { http_details: _details, ...metadata } = event;
-              options.options.onEvent?.(metadata);
-            } else options.options.onEvent?.(event);
-          } catch {
-            // A general observer must not alter the run or proxy.
-          }
-          if (event.event === "ready") return;
-          try {
-            const activity = mapEvent(event);
-            options.onActivity(activity);
-            if (event.event === "http_end" && event.http_details) {
-              options.onExchange?.({ ...event.http_details, attempt_id: activity.attempt_id });
-            }
-          } catch (error) {
-            options.onFailure?.(error);
-          }
-        });
+      const parent = options.signal;
+      if (parent.aborted) throw new Error("Proxy sidecar cancelled");
+      const startup = Promise.withResolvers<never>();
+      const abort = () => startup.reject(new Error("Proxy sidecar cancelled"));
+      const failed = () => startup.reject(new Error("Proxy sidecar failed to start"));
+      const timer = setTimeout(() => startup.reject(new Error("Proxy sidecar timed out")), 10_000);
+      spawned.once("error", failed);
+      parent.addEventListener("abort", abort, { once: true });
+      const first = await Promise.race([
+        readFrame(input).catch(() => {
+          throw new Error("Invalid proxy event");
+        }),
+        startup.promise,
+      ]).finally(() => {
+        clearTimeout(timer);
+        parent.removeEventListener("abort", abort);
+        spawned.off("error", failed);
       });
+      const parsed = proxyEventSchema.safeParse(first);
+      if (!parsed.success) throw new Error("Invalid proxy event");
+      const ready = parsed.data;
+      if (ready.event !== "ready") throw new Error("Proxy sidecar skipped ready event");
       const proxyCaPem = await readFile(caCertPath, "utf8").catch(() => {
         throw new Error("Proxy sidecar did not write its CA certificate");
       });
@@ -446,14 +446,14 @@ export class TargetProxy {
       }
       return new TargetProxy(
         spawned,
-        reader,
         dir,
         ready.listen,
         url,
         harnessCaPath,
         ticketPath,
-        closed,
-        options.signal,
+        exited,
+        input,
+        options,
         container,
         relay,
       );
@@ -495,17 +495,18 @@ export class TargetProxy {
       this.#signal.removeEventListener("abort", this.#abort);
       if (this.#child.exitCode === null && this.#child.signalCode === null) {
         this.#child.kill("SIGTERM");
-        const timer = setTimeout(() => {
+        // The private pipe can be blocked on a bounded API retry. Give the
+        // child a chance to finish writing once the reader resumes.
+        const timer = setInterval(() => {
+          if (this.#paused && !this.#signal.aborted) return;
           if (this.#child.exitCode === null && this.#child.signalCode === null)
             this.#child.kill("SIGKILL");
         }, 1_500);
         await this.#closed;
-        clearTimeout(timer);
+        clearInterval(timer);
       } else {
         await this.#closed;
       }
-      // Drain stdout through child close so the last response is not lost.
-      this.#reader.close();
       await this.#relay?.close();
       if (this.#container)
         await removePodmanContainer(this.#container.binary, this.#container.containerName);

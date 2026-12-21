@@ -116,6 +116,14 @@ function iterationOf(update: unknown) {
     : undefined;
 }
 
+function toolOutcome(update: acp.ToolCallUpdate): TraceOutcome | undefined {
+  if (update.status === "completed") return "success";
+  if (update.status === "cancelled") return "cancelled";
+  if (update.status !== "failed") return undefined;
+  const reason = update._meta?.["ainigma.dev/tool-outcome"];
+  return reason === "timeout" || reason === "cancelled" ? reason : "error";
+}
+
 function toolCodeFor(name: unknown, kind: unknown): ToolCode {
   const text = typeof name === "string" ? name.toLowerCase() : "";
   if (["http", "curl", "fetch", "web", "request"].includes(text)) return "http";
@@ -335,14 +343,7 @@ export function createCustomHarnessAdapter(
                 });
               }
               if (!state.finished) {
-                const outcome: TraceOutcome | undefined =
-                  status === "completed"
-                    ? "success"
-                    : status === "failed"
-                      ? "error"
-                      : status === "cancelled"
-                        ? "cancelled"
-                        : undefined;
+                const outcome = toolOutcome(update);
                 if (outcome) {
                   state.finished = true;
                   const output = toolText(rawOutput);

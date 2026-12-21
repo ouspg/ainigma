@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from range_release import run
 
@@ -13,34 +14,43 @@ BOOTSTRAP = Path("/run/ainigma-range-bootstrap/supabase.env")
 DATABASE = "postgresql://{}@127.0.0.1:5432/postgres?sslmode=disable"
 
 
-def manifest(system):
-    return json.loads((Path(system) / "etc/ainigma/range-database.json").read_text())
+class Upgrade(NamedTuple):
+    target: Path
+    before: list[str]
+    after: list[str]
 
 
-def automatic(previous, system):
+def reviewed_upgrade(previous, system):
+    """Only an approved, append-only change on the local host can run unattended."""
     if os.environ.get("RANGE_PROBE_HOST"):
-        return False
+        return None
+    target = Path(system) / "etc/ainigma"
     try:
-        old, new = manifest(previous), manifest(system)
+        old = json.loads(
+            (Path(previous) / "etc/ainigma/range-database.json").read_text()
+        )
+        new = json.loads((target / "range-database.json").read_text())
     except FileNotFoundError:
-        return False
+        return None
     before, after = sorted(old["files"]), sorted(new["files"])
     added = after[len(before) :]
-    return (
+    if (
         old["host"] == new["host"]
-        and bool(before and added)
+        and before
+        and added
         and before == after[: len(before)]
         and all(old["files"][name] == new["files"][name] for name in before)
         and all(re.fullmatch(r"[0-9]{14}_[a-zA-Z0-9_]+\.sql", name) for name in after)
         and len({name[:14] for name in after}) == len(after)
         and set(added).issubset(new["automatic"])
-    )
+    ):
+        return Upgrade(target, before, after)
+    return None
 
 
-def apply(previous, system, *, begin):
-    target = Path(system) / "etc/ainigma"
-    before = sorted(manifest(previous)["files"])
-    after = sorted(manifest(system)["files"])
+def apply(upgrade, *, begin):
+    """Pass begin=None on recovery to reconcile Vault without replaying a migration."""
+    target, before, after = upgrade
     # systemd removes the private tmpfs directory even on forced termination.
     with tempfile.TemporaryDirectory(dir=os.environ["RUNTIME_DIRECTORY"]) as tmp:
         password_file = Path(tmp) / "pgpass"
@@ -81,13 +91,14 @@ def apply(previous, system, *, begin):
                 "from supabase_migrations.schema_migrations order by version",
             ).splitlines()
 
+        installed = history()
         if begin is None:
-            if history() not in (before, after):
+            if installed not in (before, after):
                 raise RuntimeError("Partial migration history, manual repair required")
+        elif installed != before:
+            print("Database history differs from the active release")
+            return False
         else:
-            if history() != before:
-                print("Database history differs from the active release")
-                return False
             project = Path(tmp) / "supabase"
             project.mkdir()
             (project / "migrations").symlink_to(target / "range-migrations")
@@ -111,11 +122,3 @@ def apply(previous, system, *, begin):
         print("Reconciling Vault access")
         owner("-f", target / "range-vault.sql")
         return True
-
-
-def migrate(previous, system, begin):
-    return apply(previous, system, begin=begin)
-
-
-def reconcile(previous, system):
-    apply(previous, system, begin=None)

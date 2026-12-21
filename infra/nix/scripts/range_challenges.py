@@ -2,21 +2,19 @@
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import range_deploy as deploy
 from range_release import COMMIT, approved, fetch_ref, git, release, run
 
-SOURCE = Path(os.environ.get("RANGE_CHALLENGE_ROOT", "/var/lib/ainigma/challenges"))
+REPO = Path(os.getenv("RANGE_CHALLENGE_ROOT", "/var/lib/ainigma/challenges"), ".git")
 BUILDER = "ainigma-artifact-builder.service"
 
 
 def current():
     # Fetch runs as root. The worker may read this store but must never
     # control the repository or its local Git configuration.
-    repo = SOURCE / ".git"
-    for path in (SOURCE, repo, repo / "config", repo / "HEAD"):
+    for path in (REPO.parent, REPO, REPO / "config", REPO / "HEAD"):
         info = path.lstat()
         if (
             path.resolve(strict=True) != path
@@ -24,50 +22,28 @@ def current():
             or info.st_mode & 0o022
         ):
             raise ValueError(f"Unsafe challenge repository path: {path}")
-    if git(repo, "rev-parse", "--is-bare-repository") != "true" or any(
-        (repo / name).exists()
+    if git(REPO, "rev-parse", "--is-bare-repository") != "true" or any(
+        (REPO / name).exists()
         for name in ("shallow", "commondir", "objects/info/alternates")
     ):
         raise ValueError(
             "Expected a complete, self-contained bare challenge repository"
         )
-    revision = git(repo, "rev-parse", "--verify", "HEAD^{commit}")
+    revision = git(REPO, "rev-parse", "--verify", "HEAD^{commit}")
     if not COMMIT.fullmatch(revision):
         raise ValueError("Invalid challenge HEAD")
     return revision
 
 
-def fetch(sha):
-    # Stage objects without moving the builder's HEAD or materializing files.
-    repo = SOURCE / ".git"
-    fetch_ref(repo, "main", "refs/ainigma/candidate", sha, "--no-auto-maintenance")
-    try:
-        git(repo, "merge-base", "--is-ancestor", "HEAD", sha)
-    except subprocess.CalledProcessError as error:
-        if error.returncode == 1:
-            raise ValueError("Challenge history is not a fast-forward") from error
-        raise
-
-
 def switch(sha, previous):
     # Compare-and-swap is atomic, including when the original HEAD is symbolic.
     if sha != previous:
-        git(SOURCE / ".git", "update-ref", "--no-deref", "HEAD", sha, previous)
+        git(REPO, "update-ref", "--no-deref", "HEAD", sha, previous)
     run("systemctl", "restart", BUILDER, timeout=90)
 
 
-def registered(sha, *, restoring=False):
-    def ready():
-        try:
-            # The last heartbeat before the switch may still name the old SHA.
-            if restoring and not deploy.workers_ready((BUILDER,)):
-                return False
-            return deploy.probe(f"catalog {sha}")
-        except (subprocess.SubprocessError, OSError) as error:
-            print(f"Catalog probe failed ({type(error).__name__}), retrying")
-            return False
-
-    return deploy.wait_for(ready, 120)
+def registered(sha):
+    return deploy.probe(f"catalog {sha}")
 
 
 def recover(plan):
@@ -81,8 +57,7 @@ def recover(plan):
         # HEAD itself tells us whether the atomic move took place. Record a
         # rollback before moving it back, so a crash cannot hide a pending restart.
         if head == previous:
-            deploy.reopen()
-            return
+            return deploy.reopen()
         deploy.mark(plan, step="restoring")
     if plan["step"] == "restoring":
         if not deploy.probe("idle"):
@@ -93,7 +68,10 @@ def recover(plan):
         deploy.mark(plan, step="restored")
     elif plan["step"] != "restored" or head != previous:
         raise RuntimeError("Unexpected challenge HEAD during recovery")
-    if not registered(previous, restoring=True):
+    # A heartbeat from before the switch can still name the previous SHA.
+    if not deploy.wait_for(
+        lambda: deploy.workers_ready((BUILDER,)) and registered(previous), 120
+    ):
         raise RuntimeError("Previous catalog unhealthy, admission remains closed")
     deploy.write(deploy.STATE / "rejected-challenges", sha)
     deploy.reopen()
@@ -120,21 +98,26 @@ def main():
     if not verified(sha):
         print(f"Waiting for challenge verification of {sha}")
         return
-    fetch(sha)
+    # Stage objects without moving the builder's HEAD or materializing files.
+    fetch_ref(REPO, "main", "refs/ainigma/candidate", sha, "--no-auto-maintenance")
+    if git(REPO, "merge-base", previous, sha) != previous:
+        raise ValueError("Challenge history is not a fast-forward")
     if not deploy.probe("idle") or release("main") != sha or not verified(sha):
         return
     # Confirm the existing catalog and probe protocol before closing admission.
-    if not deploy.probe(f"catalog {previous}"):
+    if not registered(previous):
         raise RuntimeError("Cannot verify the active challenge catalog")
+    # A manual update can move HEAD while the builder still reports the old catalog.
+    if current() != previous:
+        raise RuntimeError("Challenge HEAD changed during update")
     plan = {"phase": "challenges", "previous": previous, "sha": sha}
     deploy.mark(plan, step="activating")
     # The second probe waits for admissions that raced the marker.
     try:
         if not deploy.probe("idle"):
-            deploy.reopen()
-            return
+            return deploy.reopen()
         switch(sha, previous)
-        if not registered(sha):
+        if not deploy.wait_for(lambda: registered(sha), 120):
             raise RuntimeError(f"Builder did not register challenge catalog {sha}")
     except Exception:
         recover(plan)

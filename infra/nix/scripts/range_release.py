@@ -5,12 +5,14 @@ import json
 import os
 import re
 import subprocess
+from contextlib import closing
+from http.client import HTTPSConnection
 from pathlib import Path
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 PUBLIC_REPO = "ouspg/ainigma"
 REPO = os.environ.get("RANGE_REPOSITORY", PUBLIC_REPO)
 PLATFORM_BRANCH = "range"
+PLATFORM_JOBS = ("build", "promote")
 REMOTE = f"https://github.com/{REPO}.git"
 STATE = Path("/var/lib/ainigma-deployment")
 SOURCE = STATE / "source.git"
@@ -19,9 +21,7 @@ COMMIT = re.compile("[0-9a-f]{40}")
 
 
 def run(*args, timeout=30, **kwargs):
-    return subprocess.run(
-        args, check=True, stdout=subprocess.PIPE, text=True, timeout=timeout, **kwargs
-    ).stdout.strip()
+    return subprocess.check_output(args, text=True, timeout=timeout, **kwargs).strip()
 
 
 def token():
@@ -33,25 +33,24 @@ def token():
     return value
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
 def github(path):
-    request = Request(
-        f"https://api.github.com/repos/{REPO}{path}",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "ainigma-range-deploy",
-        },
-    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "ainigma-range-deploy",
+    }
     if credential := token():
-        request.add_unredirected_header("Authorization", f"Bearer {credential}")
-    with build_opener(ProxyHandler({}), NoRedirect).open(
-        request, timeout=15
-    ) as response:
-        return json.loads(response.read(8 * 1024 * 1024))
+        headers["Authorization"] = f"Bearer {credential}"
+    # A direct connection neither uses ambient proxies nor follows redirects.
+    with closing(HTTPSConnection("api.github.com", timeout=15)) as api:
+        api.request("GET", f"/repos/{REPO}{path}", headers=headers)
+        with api.getresponse() as response:
+            if response.status != 200:
+                raise OSError(f"GitHub API returned HTTP {response.status}")
+            limit = 8 * 1024 * 1024
+            body = response.read(limit + 1)
+            if len(body) > limit:
+                raise ValueError("Oversized GitHub API response")
+            return json.loads(body)
 
 
 def release(name=PLATFORM_BRANCH):
@@ -66,33 +65,31 @@ def release(name=PLATFORM_BRANCH):
     return sha
 
 
+def succeeded(result):
+    return result["status"] == "completed" and result["conclusion"] == "success"
+
+
 def approved(
-    sha, *, workflow="rust.yml", branch=PLATFORM_BRANCH, required=("build", "promote")
+    sha, *, workflow="rust.yml", branch=PLATFORM_BRANCH, required=PLATFORM_JOBS
 ):
+    # Never substitute a previous successful run for a failed or pending rerun.
     runs = github(
         f"/actions/workflows/{workflow}/runs?event=push&branch={branch}&head_sha={sha}&per_page=1"
-    )
-    # Never substitute a previous successful run for a failed or pending rerun.
-    if not runs["workflow_runs"]:
+    )["workflow_runs"]
+    if not runs or not succeeded(runs[0]):
         return False
-    item = runs["workflow_runs"][0]
+    item = runs[0]
     if (
         item["path"] != f".github/workflows/{workflow}"
         or item["event"] != "push"
         or item["head_branch"] != branch
         or item["head_sha"] != sha
-        or item["status"] != "completed"
-        or item["conclusion"] != "success"
     ):
         return False
     jobs = github(
         f"/actions/runs/{int(item['id'])}/attempts/{int(item['run_attempt'])}/jobs"
     )
-    passed = {
-        result["name"]
-        for result in jobs["jobs"]
-        if result["status"] == "completed" and result["conclusion"] == "success"
-    }
+    passed = {job["name"] for job in jobs["jobs"] if succeeded(job)}
     return passed.issuperset(required)
 
 
@@ -160,14 +157,7 @@ def fetch_ref(repo, branch, ref, sha, *options):
 
 def fetch(sha):
     if not SOURCE.exists():
-        run(
-            "git",
-            "init",
-            "--bare",
-            f"--initial-branch={PLATFORM_BRANCH}",
-            SOURCE,
-            env=git_environment(),
-        )
+        git(SOURCE, "init", "--bare", f"--initial-branch={PLATFORM_BRANCH}")
     fetch_ref(SOURCE, PLATFORM_BRANCH, f"refs/heads/{PLATFORM_BRANCH}", sha)
 
 

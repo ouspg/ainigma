@@ -1,9 +1,10 @@
 import importlib.util
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 script = Path(__file__).resolve().parents[1] / "scripts" / "range-operator.py"
@@ -12,225 +13,151 @@ operator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(operator)
 
 EMAIL = "operator@example.invalid"
-DISPLAY_NAME = "Range Operator"
 PASSWORD = "operator-test-password"
 USER = "42383b1c-50c0-47e8-9899-1662c30cefd5"
 FACTOR = "61031994-1b62-4f43-87c0-3676f851fcc7"
 CHALLENGE = "e436d09b-09ca-4fed-8a5f-26b4445784f7"
-CODE = "107502"
-TOTP_SECRET = "AAABBBCCCDDDEEEEAAABBBCCCDDDEEEE"
-SESSION = "test-password-session"
-MFA_SESSION = "test-mfa-session"
+KEY = "AAABBBCCCDDDEEEEAAABBBCCCDDDEEEE"
+VERIFIED = {"id": FACTOR, "factor_type": "totp", "status": "verified"}
+EXISTS = (422, {"error_code": "email_exists"})
+CREATE = "POST /auth/v1/admin/users"
+LOGIN = "POST /auth/v1/token?grant_type=password"
+ENROLL = "POST /auth/v1/factors"
+VERIFY = f"{ENROLL}/{FACTOR}/verify"
+LOGOUT = "POST /auth/v1/logout?scope=local"
 
 
-class OperatorProvisioningTests(unittest.TestCase):
+class OperatorSetupTests(unittest.TestCase):
     def setUp(self):
-        self.auth = Mock(spec=operator.Auth)
+        self.register = Mock()
         self.stdout = self.enterContext(redirect_stdout(StringIO()))
         self.stderr = self.enterContext(redirect_stderr(StringIO()))
-        self.prompt = self.enterContext(
-            patch.object(operator, "getpass", return_value=CODE)
-        )
+        self.connect = self.enterContext(patch.object(operator, "HTTPConnection"))
+        self.connect.return_value.request.side_effect = self.reply
+        self.requests = {}
         self.user = {
             "id": USER,
             "email": EMAIL,
             "email_confirmed_at": "2026-12-21T00:00:00Z",
             "app_metadata": {"ainigma_range_operator": "range"},
-            "factors": [],
+        }
+        verified = self.user | {"factors": [VERIFIED]}
+        self.totp = {"secret": KEY}
+        self.replies = {
+            CREATE: (200, {"id": USER}),
+            LOGIN: (200, {"access_token": "password", "user": self.user}),
+            ENROLL: (200, {"id": FACTOR, "totp": self.totp}),
+            f"{ENROLL}/{FACTOR}/challenge": (200, {"id": CHALLENGE}),
+            VERIFY: (200, {"access_token": "mfa", "user": verified}),
+            LOGOUT: (204, None),
         }
 
-    def session(self):
-        return {"access_token": SESSION, "user": self.user}
+    def reply(self, method, url, body, headers):
+        self.assertEqual(self.connect.call_args.args[0], "127.0.0.1:881")
+        self.assertGreater(self.connect.call_args.kwargs["timeout"], 0)
+        route = f"{method} {url}"
+        self.assertEqual(headers["apikey"], "private" if route == CREATE else "public")
+        self.assertNotIn(route, self.requests)
+        self.requests[route] = json.loads(body), headers.get("Authorization")
+        status, data = self.replies[route]
+        response = BytesIO(json.dumps(data).encode() if data is not None else b"")
+        response.status = status
+        self.connect.return_value.getresponse.return_value = response
 
-    def paths(self):
-        return [request.args[0] for request in self.auth.post.call_args_list]
+    def setup_operator(self, name="Range Operator"):
+        auth = operator.auth_client("127.0.0.1:881", "public", "private")
+        with (
+            patch("builtins.input", side_effect=[name, EMAIL]),
+            patch.object(
+                operator, "getpass", side_effect=[PASSWORD, PASSWORD, "107502"]
+            ),
+        ):
+            operator.setup(auth, "range", self.register)
+        self.register.assert_called_once_with(UUID(USER), name)
 
-    def verified_session(self):
-        verified_user = self.user | {
-            "factors": [{"id": FACTOR, "factor_type": "totp", "status": "verified"}]
+    def assert_rejected(self, reason, token="password"):
+        with self.assertRaisesRegex(SystemExit, reason):
+            self.setup_operator()
+        self.register.assert_not_called()
+        self.assertEqual(self.requests[LOGOUT], ({}, f"Bearer {token}"))
+
+    def test_new_operator_accepts_inline_qr_and_registers_auth_assigned_id(self):
+        self.totp["qr_code"] = "x" * 400_000
+        self.setup_operator()
+        expected = {
+            "email": EMAIL,
+            "password": PASSWORD,
+            "email_confirm": True,
+            "app_metadata": {"ainigma_range_operator": "range"},
         }
-        return {"access_token": MFA_SESSION, "user": verified_user}
+        self.assertIn(VERIFY, self.requests)
+        self.assertEqual(self.requests[CREATE], (expected, None))
+        self.assertEqual(self.requests[LOGOUT], ({}, "Bearer mfa"))
+        self.assertIn(KEY, self.stderr.getvalue())
+        self.assertNotIn(KEY, self.stdout.getvalue())
 
-    def test_new_operator_registers_the_auth_assigned_uuid_and_display_name(self):
-        self.auth.post.side_effect = [
-            {"id": USER},
-            self.session(),
-            {"id": FACTOR, "totp": {"secret": TOTP_SECRET}},
-            {"id": CHALLENGE},
-            self.verified_session(),
-            {},
-        ]
+    def test_other_create_errors_do_not_resume_setup(self):
+        self.replies[CREATE] = (422, {"error_code": "weak_password"})
+        with self.assertRaisesRegex(SystemExit, "HTTP 422"):
+            self.setup_operator()
+        self.assertEqual(list(self.requests), [CREATE])
+        self.register.assert_not_called()
 
-        self.enterContext(patch("builtins.input", side_effect=[DISPLAY_NAME, EMAIL]))
-        self.prompt.side_effect = [PASSWORD, PASSWORD, CODE]
-        register = Mock()
-        operator.setup(self.auth, "range", register)
-
-        register.assert_called_once_with(UUID(USER), DISPLAY_NAME)
-        self.assertEqual(
-            self.paths(),
-            [
-                "/admin/users",
-                "/token?grant_type=password",
-                "/factors",
-                f"/factors/{FACTOR}/challenge",
-                f"/factors/{FACTOR}/verify",
-                "/logout?scope=local",
-            ],
-        )
-        create = self.auth.post.call_args_list[0].args[1]
-        self.assertNotIn("id", create)
-        self.assertIs(create["email_confirm"], True)
-        self.assertEqual(create["app_metadata"], {"ainigma_range_operator": "range"})
-        self.assertEqual(self.prompt.call_count, 3)
-        self.assertNotIn(TOTP_SECRET, self.stdout.getvalue())
-
-    def test_existing_unmarked_user_cannot_enter_mfa(self):
+    def test_existing_account_requires_an_admin_set_operator_marker(self):
+        self.replies[CREATE] = EXISTS
         self.user["user_metadata"] = self.user.pop("app_metadata")
-        self.auth.post.side_effect = [
-            operator.AuthError(422, "email_exists"),
-            self.session(),
-            {},
-        ]
+        self.assert_rejected("unrelated or unconfirmed")
+        self.assertEqual(self.requests.keys(), {CREATE, LOGIN, LOGOUT})
 
-        with self.assertRaises(SystemExit):
-            operator.provision(self.auth, EMAIL, PASSWORD, "range")
-
+    def test_retry_uses_the_existing_verified_factor(self):
+        self.replies[CREATE] = EXISTS
+        self.user["factors"] = [VERIFIED]
+        self.setup_operator()
         self.assertEqual(
-            self.paths()[:2], ["/admin/users", "/token?grant_type=password"]
+            self.requests[VERIFY],
+            ({"challenge_id": CHALLENGE, "code": "107502"}, "Bearer password"),
         )
-        self.assertEqual(self.paths()[2:], ["/logout?scope=local"])
-        self.prompt.assert_not_called()
-
-    def test_retry_challenges_existing_verified_totp_without_enrolling_again(self):
-        self.user["factors"] = self.verified_session()["user"]["factors"]
-        self.auth.post.side_effect = [
-            operator.AuthError(422, "email_exists"),
-            self.session(),
-            {"id": CHALLENGE},
-            self.verified_session(),
-            {},
-        ]
-
-        self.assertEqual(
-            operator.provision(self.auth, EMAIL, PASSWORD, "range"), UUID(USER)
-        )
-
-        self.assertEqual(
-            self.paths(),
-            [
-                "/admin/users",
-                "/token?grant_type=password",
-                f"/factors/{FACTOR}/challenge",
-                f"/factors/{FACTOR}/verify",
-                "/logout?scope=local",
-            ],
-        )
-        verify = self.auth.post.call_args_list[3]
-        self.assertEqual(verify.args[1], {"challenge_id": CHALLENGE, "code": CODE})
-        self.assertNotIn(TOTP_SECRET, self.stderr.getvalue())
-        self.auth.request.assert_not_called()
+        self.assertNotIn(ENROLL, self.requests)
+        self.assertNotIn(KEY, self.stderr.getvalue())
 
     def test_interrupted_setup_replaces_only_its_unverified_factor(self):
+        self.replies[CREATE] = EXISTS
+        pending = "37736b59-852c-4921-a777-5f5aa5206d6c"
+        delete = f"DELETE /auth/v1/factors/{pending}"
+        self.replies[delete] = (200, {})
         incomplete = {
-            "id": FACTOR,
+            "id": pending,
             "status": "unverified",
             "factor_type": "totp",
             "friendly_name": operator.FACTOR_NAME,
         }
-        self.user["factors"] = [
-            incomplete,
-            incomplete | {"id": USER, "friendly_name": "Other device"},
-        ]
-        self.auth.post.side_effect = [
-            operator.AuthError(422, "email_exists"),
-            self.session(),
-            {"id": FACTOR, "totp": {"secret": TOTP_SECRET}},
-            {"id": CHALLENGE},
-            self.verified_session(),
-            {},
-        ]
-        self.assertEqual(
-            operator.provision(self.auth, EMAIL, PASSWORD, "range"), UUID(USER)
-        )
-        self.auth.request.assert_called_once_with(
-            "DELETE", f"/factors/{FACTOR}", {}, SESSION
-        )
+        other = incomplete | {"id": USER, "friendly_name": "Other device"}
+        self.user["factors"] = [incomplete, other]
+        self.setup_operator()
+        self.assertEqual(self.requests[delete], ({}, "Bearer password"))
+        self.assertIn(ENROLL, self.requests)
 
-    def test_failed_mfa_blocks_registration(self):
-        self.auth.post.side_effect = [
-            {"id": USER},
-            self.session(),
-            {"id": FACTOR, "totp": {"secret": TOTP_SECRET}},
-            {"id": CHALLENGE},
-            operator.AuthError(422, "mfa_verification_failed"),
-            {},
-        ]
-        self.enterContext(patch("builtins.input", side_effect=[DISPLAY_NAME, EMAIL]))
-        self.prompt.side_effect = [PASSWORD, PASSWORD, CODE]
-        register = Mock()
+    def test_failed_mfa_hides_response_and_blocks_registration(self):
+        self.replies[VERIFY] = (422, {"msg": KEY})
+        self.assert_rejected(r"^Supabase Auth request failed \(HTTP 422\)$")
 
-        with self.assertRaises(operator.AuthError):
-            operator.setup(self.auth, "range", register)
+    def test_failed_logout_blocks_registration(self):
+        self.replies[LOGOUT] = (401, {})
+        self.assert_rejected("HTTP 401", token="mfa")
 
-        self.assertIn(f"/factors/{FACTOR}/verify", self.paths())
-        register.assert_not_called()
+    def test_oversized_enrollment_response_is_rejected(self):
+        self.totp["qr_code"] = "x" * operator.MAX_RESPONSE
+        self.assert_rejected("Oversized Auth response")
 
     def test_invalid_display_name_stops_before_auth(self):
-        register = Mock()
         for invalid in ("   ", "a" * 101, "operator\x1b[0m"):
-            with self.subTest(display_name=invalid), patch(
-                "builtins.input", return_value=invalid
+            with (
+                self.subTest(name=invalid),
+                self.assertRaisesRegex(SystemExit, "Display name"),
             ):
-                with self.assertRaisesRegex(SystemExit, "Display name"):
-                    operator.setup(self.auth, "range", register)
-        self.auth.post.assert_not_called()
-        register.assert_not_called()
-
-
-class AuthRequestTests(unittest.TestCase):
-    def test_enrollment_accepts_inline_qr_image_but_bounds_response_size(self):
-        client = self.enterContext(patch.object(operator, "HTTPConnection"))
-        response = client.return_value.getresponse.return_value
-        response.status = 200
-        response.read.return_value = b'{"qr_code":"' + b"x" * 400_000 + b'"}'
-        auth = operator.Auth("127.0.0.1:881", "public", "private")
-        self.assertEqual(len(auth.post("/factors", {}, SESSION)["qr_code"]), 400_000)
-        response.read.return_value = b"x" * (operator.MAX_RESPONSE + 1)
-        with self.assertRaises(SystemExit):
-            auth.post("/factors", {}, SESSION)
-
-    def test_only_admin_creation_uses_privileged_key_and_errors_hide_response(self):
-        secret_key = "sb_secret_test"
-        public_key = "sb_publishable_test"
-        gateway = "127.0.0.1:881"
-        client = self.enterContext(patch.object(operator, "HTTPConnection"))
-        request = client.return_value.request
-        client.return_value.getresponse.side_effect = [
-            Mock(status=200, **{"read.return_value": b"{}"}),
-            Mock(status=401, **{"read.return_value": b'{"msg":"sb_secret_test"}'}),
-        ]
-        auth = operator.Auth(gateway, public_key, secret_key)
-
-        auth.post("/admin/users", {})
-        with self.assertRaises(operator.AuthError) as failure:
-            auth.post(f"/factors/{FACTOR}/verify", {}, SESSION)
-
-        self.assertEqual(client.call_args_list, [call(gateway, timeout=10)] * 2)
-        self.assertEqual(
-            [entry.args[:2] for entry in request.call_args_list],
-            [
-                ("POST", "/auth/v1/admin/users"),
-                ("POST", f"/auth/v1/factors/{FACTOR}/verify"),
-            ],
-        )
-        admin_headers, user_headers = [
-            entry.args[3] for entry in request.call_args_list
-        ]
-        self.assertEqual(admin_headers["apikey"], secret_key)
-        self.assertEqual(user_headers["apikey"], public_key)
-        self.assertEqual(user_headers["Authorization"], f"Bearer {SESSION}")
-        self.assertNotIn(secret_key, str(failure.exception))
+                self.setup_operator(name=invalid)
+        self.connect.assert_not_called()
+        self.register.assert_not_called()
 
 
 if __name__ == "__main__":

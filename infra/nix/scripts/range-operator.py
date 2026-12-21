@@ -15,48 +15,38 @@ from uuid import UUID
 
 # GoTrue returns a QR code as an inline SVG even when using the setup key.
 MAX_RESPONSE = 2 * 1024 * 1024
+CREATE_USER = "/admin/users"
 FACTOR_NAME = "Ainigma Range"
 
 
-class AuthError(Exception):
-    def __init__(self, status, code):
-        super().__init__(f"Supabase Auth request failed (HTTP {status})")
-        self.status = status
-        self.code = code
-
-
-class Auth:
-    def __init__(self, gateway, publishable, secret):
-        self.gateway = gateway
-        self.publishable = publishable
-        self.secret = secret
-
-    def post(self, path, body, token=None):
-        return self.request("POST", path, body, token)
-
-    def request(self, method, path, body, token):
+def auth_client(gateway, publishable, secret):
+    def request(path, body, token=None, *, method="POST"):
         # Connect directly to the pinned loopback gateway. Never follow redirects
         # or use a proxy. Only the admin create request gets a privileged key.
+        create = method == "POST" and path == CREATE_USER
         headers = {
-            "apikey": self.secret if path == "/admin/users" else self.publishable,
+            "apikey": secret if create else publishable,
             "Content-Type": "application/json",
         }
         if token is not None:
             headers["Authorization"] = "Bearer " + token
-        with closing(HTTPConnection(self.gateway, timeout=10)) as client:
+        with closing(HTTPConnection(gateway, timeout=10)) as client:
             client.request(method, "/auth/v1" + path, json.dumps(body), headers)
             response = client.getresponse()
             raw = response.read(MAX_RESPONSE + 1)
-            if len(raw) > MAX_RESPONSE:
-                sys.exit("Oversized Auth response")
-            data = json.loads(raw) if raw else {}
-            if not isinstance(data, dict):
-                sys.exit("Invalid Auth response")
-            if not 200 <= response.status < 300:
-                raise AuthError(
-                    response.status, data.get("error_code", data.get("code"))
-                )
+        if len(raw) > MAX_RESPONSE:
+            sys.exit("Oversized Auth response")
+        data = json.loads(raw) if raw else {}
+        if not isinstance(data, dict):
+            sys.exit("Invalid Auth response")
+        if 200 <= response.status < 300:
             return data
+        code = data.get("error_code", data.get("code"))
+        if create and response.status == 422 and code == "email_exists":
+            return None
+        sys.exit(f"Supabase Auth request failed (HTTP {response.status})")
+
+    return request
 
 
 def verified_totp(user):
@@ -80,8 +70,8 @@ def challenge_input(auth, user, token):
             and pending["factor_type"] == "totp"
             and pending.get("friendly_name") == FACTOR_NAME
         ):
-            auth.request("DELETE", f"/factors/{UUID(pending['id'])}", {}, token)
-    enrolled = auth.post(
+            auth(f"/factors/{UUID(pending['id'])}", {}, token, method="DELETE")
+    enrolled = auth(
         "/factors", {"factor_type": "totp", "friendly_name": FACTOR_NAME}, token
     )
     factor = UUID(enrolled["id"])
@@ -91,9 +81,7 @@ def challenge_input(auth, user, token):
     # Keep the setup key off normal terminal scrollback.
     try:
         print(
-            "\033[?1049h\033[HAdd this time-based key to your authenticator.",
-            key,
-            sep="\n",
+            f"\033[?1049h\033[HAdd this time-based key to your authenticator.\n{key}",
             file=sys.stderr,
             flush=True,
         )
@@ -109,16 +97,11 @@ def provision(auth, email, password, track):
         "email_confirm": True,
         "app_metadata": {"ainigma_range_operator": track},
     }
-    try:
-        expected = UUID(auth.post("/admin/users", create)["id"])
-    except AuthError as error:
-        if error.status != 422 or error.code != "email_exists":
-            raise
-        # Recover an interrupted enrollment only after authenticating the
-        # original account. Only an administrator can set app_metadata.
-        expected = None
-
-    session = auth.post("/token?grant_type=password", credentials)
+    # An existing email can resume setup only after password authentication
+    # and verification of the administrator-set app_metadata below.
+    created = auth(CREATE_USER, create)
+    expected = UUID(created["id"]) if created is not None else None
+    session = auth("/token?grant_type=password", credentials)
     token = session["access_token"]
     try:
         user = session["user"]
@@ -135,8 +118,8 @@ def provision(auth, email, password, track):
         if not re.fullmatch(r"[0-9]{6}", code):
             sys.exit("Expected a six-digit code")
         path = f"/factors/{factor}"
-        challenge = UUID(auth.post(path + "/challenge", {}, token)["id"])
-        grant = auth.post(
+        challenge = UUID(auth(path + "/challenge", {}, token)["id"])
+        grant = auth(
             path + "/verify", {"challenge_id": str(challenge), "code": code}, token
         )
         token = grant["access_token"]
@@ -147,7 +130,7 @@ def provision(auth, email, password, track):
             sys.exit("Auth did not verify the expected account and factor")
         return user_id
     finally:
-        auth.post("/logout?scope=local", {}, token)
+        auth("/logout?scope=local", {}, token)
 
 
 def setup(auth, track, register):
@@ -155,7 +138,9 @@ def setup(auth, track, register):
     if not 1 <= len(display_name) <= 100 or any(
         category(character) == "Cc" for character in display_name
     ):
-        sys.exit("Display name must contain 1–100 characters without control characters")
+        sys.exit(
+            "Display name must contain 1–100 characters without control characters"
+        )
     email = input("Email: ").strip().lower()
     if len(email.encode()) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
         sys.exit("Invalid email address")
@@ -180,7 +165,7 @@ def main():
     credentials = runpy.run_path(os.environ["RANGE_CREDENTIALS"])
     lines = Path(os.environ["SUPABASE_ENV"]).read_text().splitlines()
     setting = credentials["setting"]
-    auth = Auth(
+    auth = auth_client(
         os.environ["RANGE_AUTH_GATEWAY"],
         setting(lines, "SUPABASE_PUBLISHABLE_KEY", credentials["PUBLISHABLE"]),
         setting(lines, "SUPABASE_SECRET_KEY", r"sb_secret_[A-Za-z0-9_-]+"),
@@ -210,8 +195,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except AuthError as error:
-        sys.exit(str(error))
     except (EOFError, KeyboardInterrupt, GetPassWarning):
         sys.exit("Operator setup cancelled")
     except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError):

@@ -9,8 +9,17 @@ import subprocess
 import time
 from pathlib import Path
 
-from range_migrate import automatic, migrate, reconcile
-from range_release import STATE, STORE, approved, evaluate, fetch, release, run
+import range_migrate
+from range_release import (
+    PLATFORM_JOBS,
+    STATE,
+    STORE,
+    approved,
+    evaluate,
+    fetch,
+    release,
+    run,
+)
 
 PROFILE = Path("/nix/var/nix/profiles/system")
 LIVE = Path("/run/current-system")
@@ -55,7 +64,6 @@ def pin(name, target):
 
 def probe(kind):
     host = os.environ["RANGE_PROBE_HOST"]
-    command = [os.environ["RANGE_PROBE"]]
     if host:
         command = [
             "ssh",
@@ -72,6 +80,8 @@ def probe(kind):
             Path(os.environ["CREDENTIALS_DIRECTORY"]) / "probe",
             f"ainigma-probe@{host}",
         ]
+    else:
+        command = [os.environ["RANGE_PROBE"]]
     result = run(*command, input=kind + "\n")
     if result not in ("yes", "no"):
         raise ValueError("Invalid database probe response")
@@ -93,12 +103,9 @@ def check_http():
         "--noproxy",
         "*",
         "-sS",
-        "-m",
-        "5",
-        "-o",
-        "/dev/null",
-        "-w",
-        "%{http_code}",
+        "-m5",
+        "-o/dev/null",
+        "-w%{http_code}",
     )
     local = (*curl, "--resolve", f"{host}:443:127.0.0.1")
     return (
@@ -128,35 +135,39 @@ def workers_ready(workers=WORKERS):
     return len(starts) == len(workers) and all(0 < start < cutoff for start in starts)
 
 
-def healthy():
+def check_health():
     units = ["ainigma-range-credentials", "ainigma-range-api", "caddy", *WORKERS]
     if not os.environ["RANGE_PROBE_HOST"]:
         units.append("supabase")
-    try:
-        for unit in units:
-            run("systemctl", "is-active", "--quiet", unit)
-        # Match the API's readiness rule. A running process alone does not
-        # mean the console can schedule an evaluation.
-        marker = Path(os.environ["RANGE_ACP_READY_FILE"])
-        return (
-            workers_ready()
-            and marker.is_absolute()
-            and stat.S_ISREG(marker.lstat().st_mode)
-            and check_http()
-            and probe("health")
-        )
-    except (subprocess.SubprocessError, OSError, ValueError) as error:
-        print(f"Health probe failed ({type(error).__name__})")
-        return False
+    for unit in units:
+        run("systemctl", "is-active", "--quiet", unit)
+    marker = Path(os.environ["RANGE_ACP_READY_FILE"])
+    return (
+        workers_ready()
+        and marker.is_absolute()
+        and stat.S_ISREG(marker.lstat().st_mode)
+        and check_http()
+        and probe("health")
+    )
 
 
-def wait_for(check, seconds):
+def wait_for(check, seconds, *, retry=(OSError, subprocess.SubprocessError)):
     deadline = time.monotonic() + seconds
-    while not check():
+    while True:
+        try:
+            if check():
+                return True
+        except retry as error:
+            print(f"Readiness check failed ({type(error).__name__})")
         if time.monotonic() >= deadline:
             return False
         time.sleep(5)
-    return True
+
+
+def healthy(seconds=0):
+    return wait_for(
+        check_health, seconds, retry=(OSError, subprocess.SubprocessError, ValueError)
+    )
 
 
 def current():
@@ -194,31 +205,28 @@ def reopen():
 
 def recover():
     plan = json.loads(MARKER.read_text())
-    if plan["phase"] == "challenges":
-        print("Waiting for the challenge updater to recover its checkout")
+    phase = plan["phase"]
+    if phase == "challenges":
         return
     previous = plan["previous"]
-    if plan["phase"] == "switching":
-        # A crash may have left a partial test switch, boot update or rollback.
-        switch(previous, "switch")
-        # If a dependency is down, retry the health check without repeatedly
-        # rewriting the system profile and bootloader.
-        mark(plan, phase="restored")
-    if plan["phase"] == "migrating":
-        # A killed CLI may already have committed. Verify the ledger and
-        # restore Vault policy, never replay a failed migration on recovery.
-        if current() != previous or not automatic(previous, plan["system"]):
+    if phase == "draining":
+        run("systemctl", "stop", BUILD, timeout=120)
+    elif phase == "migrating":
+        upgrade = range_migrate.reviewed_upgrade(previous, plan["system"])
+        if current() != previous or upgrade is None:
             raise RuntimeError("Cannot reconcile database with the active generation")
-        reconcile(previous, plan["system"])
+        range_migrate.apply(upgrade, begin=None)
         record(plan, "database-review")
-    elif plan["phase"] == "restored":
+    elif phase in ("switching", "restored"):
+        if phase == "switching":
+            # Persist the rollback before waiting so a retry only rechecks health.
+            switch(previous, "switch")
+            mark(plan, phase="restored")
         # Restoring the system profile cannot undo committed SQL.
         record(plan, "database-review" if plan.get("migrated") else "rolled-back")
-    elif plan["phase"] == "draining":
-        run("systemctl", "stop", BUILD, timeout=120)
     else:
         raise ValueError("Unknown maintenance phase")
-    if current() != previous or not wait_for(healthy, 120):
+    if current() != previous or not healthy(120):
         raise RuntimeError("Previous generation unhealthy, admission remains closed")
     reopen()
 
@@ -237,55 +245,44 @@ def build(drvs):
     run("nix-store", "--check-validity", *(out for _, out in drvs.values()))
 
 
-def deploy(plan, drvs):
-    system = plan["system"]
-    previous = plan["previous"]
-    mark(plan, phase="draining")
-    try:
-        if not wait_for(lambda: probe("idle"), 300):
-            print("Work still active, deferring update")
-            return
-        try:
-            build(drvs)
-        except subprocess.SubprocessError:
-            record(plan, "build-failed")
-            raise
-        changed = database_version(system) != plan["database"]
-        if changed and not automatic(previous, system):
-            record(plan, "database-review")
-            return
-        required = ("build", "range-db", "promote") if changed else ("build", "promote")
+def verify_release(plan, jobs):
+    if (
+        current() != plan["previous"]
+        or release() != plan["sha"]
+        or not approved(plan["sha"], required=jobs)
+        or not probe("idle")
+    ):
+        raise RuntimeError("Release, active generation or idle status changed")
 
-        def verify_release():
-            if (
-                current() != previous
-                or release() != plan["sha"]
-                or not approved(plan["sha"], required=required)
-                or not probe("idle")
+
+def activate(plan):
+    previous, system = plan["previous"], plan["system"]
+    upgrade = None
+    if database_version(system) != plan["database"]:
+        upgrade = range_migrate.reviewed_upgrade(previous, system)
+        if upgrade is None:
+            return record(plan, "database-review")
+
+    jobs = (*PLATFORM_JOBS, "range-db") if upgrade else PLATFORM_JOBS
+    verify_release(plan, jobs)
+    if system != previous:
+        pin("range-previous", previous)
+        if upgrade:
+            if not range_migrate.apply(
+                upgrade, begin=lambda: mark(plan, phase="migrating")
             ):
-                raise RuntimeError("Release, active generation or idle status changed")
-
-        verify_release()
-        if system != previous:
-            pin("range-previous", previous)
-            if changed:
-                if not migrate(previous, system, lambda: mark(plan, phase="migrating")):
-                    record(plan, "database-review")
-                    return
-                verify_release()
-            mark(plan, phase="switching", migrated=changed)
-            switch(system, "test")
-            if not wait_for(healthy, 120):
-                raise RuntimeError("Candidate failed health checks")
-            switch(system, "boot")
-        if current() != system or not healthy():
-            raise RuntimeError("Active generation failed verification")
-        pin("range-inputs", plan["inputs"])
-        record(plan, "deployed")
-        reopen()
-    finally:
-        if MARKER.exists() and plan["phase"] != "migrating":
-            recover()
+                return record(plan, "database-review")
+            verify_release(plan, jobs)
+        mark(plan, phase="switching", migrated=upgrade is not None)
+        switch(system, "test")
+        if not healthy(120):
+            raise RuntimeError("Candidate failed health checks")
+        switch(system, "boot")
+    if current() != system or not healthy():
+        raise RuntimeError("Active generation failed verification")
+    pin("range-inputs", plan["inputs"])
+    record(plan, "deployed")
+    reopen()
 
 
 def already_handled(sha, previous):
@@ -342,7 +339,23 @@ def main():
     ).resolve() == Path(plan["inputs"]):
         record(plan, "deployed")
         return
-    deploy(plan, drvs)
+
+    mark(plan, phase="draining")
+    try:
+        # A failed idle probe must abort the update, not authorize a build.
+        if not wait_for(lambda: probe("idle"), 300, retry=()):
+            print("Work still active, deferring update")
+            return
+        try:
+            build(drvs)
+        except subprocess.SubprocessError:
+            record(plan, "build-failed")
+            raise
+        activate(plan)
+    finally:
+        # A migration may have committed. Leave its marker for the next run.
+        if MARKER.exists() and plan["phase"] != "migrating":
+            recover()
 
 
 if __name__ == "__main__":

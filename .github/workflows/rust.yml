@@ -28,8 +28,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test range deployment scripts
-        run: python3 -m unittest discover -s infra/nix/tests -p 'test_*.py'
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
@@ -63,12 +61,10 @@ jobs:
       - name: Verify the VPS dependency bundle before saving a new cache
         if: steps.store.outputs.hit-primary-key != 'true'
         run: nix build --no-link --print-build-logs .#range-build-inputs
-      - name: Check release builds, database isolation and admission
-        run: |
-          nix eval .#range-build-inputs.drvPath
-          nix shell --inputs-from . nixpkgs#bash -c bash infra/nix/tests/range-build.sh
-          nix shell --inputs-from . nixpkgs#postgresql_17 -c bash infra/nix/tests/range-probes.sh
-          nix build --no-link --print-build-logs .#range-probe .#checks.x86_64-linux.{range-hosts,range-credentials}
+      - name: Test Range releases and deployment
+        run: python3 -m unittest discover -s infra/nix/tests -p 'test_*.py'
+      - name: Check Range hosts and credentials
+        run: nix build --no-link --print-build-logs .#range-probe .#checks.x86_64-linux.{range-hosts,range-credentials}
       - name: Verify Rust toolchain pin
         run: nix build --no-link --print-build-logs .#checks.x86_64-linux.rust-toolchain
       - name: Format

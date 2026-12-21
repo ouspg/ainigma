@@ -30,6 +30,7 @@ jobs:
         id: cache
         run: echo "prefix=nix-v3-${{ runner.arch }}-${{ hashFiles('flake.lock', 'Cargo.*', 'crates/*/Cargo.toml', 'infra/nix/lib/rust-workspace.nix') }}-" >> "$GITHUB_OUTPUT"
       - name: Restore Nix outputs and retain successful branch builds
+        id: store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           # GitHub archives are immutable. Reuse the last matching dependencies
@@ -47,8 +48,12 @@ jobs:
           gc-max-store-size: 1G
       - name: Prepare shared package dependencies
         run: nix build --out-link "$RUNNER_TEMP/ci-inputs" --print-build-logs .#range-ci-inputs
+      - name: Verify the VPS dependency bundle before saving a new cache
+        if: steps.store.outputs.hit-primary-key != 'true'
+        run: nix build --no-link --print-build-logs .#range-build-inputs
       - name: Check release builds, database isolation and admission
         run: |
+          nix eval .#range-build-inputs.drvPath
           nix shell --inputs-from . nixpkgs#bash -c bash infra/nix/tests/range-build.sh
           nix shell --inputs-from . nixpkgs#postgresql_17 -c bash infra/nix/tests/range-probes.sh
           nix build --no-link --print-build-logs .#range-probe .#checks.x86_64-linux.{range-hosts,range-credentials}

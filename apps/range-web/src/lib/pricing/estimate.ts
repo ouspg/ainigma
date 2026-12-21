@@ -26,6 +26,7 @@ export type TokenPrice =
   | { kind: "unavailable"; reason: string }
   | {
       kind: "estimated";
+      partialReason?: string;
       revision: string;
       source: Omit<RateSource, "models">;
       lines: readonly Line[];
@@ -45,10 +46,10 @@ function perToken(rate: string): bigint {
 export function estimateTokenPrice(
   card: RateCard,
   usage: Measurement,
-  scope: "live" | "final" = "final",
+  scope: "live" | "interrupted" | "final" = "final",
 ): TokenPrice {
-  const live = scope === "live" && usage.coverage === "incomplete";
-  if (!live && usage.coverage !== "final_direct" && usage.coverage !== "settled_proxy")
+  const snapshot = scope !== "final" && usage.coverage === "incomplete";
+  if (!snapshot && usage.coverage !== "final_direct" && usage.coverage !== "settled_proxy")
     return unavailable("A complete, settled usage report is required.");
   const sources = card.sources.filter(
     (item) => item.provider === usage.provider && item.tariff === usage.tariff,
@@ -74,7 +75,7 @@ export function estimateTokenPrice(
     cache_write_tokens: writes,
     reasoning_tokens: reasoning,
   } = usage;
-  if (!live && (input === null || output === null))
+  if (!snapshot && (input === null || output === null))
     return unavailable("Input or output tokens are missing.");
   if (
     [input, output, reads, writes, reasoning].some(
@@ -88,27 +89,44 @@ export function estimateTokenPrice(
   const remainder = input === null ? null : input - (reads ?? 0) - (writes ?? 0);
   const sameAsInput = (rate: string | null) =>
     rate !== null && perToken(rates.input) === perToken(rate);
+  const gaps: string[] = [];
   if (remainder && reads === null && !sameAsInput(rates.cacheRead))
-    return unavailable("Cache read tokens are missing.");
+    gaps.push("Cache read tokens are missing.");
   if (remainder && writes === null && !sameAsInput(rates.cacheWrite))
-    return unavailable("Cache write tokens are missing.");
+    gaps.push("Cache write tokens are missing.");
+  // An unknown split makes only the remaining input ambiguous, not measured subsets.
+  const pricedInput = gaps.length ? null : remainder;
 
   const lines: Line[] = [];
-  // Live snapshots can report subsets first. Once the total arrives, it
+  // Snapshots can report subsets first. Once the total arrives, it
   // includes those tokens; never add reasoning to output or caches to input.
   for (const [category, tokens, rate] of [
-    [reads === null || writes === null ? "Other input" : "Ordinary input", remainder, rates.input],
+    [
+      reads === null || writes === null ? "Other input" : "Ordinary input",
+      pricedInput,
+      rates.input,
+    ],
     ["Cache read", reads, rates.cacheRead],
     ["Cache write", writes, rates.cacheWrite],
     [output === null ? "Reasoning" : "Output", output ?? reasoning, rates.output],
   ] as const) {
     if (tokens === null) continue;
-    if (rate === null && tokens > 0) return unavailable(category + " rate is missing.");
+    if (rate === null && tokens > 0) {
+      gaps.push(category + " rate is missing.");
+      continue;
+    }
     const picoUsd = rate === null ? 0n : BigInt(tokens) * perToken(rate);
     lines.push({ category, tokens, rate, picoUsd });
   }
+  const partial = snapshot && scope === "interrupted";
+  if (gaps.length && (!partial || !lines.some((line) => line.tokens > 0)))
+    return unavailable(gaps.join(" "));
+  if (partial && !lines.length)
+    return unavailable("No token counts were reported before the run stopped.");
+  if (partial) gaps.push("Only priced tokens reported before the run stopped are included.");
   return {
     kind: "estimated",
+    ...(partial ? { partialReason: gaps.join(" ") } : {}),
     revision: card.revision,
     source: provenance,
     lines,

@@ -128,18 +128,20 @@ export function evaluationTrialCounts(trials: readonly Evaluation["trials"][numb
   const running = byStatus.get("running")?.length ?? 0;
   const queued = byStatus.get("queued")?.length ?? 0;
   const deleted = trials.filter((trial) => trial.deleted).length;
+  const cancelled =
+    byStatus.get("cancelled")?.filter((trial) => trial.run_id && !trial.deleted).length ?? 0;
+  const expired = byStatus.get("expired")?.length ?? 0;
   const finished = trials.filter(
     (trial) => trial.deleted || (trial.run_id && trial.status !== "running"),
   ).length;
   const total = trials.length;
   const cancelledBeforeStart = total - finished - running - queued;
-  return { running, queued, deleted, finished, total, cancelledBeforeStart };
+  return { running, queued, cancelled, expired, deleted, finished, total, cancelledBeforeStart };
 }
 
 export function evaluationProgress(data: Evaluation) {
-  const { running, queued, deleted, finished, total, cancelledBeforeStart } = evaluationTrialCounts(
-    data.trials,
-  );
+  const { running, queued, cancelled, expired, deleted, finished, total, cancelledBeforeStart } =
+    evaluationTrialCounts(data.trials);
   const label = document.createElement("strong");
   label.textContent = `${count(finished)} of ${count(total)} trials finished`;
   const title = document.createElement("div");
@@ -152,6 +154,8 @@ export function evaluationProgress(data: Evaluation) {
     `Estimated API cost · ${totalTrialCost(data.trials)}`,
     ...(running ? [`${count(running)} running`] : []),
     ...(queued ? [`${count(queued)} queued`] : []),
+    ...(cancelled ? [`${count(cancelled)} cancelled after starting`] : []),
+    ...(expired ? [`${count(expired)} expired`] : []),
     ...(deleted ? [`${count(deleted)} with deleted runs`] : []),
     ...(cancelledBeforeStart ? [`${count(cancelledBeforeStart)} cancelled before start`] : []),
   ].join(" · ");
@@ -171,6 +175,24 @@ export function evaluationRecord(data: Evaluation, owned: boolean) {
     ?.append(routeLink(`#standings/${data.release_id}`, data.release_id));
   if (agentId) record[1]?.querySelector("dd")?.append(routeLink(`#agents/${agentId}`, agentId));
   return record;
+}
+
+type Trial = Evaluation["trials"][number];
+
+export function trialStatusLabel(
+  trial: Pick<Trial, "status" | "points" | "max_points" | "deleted">,
+) {
+  if (trial.deleted) return "Deleted";
+  if (trial.status !== "completed" || trial.points === null) return statuses[trial.status];
+  if (trial.points === 0) return "Unsolved";
+  return trial.points === trial.max_points ? "Solved" : "Partially solved";
+}
+
+function outcomeSummary(trials: readonly Trial[]) {
+  const groups = Map.groupBy(trials, trialStatusLabel);
+  return Array.from(groups, ([label, group]) =>
+    groups.size === 1 ? label : `${count(group.length)} ${label.toLowerCase()}`,
+  ).join(" · ");
 }
 
 export function evaluationGroups(data: Evaluation) {
@@ -198,11 +220,7 @@ export function evaluationGroups(data: Evaluation) {
           planned: runs.length,
           cost: totalTrialCost(runs),
           inspectRunId: run?.run_id,
-          status: runs.some((item) => item.status === "running")
-            ? ("running" as const)
-            : runs.some((item) => item.status === "queued")
-              ? ("queued" as const)
-              : trial.status,
+          outcomes: outcomeSummary(runs),
         },
       ];
     });
@@ -291,11 +309,10 @@ function comparisonMatrix(groups: readonly Group[]) {
         cell.textContent = "Not assigned";
         return;
       }
-      const { trial, status, average, planned, inspectRunId, cost } = entry;
+      const { trial, outcomes, average, planned, inspectRunId, cost } = entry;
       const score = document.createElement("strong");
       const points = average?.mean_points;
-      score.textContent =
-        points == null ? statuses[status] : resultPoints(points, trial.max_points);
+      score.textContent = points == null ? outcomes : resultPoints(points, trial.max_points);
       cell.append(score);
       if (points != null && trial.max_points > 0) {
         const bar = document.createElement("progress");
@@ -309,7 +326,7 @@ function comparisonMatrix(groups: readonly Group[]) {
       metrics.textContent = [
         `${count(average?.finished ?? 0)}/${count(average?.planned ?? planned)} scored`,
         elapsed != null ? duration(elapsed) : "",
-        points != null && (status === "running" || status === "queued") ? statuses[status] : "",
+        points != null ? outcomes : "",
       ]
         .filter(Boolean)
         .join(" · ");
@@ -340,13 +357,17 @@ export function evaluationResults(data: Evaluation) {
       resultColumns,
     );
     results.wrapper.dataset["refreshKey"] = String(index);
-    for (const { trial, average, planned, inspectRunId, cost } of challenges) {
+    for (const { trial, average, planned, inspectRunId, cost, outcomes } of challenges) {
       const row = results.body.insertRow();
       row.setAttribute("role", "row");
       const name = document.createElement("th");
       name.scope = "row";
       name.setAttribute("role", "rowheader");
       name.textContent = trial.task_key;
+      const outcome = document.createElement("div");
+      outcome.className = "hint";
+      outcome.textContent = outcomes;
+      name.append(outcome);
       row.append(name);
       resultCell(
         row,
@@ -365,7 +386,7 @@ export function evaluationResults(data: Evaluation) {
       trace.className = "evaluation-result-trace";
       trace.setAttribute("role", "cell");
       if (inspectRunId) trace.append(inspectButton(index, trial, inspectRunId));
-      else trace.textContent = statuses[trial.status];
+      else trace.textContent = "—";
     }
     result.append(title, description, results.wrapper);
     return result;

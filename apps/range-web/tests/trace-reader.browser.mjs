@@ -464,4 +464,34 @@ const traceRecovery = browserTest(
   },
 );
 
-await Promise.all([sharedTraffic, liveTrace, switchingTrial, traceRecovery]);
+const terminalStatus = browserTest(
+  "the recorded status distinguishes an agent's unsolved report from cancellation",
+  { timeout: 15_000 },
+  async (t) => {
+    const unsolved = {
+      stream: [
+        streamEvent(1, null, {
+          kind: "tool_result",
+          tool_name: "report_unsolved",
+          tool_call_id: "end",
+          tool_code: "other",
+          outcome: "success",
+        }),
+        streamEvent(2, "No matching result.", { kind: "session_end" }),
+      ],
+      activity: [],
+    };
+    const cancelled = {
+      stream: [streamEvent(1, "Provider failed.", { kind: "session_end", outcome: "error" })],
+      activity: [],
+    };
+    const { host, show } = await mount(t, { [selectedRun]: unsolved, [nextRun]: cancelled });
+    await show(selectedRun, "completed");
+    await host.getByText("Agent reported unsolved (report_unsolved)", { exact: true }).waitFor();
+    await show(nextRun, "cancelled");
+    await host.getByText("Cancelled · Session error", { exact: true }).waitFor();
+    assert.doesNotMatch(await host.innerText(), /report_unsolved/);
+  },
+);
+
+await Promise.all([sharedTraffic, liveTrace, switchingTrial, traceRecovery, terminalStatus]);

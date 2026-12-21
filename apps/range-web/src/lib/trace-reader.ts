@@ -2,6 +2,7 @@ import type { components, createRangeClient } from "@ainigma/range-client";
 
 import { setupEvaluationInspector } from "./evaluation-inspector.ts";
 import {
+  recordedTrialStatus,
   trialReason,
   type EvaluationUsage,
   type LiveTrialView,
@@ -100,7 +101,12 @@ export function setupTraceReader(host: HTMLElement, api: Client, read: Read) {
           ? "Loading history…"
           : running
             ? "Live"
-            : "Recorded";
+            : current
+              ? recordedTrialStatus(
+                  current.status,
+                  !busy && status.stream === "ready" ? history.stream : [],
+                )
+              : "Recorded";
     if (state.textContent !== label) state.textContent = label;
     state.dataset["live"] = String(!paused && !past && running);
     previous.hidden = section === 0;

@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { dollars, estimateTokenPrice } from "./estimate.ts";
 import type { ModelRates, RateCard } from "./rates.ts";
-import { reportPrice, totalTrialCost } from "./report.ts";
+import { priceLabel, reportPrice, totalTrialCost } from "./report.ts";
 
 const rates = {
   model: "example",
@@ -43,7 +43,7 @@ const zero = {
   reasoning_tokens: 0,
 };
 
-function cardWith(change: Partial<ModelRates>): RateCard {
+function cardWith(change: Partial<ModelRates>) {
   return { revision, sources: [{ ...source, models: [{ ...rates, ...change }] }] };
 }
 
@@ -214,18 +214,64 @@ describe("evaluation cost totals", () => {
     );
   });
 
-  it.each(["completed", "cancelled", "expired"] as const)(
-    "does not treat incomplete %s usage as a live estimate",
+  it.each(["cancelled", "expired"] as const)(
+    "preserves the last measured cost of a %s trial without changing another trial's price",
     (status) => {
-      expect(totalTrialCost([completed, { ...running, status, pricing: live }])).toBe(
-        "Unavailable",
+      const stopped = { ...running, status, pricing: live };
+      expect(priceLabel(reportPrice(stopped))).toBe("$0.0064 (partial)");
+      expect(totalTrialCost([completed, stopped])).toBe("$0.0127 (partial)");
+      expect(priceLabel(reportPrice(completed))).toBe("$0.0064");
+      expect(totalTrialCost([{ ...stopped, pricing: pending }])).toBe("Unavailable");
+      expect(totalTrialCost([{ ...stopped, pricing: { ...pending, ...zero } }])).toBe(
+        "$0.00 (partial)",
+      );
+      expect(totalTrialCost([{ ...stopped, pricing: { ...pending, output_tokens: 400 } }])).toBe(
+        "$0.0032 (partial)",
       );
     },
   );
 
+  it("keeps independently priced categories when the input split is unknown at cancellation", () => {
+    const stopped = { ...running, status: "cancelled", pricing: live } as const;
+    const pricing = { ...live, cache_read_tokens: null };
+    const price = reportPrice({ ...stopped, pricing });
+    expect(price).toMatchObject({
+      kind: "estimated",
+      partialReason: expect.stringMatching(/cache read/i),
+      picoUsd: 3_450_000_000n,
+      lines: [{ category: "Cache write" }, { category: "Output" }],
+    });
+    expect(priceLabel(price)).toBe("$0.0035 (partial)");
+    expect(
+      totalTrialCost([{ ...stopped, pricing: { ...pricing, cache_write_tokens: null } }]),
+    ).toBe("$0.0032 (partial)");
+    expect(
+      totalTrialCost([{ ...stopped, pricing: { ...live, card: cardWith({ cacheWrite: null }) } }]),
+    ).toBe("$0.0061 (partial)");
+  });
+
+  it("does not report zero for unpriceable usage or accept inconsistent interrupted counts", () => {
+    const stopped = { ...running, status: "expired" } as const;
+    const ambiguous = { ...pending, input_tokens: 100, cache_write_tokens: 0 };
+    expect(reportPrice({ ...stopped, pricing: ambiguous })).toMatchObject({
+      kind: "unavailable",
+      reason: expect.stringMatching(/cache read/i),
+    });
+    expect(totalTrialCost([{ ...stopped, pricing: { ...live, input_tokens: 599 } }])).toBe(
+      "Unavailable",
+    );
+  });
+
+  it("keeps completed reports strict and labels mixed coverage as a subtotal", () => {
+    const incomplete = { ...running, status: "completed", pricing: live } as const;
+    expect(totalTrialCost([incomplete])).toBe("Unavailable");
+    expect(totalTrialCost([incomplete, completed])).toBe("$0.0064 (partial)");
+    expect(totalTrialCost([completed, { ...running, pricing: null }])).toBe("$0.0064 (partial)");
+  });
+
   it("excludes cancellations before start but not deleted runs", () => {
     const cancelled = { run_id: null, status: "cancelled" } as const;
     expect(totalTrialCost([completed, cancelled])).toBe("$0.0064");
-    expect(totalTrialCost([completed, { ...cancelled, deleted: true }])).toBe("Unavailable");
+    expect(totalTrialCost([completed, { ...cancelled, deleted: true }])).toBe("$0.0064 (partial)");
   });
 });

@@ -276,7 +276,7 @@ Distinguish field availability from attempt coverage. Disclose gaps; preserve su
 
 At evaluation creation the API looks up base text rates from [models.dev v2](https://github.com/anomalyco/models.dev#experimental-v2) for supported official endpoints. It sends only a public provider ID. ChatGPT uses equivalent OpenAI API prices. Self-hosted URLs have no inferred price. The plan pins the matching model, source, digest, retrieval time and rates. Estimates never affect scores or rank.
 
-For queued and running trials with matched rates, show the cost of tokens reported so far, starting at $0.00. Use the latest cumulative snapshot, never the sum of snapshots. This live estimate does not establish final coverage.
+For queued and running trials with matched rates, show the cost of tokens reported so far, starting at $0.00. Use the latest cumulative snapshot, never the sum of snapshots. For cancelled or expired trials with incomplete coverage, show a partial cost for independently priced categories from the last snapshot. Explain any missing counts or rates that prevent pricing other categories. Do not treat unknown usage as zero. Mark aggregates containing partial estimates or omitting unpriced runs as partial. These estimates do not establish final coverage.
 
 For final estimates use one fully covered source: final direct report or settled proxy. Match exact provider, model and tariff. Multiply disjoint categories by rates per model including failures, retries and shared work. Sum once in exact decimal arithmetic. Show breakdown and **estimated token price** (API-equivalent for subscriptions).
 

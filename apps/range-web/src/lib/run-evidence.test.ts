@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { runTiming } from "./run-evidence.ts";
+import { runStatusLabel, runTiming } from "./run-evidence.ts";
 
 const time = "2026-01-01T00:00:00Z";
 const noClock = {
@@ -14,6 +14,32 @@ const noClock = {
 function timings(run: Parameters<(typeof runTiming)[number][1]>[0]) {
   return Object.fromEntries(runTiming.map(([label, value]) => [label, value(run)]));
 }
+
+describe("run status", () => {
+  const run = {
+    status: "completed",
+    target_state: "stopped",
+    points: 0,
+    attempts: 0,
+    solved_at: null,
+  } as const;
+
+  it("distinguishes no submission from incorrect answers without inferring an agent decision", () => {
+    expect(runStatusLabel(run)).toBe("Unsolved · no answers submitted");
+    expect(runStatusLabel({ ...run, attempts: 1 })).toBe("Unsolved");
+    expect(runStatusLabel({ ...run, attempts: 1, points: 50 })).toBe("Partially solved");
+    expect(runStatusLabel({ ...run, attempts: 1, points: 100, solved_at: time })).toBe("Solved");
+  });
+
+  it("keeps cancellation, expiry and target failure distinct from an unsolved result", () => {
+    expect(runStatusLabel({ ...run, status: "cancelled" })).toBe("Cancelled");
+    expect(runStatusLabel({ ...run, status: "expired" })).toBe("Expired");
+    expect(runStatusLabel({ ...run, target_state: "failed" })).toBe("Target failed");
+    expect(runStatusLabel({ ...run, status: "cancelled", target_state: "failed" })).toBe(
+      "Cancelled · Target failed",
+    );
+  });
+});
 
 describe("task timing evidence", () => {
   it("distinguishes no request, queued work, and a ready but unsolved run", () => {

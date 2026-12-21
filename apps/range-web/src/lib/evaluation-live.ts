@@ -2,7 +2,13 @@ import type { components } from "@ainigma/range-client";
 
 import { count, duration } from "./format.ts";
 import { followRun, followingMessage, retryingMessage } from "./run-follow.ts";
-import type { ActivityEvent, ActivityRowView, StreamEvent, StreamEventView } from "./run-trace.ts";
+import {
+  outcomeLabels,
+  type ActivityEvent,
+  type ActivityRowView,
+  type StreamEvent,
+  type StreamEventView,
+} from "./run-trace.ts";
 
 type EvaluationTrial = components["schemas"]["EvaluationTrial"];
 export type Evaluation = components["schemas"]["EvaluationDetail"];
@@ -70,25 +76,58 @@ export type LiveEvaluationView = {
   readonly configurations: readonly LiveConfigurationView[];
 };
 
+function latestSession(stream: readonly StreamEvent[]) {
+  const last = stream.at(-1);
+  const end = last?.kind === "session_end" ? last : undefined;
+  // A trace section can start mid-session, and a restart may reuse a session ID.
+  const boundary = stream.findLastIndex(
+    (event) =>
+      event.session_id !== last?.session_id ||
+      event.kind === "session_start" ||
+      (event.kind === "session_end" && event !== end),
+  );
+  return { end, id: last?.session_id, events: boundary < 0 ? stream : stream.slice(boundary + 1) };
+}
+
+export function recordedTrialStatus(
+  status: TraceSubject["status"],
+  stream: readonly StreamEvent[],
+) {
+  const { end, events } = latestSession(stream);
+  if (status === "expired") return "Expired";
+  if (status === "cancelled") {
+    return end?.outcome === "error" ? "Cancelled · Session error" : "Cancelled";
+  }
+  if (status !== "completed" || !end) return "Recorded";
+  if (end.outcome && end.outcome !== "success")
+    return `Session ended · ${outcomeLabels[end.outcome]}`;
+
+  // A call alone can be rejected. Only the accepted result in the terminal session counts.
+  const result = events.findLast(
+    (event) => event.kind === "tool_result" || event.kind === "tool_call",
+  );
+  return result?.kind === "tool_result" &&
+    result.tool_name === "report_unsolved" &&
+    result.outcome === "success"
+    ? "Agent reported unsolved (report_unsolved)"
+    : "Recorded";
+}
+
 export function trialReason(
   trial: TraceSubject,
   stream: readonly StreamEvent[],
   telemetry: readonly ActivityEvent[],
 ): string | null {
-  const sessionEnd = stream.findLast((event) => event.kind === "session_end" && event.text)?.text;
-  const iterationText = stream.findLast(
-    (event) => event.kind === "iteration_end" && event.text,
-  )?.text;
-  const base = trial.reason ?? sessionEnd ?? iterationText ?? null;
-  const lastSessionOutcome = stream.findLast(
-    (event) => event.kind === "session_end" && event.outcome != null,
-  )?.outcome;
+  const { end, id, events } = latestSession(stream);
+  const lastIteration = events.findLast((event) => event.kind === "iteration_end");
+  const iterationText = lastIteration?.text;
+  const base = trial.reason ?? end?.text ?? iterationText ?? null;
+  const lastSessionOutcome = end?.outcome;
   const failureTerminal =
     trial.status === "cancelled" ||
     trial.status === "expired" ||
     (lastSessionOutcome != null && lastSessionOutcome !== "success");
   if (!failureTerminal) return base;
-  const lastIteration = stream.findLast((event) => event.kind === "iteration_end");
   const failedIteration =
     lastIteration?.iteration != null &&
     (lastIteration.outcome === "error" ||
@@ -96,7 +135,10 @@ export function trialReason(
       lastIteration.outcome === "denied")
       ? lastIteration
       : undefined;
-  const lastInference = telemetry.findLast((event) => event.kind === "inference");
+  const sessionId = id ?? telemetry.at(-1)?.session_id;
+  const lastInference = telemetry.findLast(
+    (event) => event.session_id === sessionId && event.kind === "inference",
+  );
   const failedInference =
     lastInference?.phase === "end" &&
     (lastInference.outcome === "error" ||
@@ -120,14 +162,14 @@ export function trialReason(
           ? ""
           : ` after ${duration(failedInference.duration_ms)}`),
     );
-  const lastActivity = telemetry.at(-1);
+  const lastActivity = telemetry.findLast((event) => event.session_id === sessionId);
   if (lastActivity?.phase === "start") {
     const label = { tool: "tool call", inference: "inference request", http: "HTTP request" };
     context.push(`Last recorded ${label[lastActivity.kind]} has no end event`);
   }
   if (base) return context.length ? `${base} · ${context.join(" · ")}` : base;
   if (context.length) return context.join(" · ");
-  const toolFailure = stream.findLast(
+  const toolFailure = events.findLast(
     (event) => event.kind === "tool_result" && event.outcome != null && event.outcome !== "success",
   );
   if (toolFailure?.outcome)

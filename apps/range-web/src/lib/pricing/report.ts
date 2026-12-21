@@ -11,12 +11,23 @@ type PriceReport = { status: Trial["status"]; pricing?: Trial["pricing"] };
 
 export function reportPrice({ pricing, status }: PriceReport): TokenPrice {
   if (!pricing) return { kind: "unavailable", reason: "No recorded rate and usage evidence." };
-  const scope = status === "queued" || status === "running" ? "live" : "final";
+  const scope =
+    status === "queued" || status === "running"
+      ? "live"
+      : status === "cancelled" || status === "expired"
+        ? "interrupted"
+        : "final";
   return estimateTokenPrice(pricing.card, pricing, scope);
 }
 
+function costLabel(amount: bigint, partial = false) {
+  return dollars(amount) + (partial ? " (partial)" : "");
+}
+
 export function priceLabel(price: TokenPrice): string {
-  return price.kind === "estimated" ? dollars(price.picoUsd) : "Unavailable";
+  return price.kind === "estimated"
+    ? costLabel(price.picoUsd, !!price.partialReason)
+    : "Unavailable";
 }
 
 export function priceBreakdown(price: TokenPrice, label?: string) {
@@ -32,6 +43,11 @@ export function priceBreakdown(price: TokenPrice, label?: string) {
     return details;
   }
 
+  if (price.partialReason) {
+    const note = document.createElement("p");
+    note.textContent = price.partialReason;
+    details.append(note);
+  }
   const lines = document.createElement("ul");
   for (const { category, tokens, rate, picoUsd } of price.lines) {
     const item = document.createElement("li");
@@ -70,12 +86,16 @@ export function showReportPrice(container: HTMLElement, report: PriceReport) {
 
 export function totalTrialCost(trials: readonly Trial[]) {
   let total: bigint | undefined;
+  let partial = false;
   for (const trial of trials) {
-    if (trial.deleted) return "Unavailable";
-    if (!trial.run_id && trial.status === "cancelled") continue;
+    if (!trial.deleted && !trial.run_id && trial.status === "cancelled") continue;
     const price = reportPrice(trial);
-    if (price.kind === "unavailable") return "Unavailable";
+    if (trial.deleted || price.kind === "unavailable") {
+      partial = true;
+      continue;
+    }
+    if (price.partialReason) partial = true;
     total = (total ?? 0n) + price.picoUsd;
   }
-  return total === undefined ? "Unavailable" : dollars(total);
+  return total === undefined ? "Unavailable" : costLabel(total, partial);
 }

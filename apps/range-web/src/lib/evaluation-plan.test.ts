@@ -411,6 +411,8 @@ describe("evaluation results", () => {
     expect(evaluationTrialCounts([trial, { ...trial, repetition: 2, deleted: true }])).toEqual({
       running: 0,
       queued: 0,
+      cancelled: 0,
+      expired: 0,
       deleted: 1,
       finished: 1,
       total: 2,

@@ -355,7 +355,7 @@ await test(
     );
     const standalone = page.locator("#run-trace-inspector");
     await inspectRecordedTrial(standalone);
-    assert.match(await page.locator("#run-metrics").innerText(), /Completed/);
+    assert.match(await page.locator("#run-metrics").innerText(), /Solved/);
     assert.match(await page.locator("#run-metrics").innerText(), /100/);
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 700 });
@@ -453,7 +453,7 @@ await test(
       assert.equal(row.model, standing.configuration.model);
       assert.equal(row.harness, standing.configuration.harness);
       assert.equal(row.points, "100 / 100");
-      assert.equal(row.status, "Completed");
+      assert.equal(row.status, "Solved");
       assert.equal(row.startedAt, new Date(standing.started_at).toISOString());
       assert.equal(row.started, `Started ${started[index]}`);
       assert.ok(!scoreboard.text.includes(standing.agent_name));
@@ -548,7 +548,7 @@ await test(
       await inspectRecordedTrial(page.locator("#evaluation-trace-inspector"));
     }
     const overview = await page.locator("#evaluation-progress").innerText();
-    assert.match(overview, /Completed/);
+    assert.match(overview, /Finished/);
     assert.match(overview, /Parallelism · 1 challenge × 1 repetition/);
     await page
       .locator("#evaluation-trial-ingress")

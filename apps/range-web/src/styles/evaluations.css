@@ -199,11 +199,6 @@
   color: var(--gold);
 }
 
-.evaluation-state[data-state="completed"] {
-  color: var(--accent);
-  background: var(--accent-surface);
-}
-
 .evaluation-state:is([data-state="cancelled"], [data-state="expired"]) {
   color: var(--warning);
 }

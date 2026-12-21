@@ -1,8 +1,8 @@
 import { routeLink } from "./dom.ts";
-import { count, duration, localDateTime, runStatus } from "./format.ts";
+import { count, duration, localDateTime } from "./format.ts";
 import { operatorLabel } from "./operator.ts";
 import { priceBreakdown, reportPrice } from "./pricing/report.ts";
-import { configurationField, score, stageProgress } from "./run-evidence.ts";
+import { configurationField, runStatusLabel, score, stageProgress } from "./run-evidence.ts";
 import {
   assignmentLabel,
   type ResultGroup,
@@ -138,7 +138,7 @@ export function scoreboardTable(
     const link = routeLink(`#run/${run.run_id}`, "Evidence");
     link.setAttribute("aria-label", `Evidence for run ${run.run_id}`);
     link.className = "board-evidence-link";
-    evidence.append(span("board-run-status", runStatus[run.status]), time, link);
+    evidence.append(span("board-run-status", runStatusLabel(run)), time, link);
 
     const benchmark = row.insertCell();
     benchmark.className = "board-choice";

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { evaluationGroups } from "./evaluation-history.ts";
 import {
+  recordedTrialStatus,
   trialReason,
   liveEvaluationView,
   startEvaluationLive,
@@ -211,6 +212,66 @@ describe("live evaluation view", () => {
     });
     const concurrent = view.configurations[1]!.trials[1]!;
     expect(concurrent).toMatchObject({ run_id: id(3), task_key: "gamma", status: "running" });
+  });
+
+  it("distinguishes an accepted report_unsolved from an attempt, an earlier session or a failure", () => {
+    const call = streamEvent(1, { kind: "tool_call", tool_name: "report_unsolved" });
+    const result = streamEvent(2, {
+      kind: "tool_result",
+      tool_name: "report_unsolved",
+      outcome: "success",
+    });
+    const end = streamEvent(3, { kind: "session_end", text: "No result." });
+    expect(recordedTrialStatus("completed", [call, result, end])).toBe(
+      "Agent reported unsolved (report_unsolved)",
+    );
+    expect(recordedTrialStatus("completed", [call, end])).toBe("Recorded");
+    expect(recordedTrialStatus("completed", [call, { ...result, outcome: "error" }, end])).toBe(
+      "Recorded",
+    );
+    expect(recordedTrialStatus("completed", [result, { ...end, session_id: "another" }])).toBe(
+      "Recorded",
+    );
+    expect(recordedTrialStatus("completed", [result, { ...end, outcome: "error" }])).toBe(
+      "Session ended · Error",
+    );
+    expect(recordedTrialStatus("cancelled", [result, end])).toBe("Cancelled");
+    expect(recordedTrialStatus("cancelled", [{ ...end, outcome: "error" }])).toBe(
+      "Cancelled · Session error",
+    );
+    expect(recordedTrialStatus("expired", [result, end])).toBe("Expired");
+  });
+
+  it("only attributes a report to the last session and never to an event after closure", () => {
+    const result = streamEvent(1, {
+      kind: "tool_result",
+      tool_name: "report_unsolved",
+      outcome: "success",
+    });
+    const end = streamEvent(2, { kind: "session_end", text: "Previous reason" });
+    const start = streamEvent(3, { kind: "session_start" });
+    expect(recordedTrialStatus("completed", [result])).toBe("Recorded");
+    expect(recordedTrialStatus("completed", [end, { ...result, sequence: 3 }])).toBe("Recorded");
+    expect(recordedTrialStatus("completed", [result, end, start])).toBe("Recorded");
+    const restarted = [result, end, start, streamEvent(4, { kind: "session_end" })];
+    expect(recordedTrialStatus("completed", restarted)).toBe("Recorded");
+    expect(
+      trialReason({ run_id: id(1), status: "completed", reason: null }, restarted, []),
+    ).toBeNull();
+  });
+
+  it("reports mixed outcomes instead of using the first repetition's status", () => {
+    const data = evaluation({
+      trials: [
+        trial(0, id(200), "alpha", 1, id(1), "completed", { points: 100 }),
+        trial(0, id(200), "alpha", 2, id(2), "cancelled"),
+        trial(0, id(200), "alpha", 3, id(3), "expired"),
+        trial(0, id(200), "alpha", 4, id(4), "completed", { points: 0 }),
+      ],
+    });
+    expect(evaluationGroups(data)[0]?.challenges[0]?.outcomes).toBe(
+      "1 solved · 1 cancelled · 1 expired · 1 unsolved",
+    );
   });
 
   it("exposes the reason reported by an unsolved trial", () => {

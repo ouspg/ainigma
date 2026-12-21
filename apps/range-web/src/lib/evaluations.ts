@@ -22,6 +22,7 @@ import {
   historyRow,
   matchesHistory,
   resultPoints,
+  trialStatusLabel,
   type EvaluationSummary,
 } from "./evaluation-history.ts";
 import {
@@ -212,6 +213,7 @@ export function setupEvaluations(
       ["Configuration", label],
       ["Points", resultPoints(trial.points, trial.max_points)],
       ["Elapsed", trial.elapsed_ms === null ? "—" : duration(trial.elapsed_ms)],
+      ["Status", trialStatusLabel(trial)],
     ]);
     showReportPrice(trialCost, trial);
     inspector.show(trial, harness);
@@ -246,7 +248,9 @@ export function setupEvaluations(
         inspectableTrials.set(trial.run_id, { trial, harness: configuration.harness, label });
     }
     const choiceKey = JSON.stringify(
-      groups.flatMap(({ trials }) => trials.map(({ run_id, status }) => [run_id, status])),
+      groups.flatMap(({ trials }) =>
+        trials.map((trial) => [trial.run_id, trialStatusLabel(trial)]),
+      ),
     );
     if (traceChoices !== choiceKey) {
       traceChoices = choiceKey;
@@ -264,7 +268,7 @@ export function setupEvaluations(
             ...trials.map(
               (trial) =>
                 new Option(
-                  `${trial.task_key} · repetition ${count(trial.repetition)} · ${trial.status}`,
+                  `${trial.task_key} · repetition ${count(trial.repetition)} · ${trialStatusLabel(trial)}`,
                   trial.run_id,
                 ),
             ),

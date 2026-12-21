@@ -35,8 +35,22 @@ export function configurationField(run: Run, key: "model" | "harness"): string {
   return typeof value === "string" && value.trim() ? value : "Unavailable";
 }
 
+export function runStatusLabel(
+  run: Pick<Run, "status" | "target_state" | "solved_at" | "points" | "attempts">,
+) {
+  if (run.target_state === "failed") {
+    return run.status === "completed"
+      ? "Target failed"
+      : `${runStatus[run.status]} · Target failed`;
+  }
+  if (run.status !== "completed") return runStatus[run.status];
+  if (run.solved_at) return "Solved";
+  if (run.points > 0) return "Partially solved";
+  return run.attempts === 0 ? "Unsolved · no answers submitted" : "Unsolved";
+}
+
 export const runSummary = [
-  ["Run status", (run) => runStatus[run.status]],
+  ["Run status", runStatusLabel],
   ["Points", score],
   ["Stages solved", stageProgress],
   ["Elapsed", (run) => duration(run.elapsed_ms)],

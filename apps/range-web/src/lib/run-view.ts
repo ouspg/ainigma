@@ -1,10 +1,16 @@
 import type { components } from "@ainigma/range-client";
 
 import { element, message, required, setDetails } from "./dom.ts";
-import { count, runStatus, timestamp } from "./format.ts";
+import { count, timestamp } from "./format.ts";
 import { operatorLabel } from "./operator.ts";
 import { showReportPrice } from "./pricing/report.ts";
-import { configurationField, runSummary, runTiming, runUsage } from "./run-evidence.ts";
+import {
+  configurationField,
+  runStatusLabel,
+  runSummary,
+  runTiming,
+  runUsage,
+} from "./run-evidence.ts";
 type Run = components["schemas"]["Run"];
 type RunEvent = components["schemas"]["RunEvent"];
 
@@ -113,7 +119,10 @@ export function renderRun(run: Run, owned: boolean) {
 }
 
 export function showRunStatus(run: Run) {
-  const status = `${runStatus[run.status]} · Target ${targetStatus[run.target_state].toLowerCase()}`;
+  const status =
+    run.target_state === "failed"
+      ? runStatusLabel(run)
+      : `${runStatusLabel(run)} · Target ${targetStatus[run.target_state].toLowerCase()}`;
   if (element("run-message").textContent !== status) message("run-message", status);
 }
 

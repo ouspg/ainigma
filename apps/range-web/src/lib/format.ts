@@ -79,7 +79,7 @@ export function limitTime(seconds: number) {
 
 export const runStatus = {
   running: "Running",
-  completed: "Completed",
+  completed: "Finished",
   cancelled: "Cancelled",
   expired: "Expired",
 } as const;

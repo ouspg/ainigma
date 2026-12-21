@@ -181,6 +181,20 @@ edits. It also checks formatting, Clippy, the worker handoff and cache cleanup.
 The fixture needs an executable temporary filesystem with over 3 GiB free to
 avoid emergency pruning.
 
+### Rust release builds in CI
+
+The [Rust workflow](../../.github/workflows/rust.yml) restores a previous
+archive on a source edit. Nix checks each package's inputs and reuses matching
+outputs. A successful branch push saves the changed binaries under a new key.
+Pull requests can restore these archives. Only pushes save them.
+
+The shared [Crane build](../nix/lib/rust-workspace.nix) prepares workspace
+checks and each package's build and test dependencies. A Cargo manifest,
+lockfile or toolchain change can rebuild the entire set. For an API-only
+edit, expect the API, formatting and Clippy to run. The other workers should
+reuse their previous outputs. Check the build log for `Compiling` lines
+to distinguish compilation from restoring the archive.
+
 ## Worker credentials
 
 For Vault upgrades, stop workers and retain the original database and credential

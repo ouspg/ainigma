@@ -26,16 +26,27 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Restore Nix store and save successful branch builds
+      - name: Select the Rust dependency cache
+        id: cache
+        run: echo "prefix=nix-v3-${{ runner.arch }}-${{ hashFiles('flake.lock', 'Cargo.*', 'crates/*/Cargo.toml', 'infra/nix/lib/rust-workspace.nix') }}-" >> "$GITHUB_OUTPUT"
+      - name: Restore Nix outputs and retain successful branch builds
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          # Keep one archive per dependency set. Nix rechecks each package's inputs.
-          primary-key: nix-v2-${{ runner.arch }}-${{ hashFiles('flake.*', 'Cargo.*', 'crates/*/Cargo.toml', 'package-lock.json', '**/package.json', 'infra/nix/lib/rust-workspace.nix', 'infra/nix/packages/*.nix') }}-binaries
-          restore-prefixes-first-match: nix-v2-${{ runner.arch }}-
+          # GitHub archives are immutable. Reuse the last matching dependencies
+          # on a source edit, then save the newly tested binaries under a new key.
+          primary-key: >-
+            ${{ steps.cache.outputs.prefix }}${{ hashFiles(
+              'crates/**/*.rs', 'crates/**/*.snap', 'crates/**/fixtures/**', '.sqlx/**',
+              'tracks/software-hardware-security/track.toml', 'cyber-range/client/src/*.json',
+              'rust-toolchain.toml', 'flake.nix', 'infra/nix/packages/*.nix', 'package-lock.json', '**/package.json') }}
+          restore-prefixes-first-match: |
+            ${{ steps.cache.outputs.prefix }}
+            nix-v3-${{ runner.arch }}-
           save: ${{ github.event_name == 'push' }}
-          gc-max-store-size: 7G
-      - name: Keep shared dependencies live through cache collection
-        run: nix build --out-link "$RUNNER_TEMP/range-build-inputs" --print-build-logs .#range-build-inputs
+          # Collect unrooted paths. Nix retains the out-links below even over this target.
+          gc-max-store-size: 1G
+      - name: Prepare shared package dependencies
+        run: nix build --out-link "$RUNNER_TEMP/ci-inputs" --print-build-logs .#range-ci-inputs
       - name: Check release builds, database isolation and admission
         run: |
           nix shell --inputs-from . nixpkgs#bash -c bash infra/nix/tests/range-build.sh
@@ -46,12 +57,12 @@ jobs:
       - name: Format
         run: nix build --no-link --print-build-logs .#checks.x86_64-linux.fmt
       - name: Clippy
-        run: nix build --no-link --print-build-logs .#checks.x86_64-linux.clippy
+        run: nix build --out-link "$RUNNER_TEMP/clippy" --print-build-logs .#checks.x86_64-linux.clippy
       - name: Build and test workers
         # crane's buildPackage runs each worker's tests before installation.
         # Keep successful outputs live through the cache action's garbage collection.
         run: |
-          nix build --out-link "$RUNNER_TEMP/range-workers" --print-build-logs \
+          nix build --max-jobs 2 --cores 2 --out-link "$RUNNER_TEMP/range-workers" --print-build-logs \
             .#packages.x86_64-linux.artifact-builder \
             .#packages.x86_64-linux.external-access-worker \
             .#packages.x86_64-linux.ingress-worker \
@@ -76,8 +87,8 @@ jobs:
           vp run range:check-runner
           vp run --filter @ainigma/range-operator check
           vp run --filter @ainigma/range-operator test
-          nix build --no-link --print-build-logs .#range-web .#range-supabase \
-            .#range-runner .#range-harness-image .#range-proxy-image
+          nix build --no-link --print-build-logs .#range-web .#range-supabase .#range-runner
+          nix build --out-link "$RUNNER_TEMP/images" --print-build-logs .#range-harness-image .#range-proxy-image
 
   # The VPS verifies both jobs for this exact push before fetching the commit.
   # No release ref, repository write permission or deployment secret is needed.

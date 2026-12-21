@@ -6,8 +6,7 @@
 }: let
   lib = pkgs.lib;
   craneLib = crane.mkLib pkgs;
-  crateVersion = crate:
-    (builtins.fromTOML (builtins.readFile (root + "/crates/${crate}/Cargo.toml"))).package.version;
+  packageInfo = member: (builtins.fromTOML (builtins.readFile (root + "/${member}/Cargo.toml"))).package;
 
   rangeChatGuide = root + "/cyber-range/client/src/chat-guide.json";
   rangeHttpTrace = lib.fileset.unions [
@@ -83,17 +82,29 @@
   # this one dependency build, and editing crate sources never invalidates it.
   commonArgs = {
     src = rustSource;
+    cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = root + "/Cargo.lock"; };
     env.SQLX_OFFLINE = "true";
     cargoExtraArgs = "--locked";
     strictDeps = true;
   };
 
-  dependencyArgs =
-    commonArgs
-    // {
-      cargoExtraArgs = "--locked --workspace";
-    };
-  dependencies = craneLib.buildDepsOnly dependencyArgs;
+  # Clippy checks the whole workspace, but a release builds one package at a
+  # time. Cargo unifies features across selected packages. Cache both sets of
+  # fingerprints in the same target directory, including test dependencies.
+  packages = lib.escapeShellArgs (map (member: (packageInfo member).name) workspaceMembers);
+  dependencies = craneLib.buildDepsOnly (commonArgs // {
+    buildPhaseCargoCommand = ''
+      cargoWithProfile check --locked --workspace --all-features --all-targets
+      for package in ${packages}; do
+        cargoWithProfile build --locked --package "$package"
+      done
+    '';
+    checkPhaseCargoCommand = ''
+      for package in ${packages}; do
+        cargoWithProfile test --locked --package "$package" --no-run
+      done
+    '';
+  });
 
   # Keep the interactive wrapper out of Crane's hermetic derivations.
   rustCache = "$HOME/.cache/ainigma/rust";
@@ -140,7 +151,7 @@ in {
         cargoTestExtraArgs = lib.optionalString (worker == "ainigma-range-api") "--lib";
         nativeCheckInputs = lib.optional (crate == "ainigma-artifact-builder") pkgs.gitMinimal;
         pname = worker;
-        version = crateVersion crate;
+        version = (packageInfo "crates/${crate}").version;
       }
       // extraArgs
     );
@@ -155,6 +166,8 @@ in {
       commonArgs
       // {
         cargoArtifacts = dependencies;
+        # No package consumes Clippy's target directory.
+        doInstallCargoArtifacts = false;
         cargoExtraArgs = "--locked --workspace --all-features";
         cargoClippyExtraArgs = "--all-targets";
       }

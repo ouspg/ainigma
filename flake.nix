@@ -168,6 +168,12 @@
           }
         )
       );
+      rangeDependencyOutputs = targetSystem: {
+        cargo = rustWorkspaces.${targetSystem}.dependencies;
+        vendor = rustWorkspaces.${targetSystem}.dependencies.cargoVendorDir;
+        inherit (rangeWebPackages.${targetSystem}) range-web-deps;
+        inherit (rangeRunnerPackages.${targetSystem}) range-runner-deps;
+      };
       supabaseDockerPackages = nixpkgs.lib.genAttrs linuxSystems (
         targetSystem:
         (import ./infra/nix/packages/supabase-docker.nix {
@@ -495,19 +501,23 @@
             pkgs = stablePackages.${targetSystem};
             inherit (self.packages.${targetSystem}.range-supabase) databasePort;
           };
+          # Keep the large Supabase source for host evaluation in CI. The
+          # persistent builder also benefits from keeping its toolchains.
+          range-ci-inputs = stablePackages.${targetSystem}.linkFarm "range-ci-inputs" (
+            rangeDependencyOutputs targetSystem // { inherit supabase; }
+          );
           # Optional GC root on a trusted builder. Never part of the deployed closure.
-          range-build-inputs = stablePackages.${targetSystem}.linkFarm "range-build-inputs" {
-            cargo = rustWorkspaces.${targetSystem}.dependencies;
-            vendor = rustWorkspaces.${targetSystem}.dependencies.cargoVendorDir;
-            inherit (unstablePackages.${targetSystem}) rustc;
-            cargo-tool = unstablePackages.${targetSystem}.cargo;
-            linker = unstablePackages.${targetSystem}.stdenv.cc;
-            node = stablePackages.${targetSystem}.${pins.web.nodejs};
-            npm = (webInputs targetSystem).npm;
-            inherit (rangeWebPackages.${targetSystem}) npmDeps range-web-deps;
-            inherit (rangeRunnerPackages.${targetSystem}) range-runner-deps;
-            inherit (stablePackages.${targetSystem}) esbuild;
-          };
+          range-build-inputs = stablePackages.${targetSystem}.linkFarm "range-build-inputs" (
+            rangeDependencyOutputs targetSystem // {
+              inherit (unstablePackages.${targetSystem}) rustc;
+              cargo-tool = unstablePackages.${targetSystem}.cargo;
+              linker = unstablePackages.${targetSystem}.stdenv.cc;
+              node = stablePackages.${targetSystem}.${pins.web.nodejs};
+              npm = (webInputs targetSystem).npm;
+              inherit (rangeWebPackages.${targetSystem}) npmDeps;
+              inherit (stablePackages.${targetSystem}) esbuild;
+            }
+          );
           web = webPackages.production.${targetSystem};
           web-staging = webPackages.staging.${targetSystem};
           supabase-docker = supabaseDockerPackages.${targetSystem};

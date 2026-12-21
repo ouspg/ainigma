@@ -25,6 +25,7 @@ pub struct ExecutionPolicy {
     pub runner_command_seconds: PolicyLimit,
     pub sandbox_ready_seconds: PolicyLimit,
     pub sandbox_probe_ms: PolicyLimit,
+    pub sandbox_create_seconds: PolicyLimit,
     pub sandbox_command_seconds: PolicyLimit,
     pub sandbox_image_seconds: PolicyLimit,
     pub sandbox_cpus: PolicyLimit,

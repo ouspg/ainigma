@@ -80,7 +80,8 @@ export function evaluationPolicyScopes(policy?: EvaluationPolicy): PolicyScope[]
       limits: [
         ["Sandbox service readiness", limitTime(execution.sandbox_ready_seconds)],
         ["Per sandbox readiness probe", count(execution.sandbox_probe_ms) + " ms"],
-        ["Per sandbox worker command", limitTime(execution.sandbox_command_seconds)],
+        ["Podman container creation", limitTime(execution.sandbox_create_seconds)],
+        ["Other sandbox worker commands", limitTime(execution.sandbox_command_seconds)],
         ["Sandbox image pull or load", limitTime(execution.sandbox_image_seconds)],
         ["Runner proxy startup", limitTime(execution.runner_proxy_start_seconds)],
         ["Per runner network or inspect command", limitTime(execution.runner_command_seconds)],

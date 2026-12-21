@@ -180,7 +180,7 @@ impl SandboxInstance for PodmanInstance {
         }
         ensure_network(self)?;
         let args = create_arguments(&self.scope, spec, &image)?;
-        command_owned(&args, POLICY.command)?.success("create")?;
+        command_owned(&args, create_timeout(spec.isolation)?)?.success("create")?;
         spec.isolation.remaining()?;
         command(&["start", &name], POLICY.command)?.success("start")?;
         self.reconnect(spec)
@@ -330,6 +330,12 @@ fn loaded_image_id(inspect: &str) -> Result<&str> {
         return Err(podman_error("podman returned an invalid loaded image ID"));
     }
     Ok(hex)
+}
+
+fn create_timeout(isolation: IsolationProfile) -> Result<Duration> {
+    Ok(isolation
+        .remaining()?
+        .map_or(POLICY.create, |left| left.min(POLICY.create)))
 }
 
 fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Result<Vec<String>> {
@@ -769,6 +775,27 @@ mod tests {
         ] {
             assert!(EngineScope::development(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn container_creation_never_extends_a_range_deadline() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        assert_eq!(
+            create_timeout(IsolationProfile::Standard).unwrap(),
+            POLICY.create
+        );
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let range = |deadline_epoch| create_timeout(IsolationProfile::RangeHttp { deadline_epoch });
+        assert_eq!(
+            range(now + POLICY.create.as_secs() + 60).unwrap(),
+            POLICY.create
+        );
+        assert!(range(now + 10).unwrap() <= Duration::from_secs(10));
+        assert!(range(now).is_err());
     }
 
     #[test]

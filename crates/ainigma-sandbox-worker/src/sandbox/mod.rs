@@ -30,6 +30,7 @@ struct SandboxPolicy {
     nofile: u32,
     ready: Duration,
     probe: Duration,
+    create: Duration,
     command: Duration,
     image: Duration,
 }
@@ -47,6 +48,7 @@ static POLICY: LazyLock<SandboxPolicy> = LazyLock::new(|| {
         sandbox_nofile: NonZeroU32,
         sandbox_ready_seconds: NonZeroU32,
         sandbox_probe_ms: NonZeroU32,
+        sandbox_create_seconds: NonZeroU32,
         sandbox_command_seconds: NonZeroU32,
         sandbox_image_seconds: NonZeroU32,
     }
@@ -64,6 +66,7 @@ static POLICY: LazyLock<SandboxPolicy> = LazyLock::new(|| {
         nofile: p.sandbox_nofile.get(),
         ready: Duration::from_secs(p.sandbox_ready_seconds.get().into()),
         probe: Duration::from_millis(p.sandbox_probe_ms.get().into()),
+        create: Duration::from_secs(p.sandbox_create_seconds.get().into()),
         command: Duration::from_secs(p.sandbox_command_seconds.get().into()),
         image: Duration::from_secs(p.sandbox_image_seconds.get().into()),
     }

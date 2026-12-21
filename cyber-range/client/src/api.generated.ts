@@ -1398,6 +1398,7 @@ export interface components {
             runner_proxy_start_seconds: components["schemas"]["PolicyLimit"];
             sandbox_command_seconds: components["schemas"]["PolicyLimit"];
             sandbox_cpus: components["schemas"]["PolicyLimit"];
+            sandbox_create_seconds: components["schemas"]["PolicyLimit"];
             sandbox_image_seconds: components["schemas"]["PolicyLimit"];
             sandbox_memory_mib: components["schemas"]["PolicyLimit"];
             sandbox_nofile: components["schemas"]["PolicyLimit"];

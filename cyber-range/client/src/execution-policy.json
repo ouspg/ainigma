@@ -4,6 +4,7 @@
   "runner_command_seconds": 20,
   "sandbox_ready_seconds": 30,
   "sandbox_probe_ms": 200,
+  "sandbox_create_seconds": 90,
   "sandbox_command_seconds": 30,
   "sandbox_image_seconds": 300,
   "sandbox_cpus": 1,

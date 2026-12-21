@@ -10200,6 +10200,7 @@
           "runner_command_seconds",
           "sandbox_ready_seconds",
           "sandbox_probe_ms",
+          "sandbox_create_seconds",
           "sandbox_command_seconds",
           "sandbox_image_seconds",
           "sandbox_cpus",
@@ -10309,6 +10310,9 @@
             "$ref": "#/components/schemas/PolicyLimit"
           },
           "sandbox_cpus": {
+            "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "sandbox_create_seconds": {
             "$ref": "#/components/schemas/PolicyLimit"
           },
           "sandbox_image_seconds": {

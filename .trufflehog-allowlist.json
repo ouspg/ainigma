@@ -3,5 +3,20 @@
     "DetectorName": "VirusTotal",
     "Raw": "cc36b7771c0c738d7923b3209b6ae6c37a868e9412b3c2dd4109b10bda8f4f6e",
     "reason": "Intentionally shared free VirusTotal API key for the malware analysis course."
+  },
+  {
+    "DetectorName": "URI",
+    "Raw": "http://127.0.0.1:55320@evil.invalid",
+    "reason": "Catalog connection URL rejection test."
+  },
+  {
+    "DetectorName": "URI",
+    "Raw": "http://127.0.0.1:8080@other.test",
+    "reason": "Loopback continuation URL rejection test."
+  },
+  {
+    "DetectorName": "URI",
+    "Raw": "https://user:password@target.test",
+    "reason": "HTTP diagnostics credential rejection tests."
   }
 ]

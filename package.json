@@ -89,11 +89,11 @@
     "@supabase/supabase-js": "^2.120.1"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "^0.7.26",
+    "@astryxdesign/cli": "^0.7.28",
     "@types/node": "^26.6.12",
-    "supabase": "^3.6.0",
+    "supabase": "^3.7.0",
     "typescript": "^6.0.3",
-    "vite-plus": "^1.10.0"
+    "vite-plus": "^1.11.1"
   },
   "overrides": {
     "cross-spawn": "7.1.2",

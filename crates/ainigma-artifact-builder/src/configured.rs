@@ -245,6 +245,7 @@ impl ConfiguredTaskBuild {
         }
 
         let scratch = self.create_scratch(workdir, job)?;
+        let _guard = lock_build_directory(workdir, abort)?;
         let outputs_dir = scratch.join("outputs");
         let flags_dir = scratch.join("flags");
         fs::create_dir(&outputs_dir).map_err(|error| error.to_string())?;
@@ -531,6 +532,26 @@ impl TaskBuild for ConfiguredTaskBuild {
             // Other leases may still have scratch directories here. Remove
             // this parent only when it is empty.
             let _ = fs::remove_dir(parent);
+        }
+    }
+}
+
+// The host's Podman prune takes an exclusive flock on WORKDIR. Cover the
+// whole entrypoint, including gaps between Podman calls. The worker cancels
+// this wait on shutdown or lease loss. Standalone builds have no lease.
+fn lock_build_directory(workdir: &Path, abort: &AtomicBool) -> Result<File, String> {
+    let directory = File::open(workdir).map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + *crate::JOB_TIMEOUT;
+    loop {
+        if abort.load(Ordering::Relaxed) {
+            return Err("build lease was lost".into());
+        }
+        match directory.try_lock_shared() {
+            Ok(()) => return Ok(directory),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(format!("cannot lock build directory: {error}")),
         }
     }
 }
@@ -1504,6 +1525,26 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
     }
 
     #[tokio::test]
+    async fn prune_blocks_new_builds_without_preventing_shutdown() {
+        let (root, builder, cfg, job) = fixture(ARTIFACT, "touch started\n");
+        fs::create_dir(&cfg.workdir).unwrap();
+        let prune = File::open(&cfg.workdir).unwrap();
+        prune.try_lock().unwrap();
+        let interrupted = async {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            "worker shutdown".to_owned()
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::run_build(&cfg, &Arc::new(builder), &job, interrupted),
+        )
+        .await
+        .expect("worker did not cancel its wait for prune");
+        assert!(outcome.is_none());
+        assert!(!root.path().join("task/started").exists());
+    }
+
+    #[tokio::test]
     async fn worker_interruption_reaps_the_entrypoint_before_returning() {
         let (root, builder, cfg, job) = fixture(ARTIFACT, "echo $$ > pid\nexec sleep 30\n");
         let pid = root.path().join("task/pid");
@@ -1511,6 +1552,11 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
             while !fs::read_to_string(&pid).is_ok_and(|value| !value.is_empty()) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
+            let prune = File::open(&cfg.workdir).unwrap();
+            assert!(matches!(
+                prune.try_lock(),
+                Err(fs::TryLockError::WouldBlock)
+            ));
             "worker shutdown".to_owned()
         };
         let outcome = tokio::time::timeout(

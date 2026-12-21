@@ -123,6 +123,8 @@ test-e2e:
     exec vp run range:e2e
 test-packaged:
     bash infra/dev/test-packaged.sh
+test-podman-cache:
+    bash infra/dev/test-packaged.sh --images-only
 
 generate-all: generate-openapi generate-client generate-permissions
 generate-openapi:

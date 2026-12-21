@@ -235,6 +235,16 @@ in
       default = 8;
       description = "Host disk budget available to all managed sandbox storage and overlays.";
     };
+    podmanCacheRetentionHours = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 0;
+      description = "Age in hours before pruning dangling build images and unused sandbox networks.";
+    };
+    minFreeGiB = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 0;
+      description = "Free space for system upgrades in addition to sandbox capacity. Zero disables the check.";
+    };
     localTarArtifacts = lib.mkEnableOption ''
       digest-checked file:// artifacts below ${artifactDirectory} for the Linux pilot
     '';
@@ -473,21 +483,30 @@ in
       };
     };
 
-    # The shared rootless store grows without bound otherwise: every task
-    # build leaves its multi-stage intermediates behind as dangling images, and
-    # a sandbox that ends without a destroy keeps its per-instance network. The
-    # worker never prunes shared images, and a stopped container is deliberately
-    # retained for restart, so the timer reclaims only dangling images and
-    # worker-labelled networks that no container references. A generation build
-    # in flight is skipped: its temporary images look dangling to Podman.
+    # The worker owns container/overlay teardown. This timer handles only
+    # dangling cache images and unused networks in the same rootless store.
     systemd.services.ainigma-podman-prune = lib.mkIf (cfg.runtime == "podman") {
       description = "Reclaim unused rootless Podman images and networks";
+      path = [
+        pkgs.podman
+        pkgs.util-linux
+        pkgs.coreutils
+      ];
       environment = {
-        HOME = "/var/lib/ainigma-sandbox-worker";
-        XDG_RUNTIME_DIR = "/run/ainigma-sandbox-worker";
-        CONTAINERS_CONF = podmanContainersConf;
+        inherit (config.systemd.services.ainigma-sandbox-worker.environment)
+          HOME
+          XDG_RUNTIME_DIR
+          CONTAINERS_CONF
+          ;
+        WORKDIR = lib.mkDefault "";
+        PODMAN_CACHE_RETENTION_HOURS = toString cfg.podmanCacheRetentionHours;
+        PODMAN_MIN_FREE_GIB = toString (
+          if cfg.minFreeGiB == 0 then 0 else cfg.minFreeGiB + cfg.totalSandboxStorageGiB
+        );
       };
       serviceConfig = {
+        TimeoutStartSec = "5min";
+        ExecStart = "${pkgs.bash}/bin/bash ${../scripts/podman-prune.sh}";
         Type = "oneshot";
         User = "ainigma-sandbox-worker";
         Group = "ainigma-challenge";
@@ -506,36 +525,6 @@ in
         ];
         UMask = "0007";
       };
-      script = ''
-        # The artifact builder is a long-lived claim poller, so its active state
-        # alone says nothing about a build. A blocking build always adds a child
-        # process to the unit's cgroup, so the cgroup holds exactly one process
-        # (the poller) while the shared store is idle. Any state that cannot be
-        # established safely skips this prune instead of racing a build. A
-        # build started by hand, outside this unit, is not covered.
-        builder_state=$(${pkgs.systemd}/bin/systemctl is-active ainigma-artifact-builder.service 2>/dev/null || true)
-        case "$builder_state" in
-          # No artifact builder on this host, or it is stopped: nothing races.
-          inactive | unknown) ;;
-          active)
-            builder_procs=$(${pkgs.coreutils}/bin/wc -w < /sys/fs/cgroup/system.slice/ainigma-artifact-builder.service/cgroup.procs 2>/dev/null || true)
-            if [ "$builder_procs" != "1" ]; then
-              echo "a task build is in flight (builder cgroup processes: $builder_procs); skipping this prune"
-              exit 0
-            fi
-            ;;
-          *)
-            echo "artifact-builder state is $builder_state; skipping this prune"
-            exit 0
-            ;;
-        esac
-        # A committed image may have no container yet while provisioning is
-        # still queued. Only the owner of the generation may retire it.
-        ${pkgs.podman}/bin/podman --remote=false image prune --force --filter dangling=true --filter 'label!=io.ainigma.generation'
-        # Keep the label in sync with MANAGED_LABEL/MANAGED_VALUE in
-        # crates/ainigma-sandbox-worker/src/sandbox/podman.rs.
-        ${pkgs.podman}/bin/podman --remote=false network prune --force --filter label=io.ainigma.sandbox.managed=v1
-      '';
     };
 
     systemd.timers.ainigma-podman-prune = lib.mkIf (cfg.runtime == "podman") {

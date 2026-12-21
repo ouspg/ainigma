@@ -315,8 +315,9 @@ def main():
     if not approved(sha):
         print(f"Waiting for successful promotion of {sha}")
         return
-    if shutil.disk_usage("/nix/store").free < 15 * 1024**3:
-        raise RuntimeError("Less than 15 GiB free in the Nix store")
+    minimum = int(os.environ["RANGE_MIN_FREE_GIB"])
+    if minimum <= 0 or shutil.disk_usage("/nix/store").free < minimum * 1024**3:
+        raise RuntimeError(f"Expected at least {minimum} GiB free in the Nix store")
     # Do not keep closing admission during long evaluations. The probe under
     # maintenance still handles starts that raced with fetch and evaluation.
     if not probe("idle"):

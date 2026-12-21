@@ -7,8 +7,17 @@
 }:
 let
   state = "/var/lib/ainigma";
-  execution = builtins.fromJSON (builtins.readFile ../../../cyber-range/client/src/execution-policy.json);
-  workerState = "/var/lib/ainigma-sandbox-worker";
+  execution = builtins.fromJSON (
+    builtins.readFile ../../../cyber-range/client/src/execution-policy.json
+  );
+  workerState = config.users.users.ainigma-sandbox-worker.home;
+  graph = ".local/share/containers/storage";
+  legacyStore = "${state}/worker/${graph}";
+  localStore = "${workerState}/${graph}";
+  durableMount = {
+    RequiresMountsFor = [ state ];
+    AssertPathIsMountPoint = state;
+  };
   # Public configuration, installed only after migrations and registration.
   site = "/etc/ainigma-range.env";
   # Reserve plaintext hops to privileged binders, including during restarts.
@@ -82,17 +91,19 @@ in
       "x-systemd.device-timeout=45s"
     ];
   };
-  fileSystems."${workerState}" = {
-    device = "${state}/worker";
-    fsType = "none";
-    options = [
-      "bind"
-      "nofail"
-      "x-systemd.requires-mounts-for=${state}"
-    ];
-  };
+  # Never let an automatic switch unmount a live store or start with an
+  # empty home in its place. Migrate offline first (infra/nix/README.md).
+  system.preSwitchChecks.range-worker-storage = ''
+    if ${pkgs.util-linux}/bin/mountpoint -q ${workerState} ||
+       [[ -d ${legacyStore} && ! -d ${localStore} ]]; then
+      echo "Move the Range worker store to the encrypted system disk before switching." >&2
+      exit 1
+    fi
+  '';
   ainigma.challengeWorkers = {
     enable = true;
+    podmanCacheRetentionHours = 168;
+    minFreeGiB = 15;
     sandboxCpus = execution.sandbox_cpus;
     sandboxMemoryMiB = execution.sandbox_memory_mib;
     admissionEnabled = true;
@@ -131,7 +142,10 @@ in
       ainigma-range-unlock = {
         description = "Unlock the Range data volume";
         requiredBy = [ "var-lib-ainigma.mount" ];
-        before = [ "var-lib-ainigma.mount" "umount.target" ];
+        before = [
+          "var-lib-ainigma.mount"
+          "umount.target"
+        ];
         after = [ "systemd-udev-trigger.service" ];
         conflicts = [ "umount.target" ];
         restartIfChanged = false;
@@ -153,14 +167,18 @@ in
       };
       podman-restart.enable = false;
       ainigma-podman-prune = {
-        unitConfig.ConditionPathIsMountPoint = workerState;
+        after = [ "ainigma-sandbox-worker.service" ];
+        unitConfig = {
+          ConditionPathIsMountPoint = "!${workerState}";
+          ConditionPathIsDirectory = workerState;
+          # Only the worker should establish the shared rootless session.
+          Requisite = "ainigma-sandbox-worker.service";
+        };
         serviceConfig.ProtectProc = "invisible";
       };
       # A remote database can be healthy while local challenge state is missing.
-      ainigma-range-credentials.unitConfig = {
-        RequiresMountsFor = [ state ];
-        AssertPathIsMountPoint = state;
-      };
+      ainigma-range-credentials.unitConfig = durableMount;
+      ainigma-artifact-builder.unitConfig = durableMount;
       # Rotate the host-local token and gateway trust together. Neither
       # belongs in the database export or the public site file.
       ainigma-range-credentials.path = [
@@ -201,8 +219,13 @@ in
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
       };
       ainigma-sandbox-worker.unitConfig = {
-        RequiresMountsFor = [ workerState ];
-        AssertPathIsMountPoint = workerState;
+        AssertPathIsMountPoint = "!${workerState}";
+        # A boot can bypass the switch check. Require the migrated store
+        # whenever the old Cinder store is still present.
+        AssertPathIsDirectory = [
+          "|!${legacyStore}"
+          "|${localStore}"
+        ];
       };
       ainigma-sandbox-worker.serviceConfig.DelegateSubgroup = "worker";
       # Challenge entrypoints can also start build containers via Podman.

@@ -8,6 +8,12 @@
 }:
 let
   inherit (pkgs) lib;
+  state = "/var/lib/ainigma";
+  workerState = "/var/lib/ainigma-sandbox-worker";
+  runnerState = "/var/lib/ainigma-range-runner";
+  execution = builtins.fromJSON (
+    builtins.readFile ../../../cyber-range/client/src/execution-policy.json
+  );
   local = hosts.ainigma-range.config;
   database = {
     host = "db.range.example.org";
@@ -44,9 +50,13 @@ let
       runner = services.ainigma-range-runner;
       sandbox = services.ainigma-sandbox-worker;
       builder = services.ainigma-artifact-builder;
+      prune = services.ainigma-podman-prune;
+      credentials = services.ainigma-range-credentials;
+      ingress = services.ainigma-ingress-worker;
       gateway = services.ainigma-range-gateway;
       catalog = services.ainigma-challenges-deploy;
       platform = services.ainigma-range-deploy;
+      worker = config.ainigma.challengeWorkers;
       probeHost = config.ainigma.rangeDatabase.remote.host or "";
       buildUser = services.ainigma-range-build.serviceConfig.User;
       slots = toString config.ainigma.rangeRunner.concurrency;
@@ -61,9 +71,8 @@ let
       ];
     assert api.RANGE_LISTEN == "127.0.0.1:${runner.environment.RANGE_AGENT_API_PORT}";
     assert
-      services.ainigma-ingress-worker.environment.AINIGMA_INGRESS_LISTEN
-      == "127.0.0.1:${gateway.environment.RANGE_INGRESS_PORT}";
-    assert config.ainigma.challengeWorkers.ingressListenPort < 1024;
+      ingress.environment.AINIGMA_INGRESS_LISTEN == "127.0.0.1:${gateway.environment.RANGE_INGRESS_PORT}";
+    assert worker.ingressListenPort < 1024;
     assert api.RANGE_RUNNER_SLOTS == slots && runner.environment.RANGE_RUNNER_CONCURRENCY == slots;
     assert builtins.all
       (unit: unit.wantedBy == [ ] && builtins.elem "ainigma-range-credentials.service" unit.requires)
@@ -73,18 +82,91 @@ let
         gateway
         sandbox
         builder
-        services.ainigma-ingress-worker
+        ingress
       ];
     assert !(gateway.serviceConfig ? EnvironmentFile);
-    assert runner.serviceConfig.User != sandbox.serviceConfig.User;
     assert buildUser != "root" && !(builtins.elem buildUser config.nix.settings.trusted-users);
-    # The sandbox can see builder outputs. Ingress has no catalog access.
-    assert builtins.any (dir: lib.hasPrefix "${dir}/" builder.environment.WORKDIR) (
-      lib.intersectLists sandbox.serviceConfig.ReadWritePaths builder.serviceConfig.ReadWritePaths
-    );
+
+    # The challenge checkout remains on the durable volume in both database layouts.
+    assert config.fileSystems.${state}.device == "/dev/disk/by-label/ainigma-range";
+    assert config.fileSystems.${state}.fsType == "ext4";
+    assert builtins.all (unit: unit.unitConfig.AssertPathIsMountPoint == state) [
+      credentials
+      builder
+      catalog
+      platform
+    ];
+    assert builtins.all (unit: builtins.elem state unit.unitConfig.RequiresMountsFor) [
+      credentials
+      builder
+    ];
+    assert catalog.environment.RANGE_CHALLENGE_ROOT == "${state}/challenges";
     assert catalog.environment.RANGE_CHALLENGE_ROOT == builder.environment.AINIGMA_CHALLENGE_ROOT;
+    assert builtins.elem "${state}/challenges/.git" catalog.serviceConfig.ReadWritePaths;
     assert builtins.elem catalog.serviceConfig.Group builder.serviceConfig.SupplementaryGroups;
-    assert catalog.serviceConfig.Group != services.ainigma-ingress-worker.serviceConfig.Group;
+    assert catalog.serviceConfig.Group != ingress.serviceConfig.Group;
+
+    # These three services share one host-local rootless Podman store.
+    assert !(builtins.hasAttr workerState config.fileSystems);
+    assert sandbox.serviceConfig.StateDirectory == builtins.baseNameOf workerState;
+    assert sandbox.serviceConfig.StateDirectoryMode == "0700";
+    assert sandbox.environment.AINIGMA_SANDBOX_STATE_DIR == workerState;
+    assert (sandbox.unitConfig.RequiresMountsFor or [ ]) == [ ];
+    assert sandbox.unitConfig.AssertPathIsMountPoint == "!${workerState}";
+    assert
+      sandbox.unitConfig.AssertPathIsDirectory == [
+        "|!${state}/worker/.local/share/containers/storage"
+        "|${workerState}/.local/share/containers/storage"
+      ];
+    assert builtins.elem "ainigma-sandbox-worker.service" builder.requires;
+    assert builtins.elem "ainigma-sandbox-worker.service" builder.after;
+    assert builtins.all
+      (
+        unit:
+        unit.environment.HOME == workerState
+        && unit.environment.XDG_RUNTIME_DIR == sandbox.environment.XDG_RUNTIME_DIR
+        && unit.environment.CONTAINERS_CONF == sandbox.environment.CONTAINERS_CONF
+        && unit.serviceConfig.User == sandbox.serviceConfig.User
+        && unit.serviceConfig.Group == sandbox.serviceConfig.Group
+        && unit.serviceConfig.ProtectSystem == "strict"
+        && builtins.elem workerState unit.serviceConfig.ReadWritePaths
+      )
+      [
+        sandbox
+        builder
+        prune
+      ];
+    assert lib.hasPrefix "${workerState}/" builder.environment.WORKDIR;
+    assert lib.hasPrefix "${workerState}/" builder.environment.TMPDIR;
+    assert prune.unitConfig.ConditionPathIsMountPoint == "!${workerState}";
+    assert prune.unitConfig.ConditionPathIsDirectory == workerState;
+    assert prune.unitConfig.Requisite == "ainigma-sandbox-worker.service";
+    assert prune.environment.WORKDIR == builder.environment.WORKDIR;
+    assert prune.environment.PODMAN_CACHE_RETENTION_HOURS == "168";
+    assert worker.minFreeGiB == 15;
+    assert platform.environment.RANGE_MIN_FREE_GIB == toString worker.minFreeGiB;
+    assert
+      prune.environment.PODMAN_MIN_FREE_GIB
+      == toString (worker.minFreeGiB + worker.totalSandboxStorageGiB);
+
+    # Evaluation containers keep a separate rootless store.
+    assert !(builtins.hasAttr runnerState config.fileSystems);
+    assert runner.environment.HOME == runnerState;
+    assert runner.environment.XDG_RUNTIME_DIR != sandbox.environment.XDG_RUNTIME_DIR;
+    assert runner.serviceConfig.StateDirectory == builtins.baseNameOf runnerState;
+    assert runner.serviceConfig.StateDirectoryMode == "0700";
+    assert runner.serviceConfig.User != sandbox.serviceConfig.User;
+    assert runner.serviceConfig.Group != sandbox.serviceConfig.Group;
+    assert runner.serviceConfig.ProtectSystem == "strict";
+
+    # Keep the challenge sandbox runtime profile and per-sandbox limits.
+    assert sandbox.environment.AINIGMA_SANDBOX_RUNTIME == "podman";
+    assert sandbox.environment.AINIGMA_SANDBOX_ISOLATION_PROFILE == "standard";
+    assert sandbox.environment.AINIGMA_SANDBOX_CPUS == toString execution.sandbox_cpus;
+    assert sandbox.environment.AINIGMA_SANDBOX_MAX_CPUS == toString execution.sandbox_cpus;
+    assert sandbox.environment.AINIGMA_SANDBOX_MEMORY_MIB == toString execution.sandbox_memory_mib;
+    assert sandbox.environment.AINIGMA_SANDBOX_MAX_MEMORY_MIB == toString execution.sandbox_memory_mib;
+
     assert !config.system.autoUpgrade.enable;
     assert builtins.elem "/etc/ainigma-range-auto-deploy" platform.unitConfig.ConditionPathExists;
     assert platform.environment.RANGE_ACP_READY_FILE == api.RANGE_ACP_READY_FILE;
@@ -107,6 +189,14 @@ assert builtins.all (
 # Registration is explicit, and database admin credentials stay on the database host.
 assert
   local.ainigma.supabase.enable && local.systemd.services.ainigma-range-register.wantedBy == [ ];
+assert builtins.elem state
+  local.systemd.services.ainigma-range-bootstrap.unitConfig.RequiresMountsFor;
+assert local.systemd.services.ainigma-range-bootstrap.unitConfig.AssertPathIsMountPoint == state;
+assert builtins.elem state local.systemd.services.supabase.unitConfig.RequiresMountsFor;
+assert local.systemd.services.supabase.unitConfig.ConditionPathIsMountPoint == state;
+assert local.systemd.services.supabase.serviceConfig.WorkingDirectory == "${state}/supabase";
+assert
+  local.virtualisation.containers.storage.rootful.settings.storage.graphroot == "${state}/containers";
 assert !remote.ainigma.supabase.enable;
 assert
   !(
@@ -131,6 +221,25 @@ assert
   );
 assert !(hosts.ainigma-data.config.systemd.services ? ainigma-range-deploy);
 assert !(hosts.ainigma-data-bootstrap.config.system.autoUpgrade.enable);
+# The Range disk budget and retention window are opt-in on teaching hosts.
+assert builtins.all
+  (
+    host:
+    let
+      prune = host.config.systemd.services.ainigma-podman-prune;
+    in
+    prune.environment.PODMAN_CACHE_RETENTION_HOURS == "0"
+    && prune.environment.PODMAN_MIN_FREE_GIB == "0"
+  )
+  [
+    hosts.ainigma-worker
+    hosts.ainigma-staging-worker
+  ];
+# The worker compiles these deadlines from the shared execution policy.
+assert execution.sandbox_create_seconds == 90;
+assert execution.sandbox_command_seconds == 30;
+assert execution.sandbox_image_seconds == 300;
+assert execution.sandbox_ready_seconds == 30;
 pkgs.writeText "range-hosts.json" (
   builtins.toJSON {
     local = application local;

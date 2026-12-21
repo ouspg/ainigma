@@ -15,7 +15,8 @@ let
   deploy = "ainigma-range-deploy";
   challenges = "ainigma-challenges-deploy";
   catalogReaders = "ainigma-catalog";
-  github = if cfg.repository == "ouspg/ainigma" then null else "/etc/credstore.encrypted/ainigma-range-github";
+  github =
+    if cfg.repository == "ouspg/ainigma" then null else "/etc/credstore.encrypted/ainigma-range-github";
   challengeCredential = "/etc/credstore.encrypted/ainigma-challenges-github";
   repositoryType = lib.types.strMatching "[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+";
   migrations = ../../../cyber-range/supabase/migrations;
@@ -30,7 +31,8 @@ let
     roles = builtins.hashFile "sha256" ../../../cyber-range/supabase/roles.sql;
     vault = builtins.hashFile "sha256" ../../../supabase/vault_access.sql;
   };
-  files = lib.mapAttrs (name: type:
+  files = lib.mapAttrs (
+    name: type:
     assert type == "regular";
     builtins.hashFile "sha256" (migrations + "/${name}")
   ) (builtins.readDir migrations);
@@ -70,9 +72,11 @@ let
       ];
       wants = [ "network-online.target" ];
       unitConfig = {
-        ConditionPathExists = [ "/etc/ainigma-range.env" ]
-          ++ lib.optional (script == "range_deploy.py") "/etc/ainigma-range-auto-deploy"
-          ++ lib.optional (credential != null) credential;
+        ConditionPathExists = [
+          "/etc/ainigma-range.env"
+        ]
+        ++ lib.optional (script == "range_deploy.py") "/etc/ainigma-range-auto-deploy"
+        ++ lib.optional (credential != null) credential;
         AssertPathIsMountPoint = "/var/lib/ainigma";
       };
       restartIfChanged = false;
@@ -94,8 +98,9 @@ let
       serviceConfig = serviceConfig // {
         Type = "oneshot";
         LimitCORE = 0;
-        LoadCredentialEncrypted = lib.optional (credential != null) "github:${credential}"
-        ++ lib.optional (remote != null) "probe:/etc/credstore.encrypted/ainigma-range-probe";
+        LoadCredentialEncrypted =
+          lib.optional (credential != null) "github:${credential}"
+          ++ lib.optional (remote != null) "probe:/etc/credstore.encrypted/ainigma-range-probe";
         ExecStart = "${pkgs.util-linux}/bin/flock -n -E 0 ${state}/deploy.lock ${pkgs.python3}/bin/python3 -Esu ${controller}/${script}";
       };
     };
@@ -113,6 +118,12 @@ in
   };
 
   config = {
+    assertions = [
+      {
+        assertion = config.ainigma.challengeWorkers.minFreeGiB > 0;
+        message = "Range deployments require positive minFreeGiB for system upgrades.";
+      }
+    ];
     # Keep the private Git store out of the group shared with ingress.
     users.groups.${catalogReaders} = { };
     systemd.services.ainigma-artifact-builder.serviceConfig.SupplementaryGroups = [ catalogReaders ];
@@ -122,7 +133,9 @@ in
       text = builtins.toJSON {
         host = digest host;
         inherit files;
-        automatic = builtins.fromJSON (builtins.readFile ../../../cyber-range/supabase/automatic-migrations.json);
+        automatic = builtins.fromJSON (
+          builtins.readFile ../../../cyber-range/supabase/automatic-migrations.json
+        );
       };
     };
     environment.etc."ainigma/range-migrations" = lib.mkIf (remote == null) { source = migrations; };
@@ -178,12 +191,15 @@ in
       repository = cfg.repository;
       credential = github;
       script = "range_deploy.py";
-      extraEnvironment.RANGE_ACP_READY_FILE =
-        config.systemd.services.ainigma-range-api.environment.RANGE_ACP_READY_FILE;
+      extraEnvironment = {
+        RANGE_ACP_READY_FILE = config.systemd.services.ainigma-range-api.environment.RANGE_ACP_READY_FILE;
+        RANGE_MIN_FREE_GIB = toString config.ainigma.challengeWorkers.minFreeGiB;
+      };
       extraPath = [
         config.nix.package
         pkgs.curl
-      ] ++ lib.optionals (remote == null) [
+      ]
+      ++ lib.optionals (remote == null) [
         rangePackages.supabase-cli
         pkgs.postgresql_17.out
       ];

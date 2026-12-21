@@ -23,6 +23,15 @@ let
   harness = rangePackages.range-harness-image;
   proxy = rangePackages.range-proxy-image;
   image = archive: "${archive.imageName}:${archive.imageTag}";
+  # Read the small, immutable manifest without unpacking the release on every start.
+  imageArgs =
+    archive:
+    let
+      manifest = pkgs.runCommand "range-runner-manifest.json" { } ''
+        tar -xOzf ${archive} manifest.json > "$out"
+      '';
+    in
+    "${image archive} ${manifest} ${archive}";
   cleanup = "${pkgs.bash}/bin/bash ${../scripts/range-runner-cleanup.sh}";
   # Podman enables cgroup controllers during preflight. Launching another
   # main process from systemd after that can fail with EBUSY. Keep the same
@@ -36,8 +45,7 @@ let
       [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]]
       [[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]]
       ${cleanup}
-      podman load --quiet --input ${harness}
-      podman load --quiet --input ${proxy}
+      ${pkgs.bash}/bin/bash ${../scripts/range-runner-images.sh} ${imageArgs harness} ${imageArgs proxy}
       source ${../scripts/range-runner-preflight.sh} ${runner} ${image harness} ${image proxy}
     )
     exec systemd-notify --ready --exec ';' -- "$@"

@@ -107,15 +107,18 @@ in
             mode = "0400";
           }
         )
-        ({
-          database-url = "DATABASE_URL";
-          flag-salt = "FLAG_SALT";
-          pepper-key-id = "PEPPER_KEY_ID";
-        } // lib.optionalAttrs cfg.enableStorage {
-          supabase-url = "SUPABASE_URL";
-          publishable-key = "SUPABASE_PUBLISHABLE_KEY";
-          storage-token = "AINIGMA_ARTIFACT_STORAGE_TOKEN";
-        })
+        (
+          {
+            database-url = "DATABASE_URL";
+            flag-salt = "FLAG_SALT";
+            pepper-key-id = "PEPPER_KEY_ID";
+          }
+          // lib.optionalAttrs cfg.enableStorage {
+            supabase-url = "SUPABASE_URL";
+            publishable-key = "SUPABASE_PUBLISHABLE_KEY";
+            storage-token = "AINIGMA_ARTIFACT_STORAGE_TOKEN";
+          }
+        )
     );
 
     sops.templates."ainigma-artifact-builder.env" = lib.mkIf usesSops {
@@ -126,7 +129,8 @@ in
         DATABASE_URL=${config.sops.placeholder.ainigma-artifact-builder-database-url}
         FLAG_SALT=${config.sops.placeholder.ainigma-artifact-builder-flag-salt}
         PEPPER_KEY_ID=${config.sops.placeholder.ainigma-artifact-builder-pepper-key-id}
-      '' + lib.optionalString cfg.enableStorage ''
+      ''
+      + lib.optionalString cfg.enableStorage ''
         SUPABASE_URL=${config.sops.placeholder.ainigma-artifact-builder-supabase-url}
         SUPABASE_PUBLISHABLE_KEY=${config.sops.placeholder.ainigma-artifact-builder-publishable-key}
         AINIGMA_ARTIFACT_STORAGE_TOKEN=${config.sops.placeholder.ainigma-artifact-builder-storage-token}
@@ -134,14 +138,20 @@ in
       restartUnits = [ "ainigma-artifact-builder.service" ];
     };
 
+    # Pruning takes an exclusive flock on the same directory as build jobs.
+    systemd.services.ainigma-podman-prune.environment.WORKDIR = buildDirectory;
     systemd.services.ainigma-artifact-builder = {
       description = "Ainigma task artifact builder";
       wantedBy = [ "multi-user.target" ];
-      requires = [ "ainigma-sandbox-worker.service" ] ++ lib.optional usesSops "sops-install-secrets.service";
+      requires = [
+        "ainigma-sandbox-worker.service"
+      ]
+      ++ lib.optional usesSops "sops-install-secrets.service";
       after = [
         "network-online.target"
         "ainigma-sandbox-worker.service"
-      ] ++ lib.optional usesSops "sops-install-secrets.service";
+      ]
+      ++ lib.optional usesSops "sops-install-secrets.service";
       wants = [ "network-online.target" ];
       environment = {
         # A Nix source path stays in the store, where podman can see it.

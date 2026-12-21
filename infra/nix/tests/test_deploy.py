@@ -70,7 +70,12 @@ class DeploymentTests(unittest.TestCase):
             (config / "range-database-revision").write_text("installed")
         self.inputs.mkdir()
         self.enterContext(
-            patch.dict(os.environ, RANGE_PROBE_HOST="", RUNTIME_DIRECTORY=str(root))
+            patch.dict(
+                os.environ,
+                RANGE_PROBE_HOST="",
+                RUNTIME_DIRECTORY=str(root),
+                RANGE_MIN_FREE_GIB="20",
+            )
         )
         self.enterContext(
             patch.object(range_migrate, "BOOTSTRAP", root / "supabase.env")
@@ -169,7 +174,7 @@ class DeploymentTests(unittest.TestCase):
         self.approved.return_value = True
         self.idle.return_value = False
         deploy.main()
-        self.disk.return_value.free = 0
+        self.disk.return_value.free = (20 << 30) - 1
         self.idle.return_value = True
         with self.assertRaises(RuntimeError):
             deploy.main()

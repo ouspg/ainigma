@@ -33,6 +33,19 @@ the volume key, Supabase environment, site settings and database backup
 together under recovery encryption. The cold backup must include the
 Podman `db-config` volume. Take new backups as the data changes.
 
+The encrypted system disk holds the builder and sandbox worker's **shared**
+rootless Podman store under `/var/lib/ainigma-sandbox-worker`. It also holds
+build scratch and disposable sandbox overlays. The runner caches its own
+release images under `/var/lib/ainigma-range-runner`. Keep PostgreSQL,
+`db-config`, rootful Supabase storage and the private Git repository on
+`/var/lib/ainigma`. A separate database host still requires local Cinder for Git.
+
+**Before upgrading a host with a worker bind mount**, follow the
+[offline migration and recovery procedure](range-storage.md). A live bind
+mount blocks the switch. Pause automatic deployments until verified.
+
+Run `./ainigma dev test podman-cache` to check pruning and release image
+reuse in disposable rootless storage without reserving any Range ports.
 Before rollout, run `./ainigma dev test packaged` on x86_64 Linux with rootless
 Podman and free [fixture ports](../../cyber-range/README.md#run-the-local-fixture).
 It exercises the Nix API, runner and proxy against a disposable Range database,
@@ -86,12 +99,11 @@ DNS and HTTPS access. The switch leaves application services gated on setup.
    Point DNS at the VPS, allow HTTPS for ACME, verify the SSH host key and
    connect as `cloud-user`. Keep secrets out of cloud-init and Git.
 2. Check `findmnt --mountpoint /var/lib/ainigma` against the attached volume.
-   Stop if it does not match. On an empty volume only, run on the VPS
+   Stop if it does not match. Verify [system disk encryption, filesystem and
+   capacity](range-storage.md#preflight). Leave the worker home on the system
+   disk. On an empty Cinder volume only, run on the VPS
 
    ```sh
-   sudo install -d -m 0700 -o ainigma-sandbox-worker -g ainigma-challenge /var/lib/ainigma/worker
-   sudo mount /var/lib/ainigma-sandbox-worker
-   sudo mountpoint /var/lib/ainigma-sandbox-worker
    sudo systemd-tmpfiles --create --prefix=/var/lib/ainigma --prefix=/var/lib/ainigma-sandbox-worker
    sudo ainigma-supabase-init
    sudo systemctl start --no-block supabase.service
@@ -279,6 +291,7 @@ Drain work before manual updates and credential rotation. Stop both
 for any active deployment. Restart the timers after verification. Back up
 the volume, database, `db-config` Vault keys, host credentials and site
 settings under encryption. Preserve the builder salt and verifier peppers.
+Include the [local generation images](range-storage.md) in a consistent offline backup.
 Never initialize a restored volume. Existing databases with older migration
 history need a reviewed schema upgrade. NixOS rollback leaves SQL in place.
 

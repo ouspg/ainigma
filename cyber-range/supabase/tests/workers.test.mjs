@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { podman, serviceContainer } from "../../tests/podman.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -23,6 +24,10 @@ const track = PRIMARY_FIXTURE_TRACK;
 const instanceLabel = "io.ainigma.sandbox.instance";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const digest = /^[a-f0-9]{64}$/;
+const inventory = readFileSync(
+  new URL("../../../infra/nix/scripts/range-images.sql", import.meta.url),
+  "utf8",
+);
 
 async function publicCall(call, path, body) {
   const result = await call(path, body);
@@ -328,6 +333,9 @@ await test(
       };
     }
     const [left, right] = await Promise.all(runs.map(waitTarget));
+    const active = sql(inventory).split("\n");
+    assert.ok(active.includes(`${runs[0].generation_id}|${left.image_digest}|keep`));
+    assert.ok(active.includes(`${runs[1].generation_id}|${right.image_digest}|keep`));
     assert.notEqual(left.network, right.network, "Each sandbox must own a separate network");
     assert.notEqual(left.image_digest, right.image_digest);
     assert.deepEqual(left.layers.slice(0, -1), right.layers.slice(0, -1));
@@ -434,5 +442,8 @@ await test(
       podman("unpause", sandbox);
     }
     await stopped(1, right, "expired");
+    const closed = sql(inventory).split("\n");
+    assert.ok(closed.includes(`${generation_id}|${replacement.image_digest}|retire`));
+    assert.ok(closed.includes(`${runs[1].generation_id}|${right.image_digest}|retire`));
   },
 );

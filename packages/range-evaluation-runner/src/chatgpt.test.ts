@@ -219,7 +219,8 @@ describe("private plan pipe", () => {
     'process.stdout.write(" ".repeat(256 * 1024) + JSON.stringify({ text: "ok", usage: {tool_calls: 0} }))',
     'process.stdout.write(JSON.stringify({ text: "ok", usage: {tool_calls: 0} })); process.exitCode = 1',
   ])("discards malformed output and command errors", async (body) => {
-    await plan.script(body);
+    // Record the request before execFile can kill the child for excess output.
+    await plan.script(`setImmediate(() => { ${body} });`);
     const result = chatgpt(model, fixtureOperator.access_token).infer(prompt, active());
     await expect(result).rejects.toThrow(failed);
     await expect(result).rejects.not.toHaveProperty("cause");

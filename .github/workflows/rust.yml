@@ -81,25 +81,11 @@ jobs:
         run: |
           nix build --max-jobs 2 --cores 2 --out-link "$RUNNER_TEMP/range-release" --print-build-logs .#range-release-inputs
           nix build --out-link "$RUNNER_TEMP/teaching-worker" --print-build-logs .#external-access-worker
-      - &setup-vp
-        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
-        with:
-          node-version: "24"
-          cache: true
-          run-install: false
-      - run: vp install --frozen-lockfile
-      - name: Build and test the range services and verify the HTTP contract
+      - name: Verify the API contract from the tested binary
         shell: bash
         run: |
-          package="$RUNNER_TEMP/range-release/range-api"
-          "$package/bin/ainigma-range-api" openapi | vp fmt --stdin-filepath cyber-range/openapi.json > "$RUNNER_TEMP/openapi.json"
-          diff -u cyber-range/openapi.json "$RUNNER_TEMP/openapi.json"
-          vp run range:client
-          git diff --exit-code -- cyber-range/client/src/api.generated.ts cyber-range/client/src/validators.generated.js
-          vp run range:check-client
-          vp run range:check-runner
-          vp run --filter @ainigma/range-operator check
-          vp run --filter @ainigma/range-operator test
+          "$RUNNER_TEMP/range-release/range-api/bin/ainigma-range-api" openapi | jq . > "$RUNNER_TEMP/openapi.json"
+          jq . cyber-range/openapi.json | diff -u - "$RUNNER_TEMP/openapi.json"
       - name: Export the release closure
         if: &publish-cache >-
           vars.RANGE_CACHE_ENABLED == 'true' && github.event_name == 'push' &&
@@ -116,6 +102,29 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+  # Preserve a completed Nix cache even if a separate client or runner test fails.
+  range-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - &setup-vp
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version: "24"
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - name: Check client generation, runner and operator console
+        run: |
+          vp fmt --check cyber-range/openapi.json
+          vp run range:client
+          git diff --exit-code -- cyber-range/client/src/api.generated.ts cyber-range/client/src/validators.generated.js
+          vp run range:check-client
+          vp run range:check-runner
+          vp run --filter @ainigma/range-operator check
+          vp run --filter @ainigma/range-operator test
 
   range-db:
     name: range-db
@@ -135,7 +144,7 @@ jobs:
   # Only the new controller understands this approval. Legacy hosts must
   # upgrade before consuming the new migration format and signed artifacts.
   promote-signed:
-    needs: [build, range-db]
+    needs: [build, range-db, range-checks]
     if: *publish-cache
     environment: range-cache
     runs-on: ubuntu-latest

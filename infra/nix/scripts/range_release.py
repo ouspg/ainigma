@@ -15,6 +15,7 @@ REMOTE = f"https://github.com/{REPO}.git"
 STATE = Path("/var/lib/ainigma-deployment")
 SOURCE = STATE / "source.git"
 STORE = re.compile(r"/nix/store/[0-9a-z]{32}-[a-zA-Z0-9+._?=-]+")
+COMMIT = re.compile("[0-9a-f]{40}")
 
 
 def run(*args, timeout=30, **kwargs):
@@ -59,7 +60,7 @@ def release(name=PLATFORM_BRANCH):
     if (
         branch["name"] != name
         or branch["protected"] is not True
-        or not re.fullmatch("[0-9a-f]{40}", sha)
+        or not COMMIT.fullmatch(sha)
     ):
         raise ValueError(f"Expected protected {name} branch")
     return sha
@@ -95,7 +96,7 @@ def approved(
     return passed.issuperset(required)
 
 
-def git_environment():
+def git_environment(*, authenticate=False):
     # Never inherit Git tracing, credential helpers or an ambient auth header.
     env = {
         key: os.environ[key]
@@ -108,7 +109,7 @@ def git_environment():
         GIT_CONFIG_GLOBAL="/dev/null",
         GIT_TERMINAL_PROMPT="0",
     )
-    if credential := token():
+    if authenticate and (credential := token()):
         auth = base64.b64encode(f"x-access-token:{credential}".encode()).decode()
         env.update(
             GIT_CONFIG_COUNT="1",
@@ -118,21 +119,24 @@ def git_environment():
     return env
 
 
-def fetch(sha):
-    env = git_environment()
-    if not SOURCE.exists():
-        run(
-            "git",
-            "init",
-            "--bare",
-            f"--initial-branch={PLATFORM_BRANCH}",
-            SOURCE,
-            env=env,
-        )
-    git = (
+def git(repo, *args, authenticate=False, timeout=30):
+    return run(
         "git",
-        "-C",
-        SOURCE,
+        "--no-replace-objects",
+        f"--git-dir={repo}",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsync=committed",
+        *args,
+        env=git_environment(authenticate=authenticate),
+        timeout=timeout,
+    )
+
+
+def fetch_ref(repo, branch, ref, sha, *options):
+    git(
+        repo,
         "-c",
         "http.followRedirects=false",
         "-c",
@@ -140,11 +144,31 @@ def fetch(sha):
         # Keep Git maintenance inside the deployment lock and fetch timeout.
         "-c",
         "gc.autoDetach=false",
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        *options,
+        REMOTE,
+        f"refs/heads/{branch}:{ref}",
+        authenticate=True,
+        timeout=300,
     )
-    ref = f"refs/heads/{PLATFORM_BRANCH}"
-    run(*git, "fetch", "--no-tags", REMOTE, f"{ref}:{ref}", env=env, timeout=300)
-    if run(*git, "rev-parse", ref, env=env) != sha:
-        raise ValueError("Release changed during fetch")
+    if git(repo, "rev-parse", "--verify", ref) != sha:
+        raise ValueError(f"{branch} changed during fetch")
+
+
+def fetch(sha):
+    if not SOURCE.exists():
+        run(
+            "git",
+            "init",
+            "--bare",
+            f"--initial-branch={PLATFORM_BRANCH}",
+            SOURCE,
+            env=git_environment(),
+        )
+    fetch_ref(SOURCE, PLATFORM_BRANCH, f"refs/heads/{PLATFORM_BRANCH}", sha)
 
 
 def derivations(document):

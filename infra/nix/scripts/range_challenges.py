@@ -2,30 +2,14 @@
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 
 import range_deploy as deploy
-from range_release import REMOTE, approved, git_environment, release, run
+from range_release import COMMIT, approved, fetch_ref, git, release, run
 
 SOURCE = Path(os.environ.get("RANGE_CHALLENGE_ROOT", "/var/lib/ainigma/challenges"))
 BUILDER = "ainigma-artifact-builder.service"
-
-
-def git(*args, **kwargs):
-    return run(
-        "git",
-        "--no-replace-objects",
-        "--git-dir",
-        SOURCE / ".git",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsync=committed",
-        *args,
-        **kwargs,
-    )
 
 
 def current():
@@ -40,41 +24,25 @@ def current():
             or info.st_mode & 0o022
         ):
             raise ValueError(f"Unsafe challenge repository path: {path}")
-    if git("rev-parse", "--is-bare-repository") != "true" or any(
+    if git(repo, "rev-parse", "--is-bare-repository") != "true" or any(
         (repo / name).exists()
         for name in ("shallow", "commondir", "objects/info/alternates")
     ):
         raise ValueError(
             "Expected a complete, self-contained bare challenge repository"
         )
-    revision = git("rev-parse", "--verify", "HEAD^{commit}")
-    if not re.fullmatch("[0-9a-f]{40}", revision):
+    revision = git(repo, "rev-parse", "--verify", "HEAD^{commit}")
+    if not COMMIT.fullmatch(revision):
         raise ValueError("Invalid challenge HEAD")
     return revision
 
 
 def fetch(sha):
     # Stage objects without moving the builder's HEAD or materializing files.
-    ref = "refs/ainigma/candidate"
-    git(
-        "-c",
-        "http.followRedirects=false",
-        "-c",
-        "fetch.fsckObjects=true",
-        "fetch",
-        "--no-tags",
-        "--no-recurse-submodules",
-        "--no-auto-maintenance",
-        "--no-write-fetch-head",
-        REMOTE,
-        f"refs/heads/main:{ref}",
-        env=git_environment(),
-        timeout=300,
-    )
-    if git("rev-parse", "--verify", ref) != sha:
-        raise ValueError("Challenge main changed during fetch")
+    repo = SOURCE / ".git"
+    fetch_ref(repo, "main", "refs/ainigma/candidate", sha, "--no-auto-maintenance")
     try:
-        git("merge-base", "--is-ancestor", "HEAD", sha)
+        git(repo, "merge-base", "--is-ancestor", "HEAD", sha)
     except subprocess.CalledProcessError as error:
         if error.returncode == 1:
             raise ValueError("Challenge history is not a fast-forward") from error
@@ -84,7 +52,7 @@ def fetch(sha):
 def switch(sha, previous):
     # Compare-and-swap is atomic, including when the original HEAD is symbolic.
     if sha != previous:
-        git("update-ref", "--no-deref", "HEAD", sha, previous)
+        git(SOURCE / ".git", "update-ref", "--no-deref", "HEAD", sha, previous)
     run("systemctl", "restart", BUILDER, timeout=90)
 
 
@@ -104,7 +72,7 @@ def registered(sha, *, restoring=False):
 
 def recover(plan):
     previous, sha = plan["previous"], plan["sha"]
-    if not all(re.fullmatch("[0-9a-f]{40}", value) for value in (previous, sha)):
+    if not all(COMMIT.fullmatch(value) for value in (previous, sha)):
         raise ValueError("Invalid challenge recovery record")
     head = current()
     if head not in (previous, sha):
@@ -115,16 +83,14 @@ def recover(plan):
         if head == previous:
             deploy.reopen()
             return
-        plan["step"] = "restoring"
-        deploy.write(deploy.MARKER, json.dumps(plan))
+        deploy.mark(plan, step="restoring")
     if plan["step"] == "restoring":
         if not deploy.probe("idle"):
             raise RuntimeError(
                 "Waiting for idle host before restoring the challenge catalog"
             )
         switch(previous, head)
-        plan["step"] = "restored"
-        deploy.write(deploy.MARKER, json.dumps(plan))
+        deploy.mark(plan, step="restored")
     elif plan["step"] != "restored" or head != previous:
         raise RuntimeError("Unexpected challenge HEAD during recovery")
     if not registered(previous, restoring=True):
@@ -160,13 +126,8 @@ def main():
     # Confirm the existing catalog and probe protocol before closing admission.
     if not deploy.probe(f"catalog {previous}"):
         raise RuntimeError("Cannot verify the active challenge catalog")
-    plan = {
-        "phase": "challenges",
-        "step": "activating",
-        "previous": previous,
-        "sha": sha,
-    }
-    deploy.write(deploy.MARKER, json.dumps(plan))
+    plan = {"phase": "challenges", "previous": previous, "sha": sha}
+    deploy.mark(plan, step="activating")
     # The second probe waits for admissions that raced the marker.
     try:
         if not deploy.probe("idle"):

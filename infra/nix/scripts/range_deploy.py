@@ -181,6 +181,11 @@ def record(plan, outcome):
     print(f"{plan['sha']} {outcome}")
 
 
+def mark(plan, **changes):
+    plan.update(changes)
+    write(MARKER, json.dumps(plan))
+
+
 def reopen():
     MARKER.unlink()
     sync_directory(STATE)
@@ -188,14 +193,16 @@ def reopen():
 
 def recover():
     plan = json.loads(MARKER.read_text())
+    if plan["phase"] == "challenges":
+        print("Waiting for the challenge updater to recover its checkout")
+        return
     previous = plan["previous"]
     if plan["phase"] == "switching":
         # A crash may have left a partial test switch, boot update or rollback.
         switch(previous, "switch")
         # If a dependency is down, retry the health check without repeatedly
         # rewriting the system profile and bootloader.
-        plan["phase"] = "restored"
-        write(MARKER, json.dumps(plan))
+        mark(plan, phase="restored")
     if plan["phase"] == "restored":
         record(plan, "rolled-back")
     elif plan["phase"] == "draining":
@@ -224,8 +231,7 @@ def build(drvs):
 def deploy(plan, drvs):
     system = plan["system"]
     previous = plan["previous"]
-    plan["phase"] = "draining"
-    write(MARKER, json.dumps(plan))
+    mark(plan, phase="draining")
     try:
         if not wait_for(lambda: probe("idle"), 300):
             print("Work still active, deferring update")
@@ -249,8 +255,7 @@ def deploy(plan, drvs):
             )
         if system != previous:
             pin("range-previous", previous)
-            plan["phase"] = "switching"
-            write(MARKER, json.dumps(plan))
+            mark(plan, phase="switching")
             switch(system, "test")
             if not wait_for(healthy, 120):
                 raise RuntimeError("Candidate failed health checks")
@@ -265,32 +270,33 @@ def deploy(plan, drvs):
             recover()
 
 
+def already_handled(sha, previous):
+    if not RECORD.exists():
+        return False
+    last = json.loads(RECORD.read_text())
+    if last["sha"] != sha:
+        return False
+    outcome = last["outcome"]
+    if outcome == "deployed":
+        if last["system"] != previous:
+            raise RuntimeError(
+                "System changed manually, refusing automatic redeployment"
+            )
+        return True
+    if last["previous"] != previous:
+        return False
+    return outcome in ("rolled-back", "database-review") or (
+        outcome == "build-failed" and time.time() - last["time"] < 1800
+    )
+
+
 def main():
     if MARKER.exists():
-        if json.loads(MARKER.read_text())["phase"] == "challenges":
-            print("Waiting for the challenge updater to recover its checkout")
-            return
-        recover()
-        return
+        return recover()
     sha = release()
     previous = current()
-    if RECORD.exists():
-        last = json.loads(RECORD.read_text())
-        if last["sha"] == sha:
-            if last["outcome"] == "deployed":
-                if last["system"] != previous:
-                    raise RuntimeError(
-                        "System changed manually, refusing automatic redeployment"
-                    )
-                return
-            if last["previous"] == previous:
-                if last["outcome"] in ("rolled-back", "database-review"):
-                    return
-                if (
-                    last["outcome"] == "build-failed"
-                    and time.time() - last["time"] < 1800
-                ):
-                    return
+    if already_handled(sha, previous):
+        return
     if not approved(sha):
         print(f"Waiting for successful promotion of {sha}")
         return

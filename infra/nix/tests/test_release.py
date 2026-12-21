@@ -22,7 +22,7 @@ class ReleaseTests(unittest.TestCase):
                 os.environ, {"GIT_TRACE_CURL": "1", "GIT_CONFIG_COUNT": "2"}, clear=True
             ),
         ):
-            env = range_release.git_environment()
+            env = range_release.git_environment(authenticate=True)
             self.assertNotIn("GIT_CONFIG_COUNT", env)
             self.assertNotIn("GIT_TRACE_CURL", env)
             self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
@@ -38,10 +38,12 @@ class ReleaseTests(unittest.TestCase):
                 },
             ),
         ):
+            local = range_release.git_environment()
+            self.assertNotIn("GIT_CONFIG_COUNT", local)
             with self.assertRaises(FileNotFoundError):
-                range_release.git_environment()
+                range_release.git_environment(authenticate=True)
             Path(directory, "github").write_text("test_only")
-            env = range_release.git_environment()
+            env = range_release.git_environment(authenticate=True)
             self.assertEqual(
                 env["GIT_CONFIG_KEY_0"], f"http.{range_release.REMOTE}.extraHeader"
             )

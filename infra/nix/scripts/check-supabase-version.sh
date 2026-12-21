@@ -1,5 +1,6 @@
 #!/usr/bin/env nix-shell
-#! nix-shell -i bash -p coreutils gawk gnused git
+#! nix-shell -i bash -p coreutils gnused git
+# shellcheck shell=bash
 
 set -euo pipefail
 
@@ -22,21 +23,16 @@ if [[ ! "$configured_version" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
   exit 1
 fi
 
-if ! remote_refs="$(git ls-remote --tags --refs "$repository_url" 2>/dev/null)"; then
+# Supabase publishes coordinated Docker Compose releases as self-hosted/v*.
+if ! latest_version="$(
+  timeout 30 git ls-remote --tags --refs -- "$repository_url" 'refs/tags/self-hosted/*' 2>/dev/null |
+    sed -nE 's#^[^[:space:]]+[[:space:]]refs/tags/self-hosted/(v[0-9].*)$#\1#p' |
+    sort -V |
+    tail -n 1
+)"; then
   printf 'Could not query Supabase release tags from %s\n' "$repository_url" >&2
   exit 1
 fi
-
-# Supabase publishes the coordinated Docker Compose releases as
-# self-hosted/v* tags. This follows the same tag discovery used by the
-# upstream self-hosting setup script.
-latest_version="$(
-  printf '%s\n' "$remote_refs" |
-    sed 's#^[^[:space:]]*[[:space:]]refs/tags/##' |
-    awk '/^self-hosted\/v[0-9]/ { sub(/^self-hosted\//, ""); print }' |
-    sort -V |
-    tail -n 1
-)"
 if [[ -z "$latest_version" ]]; then
   printf 'No self-hosted Supabase release tags were found at %s\n' "$repository_url" >&2
   exit 1

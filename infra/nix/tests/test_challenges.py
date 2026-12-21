@@ -53,9 +53,8 @@ class ChallengeGitTests(unittest.TestCase):
         self.state.mkdir()
         self.marker = self.state / "maintenance"
         self.enterContext(patch.multiple(deploy, STATE=self.state, MARKER=self.marker))
-        self.enterContext(
-            patch.multiple(sync, SOURCE=self.source, REMOTE=str(self.remote))
-        )
+        self.enterContext(patch.object(sync, "SOURCE", self.source))
+        self.enterContext(patch.object(range_release, "REMOTE", str(self.remote)))
         self.enterContext(
             patch.object(range_release, "token", return_value="offline_test")
         )
@@ -96,7 +95,6 @@ class ChallengeGitTests(unittest.TestCase):
         self.probe = self.enterContext(
             patch.object(deploy, "probe", side_effect=self.host_probe)
         )
-        self.real_run = sync.run
         self.enterContext(patch.object(sync, "run", side_effect=self.run_command))
 
     def git(self, *args, repository=None):
@@ -160,8 +158,6 @@ class ChallengeGitTests(unittest.TestCase):
         return revision == self.revision_reported and revision not in self.unhealthy
 
     def run_command(self, *args, **kwargs):
-        if args[0] == "git":
-            return self.real_run(*args, **kwargs)
         self.assertEqual(args, ("systemctl", "restart", BUILDER))
         revision = self.head()
         self.assertTrue(self.marker.exists())
@@ -478,7 +474,8 @@ class ChallengeGitTests(unittest.TestCase):
         self.interrupt_restart_at = None
         self.github.reset_mock()
         self.github.side_effect = OSError("GitHub unavailable")
-        sync.main()
+        with patch.object(range_release, "token", side_effect=FileNotFoundError):
+            sync.main()
 
         self.assertEqual(self.head(), self.previous)
         self.assertIn(("restart", self.previous), self.events)

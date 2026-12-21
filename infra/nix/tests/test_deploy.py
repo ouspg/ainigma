@@ -229,6 +229,16 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assert_noop()
 
+    def test_manual_generation_change_blocks_redeployment_of_same_release(self):
+        range_deploy.main()
+        self.set_link(self.profile, self.previous)
+        self.set_link(self.live, self.previous)
+        with self.assertRaisesRegex(RuntimeError, "changed manually"):
+            range_deploy.main()
+        self.fetch.assert_called_once_with(SHA)
+        self.assert_active(self.previous)
+        self.assertFalse(self.marker.exists())
+
     def test_unhealthy_previous_generation_keeps_admission_closed_after_rollback(self):
         test_switch = (self.candidate + "/bin/switch-to-configuration", "test")
         self.healthy.side_effect = lambda: test_switch not in self.commands
@@ -276,6 +286,13 @@ class DeploymentTests(unittest.TestCase):
         self.assert_outcome("build-failed")
         self.assertFalse(self.marker.exists())
         self.assert_noop()
+
+        self.fail_build = False
+        failed_at = json.loads(self.record.read_text())["time"]
+        with patch.object(range_deploy.time, "time", return_value=failed_at + 1800):
+            range_deploy.main()
+        self.assert_outcome("deployed")
+        self.assert_active(self.candidate)
 
     def test_unhealthy_candidate_rolls_back_and_quarantines_release(self):
         self.healthy.side_effect = lambda: self.live.resolve() == Path(self.previous)

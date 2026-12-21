@@ -164,8 +164,7 @@ in
         TMPDIR = podmanTmpDirectory;
         WORKDIR = buildDirectory;
         HOME = workerHome;
-        XDG_RUNTIME_DIR = sandbox.environment.XDG_RUNTIME_DIR;
-        CONTAINERS_CONF = sandbox.environment.CONTAINERS_CONF;
+        inherit (sandbox.environment) XDG_RUNTIME_DIR CONTAINERS_CONF CONTAINERS_STORAGE_CONF;
         PATH = lib.mkForce "/run/wrappers/bin:${builderPath}";
         SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         RUST_LOG = "info";

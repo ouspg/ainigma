@@ -1,4 +1,4 @@
-# Evaluate the real host modules in both supported database layouts.
+# Evaluate the real Range and teaching worker host modules.
 {
   hosts,
   pkgs,
@@ -15,6 +15,32 @@ let
     builtins.readFile ../../../cyber-range/client/src/execution-policy.json
   );
   local = hosts.ainigma-range.config;
+  workerStorage = local.systemd.services.ainigma-sandbox-worker.environment.CONTAINERS_STORAGE_CONF;
+  storage = (builtins.fromTOML (builtins.unsafeDiscardStringContext workerStorage.text)).storage;
+  usesWorkerStorage =
+    config:
+    let
+      services = config.systemd.services;
+      account = config.users.users.ainigma-sandbox-worker;
+      requiredIds = config.ainigma.challengeWorkers.maxSandboxes * 65536;
+      units = [
+        services.ainigma-sandbox-worker
+        services.ainigma-podman-prune
+      ]
+      ++ lib.optional config.ainigma.artifactBuilder.enable services.ainigma-artifact-builder;
+    in
+    builtins.all (unit: unit.environment.CONTAINERS_STORAGE_CONF == workerStorage) units
+    && services.ainigma-podman-prune.unitConfig.Requisite == "ainigma-sandbox-worker.service"
+    &&
+      (lib.singleton {
+        startUid = 200000;
+        count = requiredIds;
+      }) == account.subUidRanges
+    &&
+      (lib.singleton {
+        startGid = 200000;
+        count = requiredIds;
+      }) == account.subGidRanges;
   database = {
     host = "db.range.example.org";
     authOrigin = "https://auth.range.example.org";
@@ -107,6 +133,7 @@ let
     assert catalog.serviceConfig.Group != ingress.serviceConfig.Group;
 
     # These three services share one host-local rootless Podman store.
+    assert usesWorkerStorage config;
     assert !(builtins.hasAttr workerState config.fileSystems);
     assert sandbox.serviceConfig.StateDirectory == builtins.baseNameOf workerState;
     assert sandbox.serviceConfig.StateDirectoryMode == "0700";
@@ -140,7 +167,6 @@ let
     assert lib.hasPrefix "${workerState}/" builder.environment.TMPDIR;
     assert prune.unitConfig.ConditionPathIsMountPoint == "!${workerState}";
     assert prune.unitConfig.ConditionPathIsDirectory == workerState;
-    assert prune.unitConfig.Requisite == "ainigma-sandbox-worker.service";
     assert prune.environment.WORKDIR == builder.environment.WORKDIR;
     assert prune.environment.PODMAN_CACHE_RETENTION_HOURS == "168";
     assert worker.minFreeGiB == 15;
@@ -150,6 +176,7 @@ let
       == toString (worker.minFreeGiB + worker.totalSandboxStorageGiB);
 
     # Evaluation containers keep a separate rootless store.
+    assert !(runner.environment ? CONTAINERS_STORAGE_CONF);
     assert !(builtins.hasAttr runnerState config.fileSystems);
     assert runner.environment.HOME == runnerState;
     assert runner.environment.XDG_RUNTIME_DIR != sandbox.environment.XDG_RUNTIME_DIR;
@@ -195,6 +222,7 @@ assert local.systemd.services.ainigma-range-bootstrap.unitConfig.AssertPathIsMou
 assert builtins.elem state local.systemd.services.supabase.unitConfig.RequiresMountsFor;
 assert local.systemd.services.supabase.unitConfig.ConditionPathIsMountPoint == state;
 assert local.systemd.services.supabase.serviceConfig.WorkingDirectory == "${state}/supabase";
+assert !(local.systemd.services.supabase.environment ? CONTAINERS_STORAGE_CONF);
 assert
   local.virtualisation.containers.storage.rootful.settings.storage.graphroot == "${state}/containers";
 assert !remote.ainigma.supabase.enable;
@@ -221,14 +249,23 @@ assert
   );
 assert !(hosts.ainigma-data.config.systemd.services ? ainigma-range-deploy);
 assert !(hosts.ainigma-data-bootstrap.config.system.autoUpgrade.enable);
-# The Range disk budget and retention window are opt-in on teaching hosts.
+# Teaching workers use the same storage configuration with their default cache policy.
+assert hosts.ainigma-worker.config.ainigma.challengeWorkers.isolationProfile == "setuid-exercise";
 assert builtins.all
   (
     host:
     let
-      prune = host.config.systemd.services.ainigma-podman-prune;
+      # The deployment supplies the private teaching source outside the flake.
+      worker =
+        (host.extendModules {
+          modules = [
+            { ainigma.artifactBuilder.source = lib.mkDefault ../../../cyber-range/tests/challenges; }
+          ];
+        }).config;
+      prune = worker.systemd.services.ainigma-podman-prune;
     in
-    prune.environment.PODMAN_CACHE_RETENTION_HOURS == "0"
+    usesWorkerStorage worker
+    && prune.environment.PODMAN_CACHE_RETENTION_HOURS == "0"
     && prune.environment.PODMAN_MIN_FREE_GIB == "0"
   )
   [
@@ -240,6 +277,10 @@ assert execution.sandbox_create_seconds == 90;
 assert execution.sandbox_command_seconds == 30;
 assert execution.sandbox_image_seconds == 300;
 assert execution.sandbox_ready_seconds == 30;
+assert storage.driver == "overlay";
+assert storage.graphroot == "${workerState}/.local/share/containers/storage";
+assert storage.runroot == "/run/${builtins.baseNameOf workerState}/containers";
+assert storage.options.overlay.mount_program == "${pkgs.fuse-overlayfs}/bin/fuse-overlayfs";
 pkgs.writeText "range-hosts.json" (
   builtins.toJSON {
     local = application local;

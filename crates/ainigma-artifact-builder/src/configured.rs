@@ -675,6 +675,7 @@ fn run_build_command(
     // without it Podman uses the default systemd cgroup manager, which cannot
     // reach a user session from a system unit, and crun then fails every
     // container start with "sd-bus call: Permission denied".
+    // Both builds and image inspection need the sandbox worker's storage driver.
     for key in [
         "PATH",
         "HOME",
@@ -685,6 +686,7 @@ fn run_build_command(
         "XDG_DATA_HOME",
         "XDG_CONFIG_HOME",
         "CONTAINERS_CONF",
+        "CONTAINERS_STORAGE_CONF",
         "NIX_CONFIG",
         "EXTRA_PLATFORMS",
     ] {

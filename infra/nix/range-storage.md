@@ -47,10 +47,10 @@ space for build peaks. Measure the old store with
    admin connection. Require the final result to be true. Never clear a
    deployment's maintenance marker. Stop `ainigma-range.target` and check
    the worker, builder and ingress are inactive. Leave Supabase mounted.
-3. Use the worker's service environment for Podman on the host. Capture its
-   configuration path from `systemctl show -p Environment ainigma-sandbox-worker`
-   and set `conf` to the displayed `CONTAINERS_CONF` path. Refresh it after
-   switching. Keep the inventory private.
+3. Use `systemctl show -p Environment ainigma-sandbox-worker` before and after
+   switching. Set `conf` to the displayed `CONTAINERS_CONF` path and `storage`
+   to the `CONTAINERS_STORAGE_CONF` path. Unset `storage` only for older units
+   without that setting. Keep the inventory private.
 
    ```bash
    home=/var/lib/ainigma-sandbox-worker
@@ -58,6 +58,7 @@ space for build peaks. Measure the old store with
    worker_podman() {
      sudo -u ainigma-sandbox-worker env -i HOME="$home" \
        XDG_RUNTIME_DIR=/run/ainigma-sandbox-worker CONTAINERS_CONF="${conf:?}" \
+       ${storage:+CONTAINERS_STORAGE_CONF="$storage"} \
        PATH=/run/wrappers/bin:/run/current-system/sw/bin podman --remote=false "$@"
    }
    worker_podman info --format '{{.Host.Security.Rootless}} {{.Store.GraphRoot}} {{.Store.GraphDriverName}}'
@@ -107,8 +108,8 @@ space for build peaks. Measure the old store with
   build and Podman create/start times from reports, journals and Podman events
   for the first run, warm repeats and two concurrent trials. Capture
   `worker_podman system df -v` and allocated bytes before and after each.
-  Compare first and repeated mapped creates of the same image for a remapping
-  estimate. Keep mappings unchanged and record the actual UID/GID maps.
+  Verify `overlay.mount_program` uses `fuse-overlayfs`. Check that the two
+  live containers' UID and GID maps are disjoint and exclude the worker.
   Compare `.RootFS.Layers` across generations. Only the private final layer
   should differ. Check the separate internal networks, read-only roots,
   dropped capabilities, no-new-privileges and task-specific CPU and memory

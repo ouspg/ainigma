@@ -24,9 +24,6 @@ use std::time::Duration;
 const INSTANCE_LABEL: &str = "io.ainigma.sandbox.instance";
 const PROFILE_LABEL: &str = "io.ainigma.sandbox.profile";
 const USER_NAMESPACE_SIZE: u32 = 65_536;
-// Rootless Podman takes intermediate IDs. ID 0 is the worker itself and
-// ID 1 is its first subordinate ID, regardless of the host's /etc/subuid.
-const SANDBOX_SUBID_BASE: u32 = 1;
 
 /// A shared rootless engine is partitioned by Compose project. The default
 /// development stack retains its original label and resource names.
@@ -355,8 +352,6 @@ fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Res
         name,
         "--pull=never".into(),
         "--restart=no".into(),
-        format!("--uidmap=0:{SANDBOX_SUBID_BASE}:{USER_NAMESPACE_SIZE}"),
-        format!("--gidmap=0:{SANDBOX_SUBID_BASE}:{USER_NAMESPACE_SIZE}"),
         "--cap-drop=ALL".into(),
         "--read-only".into(),
         "--read-only-tmpfs=false".into(),
@@ -378,8 +373,7 @@ fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Res
         memory,
         "--cpus".into(),
         cpus,
-        // RLIMIT_NPROC would count unrelated processes owned by the rootless host UID.
-        // The container cgroup provides the intended per-sandbox task bound.
+        // The cgroup limits tasks across all UIDs in this sandbox.
         format!("--pids-limit={}", POLICY.pids),
         format!("--ulimit=nofile={0}:{0}", POLICY.nofile),
         "--ulimit=core=0:0".into(),
@@ -397,6 +391,17 @@ fn create_arguments(scope: &EngineScope, spec: &SandboxSpec, image: &str) -> Res
         "--label".into(),
         format!("{PROFILE_LABEL}={profile}"),
     ];
+    if DEV_PODMAN {
+        // The shared developer engine may have only one subordinate block.
+        // Intermediate ID 0 is the host user, so start at 1.
+        args.extend([
+            format!("--uidmap=0:1:{USER_NAMESPACE_SIZE}"),
+            format!("--gidmap=0:1:{USER_NAMESPACE_SIZE}"),
+        ]);
+    } else {
+        // Let Podman reserve a distinct block until removal. Exhaustion must fail creation.
+        args.push(format!("--userns=auto:size={USER_NAMESPACE_SIZE}"));
+    }
     if spec.isolation != IsolationProfile::SetuidExercise {
         args.push("--security-opt=no-new-privileges".into());
     }
@@ -710,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn podman_inventory_and_id_maps_match_the_selected_engine() {
+    fn podman_inventory_matches_the_selected_engine() {
         let args = create_arguments(
             &EngineScope::legacy(),
             &spec(IsolationProfile::Standard),
@@ -728,8 +733,23 @@ mod tests {
         assert!(args.contains(&format!("{key}={owner}")));
         assert!(scope.owns(&BTreeMap::from([(key.into(), owner.into())])));
         assert!(!scope.owns(&BTreeMap::from([(key.into(), other.into())])));
-        assert!(args.iter().any(|arg| arg == "--uidmap=0:1:65536"));
-        assert!(args.iter().any(|arg| arg == "--gidmap=0:1:65536"));
+    }
+
+    fn assert_user_namespace(args: &[String]) {
+        let mappings = args
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| {
+                arg.starts_with("--userns")
+                    || arg.starts_with("--uidmap")
+                    || arg.starts_with("--gidmap")
+            })
+            .collect::<Vec<_>>();
+        if cfg!(all(feature = "dev-podman", not(feature = "smolvm"))) {
+            assert_eq!(mappings, ["--uidmap=0:1:65536", "--gidmap=0:1:65536"]);
+        } else {
+            assert_eq!(mappings, ["--userns=auto:size=65536"]);
+        }
     }
 
     #[test]
@@ -815,6 +835,7 @@ mod tests {
         service.readiness = ainigma_task_service::Readiness::Ssh {};
         spec.validate().unwrap();
         let args = create_arguments(&EngineScope::legacy(), &spec, &image).unwrap();
+        assert_user_namespace(&args);
         for required in [
             "--pull=never",
             "--read-only",
@@ -851,6 +872,7 @@ mod tests {
             "sha256:image",
         )
         .unwrap();
+        assert_user_namespace(&args);
         for required in [
             "--cap-drop=ALL",
             "--read-only",
@@ -879,6 +901,7 @@ mod tests {
         )
         .unwrap();
         let nnp = "--security-opt=no-new-privileges".to_string();
+        assert_user_namespace(&setuid);
         assert!(standard.contains(&nnp));
         assert!(!setuid.contains(&nnp));
         for required in [
@@ -997,8 +1020,67 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn subordinate_id_bases(spec: &SandboxSpec) -> Result<[u32; 2]> {
+        let name = EngineScope::legacy().container_name(&spec.instance_id());
+        let pid = command(
+            &["inspect", "--format", "{{.State.Pid}}", &name],
+            POLICY.command,
+        )?
+        .success("inspect")?
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| podman_error("invalid container PID"))?;
+        // Read both maps from the rootless engine's user namespace, where
+        // intermediate UID and GID 0 belong to the worker.
+        let maps = command(
+            &[
+                "unshare",
+                "cat",
+                &format!("/proc/{pid}/uid_map"),
+                &format!("/proc/{pid}/gid_map"),
+            ],
+            POLICY.command,
+        )?
+        .success("read kernel ID maps")?;
+        let ids = maps
+            .split_ascii_whitespace()
+            .map(str::parse::<u32>)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| podman_error("invalid kernel ID maps"))?;
+        match ids.as_slice() {
+            [0, uid, USER_NAMESPACE_SIZE, 0, gid, USER_NAMESPACE_SIZE] if *uid > 0 && *gid > 0 => {
+                Ok([*uid, *gid])
+            }
+            _ => Err(podman_error(format!("unexpected kernel ID maps: {maps}"))),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn verify_disjoint_id_maps(first: &SandboxSpec) -> Result<()> {
+        let mut peer = first.clone();
+        peer.lab.instance = Uuid::new_v4();
+        peer.service.as_mut().unwrap().host_port = Some(free_host_port());
+        let instance = PodmanBackend.attach(&peer.instance_id())?;
+        let result = (|| {
+            instance.provision(&peer)?;
+            let a = subordinate_id_bases(first)?;
+            let b = subordinate_id_bases(&peer)?;
+            if a.into_iter()
+                .zip(b)
+                .any(|(x, y)| x.abs_diff(y) < USER_NAMESPACE_SIZE)
+            {
+                return Err(podman_error(format!("overlapping ID maps: {a:?}, {b:?}")));
+            }
+            Ok(())
+        })();
+        instance.stop()?;
+        instance.cleanup_storage()?;
+        result
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "requires rootless Podman and AINIGMA_PODMAN_TEST_IMAGE with a digest-pinned TCP service on port 31337"]
+    #[ignore = "requires rootless Podman, two subordinate ID blocks and AINIGMA_PODMAN_TEST_IMAGE with a digest-pinned TCP service on port 31337"]
     fn real_rootless_podman_lifecycle_is_recoverable_and_removable() {
         let reference = std::env::var("AINIGMA_PODMAN_TEST_IMAGE")
             .expect("set AINIGMA_PODMAN_TEST_IMAGE to a digest-pinned TCP service on port 31337");
@@ -1020,6 +1102,9 @@ mod tests {
             );
             assert!(instance.try_connect_existing());
             instance.validate_reuse(&spec)?;
+            if !DEV_PODMAN {
+                verify_disjoint_id_maps(&spec)?;
+            }
             instance.stop()?;
             instance.cleanup_storage()?;
             assert!(!instance.try_connect_existing());

@@ -121,7 +121,9 @@ in
     source = "${state}/challenges";
     environmentFile = "${credentials}/builder.env";
   };
-  ainigma.rangeDeployment.cachePublicKey = lib.removeSuffix "\n" (builtins.readFile ../range-cache.pub);
+  ainigma.rangeDeployment.cachePublicKey = lib.removeSuffix "\n" (
+    builtins.readFile ../range-cache.pub
+  );
   ainigma.rangeDeployment.challengeRepository = lib.mkDefault "Nicceboy/ainigma-challenges";
 
   # An unprovisioned Glance image boots to SSH only. The site file is the final
@@ -168,12 +170,9 @@ in
       };
       podman-restart.enable = false;
       ainigma-podman-prune = {
-        after = [ "ainigma-sandbox-worker.service" ];
         unitConfig = {
           ConditionPathIsMountPoint = "!${workerState}";
           ConditionPathIsDirectory = workerState;
-          # Only the worker should establish the shared rootless session.
-          Requisite = "ainigma-sandbox-worker.service";
         };
         serviceConfig.ProtectProc = "invisible";
       };

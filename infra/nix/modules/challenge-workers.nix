@@ -10,7 +10,23 @@ let
   cfg = config.ainigma.challengeWorkers;
   challengePort = 31337;
   socketDirectory = builtins.dirOf cfg.workerSocketPath;
-  artifactDirectory = "/var/lib/ainigma-sandbox-worker/artifacts";
+  workerHome = "/var/lib/ainigma-sandbox-worker";
+  workerRuntime = "/run/ainigma-sandbox-worker";
+  artifactDirectory = "${workerHome}/artifacts";
+  graphRoot = "${workerHome}/.local/share/containers/storage";
+  runRoot = "${workerRuntime}/containers";
+  mountProgram = "${pkgs.fuse-overlayfs}/bin/fuse-overlayfs";
+  # Keep the existing rootless graph and runtime paths. Only the worker,
+  # builder and prune job share this store.
+  podmanStorageConf = pkgs.writeText "ainigma-podman-storage.conf" ''
+    [storage]
+    driver = "overlay"
+    graphroot = "${graphRoot}"
+    runroot = "${runRoot}"
+
+    [storage.options.overlay]
+    mount_program = "${mountProgram}"
+  '';
   ingressUsesSops = cfg.ingressSopsFile != null;
   sandboxUsesSops = cfg.sandboxWorkerSopsFile != null;
   ingressEnvironmentFile =
@@ -34,7 +50,7 @@ let
     runtime = "crun"
   '';
   workerPreflight = pkgs.writeShellScript "ainigma-sandbox-worker-preflight" ''
-    set -eu
+    set -euo pipefail
     ${
       if cfg.runtime == "smolvm" then
         ''
@@ -45,8 +61,19 @@ let
         ''
       else
         ''
-          if [ "$(${pkgs.podman}/bin/podman --remote=false info --format '{{.Host.Security.Rootless}}')" != true ]; then
-            echo "the Podman backend must run rootless" >&2
+          if [ ! -c /dev/fuse ] || [ ! -r /dev/fuse ] || [ ! -w /dev/fuse ]; then
+            echo "the Podman worker needs access to /dev/fuse" >&2
+            exit 1
+          fi
+          if ! ${pkgs.podman}/bin/podman --remote=false info --format=json |
+            ${pkgs.jq}/bin/jq -e '
+              .host.security.rootless == true and
+              .store.graphRoot == "${graphRoot}" and
+              .store.runRoot == "${runRoot}" and
+              .store.graphDriverName == "overlay" and
+              .store.graphOptions["overlay.mount_program"].Executable == "${mountProgram}"
+            ' >/dev/null; then
+            echo "expected the worker's rootless fuse-overlayfs store" >&2
             exit 1
           fi
           if [ "$(${pkgs.coreutils}/bin/stat -fc %T /sys/fs/cgroup)" != cgroup2fs ]; then
@@ -317,7 +344,7 @@ in
       isSystemUser = true;
       uid = cfg.sandboxWorkerUid;
       group = "ainigma-challenge";
-      home = "/var/lib/ainigma-sandbox-worker";
+      home = workerHome;
       extraGroups = lib.optional (cfg.runtime == "smolvm") "kvm";
       subUidRanges = lib.optionals (cfg.runtime == "podman") [
         {
@@ -334,7 +361,22 @@ in
     };
 
     virtualisation.podman.enable = cfg.runtime == "podman";
+    boot.kernelModules = lib.optional (cfg.runtime == "podman") "fuse";
     security.apparmor.enable = cfg.runtime == "podman";
+
+    # KillMode=process leaves the old rootless session alive across a restart.
+    # Require a drained first switch without resetting or replacing the graph.
+    system.preSwitchChecks.ainigma-worker-overlay = lib.mkIf (cfg.runtime == "podman") ''
+      if [ -d ${graphRoot} ] && ! ${pkgs.gnugrep}/bin/grep -q 'CONTAINERS_STORAGE_CONF=' \
+          /etc/systemd/system/ainigma-sandbox-worker.service; then
+        if ${pkgs.procps}/bin/pgrep -u ${toString cfg.sandboxWorkerUid} >/dev/null; then
+          echo "Drain the sandbox worker and end its Podman session before switching to fuse-overlayfs." >&2
+          exit 1
+        else
+          [ "$?" -eq 1 ] || exit 1
+        fi
+      fi
+    '';
 
     systemd.tmpfiles.rules = [
       "d ${socketDirectory} 0750 ainigma-sandbox-worker ainigma-challenge -"
@@ -403,13 +445,14 @@ in
         AINIGMA_SANDBOX_PORT_RANGE_SIZE = toString cfg.portRangeSize;
         AINIGMA_SANDBOX_RUNTIME = cfg.runtime;
         AINIGMA_SANDBOX_ISOLATION_PROFILE = cfg.isolationProfile;
-        AINIGMA_SANDBOX_STATE_DIR = "/var/lib/ainigma-sandbox-worker";
-        HOME = "/var/lib/ainigma-sandbox-worker";
-        XDG_RUNTIME_DIR = "/run/ainigma-sandbox-worker";
+        AINIGMA_SANDBOX_STATE_DIR = workerHome;
+        HOME = workerHome;
+        XDG_RUNTIME_DIR = workerRuntime;
         CONTAINERS_CONF = podmanContainersConf;
         RUST_LOG = "info";
       }
       // lib.optionalAttrs (cfg.runtime == "podman") {
+        CONTAINERS_STORAGE_CONF = podmanStorageConf;
         PATH = lib.mkForce "/run/wrappers/bin:${
           lib.makeBinPath [
             pkgs.podman
@@ -460,7 +503,7 @@ in
         ProtectHome = true;
         ProtectSystem = "strict";
         ReadWritePaths = [
-          "/var/lib/ainigma-sandbox-worker"
+          workerHome
           socketDirectory
         ]
         ++ lib.optionals (cfg.runtime == "podman") [
@@ -487,6 +530,9 @@ in
     # dangling cache images and unused networks in the same rootless store.
     systemd.services.ainigma-podman-prune = lib.mkIf (cfg.runtime == "podman") {
       description = "Reclaim unused rootless Podman images and networks";
+      # Only the worker should establish the shared rootless session.
+      after = [ "ainigma-sandbox-worker.service" ];
+      unitConfig.Requisite = "ainigma-sandbox-worker.service";
       path = [
         pkgs.podman
         pkgs.util-linux
@@ -497,6 +543,7 @@ in
           HOME
           XDG_RUNTIME_DIR
           CONTAINERS_CONF
+          CONTAINERS_STORAGE_CONF
           ;
         WORKDIR = lib.mkDefault "";
         PODMAN_CACHE_RETENTION_HOURS = toString cfg.podmanCacheRetentionHours;
@@ -518,8 +565,8 @@ in
         ProtectHome = true;
         ProtectSystem = "strict";
         ReadWritePaths = [
-          "/var/lib/ainigma-sandbox-worker"
-          "/run/ainigma-sandbox-worker"
+          workerHome
+          workerRuntime
           "/tmp"
           "/var/tmp"
         ];

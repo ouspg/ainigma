@@ -44,6 +44,14 @@ release images under `/var/lib/ainigma-range-runner`. Keep PostgreSQL,
 [offline migration and recovery procedure](range-storage.md). A live bind
 mount blocks the switch. Pause automatic deployments until verified.
 
+**First switch to fuse-overlayfs on Range or teaching** — Pause deployments
+and admissions. Drain builds and sandboxes, stop the prune timer, builder and
+worker, and verify the store has no containers or active mounts. Run
+`podman system migrate` as the worker with its old service environment to end
+the pause process. Back up the offline store before switching. Verify image
+IDs and the teaching setuid exercise where applicable, then restart the prune
+timer and resume service. Never reset the store.
+
 Run `./ainigma dev test podman-cache` to check pruning and release image
 reuse in disposable rootless storage without reserving any Range ports.
 Before rollout, run `./ainigma dev test packaged` on x86_64 Linux with rootless

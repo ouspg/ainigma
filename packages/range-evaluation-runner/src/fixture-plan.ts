@@ -19,10 +19,14 @@ export function fixturePlan(dir: string) {
       `#!${process.execPath}
 const { appendFileSync } = require("node:fs");
 const { text } = require("node:stream/consumers");
+// macOS adds this key at startup even when the parent passes an empty environment.
+const envKeys = Object.keys(process.env).filter(
+  key => process.platform !== "darwin" || key !== "__CF_USER_TEXT_ENCODING",
+);
 if (process.argv.length !== 3 || process.argv[2] !== "plan" ||
     process.env.RANGE_CATALOG_OWNER !== "${owner}" ||
     process.env.RANGE_DATABASE_URL !== "fixture-database" ||
-    Object.keys(process.env).sort().join() !== "RANGE_CATALOG_OWNER,RANGE_DATABASE_URL")
+    envKeys.sort().join() !== "RANGE_CATALOG_OWNER,RANGE_DATABASE_URL")
   process.exit(1);
 setTimeout(() => process.exit(1), 15_000).unref();
 text(process.stdin).then(raw => {

@@ -599,13 +599,14 @@ fn run_entrypoint(
         return Ok(());
     }
     let tail = captured_output(&captured, redactions);
-    if !tail.is_empty() {
-        tracing::error!(
-            %status,
-            output = %output_excerpt(&tail, ENTRYPOINT_JOURNAL_LINES, false),
-            "task entrypoint failed"
-        );
-    }
+    // Managed builds have no public stderr. Keep the failure traceable anyway.
+    tracing::error!(
+        generation = %job.generation_id,
+        task = %job.task_key,
+        %status,
+        output = %output_excerpt(&tail, ENTRYPOINT_JOURNAL_LINES, false),
+        "task entrypoint failed"
+    );
     let missing_path = if matches!(status.code(), Some(126 | 127)) {
         missing_path_entries(std::env::var_os("PATH").as_deref())
     } else {
@@ -638,9 +639,11 @@ fn verify_generation_image(digest: &str, job: &Job, abort: &AtomicBool) -> Resul
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let (status, captured) = run_build_command(command, abort, Duration::from_secs(15))?;
-    if !status.success()
-        || captured.len() > ENTRYPOINT_OUTPUT_LIMIT
-        || !generation_image_matches(&captured, digest, job)
+    if !status.success() {
+        tracing::error!(generation = %job.generation_id, %status, "Podman image inspection failed");
+        return Err(format!("Podman image inspection failed with {status}"));
+    }
+    if captured.len() > ENTRYPOINT_OUTPUT_LIMIT || !generation_image_matches(&captured, digest, job)
     {
         return Err("instance image does not match the leased generation".into());
     }

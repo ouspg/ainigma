@@ -20,8 +20,13 @@ let
   workerHome = sandbox.environment.HOME;
   podmanTmpDirectory = "${workerHome}/podman-tmp";
   # podman build writes --iidfile inside the per-lease output directory.
-  # The builder's own StateDirectory would be read-only to the pause process.
   buildDirectory = "${workerHome}/artifact-builder";
+  # Storage can be replaced after boot. Prepare only these children as the
+  # worker, without privileged ownership changes under its writable home.
+  prepareDirectory = path: [
+    "${pkgs.coreutils}/bin/test ! -L ${path}"
+    "${pkgs.coreutils}/bin/install -d -m 0700 -g ainigma-challenge ${path}"
+  ];
   builderPath = lib.makeBinPath [
     pkgs.podman
     pkgs.crun
@@ -90,11 +95,6 @@ in
       }
     ];
 
-    systemd.tmpfiles.rules = [
-      "d ${podmanTmpDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -"
-      "d ${buildDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -"
-    ];
-
     sops.secrets = lib.mkIf usesSops (
       lib.mapAttrs'
         (
@@ -139,7 +139,10 @@ in
     };
 
     # Pruning takes an exclusive flock on the same directory as build jobs.
-    systemd.services.ainigma-podman-prune.environment.WORKDIR = buildDirectory;
+    systemd.services.ainigma-podman-prune = {
+      environment.WORKDIR = buildDirectory;
+      serviceConfig.ExecStartPre = prepareDirectory buildDirectory;
+    };
     systemd.services.ainigma-artifact-builder = {
       description = "Ainigma task artifact builder";
       wantedBy = [ "multi-user.target" ];
@@ -170,6 +173,7 @@ in
         RUST_LOG = "info";
       };
       serviceConfig = {
+        ExecStartPre = prepareDirectory buildDirectory ++ prepareDirectory podmanTmpDirectory;
         ExecStart = "${cfg.package}/bin/ainigma-artifact-builder";
         EnvironmentFile =
           if usesSops then config.sops.templates."ainigma-artifact-builder.env".path else cfg.environmentFile;

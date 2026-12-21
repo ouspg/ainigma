@@ -77,6 +77,11 @@ let
       sandbox = services.ainigma-sandbox-worker;
       builder = services.ainigma-artifact-builder;
       prune = services.ainigma-podman-prune;
+      prepares =
+        unit: path:
+        builtins.any (
+          cmd: lib.hasInfix "/bin/install " cmd && lib.hasSuffix " ${path}" cmd
+        ) unit.serviceConfig.ExecStartPre;
       credentials = services.ainigma-range-credentials;
       ingress = services.ainigma-ingress-worker;
       gateway = services.ainigma-range-gateway;
@@ -165,9 +170,12 @@ let
       ];
     assert lib.hasPrefix "${workerState}/" builder.environment.WORKDIR;
     assert lib.hasPrefix "${workerState}/" builder.environment.TMPDIR;
+    assert prepares builder builder.environment.WORKDIR;
+    assert prepares builder builder.environment.TMPDIR;
     assert prune.unitConfig.ConditionPathIsMountPoint == "!${workerState}";
     assert prune.unitConfig.ConditionPathIsDirectory == workerState;
     assert prune.environment.WORKDIR == builder.environment.WORKDIR;
+    assert prepares prune prune.environment.WORKDIR;
     assert prune.environment.PODMAN_CACHE_RETENTION_HOURS == "168";
     assert worker.minFreeGiB == 15;
     assert platform.environment.RANGE_MIN_FREE_GIB == toString worker.minFreeGiB;

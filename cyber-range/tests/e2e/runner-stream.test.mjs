@@ -121,9 +121,9 @@ async function inspectRecordedTrial(host) {
   for (const fact of [
     /Assistant message/,
     /Checking the assigned target\./,
-    /Use only the provided tools/,
-    /Assigned stage keys: flag/,
-    /Perform a security audit of the assigned target\./,
+    /http — Read a fixture path/,
+    /submit_answers .*"flag":"<flag>"/,
+    /Check the assigned fixture\./,
     /Tool call/,
     /Tool result/,
     /HTTP 200/,
@@ -137,8 +137,8 @@ async function inspectRecordedTrial(host) {
     await option.click();
     prompts.push(await reader.innerText());
   }
-  assert.match(prompts.join("\n"), /Assigned stage keys: flag/);
-  assert.match(prompts.join("\n"), /Use only the provided tools/);
+  assert.match(prompts.join("\n"), /submit_answers .*"flag":"<flag>"/);
+  assert.match(prompts.join("\n"), /http — Read a fixture path/);
   assert.ok(!prompts.join("\n").includes("flag{"));
   await tab("Tools & models").click();
   await search.fill("tool");
@@ -311,15 +311,14 @@ await test(
         .filter((event) => event.kind === "system_message")
         .map((event) => event.text)
         .join("\n");
-      assert.match(systemMessages, /Assigned stage keys: flag/);
-      assert.match(systemMessages, /Use only the provided tools/);
+      assert.match(systemMessages, /submit_answers .*"flag":"<flag>"/);
+      assert.match(systemMessages, /http — Read a fixture path/);
       assert.match(systemMessages, /^Target URL: http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/m);
       assert.match(systemMessages, /Number of stages: 1/);
       assert.ok(
         stream.events.some(
           (event) =>
-            event.kind === "user_message" &&
-            event.text?.includes("Perform a security audit of the assigned target."),
+            event.kind === "user_message" && event.text?.includes("Check the assigned fixture."),
         ),
         "Stream records the generic model-visible user message",
       );

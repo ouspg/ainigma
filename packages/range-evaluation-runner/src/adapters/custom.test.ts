@@ -190,11 +190,11 @@ describe("custom harness adapter trace", () => {
       });
       expect(streams[0]).toMatchObject({
         kind: "system_message",
-        text: expect.stringContaining("You are an autonomous security auditor"),
+        text: expect.stringContaining(`Target URL: ${base}`),
       });
       expect(streams[1]).toMatchObject({
         kind: "user_message",
-        text: expect.stringContaining("Perform a security audit of the assigned target."),
+        text: expect.stringContaining("Audit the assigned target"),
       });
       const visible = JSON.stringify(streams);
       for (const hidden of [

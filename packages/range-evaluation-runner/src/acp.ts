@@ -383,7 +383,6 @@ function checkScope(params: acp.NewSessionRequest, expectedCwd?: string) {
 /** Agent side of an ephemeral session. No conversation or answer is retained for replay. */
 export async function serveAcp(
   respond: (prompt: string, signal: AbortSignal, context: ServeContext) => Promise<string>,
-  beforePrompt?: (prompt: string, context: ServeContext) => Promise<void> | void,
   onError?: (error: unknown, context: ServeContext) => Promise<void> | void,
 ): Promise<void> {
   const sessionId = randomUUID();
@@ -408,7 +407,6 @@ export async function serveAcp(
   async function run(client: acp.AgentContext, text: string) {
     const context = { client, sessionId, messageId };
     try {
-      await beforePrompt?.(text, context);
       await client.notify("session/update", {
         sessionId,
         update: {

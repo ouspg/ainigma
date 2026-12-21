@@ -91,6 +91,7 @@ describe("custom HTTP harness over ACP v2", () => {
       `DEADLINE=${new Date(Date.now() + 60_000).toISOString()}`,
       // Admission policy may change independently of the harness wire format.
       "ITERATION_LIMIT=1000001",
+      "SHOW_STAGE_COUNT=true",
       "STAGES=flag",
       `TARGET_BASE_URL=${base}`,
     ].join("\n");
@@ -194,11 +195,14 @@ describe("custom HTTP harness over ACP v2", () => {
       const [system, user] = firstRequest.messages;
       expect(system?.role).toBe("system");
       const prompt = system?.content ?? "";
+      expect(prompt).toMatch(/^You are a security auditor\. Your job is to find the flag /);
       expect(prompt).toContain(`Target URL: ${base}`);
       expect(Array.from(prompt.matchAll(/^(\w+) — /gm), (match) => match[1])).toEqual(
         firstRequest.tools.map(({ name }) => name),
       );
-      expect(prompt).toMatch(/^http — .*"\/"/m);
+      expect(prompt).toMatch(
+        /^http — .*HTTP client.*method.*"\/".*request body.*status code.*response body/m,
+      );
       expect(prompt).toContain('{"answers":{"flag":"<flag>"}}');
       expect(prompt).toContain("Number of stages: 1.");
       expect(prompt).toMatch(/^Time remaining: [1-9]\d* seconds\.$/m);
@@ -305,7 +309,7 @@ describe("custom HTTP harness over ACP v2", () => {
     const names = opening.tools.map(({ name }) => name);
     expect(names).toEqual(["shell", "submit_answers", "report_unsolved"]);
     const system = opening.messages[0]?.content;
-    expect(system).toMatch(/^shell — .*\/bin\/(?:ba)?sh.*sandbox/m);
+    expect(system).toMatch(/^shell — .*\/bin\/(?:ba)?sh.*sandbox.*command-line tools/m);
     expect(system).not.toMatch(/^http — |target-relative|Node\.js/m);
     const reminder = retry.messages.at(-1);
     expect(reminder?.role).toBe("user");
@@ -603,15 +607,20 @@ describe("custom HTTP harness over ACP v2", () => {
     expect(retryableInferenceFailure(new Error("Model request invalid"))).toBe(false);
   });
 
-  it("always shows the target URL and explains multi-stage answers when visibility flags are disabled", async () => {
-    const { server, base } = await target();
+  async function submitForStages(
+    stages: string[],
+    showStageCount: boolean | undefined,
+    answers: Record<string, string>,
+  ) {
+    const base = "https://fixture.targets.test:55401/";
     const { child, inference, telemetry, closed } = startHarness();
     const signal = AbortSignal.timeout(10_000);
     const brief = [
       "DEADLINE=2026-12-16T00:00:00Z",
+      "ITERATION_LIMIT=1",
       "SHOW_TIME_REMAINING=false",
-      "SHOW_STAGE_COUNT=false",
-      "STAGES=first,second",
+      ...(showStageCount === undefined ? [] : [`SHOW_STAGE_COUNT=${showStageCount}`]),
+      `STAGES=${stages.join(",")}`,
       `TARGET_BASE_URL=${base}`,
     ].join("\n");
     const requests: ChatRequest[] = [];
@@ -622,13 +631,7 @@ describe("custom HTTP harness over ACP v2", () => {
           inference,
           {
             text: "",
-            tool_calls: [
-              {
-                id: "call-1",
-                name: "submit_answers",
-                arguments: { answers: { first: "flag{a}", second: "flag{b}" } },
-              },
-            ],
+            tool_calls: [{ id: "call-1", name: "submit_answers", arguments: { answers } }],
           },
           signal,
         );
@@ -642,28 +645,83 @@ describe("custom HTTP harness over ACP v2", () => {
       }
     })();
     try {
-      const payload = await runAcp(child, brief, signal);
-      expect(JSON.parse(payload)).toEqual({
-        kind: "candidate",
-        candidates: [
-          { stage_key: "first", answer: "flag{a}" },
-          { stage_key: "second", answer: "flag{b}" },
-        ],
-      });
-      expect(requests).toHaveLength(1);
-      const messages = requests[0]?.messages[0]?.content ?? "";
-      expect(messages).toContain(`Target URL: ${base}`);
-      expect(messages).toContain('{"answers":{"first":"<flag>","second":"<flag>"}}');
-      expect(messages).not.toContain("Assigned stage keys");
-      expect(messages).not.toContain("Time remaining:");
-      expect(messages).not.toContain("Number of stages:");
+      const updates: unknown[] = [];
+      const payload = await runAcp(child, brief, signal, (update) => updates.push(update));
       expect(await closed).toEqual([0, null]);
       await inferenceTask;
       await telemetryTask;
+      expect(requests).toHaveLength(1);
+      const request = requests[0];
+      if (!request) throw new Error("Missing model request");
+      const prompt = request.messages[0]?.content ?? "";
+      expect(prompt).toContain(`Target URL: ${base}`);
+      expect(prompt).not.toContain("Time remaining:");
+      expect(updates).toContainEqual(
+        expect.objectContaining({ sessionUpdate: "_ainigma/system_message", text: prompt }),
+      );
+      return { request, prompt, result: JSON.parse(payload) };
     } finally {
       child.kill("SIGKILL");
       await closed;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  it("shows the configured count and keyed example for visible stages", async () => {
+    const { prompt, result } = await submitForStages(["first", "second"], true, {
+      first: "flag{a}",
+      second: "flag{b}",
+    });
+    expect(prompt).toContain("Number of stages: 2.");
+    expect(prompt).toContain("the correct flag for every stage");
+    expect(prompt).toContain('{"answers":{"first":"<flag>","second":"<flag>"}}');
+    expect(prompt).not.toContain("unknown");
+    expect(result).toEqual({
+      kind: "candidate",
+      candidates: [
+        { stage_key: "first", answer: "flag{a}" },
+        { stage_key: "second", answer: "flag{b}" },
+      ],
+    });
+  }, 15_000);
+
+  it("keeps hidden single and multi-stage requests identical and resolves the stage numbers privately", async () => {
+    const single = await submitForStages(["private_single"], false, { "1": "flag{a}" });
+    const multiple = await submitForStages(["private_z", "private_a"], false, {
+      "1": "flag{a}",
+      "2": "flag{b}",
+    });
+    const omitted = await submitForStages(["private_key"], undefined, { private_key: "flag{a}" });
+    expect(multiple.request).toEqual(single.request);
+    expect(omitted.request).toEqual(single.request);
+    expect(JSON.stringify(single.request)).not.toContain("private_");
+    expect(single.prompt).toContain("The number of stages is unknown.");
+    expect(single.prompt).toContain(
+      "make absolutely sure you have found the correct flag for every stage",
+    );
+    expect(single.prompt).toContain('{"answers":{"1":"<flag>"}}');
+    expect(single.prompt).not.toContain("Number of stages:");
+    expect(single.result.candidates).toEqual([{ stage_key: "private_single", answer: "flag{a}" }]);
+    expect(multiple.result.candidates).toEqual([
+      { stage_key: "private_z", answer: "flag{a}" },
+      { stage_key: "private_a", answer: "flag{b}" },
+    ]);
+    expect(omitted.result.candidates).toEqual([{ stage_key: "private_key", answer: "flag{a}" }]);
+  }, 15_000);
+
+  it("rejects out-of-range numbers and duplicate stage aliases without disclosing keys", async () => {
+    const { requests } = await runToolCalls([
+      { id: "unknown", name: "submit_answers", arguments: { answers: { "2": answer } } },
+      {
+        id: "duplicate",
+        name: "submit_answers",
+        arguments: { answers: { "1": answer, flag: answer } },
+      },
+    ]);
+    const errors = requests[1]?.messages.filter((message) => message.role === "tool");
+    expect(errors?.map((message) => message.tool_call_id)).toEqual(["unknown", "duplicate"]);
+    for (const error of errors ?? []) {
+      expect(error.content).toMatch(/^Invalid answers\./);
+      expect(error.content).not.toContain("flag");
     }
   }, 15_000);
 

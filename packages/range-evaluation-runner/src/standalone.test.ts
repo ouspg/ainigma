@@ -714,7 +714,7 @@ console.log(JSON.stringify({event:"ready",version:1,listen:"127.0.0.1:45678"}));
       expect(harnessBrief).toContain("STAGES=flag");
       expect(harnessBrief).toContain("TARGET_BASE_URL=");
       expect(harnessBrief).toContain("SHOW_TIME_REMAINING=true");
-      expect(harnessBrief).toContain("SHOW_STAGE_COUNT=true");
+      expect(harnessBrief).toContain("SHOW_STAGE_COUNT=false");
       expect(harnessBrief).toContain("TOOLS=http");
       expect(harnessBrief).not.toContain("TASK_KEY");
       expect(harnessBrief).not.toContain("fixture-http");

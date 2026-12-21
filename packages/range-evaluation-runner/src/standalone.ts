@@ -737,7 +737,7 @@ function briefFor(
   const stages = report.stages.map((stage) => stage.stage_key);
   if (!stages.length || stages.length > 64) throw new Error("Invalid stage assignment");
   const showTimeRemaining = trial.configuration.show_time_remaining !== false;
-  const showStageCount = trial.configuration.show_stage_count !== false;
+  const showStageCount = trial.configuration.show_stage_count === true;
   const tools = trial.configuration.tools ?? ["http"];
   if (
     !Array.isArray(tools) ||

@@ -196,14 +196,17 @@ input.on("line", (line) => {
     }
     respond(id, { messageId });
     const stages = briefValue(brief, "STAGES").split(",");
-    const showStageCount = !/^SHOW_STAGE_COUNT=false$/m.test(brief);
+    const showStageCount = /^SHOW_STAGE_COUNT=true$/m.test(brief);
+    const answers = showStageCount
+      ? Object.fromEntries(stages.map((key) => [key, "<flag>"]))
+      : { 1: "<flag>" };
     update({
       sessionUpdate: "_ainigma/system_message",
       text: [
         `Target URL: ${briefValue(brief, "TARGET_BASE_URL")}`,
         "http — Read a fixture path.",
-        ...(showStageCount ? [`Number of stages: ${stages.length}.`] : []),
-        `submit_answers — ${JSON.stringify({ answers: Object.fromEntries(stages.map((key) => [key, "<flag>"])) })}`,
+        showStageCount ? `Number of stages: ${stages.length}.` : "The number of stages is unknown.",
+        `submit_answers — ${JSON.stringify({ answers })}`,
       ].join("\n"),
     });
     update({

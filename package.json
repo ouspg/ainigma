@@ -61,7 +61,7 @@
     "range:e2e": "vp run range:test:stack e2e",
     "range:supabase:test:workers": "vp run range:test:stack workers",
     "range:test:registration": "vp run range:test:stack registration",
-    "range:test:vault": "RANGE_TEST_SHORT_JWT=1 vp run range:test:stack vault",
+    "range:test:vault": "RANGE_TEST_SHORT_JWT=1 bash infra/dev/podman.sh bash infra/dev/test-supabase.sh range-stack vault",
     "range:console:api": "bash infra/dev/range-host.sh console",
     "range:provider:migrate": "bash infra/dev/range-host.sh migrate-chatgpt",
     "range:report": "node packages/range-evaluation-runner/src/report.ts",

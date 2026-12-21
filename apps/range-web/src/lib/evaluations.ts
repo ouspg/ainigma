@@ -24,6 +24,8 @@ import {
 import { count, duration, timestamp, uuid } from "./format.ts";
 import { apiError, type Mutate, type Read, type Reply } from "./operations.ts";
 import { ingressDescription } from "./ingress.ts";
+import { operatorLabel } from "./operator.ts";
+import { showReportPrice } from "./pricing/report.ts";
 import { setupTraceReader } from "./trace-reader.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
@@ -48,6 +50,7 @@ export function setupEvaluations(
   read: Read,
   mutate: Mutate,
   picker: EvaluationPicker,
+  operatorId: () => string | undefined,
 ) {
   const draft = setupEvaluationDraft(api, read, mutate, picker);
   const index = element("evaluation-index");
@@ -64,6 +67,7 @@ export function setupEvaluations(
   const traceTrial = required("evaluation-trace-trial", HTMLSelectElement);
   const traceHost = element("evaluation-trace-inspector");
   const trialSummary = element("evaluation-trial-summary");
+  const trialCost = element("evaluation-trial-cost");
   const trialRun = required("evaluation-trial-run", HTMLAnchorElement);
   const inspector = setupTraceReader(traceHost, api, read);
   const inspectableTrials = new Map<
@@ -74,6 +78,8 @@ export function setupEvaluations(
   const historyList = element("evaluation-history-list");
   const historySearch = input("evaluation-history-search");
   const historyStatus = required("evaluation-history-status", HTMLSelectElement);
+  const historyScope = required("evaluation-history-scope", HTMLSelectElement);
+  const historyOperator = required("evaluation-history-operator", HTMLSelectElement);
   const historyDirect = required("evaluation-history-direct", HTMLAnchorElement);
   const historyClear = required("evaluation-history-clear", HTMLButtonElement);
   const historyRefresh = required("evaluation-history-refresh", HTMLButtonElement);
@@ -98,6 +104,10 @@ export function setupEvaluations(
   let detailVerified = false;
   let busy = false;
 
+  function ownsEvaluation(data: Evaluation | undefined) {
+    return !!data?.operator_id && data.operator_id === operatorId();
+  }
+
   function sync() {
     draft.setBusy(busy || !!pending);
     retry.hidden = !pending;
@@ -105,18 +115,22 @@ export function setupEvaluations(
     historyNew.textContent = pending ? "Recover unconfirmed start" : "New evaluation";
     historyMore.hidden = !cursor;
     historyMore.disabled = historyRefresh.disabled = detailRefresh.disabled = !!loading;
-    rerun.disabled = busy || !!loading || !!pending || !detailData;
-    cancel.hidden = !detailData || !inProgress(detailData);
+    const owned = ownsEvaluation(detailData);
+    rerun.hidden = !owned || detailData?.agent_private === true;
+    rerun.disabled = busy || !!loading || !!pending || !detailVerified;
+    cancel.hidden = !owned || !detailData || !inProgress(detailData);
     cancel.disabled = busy || !!loading || !detailVerified;
     if (cancel.hidden && cancelDialog.open) {
       cancelDialog.close();
-      if (detailVerified) {
+      if (detailVerified && owned) {
         element("evaluation-record-heading").focus();
         message("evaluation-cancel-message", "Evaluation already finished.", "success");
       }
     }
-    deleteButton.hidden = !detailData || inProgress(detailData);
+    deleteButton.hidden = !owned || !detailData || inProgress(detailData);
     deleteButton.disabled = busy || !!loading || !detailVerified;
+    if (deleteButton.hidden && deleteDialog.open) deleteDialog.close();
+    historyOperator.disabled = historyScope.value === "mine";
   }
 
   function setBusy(value: boolean) {
@@ -187,6 +201,7 @@ export function setupEvaluations(
       ["Points", resultPoints(trial.points, trial.max_points)],
       ["Elapsed", trial.elapsed_ms === null ? "—" : duration(trial.elapsed_ms)],
     ]);
+    showReportPrice(trialCost, trial.pricing);
     inspector.show(trial, harness);
   }
 
@@ -197,6 +212,7 @@ export function setupEvaluations(
     traceWorkspace.hidden = true;
     trialSummary.hidden = true;
     element("evaluation-trial-metrics").replaceChildren();
+    trialCost.replaceChildren();
     trialRun.href = "#run";
     inspector.clear();
     storageAlert.textContent = "";
@@ -274,10 +290,16 @@ export function setupEvaluations(
   });
 
   function showDetail(data: Evaluation) {
-    if (!detailData) {
+    if (
+      !detailData ||
+      detailData.operator_name !== data.operator_name ||
+      detailData.operator_id !== data.operator_id ||
+      detailData.agent_private !== data.agent_private ||
+      detailData.agent_id !== data.agent_id
+    ) {
       element("evaluation-detail-heading").textContent = evaluationTitle(data.configurations);
       element("evaluation-detail-subtitle").textContent = timestamp(data.created_at);
-      record.replaceChildren(...evaluationRecord(data));
+      record.replaceChildren(...evaluationRecord(data, ownsEvaluation(data)));
       document.title = `${evaluationTitle(data.configurations)} · Ainigma Range`;
     }
     detailData = data;
@@ -320,6 +342,8 @@ export function setupEvaluations(
       source = undefined;
       busy = false;
       historySearch.value = historyStatus.value = "";
+      historyScope.value = "all";
+      historyOperator.replaceChildren(new Option("All operators", ""));
     }
     clearHistory();
     draft.clear(reset);
@@ -360,14 +384,17 @@ export function setupEvaluations(
     const query = historySearch.value.trim().toLowerCase();
     const status = historyStatus.value;
     const rows = [...history.values()].filter((item) => matchesHistory(item, query, status));
-    const filtered = !!(query || status);
+    const filtered = !!(query || status || historyScope.value === "mine" || historyOperator.value);
     historyClear.hidden = !filtered;
     historyDirect.hidden = !uuid.test(query) || history.has(query);
     if (!historyDirect.hidden) historyDirect.href = `#evaluations/${query}`;
     else historyDirect.removeAttribute("href");
     const summary = element("evaluation-history-count");
     if (!historyLoaded) summary.textContent = "";
-    else if (!history.size) summary.textContent = "No evaluations yet.";
+    else if (!history.size)
+      summary.textContent = filtered
+        ? "No evaluations match these filters."
+        : "No evaluations yet.";
     else if (!rows.length)
       summary.textContent = cursor
         ? "No matches in loaded evaluations. Load older evaluations to keep searching."
@@ -381,6 +408,8 @@ export function setupEvaluations(
 
   async function loadHistory(after?: string) {
     if (loading) return;
+    const operator_id = historyScope.value === "mine" ? operatorId() : historyOperator.value;
+    if (historyScope.value === "mine" && !operator_id) return;
     const controller = new AbortController();
     loading = controller;
     sync();
@@ -388,7 +417,10 @@ export function setupEvaluations(
     try {
       const reply = await read(
         (proof) =>
-          api.GET("/v1/evaluations", { ...proof, params: { query: after ? { after } : {} } }),
+          api.GET("/v1/evaluations", {
+            ...proof,
+            params: { query: { ...(after && { after }), ...(operator_id && { operator_id }) } },
+          }),
         controller.signal,
       );
       if (!reply || controller.signal.aborted) return;
@@ -403,6 +435,28 @@ export function setupEvaluations(
       }
       if (!after) history.clear();
       for (const item of reply.data.evaluations) history.set(item.evaluation_id, item);
+      const selectedOperator = historyOperator.selectedOptions.item(0);
+      const byName = Map.groupBy(reply.data.operators, ({ operator_name }) =>
+        operatorLabel(operator_name),
+      );
+      const options = [...byName]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .flatMap(([name, operators]) =>
+          operators.map(
+            ({ operator_id }) =>
+              new Option(
+                operators.length === 1 ? name : `${name} · ${operator_id.slice(0, 8)}`,
+                operator_id,
+              ),
+          ),
+        );
+      if (
+        selectedOperator?.value &&
+        !options.some((option) => option.value === selectedOperator.value)
+      )
+        options.push(selectedOperator);
+      historyOperator.replaceChildren(new Option("All operators", ""), ...options);
+      historyOperator.value = selectedOperator?.value ?? "";
       cursor = reply.data.next_after;
       historyLoaded = true;
       message("evaluation-history-message", "");
@@ -522,7 +576,7 @@ export function setupEvaluations(
     window.location.hash = "#evaluations/new";
   }
   rerun.addEventListener("click", () => {
-    if (detailData && !rerun.disabled) prepare({ evaluation: detailData });
+    if (detailData && !rerun.hidden && !rerun.disabled) prepare({ evaluation: detailData });
   });
 
   function start(body: Request) {
@@ -577,9 +631,25 @@ export function setupEvaluations(
     if (uuid.test(query)) window.location.hash = `#evaluations/${query}`;
   });
   historyStatus.addEventListener("change", renderHistory);
+  function changeHistoryScope() {
+    loading?.abort();
+    loading = undefined;
+    clearHistory();
+    void loadHistory();
+  }
+
+  historyScope.addEventListener("change", () => {
+    historyOperator.value = "";
+    changeHistoryScope();
+  });
+  historyOperator.addEventListener("change", changeHistoryScope);
   historyClear.addEventListener("click", () => {
     historySearch.value = historyStatus.value = "";
-    renderHistory();
+    if (historyScope.value === "mine" || historyOperator.value) {
+      historyScope.value = "all";
+      historyOperator.value = "";
+      changeHistoryScope();
+    } else renderHistory();
     historySearch.focus();
   });
   historyMore.addEventListener("click", () => {

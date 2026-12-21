@@ -701,6 +701,7 @@ function compatibleProvider(
 
 function createModelProvider(
   session: ReturnType<typeof agentSession>,
+  key: string,
   runId: string,
   configuration: Api["EvaluationConfiguration"],
 ): ModelProvider {
@@ -708,7 +709,9 @@ function createModelProvider(
     model: configuration.model,
     ...(configuration.effort === undefined ? {} : { effort: configuration.effort }),
   };
-  if (configuration.provider === "chatgpt") return chatgpt(selection);
+  if (configuration.provider === "chatgpt") {
+    return chatgpt(selection, { kind: "trial", key, run_id: runId });
+  }
   if (/^compatible-[a-z0-9][a-z0-9._-]{0,31}$/.test(configuration.provider))
     return compatibleProvider(session, runId, configuration.provider);
   throw new Error("Unsupported evaluation configuration");
@@ -1119,7 +1122,8 @@ async function executeTrial(
             : {}),
           ...(podmanContext ? { podman: podmanContext } : {}),
           telemetry,
-          createModelProvider: () => createModelProvider(session, run_id, configuration),
+          createModelProvider: () =>
+            createModelProvider(session, options.key, run_id, configuration),
           signal: harnessSignal,
         };
         try {

@@ -12,6 +12,7 @@ operator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(operator)
 
 EMAIL = "operator@example.invalid"
+DISPLAY_NAME = "Range Operator"
 PASSWORD = "operator-test-password"
 USER = "42383b1c-50c0-47e8-9899-1662c30cefd5"
 FACTOR = "61031994-1b62-4f43-87c0-3676f851fcc7"
@@ -50,7 +51,7 @@ class OperatorProvisioningTests(unittest.TestCase):
         }
         return {"access_token": MFA_SESSION, "user": verified_user}
 
-    def test_new_owner_must_verify_totp_before_provisioning_returns_uuid(self):
+    def test_new_operator_registers_the_auth_assigned_uuid_and_display_name(self):
         self.auth.post.side_effect = [
             {"id": USER},
             self.session(),
@@ -60,10 +61,12 @@ class OperatorProvisioningTests(unittest.TestCase):
             {},
         ]
 
-        self.assertEqual(
-            operator.provision(self.auth, EMAIL, PASSWORD, owner=UUID(USER)), UUID(USER)
-        )
+        self.enterContext(patch("builtins.input", side_effect=[DISPLAY_NAME, EMAIL]))
+        self.prompt.side_effect = [PASSWORD, PASSWORD, CODE]
+        register = Mock()
+        operator.setup(self.auth, "range", register)
 
+        register.assert_called_once_with(UUID(USER), DISPLAY_NAME)
         self.assertEqual(
             self.paths(),
             [
@@ -76,10 +79,10 @@ class OperatorProvisioningTests(unittest.TestCase):
             ],
         )
         create = self.auth.post.call_args_list[0].args[1]
-        self.assertEqual(create["id"], USER)
+        self.assertNotIn("id", create)
         self.assertIs(create["email_confirm"], True)
         self.assertEqual(create["app_metadata"], {"ainigma_range_operator": "range"})
-        self.prompt.assert_called_once()
+        self.assertEqual(self.prompt.call_count, 3)
         self.assertNotIn(TOTP_SECRET, self.stdout.getvalue())
 
     def test_existing_unmarked_user_cannot_enter_mfa(self):
@@ -91,7 +94,7 @@ class OperatorProvisioningTests(unittest.TestCase):
         ]
 
         with self.assertRaises(SystemExit):
-            operator.provision(self.auth, EMAIL, PASSWORD)
+            operator.provision(self.auth, EMAIL, PASSWORD, "range")
 
         self.assertEqual(
             self.paths()[:2], ["/admin/users", "/token?grant_type=password"]
@@ -109,7 +112,9 @@ class OperatorProvisioningTests(unittest.TestCase):
             {},
         ]
 
-        self.assertEqual(operator.provision(self.auth, EMAIL, PASSWORD), UUID(USER))
+        self.assertEqual(
+            operator.provision(self.auth, EMAIL, PASSWORD, "range"), UUID(USER)
+        )
 
         self.assertEqual(
             self.paths(),
@@ -146,13 +151,13 @@ class OperatorProvisioningTests(unittest.TestCase):
             {},
         ]
         self.assertEqual(
-            operator.provision(self.auth, EMAIL, PASSWORD, owner=UUID(USER)), UUID(USER)
+            operator.provision(self.auth, EMAIL, PASSWORD, "range"), UUID(USER)
         )
         self.auth.request.assert_called_once_with(
             "DELETE", f"/factors/{FACTOR}", {}, SESSION
         )
 
-    def test_failed_mfa_preserves_first_owner_reservation_and_blocks_registration(self):
+    def test_failed_mfa_blocks_registration(self):
         self.auth.post.side_effect = [
             {"id": USER},
             self.session(),
@@ -161,11 +166,7 @@ class OperatorProvisioningTests(unittest.TestCase):
             operator.AuthError(422, "mfa_verification_failed"),
             {},
         ]
-        pending = self.enterContext(patch.object(operator, "PENDING"))
-        self.enterContext(
-            patch.object(operator, "pending_owner", return_value=UUID(USER))
-        )
-        self.enterContext(patch("builtins.input", return_value=EMAIL))
+        self.enterContext(patch("builtins.input", side_effect=[DISPLAY_NAME, EMAIL]))
         self.prompt.side_effect = [PASSWORD, PASSWORD, CODE]
         register = Mock()
 
@@ -174,7 +175,17 @@ class OperatorProvisioningTests(unittest.TestCase):
 
         self.assertIn(f"/factors/{FACTOR}/verify", self.paths())
         register.assert_not_called()
-        pending.unlink.assert_not_called()
+
+    def test_invalid_display_name_stops_before_auth(self):
+        register = Mock()
+        for invalid in ("   ", "a" * 101, "operator\x1b[0m"):
+            with self.subTest(display_name=invalid), patch(
+                "builtins.input", return_value=invalid
+            ):
+                with self.assertRaisesRegex(SystemExit, "Display name"):
+                    operator.setup(self.auth, "range", register)
+        self.auth.post.assert_not_called()
+        register.assert_not_called()
 
 
 class AuthRequestTests(unittest.TestCase):

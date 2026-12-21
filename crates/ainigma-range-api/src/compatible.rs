@@ -146,15 +146,13 @@ pub struct CompatibleModel {
     pub defaults: ModelDefaults,
 }
 
-#[derive(Clone, Default)]
-pub struct Service(Option<Arc<Host>>);
+#[derive(Clone)]
+pub struct Service(Arc<Host>);
 
 struct Host {
-    owner: Uuid,
     db: PgPool,
     allow_dev_endpoints: bool,
     requests: Semaphore,
-    chat: crate::chat::Turns,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -311,11 +309,11 @@ impl Credential {
 }
 
 impl Host {
-    async fn entries(&self) -> Result<Vec<Entry>, Error> {
+    async fn entries(&self, owner: Uuid) -> Result<Vec<Entry>, Error> {
         timeout(Duration::from_secs(3), async {
             let Json(entries): Json<Vec<Entry>> =
                 sqlx::query_scalar("select private.range_compatible_list($1)")
-                    .bind(self.owner)
+                    .bind(owner)
                     .fetch_one(&self.db)
                     .await
                     .map_err(Error::from)?;
@@ -328,7 +326,7 @@ impl Host {
         .map_err(|_| Error::Unavailable)?
     }
 
-    async fn credential(&self, entry: &Entry) -> Result<Credential, Error> {
+    async fn credential(&self, owner: Uuid, entry: &Entry) -> Result<Credential, Error> {
         timeout(Duration::from_secs(4), async {
             let mut conn = private_connection(&self.db).await?;
             // Both STABLE functions see the same statement snapshot. Never
@@ -339,7 +337,7 @@ impl Host {
                     where endpoint->>'profile' = $2 and (endpoint->>'revision')::uuid = $3
                 ) then private.range_provider_read($1, $4) end",
             )
-            .bind(self.owner)
+            .bind(owner)
             .bind(&entry.profile)
             .bind(entry.revision)
             .bind(entry.provider())
@@ -464,30 +462,16 @@ fn catalog(entries: Vec<Entry>) -> CompatibleCatalog {
 }
 
 impl Service {
-    pub fn new(owner: Option<Uuid>, db: PgPool, allow_dev_endpoints: bool) -> Self {
-        Self(owner.map(|owner| {
-            Arc::new(Host {
-                owner,
-                db,
-                allow_dev_endpoints,
-                requests: Semaphore::new(4),
-                chat: crate::chat::Turns::default(),
-            })
+    pub fn new(db: PgPool, allow_dev_endpoints: bool) -> Self {
+        Self(Arc::new(Host {
+            db,
+            allow_dev_endpoints,
+            requests: Semaphore::new(4),
         }))
     }
 
-    fn host(&self, user: Uuid) -> Result<&Host, Error> {
-        self.0
-            .as_deref()
-            .filter(|host| host.owner == user)
-            .ok_or(Error::Forbidden)
-    }
-
-    pub async fn list(&self, user: Uuid) -> Result<Option<CompatibleCatalog>, Error> {
-        if self.0.is_none() {
-            return Ok(None);
-        }
-        Ok(Some(catalog(self.host(user)?.entries().await?)))
+    pub async fn list(&self, user: Uuid) -> Result<CompatibleCatalog, Error> {
+        self.0.entries(user).await.map(catalog)
     }
 
     pub async fn apply(
@@ -496,7 +480,7 @@ impl Service {
         session: &str,
         command: CompatibleCommand,
     ) -> Result<CompatibleCatalog, Error> {
-        let host = self.host(user)?;
+        let host = &self.0;
         let profile = match &command {
             CompatibleCommand::Create { profile, .. }
             | CompatibleCommand::ConfigureEndpoint { profile, .. }
@@ -508,7 +492,7 @@ impl Service {
         if !token(profile, 32, b"._-") {
             return Err(Error::InvalidInput);
         }
-        let entries = host.entries().await?;
+        let entries = host.entries(user).await?;
         let existing = entries.iter().find(|entry| entry.profile == *profile);
         match command {
             CompatibleCommand::Create {
@@ -529,7 +513,7 @@ impl Service {
                     if entry.name != name
                         || entry.base_url != base_url
                         || entry.connection != connection
-                        || host.credential(entry).await? != credential
+                        || host.credential(user, entry).await? != credential
                     {
                         return Err(Error::Conflict);
                     }
@@ -559,7 +543,7 @@ impl Service {
                 ..
             } => {
                 let mut entry = Entry::for_edit(existing, expected_revision)?;
-                let mut credential = host.credential(&entry).await?;
+                let mut credential = host.credential(user, &entry).await?;
                 let expected = entry.revision;
                 entry.name = name;
                 if let Some(connection) = connection {
@@ -571,14 +555,14 @@ impl Service {
             }
             CompatibleCommand::Rotate { api_key, .. } => {
                 let entry = existing.ok_or(Error::NotFound)?;
-                let mut credential = host.credential(entry).await?;
+                let mut credential = host.credential(user, entry).await?;
                 credential.api_key = api_key;
                 host.connect(session, entry.clone(), Some(entry.revision), credential)
                     .await?;
             }
             CompatibleCommand::Refresh { .. } => {
                 let mut entry = existing.cloned().ok_or(Error::NotFound)?;
-                let credential = host.credential(&entry).await?;
+                let credential = host.credential(user, &entry).await?;
                 host.discover(&mut entry, &credential).await?;
                 host.save(session, &entry, Some(entry.revision), None)
                     .await?;
@@ -601,17 +585,7 @@ impl Service {
                 }
             }
         }
-        host.entries().await.map(catalog)
-    }
-
-    /// One in-flight turn per owner, twelve turns per minute and no duplicate
-    /// request IDs within ten minutes, including failed or cancelled turns.
-    pub fn begin_chat(
-        &self,
-        user: Uuid,
-        request: Uuid,
-    ) -> Result<tokio::sync::SemaphorePermit<'_>, Error> {
-        self.host(user)?.chat.begin(request)
+        host.entries(user).await.map(catalog)
     }
 
     pub async fn complete(
@@ -622,7 +596,7 @@ impl Service {
         prompt: &str,
         effort: Option<&str>,
     ) -> Result<Completion, Error> {
-        let host = self.host(user)?;
+        let host = &self.0;
         let id = provider
             .strip_prefix("compatible-")
             .ok_or(Error::InvalidInput)?;
@@ -631,7 +605,7 @@ impl Service {
         }
         let _slot = host.requests.try_acquire().map_err(|_| Error::Throttled)?;
         let entry = host
-            .entries()
+            .entries(user)
             .await?
             .into_iter()
             .find(|entry| entry.profile == id && entry.models.iter().any(|m| m == model))
@@ -639,7 +613,7 @@ impl Service {
         if effort.is_some_and(|value| !entry.efforts(model).iter().any(|e| e == value)) {
             return Err(Error::InvalidInput);
         }
-        let credential = host.credential(&entry).await?;
+        let credential = host.credential(user, &entry).await?;
         let fallback = ModelDefaults::default();
         let defaults = entry.model_defaults.get(model).unwrap_or(&fallback);
         Authorized::new(&entry.connection, &credential, host.allow_dev_endpoints)?
@@ -660,7 +634,7 @@ impl Service {
         tools: &[InferenceTool],
         effort: Option<&str>,
     ) -> Result<Completion, Error> {
-        let host = self.host(user)?;
+        let host = &self.0;
         let id = provider
             .strip_prefix("compatible-")
             .ok_or(Error::InvalidInput)?;
@@ -669,7 +643,7 @@ impl Service {
         }
         let _slot = host.requests.try_acquire().map_err(|_| Error::Throttled)?;
         let entry = host
-            .entries()
+            .entries(user)
             .await?
             .into_iter()
             .find(|entry| entry.profile == id && entry.models.iter().any(|m| m == model))
@@ -677,7 +651,7 @@ impl Service {
         if effort.is_some_and(|value| !entry.efforts(model).iter().any(|e| e == value)) {
             return Err(Error::InvalidInput);
         }
-        let credential = host.credential(&entry).await?;
+        let credential = host.credential(user, &entry).await?;
         let fallback = ModelDefaults::default();
         let defaults = entry.model_defaults.get(model).unwrap_or(&fallback);
         Authorized::new(&entry.connection, &credential, host.allow_dev_endpoints)?

@@ -20,9 +20,8 @@ export function rangeOrigin() {
   return new URL(process.env.RANGE_ORIGIN ?? "http://localhost:55400").origin;
 }
 
-export async function readAccount() {
-  const file = process.env.RANGE_TEST_ACCOUNT_FILE;
-  assert.ok(file, "RANGE_TEST_ACCOUNT_FILE is required");
+export async function readAccount(file = process.env.RANGE_TEST_ACCOUNT_FILE) {
+  assert.ok(file, "An operator fixture file is required");
   const account = parseJson(await readFile(file, "utf8"), "Test account");
   assert.ok(
     typeof account?.credentials?.email === "string" &&
@@ -117,8 +116,8 @@ function assertSessionBody(session, cookies) {
   );
 }
 
-export async function loginOperator() {
-  const { credentials, secret } = await readAccount();
+export async function loginOperator(accountFile) {
+  const { credentials, secret } = await readAccount(accountFile);
   const origin = rangeOrigin();
   const { data: session, headers: responseHeaders } = await request(
     "login",

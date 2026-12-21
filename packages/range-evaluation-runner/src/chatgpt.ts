@@ -32,6 +32,19 @@ type Request = ModelSelection &
     | { action: "chat"; messages: ChatRequest["messages"]; tools: ChatRequest["tools"] }
     | { action: "prepare_codex" }
   );
+const planAuthorization = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("trial"),
+    key: z.string().regex(/^ra_[a-f0-9]{64}$/),
+    run_id: z.uuid().lowercase(),
+  }),
+  z.strictObject({
+    kind: z.literal("operator"),
+    access_token: z.string().min(1).max(16_384),
+  }),
+]);
+export type PlanAuthorization = z.infer<typeof planAuthorization>;
+
 const failure = z.strictObject({
   error: z.enum([
     "limited",
@@ -71,15 +84,27 @@ export type CodexGrant = z.infer<typeof grant>;
 
 // One command per decision. Only the trusted Rust executable receives the
 // database settings. Never return process diagnostics, raw bytes or parse errors.
-async function command(request: Request, signal: AbortSignal): Promise<unknown> {
+async function command(
+  authorization: PlanAuthorization,
+  request: Request,
+  signal: AbortSignal,
+): Promise<unknown> {
   const binary =
     process.env["RANGE_API_BIN"] ??
     join(process.env["CARGO_TARGET_DIR"] ?? "", "debug", "ainigma-range-api");
-  const owner = process.env["RANGE_CATALOG_OWNER"];
   const url = process.env["RANGE_DATABASE_URL"];
-  if (!isAbsolute(binary) || !owner || !z.guid().safeParse(owner).success || !url)
-    throw new Error("Missing or invalid plan settings");
-  const input = JSON.stringify(request);
+  if (!isAbsolute(binary) || !url) throw new Error("Missing or invalid plan settings");
+  const identity = planAuthorization.parse(authorization);
+  const env = {
+    RANGE_DATABASE_URL: url,
+    ...(identity.kind === "operator"
+      ? {
+          RANGE_SUPABASE_URL: process.env["RANGE_SUPABASE_URL"],
+          RANGE_PUBLISHABLE_KEY: process.env["RANGE_PUBLISHABLE_KEY"],
+        }
+      : {}),
+  };
+  const input = JSON.stringify({ authorization: identity, request });
   if (Buffer.byteLength(input) > maxMessageBytes) throw new Error("Oversized plan command");
   signal.throwIfAborted();
   const output = await new Promise<Buffer>((resolve, reject) => {
@@ -89,7 +114,7 @@ async function command(request: Request, signal: AbortSignal): Promise<unknown> 
       binary,
       ["plan"],
       {
-        env: { RANGE_CATALOG_OWNER: owner, RANGE_DATABASE_URL: url },
+        env,
         encoding: "buffer",
         killSignal: "SIGKILL",
         maxBuffer: maxMessageBytes,
@@ -203,19 +228,27 @@ export function planProvider(
 }
 
 export async function prepareCodex(
+  authorization: PlanAuthorization,
   selection: ModelSelection,
   signal: AbortSignal,
 ): Promise<CodexGrant> {
-  return grant.parse(await command({ action: "prepare_codex", ...selection }, signal));
+  return grant.parse(
+    await command(authorization, { action: "prepare_codex", ...selection }, signal),
+  );
 }
 
 /** The direct path never receives a credential. Rust checks the selection and runs the turn. */
-export function chatgpt(requested: ModelSelection, schema?: z.ZodType): ModelProvider {
+export function chatgpt(
+  requested: ModelSelection,
+  authorization: PlanAuthorization,
+  schema?: z.ZodType,
+): ModelProvider {
   return planProvider(
     requested,
     "ChatGPT",
     async (selection, prompt, signal) => {
       const reply = await command(
+        authorization,
         {
           action: "complete",
           ...selection,
@@ -229,6 +262,7 @@ export function chatgpt(requested: ModelSelection, schema?: z.ZodType): ModelPro
     },
     async (selection, request, signal) => {
       const reply = await command(
+        authorization,
         {
           action: "chat",
           ...selection,

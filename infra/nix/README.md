@@ -120,9 +120,9 @@ DNS and HTTPS access. The switch leaves application services gated on setup.
    and remove the temporary password file.
 5. Install the [private challenge repository](#private-challenge-repository).
    Preserve every [published Git commit](../dev/README.md#run-an-older-release).
-6. On a fresh host, reserve a UUID for the first operator before activating
-   the site. Replace the origin with the actual HTTPS origin. Run once as
-   root. Preserve the original site file and owner when restoring a host.
+6. On a fresh host, install the site configuration. Replace the origin with
+   the actual HTTPS origin and run once as root. Preserve the site file when
+   restoring a host.
 
    ```sh
    (
@@ -130,24 +130,20 @@ DNS and HTTPS access. The switch leaves application services gated on setup.
      umask 077
      site=/etc/ainigma-range.env
      test ! -e "$site"
-     pending=/etc/ainigma-range-owner.pending
-     if test ! -e "$pending"; then cat /proc/sys/kernel/random/uuid > "$pending"; fi
-     test "$(stat -c '%u:%a:%F' "$pending")" = '0:600:regular file'
-     owner=$(cat "$pending")
-     printf '%s\n' "$owner" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      tmp=$(mktemp /etc/ainigma-range.env.XXXXXXXX)
      trap 'rm -f -- "$tmp"' EXIT
-     printf 'RANGE_ORIGIN=https://range.example.org\nRANGE_CATALOG_OWNER=%s\n' "$owner" >| "$tmp"
+     printf 'RANGE_ORIGIN=https://range.example.org\n' >| "$tmp"
      ln "$tmp" "$site"
    )
    ```
 
-7. On the single-host deployment, run `ssh -t ainigma-range sudo ainigma-range-operator`
-   from a private terminal. Enter your email, password and authenticator code.
-   The command creates a confirmed Supabase Auth account and grants access only
-   after verifying TOTP. The first operator owns the model catalog. If interrupted,
-   retry with the same email and password. Use the same command for subsequent
-   operators. Sign in to the console with a fresh code.
+7. For each operator, run `ssh -t ainigma-range sudo ainigma-range-operator`
+   from a private terminal. Enter the display name, email and password, then
+   enter the code from the operator's authenticator. The command creates a
+   confirmed Supabase Auth account and activates Range access after verifying
+   TOTP. If interrupted, retry with the same email and password. Existing
+   operators can use the same command with their current credentials to set
+   their display name. Sign in to the console with a fresh code.
 
 ### Recover Supabase settings
 
@@ -191,7 +187,7 @@ sudo journalctl -u ainigma-range-runner -n 50
 ```
 
 Sign in with TOTP. In **Models & harnesses**, connect an HTTPS OpenAI-compatible
-provider or import a Codex login. For **Continue with ChatGPT**, run the
+provider or import a Codex login for your account. For **Continue with ChatGPT**, run the
 following on the browser machine and leave it open through sign-in.
 
 ```sh
@@ -285,6 +281,18 @@ the volume, database, `db-config` Vault keys, host credentials and site
 settings under encryption. Preserve the builder salt and verifier peppers.
 Never initialize a restored volume. Existing databases with older migration
 history need a reviewed schema upgrade. NixOS rollback leaves SQL in place.
+
+For the operator ownership upgrade, review the data migration before switching.
+Keep the existing Auth accounts and Vault records. After migrating, run
+`./ainigma dev exec psql -Xw -v ON_ERROR_STOP=1 --dbname="$owner" -f infra/nix/scripts/range-ownership.sql`
+through the same protected database tunnel. Review any returned IDs against
+the original audit and enrollment records. A missing or conflicting owner
+does not authorize access. Keep unresolved credentials and keys disabled
+until their provenance is clear. No secret values are printed.
+
+Remove the former catalog owner UUID from the site file and start the API
+and runner together. Operators can use their existing password and authenticator and run
+the provisioning command to set their display name.
 
 From a reviewed checkout on the VPS, switch with
 `sudo nixos-rebuild switch --flake .#ainigma-range`. Restart

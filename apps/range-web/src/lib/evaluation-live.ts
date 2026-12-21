@@ -46,6 +46,7 @@ export type TrialSummary = {
   readonly elapsed_ms: number | null;
   readonly reason: string | null;
   readonly telemetryWarning: EvaluationTrial["telemetry_warning"];
+  readonly pricing?: EvaluationTrial["pricing"];
 };
 
 export type TraceSubject = Pick<TrialSummary, "run_id" | "status" | "reason">;
@@ -150,6 +151,7 @@ function trialView(trial: EvaluationTrial): TrialSummary {
     elapsed_ms: trial.elapsed_ms,
     reason: trial.reason ?? null,
     telemetryWarning: trial.status === "running" ? trial.telemetry_warning : undefined,
+    pricing: trial.pricing,
   };
 }
 

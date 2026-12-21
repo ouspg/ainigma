@@ -51,14 +51,14 @@ select t.is_json('ainigma_range_api', $$select private.range_save_agent_runner(
 select t.is_json('ainigma_range_api', $$select item from jsonb_array_elements(
   private.range_list_agents(t.ref('staff-session'), '{}')->'agents') item where item->>'name' = 'owner'$$,
   t.ref('saved')::jsonb, 'the directory returns the same saved settings and revision');
-select t.is_json('ainigma_range_api', $$select item from jsonb_array_elements(
-  private.range_list_agents(t.ref('emptyParticipant-session'), '{}')->'agents') item where item->>'name' = 'owner'$$,
-  t.ref('legacy-agent')::jsonb, 'another operator sees only the shared identity in the directory');
-select t.is_json('ainigma_range_api', $$select private.range_agent_detail(t.ref('emptyParticipant-session'),
-  t.ref('runner-agent')::jsonb)->'agent'$$, t.ref('legacy-agent')::jsonb,
-  'the detail endpoint hides another operator’s settings and revision');
-select t.act('ainigma_range_api', $$select private.range_save_agent_runner(t.ref('emptyParticipant-session'),
-  t.ref('save-runner')::jsonb)$$);
+select t.is_json('ainigma_range_api', $$select private.range_list_agents(t.ref('emptyParticipant-session'), '{}')->'agents'$$,
+  '[]'::jsonb, 'a peer directory excludes private agents');
+select t.denied('ainigma_range_api', $$select private.range_agent_detail(t.ref('emptyParticipant-session'),
+  t.ref('runner-agent')::jsonb)$$, 'PT404','agent_not_found','a peer cannot read an agent or runner');
+select t.denied('ainigma_range_api', $$select private.range_save_agent_runner(t.ref('emptyParticipant-session'),
+  t.ref('save-runner')::jsonb)$$, 'PT404','agent_not_found','a peer cannot save settings to a private agent');
+select t.act('ainigma_range_api', $$select private.range_agent(t.ref('emptyParticipant-session'),
+  '{"name":"New agent"}')$$);
 
 select t.remember('edit-runner', (jsonb_set(t.ref('save-runner')::jsonb, '{runner,configuration,timeout_seconds}', '90')
   || jsonb_build_object('expected_revision', t.ref('saved')::jsonb->'runner_revision'))::text);
@@ -79,9 +79,6 @@ select t.denied('ainigma_range_api', $$select private.range_save_agent_runner(t.
 select t.row_count('private.range_audit', jsonb_build_object('action', 'save_agent_runner',
   'actor_id', t.user_id('staff'), 'resource_id', t.ref('matrix')::jsonb->'agent_id'), 2,
   'only effective writes are audited');
-select t.is_json('ainigma_range_api', $$select private.range_agent_detail(t.ref('emptyParticipant-session'),
-  t.ref('runner-agent')::jsonb)#>'{agent,runner}'$$, t.ref('runner')::jsonb,
-  'editing a runner preserves other operators’ settings');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
   t.ref('plan-id')::jsonb)->'configurations'$$, t.ref('matrix')::jsonb->'configurations',
   'a queued plan retains the configurations it was given');

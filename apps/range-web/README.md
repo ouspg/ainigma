@@ -2,11 +2,11 @@
 
 The operator console displays data returned by the authenticated range API. The Scoreboard loads published releases from `GET /v1/releases` and standings from `GET /v1/standings/{release_id}`. Each Evidence link opens the corresponding live run record. Empty, loading and error states are shown separately; the console does not substitute generated runs or scores.
 
-The **Scoreboard** shows runs from all authorized operators on the selected release, ranked within each assignment. Filter the returned runs by model or harness, compare two ranked runs on the same task, or benchmark a selection for one agent. Sorting and filtering leave official ranks intact. The API returns model and harness labels only for the evaluation owner. Direct runs and other operators’ configurations appear as **Configuration unavailable**. The account configured as catalog owner manages provider connections.
+The **Scoreboard** shows runs from Range operators on the selected release, ranked within each assignment. View all results, your own results, or results from a selected operator. Filter by model or harness, compare two ranked runs on the same task, or benchmark a selection for one agent. Official ranks stay fixed as you filter. Runs show the operator, model and harness where recorded, and estimated API cost when usage and saved pricing support it.
 
 ## Local catalog and API
 
-Follow the [range setup](../../infra/dev/README.md#range). With the range database and operator ready, run `./ainigma dev start range` from the repository root and open [the console](http://localhost:55410). Astro forwards `/v1/` to the Rust API on port 55400. The API manages subscriptions, model discovery and operator chat. The catalog belongs to the development operator by default. Set `RANGE_CATALOG_OWNER` before launch to use a different enabled operator. Add OpenAI-compatible endpoints in **Models & harnesses**.
+Follow the [range setup](../../infra/dev/README.md#range). With the range database and operator ready, run `./ainigma dev start range` from the repository root and open the console at `http://localhost:55410`. Astro forwards `/v1/` to the Rust API on port 55400. Add OpenAI-compatible endpoints and subscriptions for your account in **Models & harnesses**.
 
 ## Models and evaluations
 
@@ -16,7 +16,7 @@ Open **Evaluations** to search recent history by model, harness or ID. Select **
 
 ## Reading a trace
 
-**Evidence** on the scoreboard and **Inspect** inside an evaluation use the same reader. Authorized staff can inspect runs for their track. Run telemetry may contain sensitive model and tool output. Provider credentials and the recorded session have different access controls.
+**Evidence** on the scoreboard and **Inspect** inside an evaluation use the same reader. Signed-in operators can inspect shared run results, execution settings and sanitized telemetry for releases they can access. The operator who owns the run controls its management actions.
 
 The reader loads the selected run from the beginning. Live updates append new events and complete existing attempts without moving the selection. **Pause live updates** freezes the view. **Resume live** catches up from the last events received. After a paused run finishes, choose **Latest** to fetch the remaining events.
 

@@ -12,6 +12,113 @@ import {
 } from "./range-http.mjs";
 
 await test(
+  "verified operators share results while managing only their own agents and work",
+  { timeout: 40_000 },
+  async (t) => {
+    const owner = await loginOperator();
+    const peerFile = process.env.RANGE_TEST_PEER_FILE;
+    assert.ok(peerFile, "The second operator fixture is required");
+    const peer = await loginOperator(peerFile);
+    assert.notEqual(peer.session.user_id, owner.session.user_id);
+    t.after(async () => {
+      await owner.call("logout", {});
+      await peer.call("logout", {});
+    });
+
+    assertPublic(await owner.call("catalog"));
+    assertPublic(await peer.call("catalog"));
+    const privateName = "shared-result-" + randomUUID();
+    const source = await owner.call("agents", { name: privateName });
+    const other = await peer.call("agents", { name: "peer-agent-" + randomUUID() });
+    const scopedKey = await peer.call("keys", other);
+    await peer.call("revoke", { key_id: scopedKey.key_id });
+    const { agents } = await peer.call("agents");
+    assert.ok(agents.some(({ agent_id }) => agent_id === other.agent_id));
+    assert.ok(agents.every(({ agent_id }) => agent_id !== source.agent_id));
+    await rejectApi(peer.call, "agents/" + source.agent_id, undefined, 404, "not_found");
+    await rejectApi(peer.call, "keys", source, 404, "not_found");
+    await rejectApi(peer.call, "agents/disable", source, 404, "not_found");
+
+    const release = await publishFixture(owner.call);
+    const task_id = taskId(release, "fixture-answer");
+    const assignment = { ...source, release_id: release.release_id, task_id };
+    await rejectApi(
+      peer.call,
+      "runs/assign",
+      { ...assignment, request_id: randomUUID() },
+      404,
+      "not_found",
+    );
+    const { run_id } = await owner.call("runs/assign", { ...assignment, request_id: randomUUID() });
+    await rejectApi(peer.call, "runs/cancel", { run_id }, 404, "not_found");
+    await owner.call("runs/cancel", { run_id });
+    await rejectApi(peer.call, "runs/delete", { run_id }, 404, "not_found");
+    const report = await peer.call("runs/" + run_id);
+    assertPublic(report);
+    assert.equal(report.operator_id, owner.session.user_id);
+    assert.equal(report.operator_name, "Development Operator");
+    assert.ok(!JSON.stringify(report).includes(privateName));
+    const board = await peer.call("standings/" + release.release_id);
+    assertPublic(board);
+    const row = board.cancelled.find((item) => item.run_id === run_id);
+    assert.equal(row?.operator_id, owner.session.user_id);
+    assert.ok(!JSON.stringify(board).includes(privateName));
+
+    const plan = {
+      release_id: release.release_id,
+      task_ids: [task_id],
+      configurations: [
+        {
+          provider: "chatgpt",
+          model: "test-model",
+          harness: "ainigma-acp-v2",
+          tool_calling: "openai_chat",
+          repetitions: 1,
+          timeout_seconds: 60,
+        },
+      ],
+    };
+    const evaluation = await owner.call("evaluations", {
+      ...plan,
+      ...source,
+      request_id: randomUUID(),
+    });
+    const shared = await peer.call("evaluations/" + evaluation.evaluation_id);
+    assertPublic(shared);
+    assert.equal(shared.operator_id, owner.session.user_id);
+    assert.equal(shared.operator_name, "Development Operator");
+    assert.equal(shared.configurations[0].model, "test-model");
+    const history = await peer.call("evaluations?operator_id=" + owner.session.user_id);
+    assertPublic(history);
+    assert.ok(
+      history.evaluations.some(({ evaluation_id }) => evaluation_id === evaluation.evaluation_id),
+    );
+    assert.ok(
+      history.evaluations.every(({ operator_id }) => operator_id === owner.session.user_id),
+    );
+    const ownHistory = await peer.call("evaluations?operator_id=" + peer.session.user_id);
+    assert.deepEqual(ownHistory.evaluations, []);
+    await rejectApi(peer.call, "evaluations/cancel", evaluation, 404, "not_found");
+    await rejectApi(peer.call, "evaluations/delete", evaluation, 404, "not_found");
+    const peerEvaluation = await peer.call("evaluations", {
+      ...plan,
+      ...other,
+      request_id: randomUUID(),
+    });
+    const peerResult = await owner.call("evaluations/" + peerEvaluation.evaluation_id);
+    assertPublic(peerResult);
+    assert.equal(peerResult.operator_id, peer.session.user_id);
+    assert.equal(peerResult.operator_name, "Peer Operator");
+    await owner.call("evaluations/cancel", evaluation);
+    await owner.call("evaluations/delete", evaluation);
+    await peer.call("evaluations/cancel", peerEvaluation);
+    await peer.call("evaluations/delete", peerEvaluation);
+    await owner.call("agents/disable", source);
+    await peer.call("agents/disable", other);
+  },
+);
+
+await test(
   "operators can recover lost key metadata and rotate a running agent exactly once",
   { timeout: 60_000 },
   async (t) => {

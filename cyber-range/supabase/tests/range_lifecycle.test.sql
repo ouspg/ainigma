@@ -14,7 +14,7 @@ select t.remember('track', 'range-test-' || gen_random_uuid());
 select t.register_pepper();
 
 -- Exercise the real session check with transaction-local Auth fixtures. Only
--- staff administers this particular offering, even among same-track operators.
+-- staff publishes the offering and emptyParticipant is a second equal operator.
 create function t.login_operator(p_persona text, p_track text)
 returns void language plpgsql set search_path = ''
 as $function$
@@ -265,7 +265,7 @@ select t.denied('ainigma_range_api', $$select private.range_publish(t.ref('staff
 select extensions.is(private.range_release_history(t.ref('staff-session'), '{}')#>>'{releases,0,tasks,0,version}',
   '1.0.0', 'staff can inspect exact task versions');
 select extensions.is(private.range_release_history(t.ref('emptyParticipant-session'), '{}')->'releases',
-  '[]'::jsonb, 'track entitlement alone cannot read published offerings');
+  private.range_release_history(t.ref('staff-session'), '{}')->'releases', 'operators on the same track share published offerings');
 rollback to savepoint publication_history;
 
 -- Use disposable agent credentials and store their verifiers as key issuance
@@ -283,6 +283,11 @@ with agents as (
 )
 select t.remember(name || '-key', secret), t.remember(name || '-key-id', key_id::text)
 from credentials join keys using (agent_id);
+-- Real pre-upgrade agents and keys recorded the creating actor in the same transaction.
+insert into private.range_audit (action, actor_id, resource_id)
+select 'agent', t.user_id('staff'), agent_id from private.range_agents where name in ('owner','peer','foreign')
+union all
+select 'issue_key', t.user_id('staff'), key_id from private.range_keys;
 
 \ir fixtures/publication_selection.sql
 
@@ -323,8 +328,8 @@ select t.is('ainigma_range_api', $$select private.range_release_history(t.ref('s
   jsonb_build_object('release_id', t.id('second-release')))#>>'{releases,0,previous_release_id}'$$,
   t.ref('release'), 'an exact lookup still compares with the authorized predecessor');
 select t.is_json('ainigma_range_api', $$select private.range_release_history(t.ref('emptyParticipant-session'),
-  jsonb_build_object('release_id', t.id('release')))$$, '{"releases":[],"next_after":null}',
-  'a known release ID does not grant offering access');
+  jsonb_build_object('release_id', t.id('release')))$$, private.range_release_history(t.ref('staff-session'),
+  jsonb_build_object('release_id', t.id('release'))), 'published release lookup is shared between operators');
 select t.denied('ainigma_range_api', $$select private.range_release_history(t.ref('staff-session'),
   jsonb_build_object('release_id', t.id('release'), 'after', t.id('second-release')))$$,
   'PT400', 'invalid_release_filter', 'an exact lookup cannot also specify a cursor');
@@ -369,7 +374,7 @@ from private.range_releases r cross join private.range_keys k
 where r.release_id = t.id('release') and k.key_id = t.id('owner-key-id');
 select t.denied('ainigma_range_api', $$select private.range_operator_start(
   t.ref('emptyParticipant-session'), t.ref('assignment')::jsonb)$$,
-  'PT403', 'staff_required', 'assignment requires active offering authority');
+  'PT404', 'agent_not_found', 'assignment requires a personal agent');
 select t.denied('ainigma_range_api', $$select private.range_operator_start(
   t.ref('staff-session'), t.ref('assignment')::jsonb)$$,
   'PT409', 'builder_registration_required', 'an assignment needs a builder for the exact published release');
@@ -499,10 +504,9 @@ select t.denied('ainigma_range_api', $$select private.range_activity(t.ref('owne
   'PT404', 'run_not_found', 'an operator cannot discover runs on other tracks through activity');
 select t.denied('ainigma_range_api', $$select private.range_cancel(t.ref('owner-session'), t.ref('run-body')::jsonb)$$,
   'PT404', 'run_not_found', 'an operator cannot cancel across tracks');
-select t.denied('ainigma_range_api', $$select private.range_activity(t.ref('emptyParticipant-session'), t.ref('run-body')::jsonb)$$,
-  'PT403', 'staff_required', 'track access alone does not grant run activity');
+select t.act('ainigma_range_api', $$select private.range_activity(t.ref('emptyParticipant-session'), t.ref('run-body')::jsonb)$$);
 select t.denied('ainigma_range_api', $$select private.range_cancel(t.ref('emptyParticipant-session'), t.ref('run-body')::jsonb)$$,
-  'PT403', 'staff_required', 'track access alone does not grant cancellation');
+  'PT404', 'run_not_found', 'a peer cannot cancel a shared run');
 select t.denied('ainigma_range_api', $$select private.range_cancel(t.ref('staff-session'),
   t.ref('run-body')::jsonb || '{"snapshot":{}}'::jsonb)$$,
   'PT400', 'invalid_run', 'operator cancellation accepts no agent measurements');
@@ -1073,8 +1077,21 @@ select extensions.is(private.range_evidence(t.ref('staff-session'), t.ref('run-b
   #>>'{observations,0,snapshot,sequence}', '3', 'evidence shows the last accepted snapshot first');
 select extensions.is(private.range_evidence(t.ref('staff-session'), t.ref('run-body')::jsonb || '{"before":3}')
   #>>'{observations,0,snapshot,sequence}', '1', 'the evidence cursor skips rejected sequence two');
-select t.denied('ainigma_range_api', $$select private.range_evidence(t.ref('emptyParticipant-session'),
-  t.ref('run-body')::jsonb)$$, 'PT403', 'staff_required', 'evidence requires active staff access');
+select t.is_json('ainigma_range_api', $$select private.range_evidence(t.ref('emptyParticipant-session'),
+  t.ref('run-body')::jsonb)$$, private.range_evidence(t.ref('staff-session'), t.ref('run-body')::jsonb),
+  'a peer sees the same measurement evidence');
+savepoint delete_terminal_run;
+select t.denied('ainigma_range_api', $$select private.range_delete_run(t.ref('emptyParticipant-session'),
+  t.ref('run-body')::jsonb)$$,'PT404','run_not_found','peers cannot delete completed work');
+select t.is_json('ainigma_range_api', $$select private.range_delete_run(t.ref('staff-session'),
+  t.ref('run-body')::jsonb)$$, t.ref('run-body')::jsonb, 'creator deletes a completed run');
+select t.denied('ainigma_range_api', $$select private.range_run(t.ref('staff-session'),
+  t.ref('run-body')::jsonb)$$,'PT404','run_not_found','deleted runs are unavailable');
+select t.row_count('private.range_snapshots', t.ref('run-body')::jsonb, 0, 'deletion removes measured usage');
+select t.row_count('private.range_stream_events', t.ref('run-body')::jsonb, 0, 'deletion removes diagnostic events');
+select t.row_count('private.range_activity_events', t.ref('run-body')::jsonb, 0, 'deletion removes activity');
+select t.row_count('private.range_audit', jsonb_build_object('action','run_delete','resource_id',t.ref('run-body')::jsonb->'run_id'),1,'deletion is audited');
+rollback to savepoint delete_terminal_run;
 select t.is_json('ainigma_range_api', $$select private.range_snapshot(t.ref('owner-key'),
   t.ref('run-body')::jsonb || jsonb_build_object('snapshot', t.ref('snapshot-1')::jsonb))$$,
   '{"sequence":1}', 'an earlier committed sequence can be recovered after closure');

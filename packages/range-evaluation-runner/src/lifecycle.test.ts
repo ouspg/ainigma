@@ -264,6 +264,7 @@ describe("queued evaluations", () => {
     await runNext(claim, launch, signal);
     expect(select).toHaveBeenCalledExactlyOnceWith(
       { model: "fixture-model", effort: "low" },
+      { kind: "trial", key: claim.key, run_id },
       policy.decision,
     );
     expect(bodies(inferencePath)).toEqual([]);

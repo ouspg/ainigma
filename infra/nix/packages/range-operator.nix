@@ -3,7 +3,7 @@
   databasePort,
   gatewayListen,
   environmentFile,
-  catalog,
+  track,
 }:
 let
   python = pkgs.python3.withPackages (ps: [ ps.psycopg ]);
@@ -22,6 +22,6 @@ pkgs.writeShellScriptBin "ainigma-range-operator" ''
     SUPABASE_ENV=${pkgs.lib.escapeShellArg environmentFile} \
     RANGE_AUTH_GATEWAY=${pkgs.lib.escapeShellArg gatewayListen} \
     RANGE_DATABASE_PORT=${toString databasePort} \
-    RANGE_CATALOG=${pkgs.lib.escapeShellArg catalog} \
+    RANGE_OPERATOR_TRACK=${pkgs.lib.escapeShellArg track} \
     ${python}/bin/python3 -I ${../scripts/range-operator.py}
 ''

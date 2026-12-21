@@ -89,15 +89,16 @@ fn app(permits: usize) -> App {
             .await
             .unwrap();
     });
+    let db = PgPoolOptions::new()
+        .connect_lazy("postgresql://127.0.0.1:1/unreachable")
+        .unwrap();
     App {
-        db: PgPoolOptions::new()
-            .connect_lazy("postgresql://127.0.0.1:1/unreachable")
-            .unwrap(),
+        compatible: crate::compatible::Service::new(db.clone(), true),
+        db,
         auth: Supabase::new(origin, "sb_publishable_unused").unwrap(),
         origin: ORIGIN.to_owned(),
         catalog_file: None,
         catalog_access: Default::default(),
-        compatible: Default::default(),
         runner_token: None,
         runner_slots: crate::evaluation::runner_slots(None).unwrap(),
         telemetry_warnings: Arc::default(),
@@ -206,6 +207,7 @@ async fn every_operation_enforces_and_documents_its_access_class() {
         ("post", "/v1/keys/rotate", &operator_write),
         ("post", "/v1/revoke", &operator_write),
         ("post", "/v1/runs/cancel", &operator_write),
+        ("post", "/v1/runs/delete", &operator_write),
         ("post", "/v1/benchmarks", &operator_write),
         ("post", "/v1/runs", &agent_only),
         ("post", "/v1/targets", &agent_only),
@@ -934,7 +936,11 @@ fn standings_only_accept_a_complete_model_and_harness_pair() {
     let output = serde_json::to_value(trial).unwrap();
     assert_eq!(output["configuration"], row["configuration"]);
     assert_eq!(output["run_id"], row["run_id"]);
-    assert!(serde_json::from_value::<Run>(row.clone()).is_err());
+    let report: Run = serde_json::from_value(row.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(report).unwrap()["configuration"],
+        row["configuration"]
+    );
     let mut unexpected = row.clone();
     unexpected["provider"] = json!("private");
     assert!(serde_json::from_value::<Standing>(unexpected).is_err());

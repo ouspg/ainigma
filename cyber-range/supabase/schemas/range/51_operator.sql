@@ -2,6 +2,10 @@ create function private.register_range_operator(p_user_id uuid, p_track_key text
 returns uuid language plpgsql security definer set search_path = ''
 as $function$
 begin
+  perform pg_advisory_xact_lock(hashtextextended('operator:' || p_user_id, 0));
+  if exists (select from private.range_audit where action = 'provision_operator' and resource_id = p_user_id)
+    and not exists (select from private.range_operators where user_id = p_user_id)
+  then raise unique_violation using message = 'operator_entitlement_conflict'; end if;
   insert into private.range_operators (user_id, track_key)
   values (p_user_id, p_track_key) on conflict (user_id) do nothing;
   if found then
@@ -16,6 +20,49 @@ begin
   return p_user_id;
 end
 $function$;
+
+create function private.register_range_operator(p_user_id uuid, p_track_key text, p_display_name text)
+returns uuid language plpgsql security definer set search_path = ''
+as $function$
+declare
+  v_profile uuid;
+begin
+  if p_display_name is null or p_display_name ~ '[[:cntrl:]]' or btrim(p_display_name) = ''
+    or char_length(p_display_name) > 100 then
+    raise invalid_parameter_value using message = 'invalid_operator_name';
+  end if;
+  perform private.register_range_operator(p_user_id, p_track_key);
+  v_profile := private.ensure_auth_user_profile(p_user_id);
+  update public.profiles set display_name = btrim(p_display_name) where id = v_profile and display_name is distinct from btrim(p_display_name);
+  return p_user_id;
+end
+$function$;
+
+create function private.range_operator_name(p_user_id uuid)
+returns text language sql stable strict set search_path = ''
+begin atomic
+  select p.display_name
+  from private.auth_user_links l join public.profiles p on p.id = l.profile_id
+  where l.auth_user_id = p_user_id;
+end;
+
+-- Creation and its audit row are atomic. A missing or ambiguous historical
+-- actor cannot confer access, even if a different operator later used the agent.
+create function private.range_agent_owner(p_agent_id uuid)
+returns uuid language sql stable strict set search_path = ''
+begin atomic
+  select case when count(*) = 1 then min(actor_id::text)::uuid end
+  from private.range_audit where resource_id = p_agent_id and action = 'agent';
+end;
+
+-- Only keys with a single recorded issuer are personal keys. Runner
+-- credentials are scoped separately by their short-lived lease.
+create function private.range_key_owner(p_key_id uuid)
+returns uuid language sql stable strict set search_path = ''
+begin atomic
+  select case when count(*) = 1 then min(actor_id::text)::uuid end
+  from private.range_audit where resource_id = p_key_id and action = 'issue_key';
+end;
 
 create function private.range_hash(p_secret text)
 returns bytea language sql immutable strict set search_path = ''
@@ -78,16 +125,31 @@ exception when sqlstate 'PT401' then
 end
 $function$;
 
+-- Range entitlements cover every release in an authorized track. A separate
+-- teaching membership is unnecessary. Explicit membership revocation still wins.
+create function private.range_offering_access(p_user_id uuid, p_offering_id uuid)
+returns boolean language sql stable set search_path = ''
+begin atomic
+  select exists (
+    select from private.range_operators o
+    join private.range_releases r on r.offering_id = p_offering_id
+    join private.range_manifests m using (digest)
+    join private.auth_user_links l on l.auth_user_id = o.user_id
+    left join public.offering_memberships s on s.profile_id = l.profile_id and s.offering_id = r.offering_id
+    where o.user_id = p_user_id and o.enabled and private.managed_track_allowed(o.track_key,m.track_key)
+      and (s.profile_id is null or (s.status = 'active' and s.role in ('owner','staff')))
+  );
+end;
+
 create function private.range_require_staff(p_user_id uuid, p_offering_id uuid)
 returns void language plpgsql set search_path = ''
 as $function$
 begin
-  perform 1 from public.offering_memberships m
-  join private.auth_user_links l using (profile_id)
-  where l.auth_user_id = p_user_id and m.offering_id = p_offering_id
-    and m.status = 'active' and m.role in ('owner', 'staff')
-  for share of m;
-  if not found then raise sqlstate 'PT403' using message = 'staff_required'; end if;
+  perform 1 from public.offering_memberships m join private.auth_user_links l using (profile_id)
+  where l.auth_user_id = p_user_id and m.offering_id = p_offering_id for share of m;
+  if not private.range_offering_access(p_user_id, p_offering_id) then
+    raise sqlstate 'PT403' using message = 'staff_required';
+  end if;
 end
 $function$;
 
@@ -107,7 +169,7 @@ begin
   select r.release_id, r.offering_id into v_release, v_offering from private.range_runs u
   join private.range_releases r using (release_id)
   join private.range_manifests m using (digest)
-  where u.run_id = (p_body->>'run_id')::uuid and private.managed_track_allowed(p_operator.track_key, m.track_key);
+  where u.run_id = (p_body->>'run_id')::uuid and u.deleted_at is null and private.managed_track_allowed(p_operator.track_key, m.track_key);
   if not found then raise sqlstate 'PT404' using message = 'run_not_found'; end if;
   perform private.range_require_staff(p_operator.user_id, v_offering);
   return v_release;
@@ -314,9 +376,12 @@ begin
     or char_length(p_body->>'name') not between 1 and 64 or p_body->>'name' <> btrim(p_body->>'name')
     or p_body->>'name' ~ '[[:cntrl:]]'
   then raise sqlstate 'PT400' using message = 'invalid_agent'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('agent:' || v_operator.user_id || ':' || (p_body->>'name'), 0));
+  if exists (select from private.range_agents where track_key = v_operator.track_key
+      and name = p_body->>'name' and private.range_agent_owner(agent_id) = v_operator.user_id)
+  then raise sqlstate 'PT409' using message = 'name_taken'; end if;
   insert into private.range_agents (name, track_key) values (p_body->>'name', v_operator.track_key)
-  on conflict do nothing returning agent_id into v_agent_id;
-  if not found then raise sqlstate 'PT409' using message = 'name_taken'; end if;
+  returning agent_id into v_agent_id;
   insert into private.range_audit (action, actor_id, resource_id) values ('agent', v_operator.user_id, v_agent_id);
   if p_body ? 'runner' then
     perform private.range_save_agent_runner(p_credential,
@@ -362,6 +427,7 @@ declare
 begin
   select * into v_agent from private.range_agents
   where agent_id = (p_body->>'agent_id')::uuid and track_key = v_operator.track_key
+    and private.range_agent_owner(agent_id) = v_operator.user_id
   for no key update;
   if not found then raise sqlstate 'PT404' using message = 'agent_not_found'; end if;
   if not v_agent.enabled then raise sqlstate 'PT409' using message = 'agent_disabled'; end if;
@@ -399,6 +465,8 @@ begin
   select a.enabled into v_enabled from private.range_agents a
   join private.range_keys k using (agent_id)
   where k.key_id = p_key_id and a.track_key = p_operator.track_key
+    and private.range_agent_owner(a.agent_id) = p_operator.user_id
+    and private.range_key_owner(p_key_id) = p_operator.user_id
   for no key update of a;
   if not found then raise sqlstate 'PT404' using message = 'key_not_found'; end if;
 
@@ -445,7 +513,8 @@ declare
   v_enabled boolean;
 begin
   select enabled into v_enabled from private.range_agents
-  where agent_id = v_agent and track_key = v_operator.track_key for no key update;
+  where agent_id = v_agent and track_key = v_operator.track_key
+    and private.range_agent_owner(agent_id) = v_operator.user_id for no key update;
   if not found then raise sqlstate 'PT404' using message = 'agent_not_found'; end if;
   if v_enabled then
     update private.range_agents set enabled = false where agent_id = v_agent;

@@ -15,7 +15,13 @@ import { codexVersion, type ModelProvider, type ModelSelection } from "./model.t
 import { answer, identifier, inference, report } from "./protocol.ts";
 
 import { codex } from "./codex.ts";
-import { chatgpt, PlanLimit, PlanUnavailable, SignInRequired } from "./chatgpt.ts";
+import {
+  chatgpt,
+  PlanLimit,
+  PlanUnavailable,
+  SignInRequired,
+  type PlanAuthorization,
+} from "./chatgpt.ts";
 
 export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
   const harnessId = identifier.parse(harness.id);
@@ -29,14 +35,15 @@ export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
       model: process.env["RANGE_CHATGPT_MODEL"] ?? "",
       effort: process.env["RANGE_CHATGPT_EFFORT"],
     },
+    authorization: PlanAuthorization,
   ) {
     if (name !== "chatgpt") throw new Error("Unknown model provider");
     switch (method) {
       case "ainigma-acp-v2":
-        return { ...chatgpt(selection, harness.decision), harness: method };
+        return { ...chatgpt(selection, authorization, harness.decision), harness: method };
       case "codex":
         return {
-          ...codex(selection, harness.decision),
+          ...codex(selection, authorization, harness.decision),
           harness: method,
           harness_version: codexVersion,
         };
@@ -203,7 +210,12 @@ export function createHost<Task, Decision>(harness: Harness<Task, Decision>) {
       }
       let selected: ModelProvider;
       if (provider === "chatgpt") {
-        selected = selectProvider(provider, method, { model, effort });
+        selected = selectProvider(
+          provider,
+          method,
+          { model, effort },
+          { kind: "trial", key, run_id },
+        );
       } else if (
         /^compatible-[a-z0-9][a-z0-9._-]{0,31}$/.test(provider) &&
         method === "ainigma-acp-v2"

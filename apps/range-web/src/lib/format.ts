@@ -59,6 +59,10 @@ export function timestamp(value?: string | null): string {
   return value == null ? "Unavailable" : `${utcDateTime.format(new Date(value))} UTC`;
 }
 
+export function providerLabel(provider: string) {
+  return provider === "private" ? "Private provider" : provider;
+}
+
 export function duration(ms: number | null): string {
   if (ms === null) return "Unknown";
   if (ms < 1000) return `${count(ms)} ms`;

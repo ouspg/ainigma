@@ -29,7 +29,6 @@ if [[ -n ${AINIGMA_DEV_SUPABASE_DIR:-} ]]; then
   supabase_dir=$AINIGMA_DEV_SUPABASE_DIR
   COMPOSE_PROJECT_NAME=${supabase_dir##*/}
   [[ $COMPOSE_PROJECT_NAME =~ ^$AINIGMA_DEV_MODE-[a-z0-9-]{1,54}$ ]] || exit 2
-  unset RANGE_CATALOG_OWNER
 else
   compose+=(--profile watch)
   # Disposable suites hold the same lock across their detached up and down.
@@ -135,7 +134,6 @@ fi
 
 if [[ $1 == up && $AINIGMA_DEV_MODE == range ]]; then
   if [[ -z ${AINIGMA_DEV_SUPABASE_DIR:-} ]]; then
-    source infra/dev/range-owner.sh
     # The harnesses run on this host. Never mount their executables or home in the API.
     export RANGE_CODEX_AVAILABLE=0
     if type -P codex >/dev/null; then export RANGE_CODEX_AVAILABLE=1; fi
@@ -232,7 +230,6 @@ if [[ $action == serve ]]; then
       RANGE_DATABASE_URL="postgresql://ainigma_range_api_dev:$range_api_password@127.0.0.1:$AINIGMA_DEV_DATABASE_PORT/postgres"
       unset range_api_password
     fi
-    : "${RANGE_CATALOG_OWNER:?missing catalog owner}"
     range_api_bin="${RANGE_API_BIN:-${CARGO_TARGET_DIR:?use nix develop}/debug/ainigma-range-api}"
     [[ $range_api_bin == /* && -x $range_api_bin ]] ||
       { echo "Missing trusted range API binary for the runner" >&2; exit 1; }

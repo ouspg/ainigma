@@ -373,7 +373,7 @@ export function setupCatalog(
         message(
           "catalog-message",
           denied
-            ? "This account cannot open the provider catalog. Check the configured catalog owner."
+            ? "Your session cannot open the provider catalog. Sign in again."
             : apiError(result, "The catalog is unavailable."),
           "error",
         );
@@ -381,10 +381,10 @@ export function setupCatalog(
       }
       const ownerManaged = window.isSecureContext && catalog.managed === true;
       element("catalog-access").textContent = ownerManaged
-        ? "You manage provider connections. Credentials stay out of shared scores."
+        ? "Your connections and credentials are private. Other operators can see evaluation results."
         : catalog.managed
           ? "Open this console over HTTPS to manage provider connections."
-          : "Only the catalog owner can manage provider connections.";
+          : "This deployment uses a read-only ChatGPT catalog.";
       const providerById = new Map(catalog.providers.map((provider) => [provider.id, provider]));
       const chatgpt = ownerManaged ? providerById.get(chatgptProviderId) : undefined;
       managed = ownerManaged ? { status: chatgpt?.status } : undefined;
@@ -433,7 +433,7 @@ export function setupCatalog(
         if (!picker.getDraft()) {
           picker.setStatus(
             denied
-              ? "This account cannot access the provider catalog. Check the catalog owner."
+              ? "Sign in again to access your provider catalog."
               : "Models unavailable. Refresh options to try again.",
           );
           chat.setOptions("unavailable");
@@ -724,7 +724,7 @@ export function setupCatalog(
           message(
             "catalog-connection-message",
             result.revocation_unconfirmed
-              ? "Disconnected from this host. ChatGPT revocation could not be confirmed. Check Sign in with ChatGPT under Security and login in your ChatGPT settings."
+              ? "Disconnected from your account. ChatGPT revocation could not be confirmed. Check Sign in with ChatGPT under Security and login in your ChatGPT settings."
               : "ChatGPT disconnected.",
             result.revocation_unconfirmed ? "error" : "success",
           );

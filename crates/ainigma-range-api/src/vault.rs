@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::{
-    compatible, connection,
+    auth, compatible, connection,
     error::Error,
     model::JsonObject,
     plan,
@@ -120,6 +120,71 @@ enum Request {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Authorization {
+    Trial { key: String, run_id: Uuid },
+    Operator { access_token: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanCommand {
+    authorization: JsonObject<Authorization>,
+    request: JsonObject<Request>,
+}
+
+impl Request {
+    fn selection(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Complete { model, effort, .. }
+            | Self::Chat { model, effort, .. }
+            | Self::PrepareCodex { model, effort } => (model, effort.as_deref()),
+        }
+    }
+}
+
+impl Authorization {
+    async fn owner(self, db: &PgPool, request: &Request) -> Result<Uuid, &'static str> {
+        const DENIED: &str = "plan authorization failed";
+        match self {
+            Self::Trial { key, run_id } => {
+                if !key
+                    .strip_prefix("ra_")
+                    .is_some_and(ainigma_range_api::hex_digest)
+                {
+                    return Err(DENIED);
+                }
+                let (model, effort) = request.selection();
+                timeout(Duration::from_secs(5), async {
+                    let mut conn = private_connection(db).await.map_err(|_| DENIED)?;
+                    sqlx::query_scalar("select private.range_evaluation_plan_owner($1,$2,$3,$4)")
+                        .bind(key)
+                        .bind(run_id)
+                        .bind(model)
+                        .bind(effort)
+                        .fetch_one(&mut *conn)
+                        .await
+                        .map_err(|_| DENIED)
+                })
+                .await
+                .map_err(|_| DENIED)?
+            }
+            Self::Operator { access_token } => {
+                let auth = auth::Supabase::new(
+                    crate::origin("RANGE_SUPABASE_URL", "http://127.0.0.1:55321")?,
+                    &std::env::var("RANGE_PUBLISHABLE_KEY").map_err(|_| DENIED)?,
+                )?;
+                let verified = auth.validate(&access_token).await.map_err(|_| DENIED)?;
+                crate::routes::revalidate(db, &verified.session_id.to_string(), verified.user_id)
+                    .await
+                    .map_err(|_| DENIED)?;
+                Ok(verified.user_id)
+            }
+        }
+    }
+}
+
 // Only the trusted harness parent can use the database login. The participant
 // has no pipe to this command and cannot select a model or read a credential.
 async fn execute(subscription: &Subscription, request: Request) -> Result<Value, plan::Error> {
@@ -210,10 +275,15 @@ fn chat_reply(completion: compatible::Completion) -> Value {
     reply
 }
 
-async fn exchange(owner: Uuid, input: &[u8]) -> Result<Vec<u8>, &'static str> {
-    let JsonObject(request): JsonObject<Request> =
+async fn exchange(input: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let JsonObject(command): JsonObject<PlanCommand> =
         serde_json::from_slice(input).map_err(|_| "invalid plan command")?;
+    let PlanCommand {
+        authorization: JsonObject(authorization),
+        request: JsonObject(request),
+    } = command;
     let db = ainigma_range_api::database().await?;
+    let owner = authorization.owner(&db, &request).await?;
     let subscription = Subscription::new(db, owner, connection::LOCAL_ORIGIN.into(), None)?;
     let reply = match execute(&subscription, request).await {
         Ok(value) => value,
@@ -235,9 +305,8 @@ async fn exchange(owner: Uuid, input: &[u8]) -> Result<Vec<u8>, &'static str> {
 // file. It is never consulted while serving HTTP or running an evaluation.
 async fn migrate(vault: &Vault, owner: Uuid) -> Result<(), Error> {
     use rustix::fs::{AtFlags, fstat, statat, unlinkat};
-    use std::env;
     let invalid = |_| Error::Unavailable;
-    let path = env::home_dir()
+    let path = std::env::home_dir()
         .ok_or(Error::Unavailable)?
         .join(".local/state/ainigma/chatgpt");
     let dir = crate::files::directory(&path).map_err(invalid)?;
@@ -260,13 +329,6 @@ async fn migrate(vault: &Vault, owner: Uuid) -> Result<(), Error> {
     let raw = str::from_utf8(&bytes).map_err(|_| Error::InvalidInput)?;
     if !subscription::valid_profile(raw) {
         return Err(Error::InvalidInput);
-    }
-    let profile: Value = serde_json::from_str(raw).map_err(|_| Error::InvalidInput)?;
-    let seed = json!({"hostId":profile["hostId"]}).to_string();
-    if raw != seed.as_str()
-        && env::var("RANGE_CHATGPT_MIGRATE_OWNER").ok().as_deref() != Some(&owner.to_string())
-    {
-        return Err(Error::Forbidden);
     }
     let verify = || {
         let now = stat()?;
@@ -320,9 +382,13 @@ fn read_input(limit: usize) -> Result<Vec<u8>, &'static str> {
 }
 
 pub async fn command(args: &[String]) -> Result<(), &'static str> {
-    let owner = connection::owner()?.ok_or("RANGE_CATALOG_OWNER is required")?;
     match args {
         [cmd] if cmd == "migrate-chatgpt" => {
+            let owner = std::env::var("RANGE_CHATGPT_MIGRATE_OWNER")
+                .ok()
+                .and_then(|value| crate::routes::canonical_uuid(&value).ok())
+                .filter(|id| !id.is_nil())
+                .ok_or("RANGE_CHATGPT_MIGRATE_OWNER must identify the intended operator")?;
             let vault = Vault::Database(ainigma_range_api::database().await?);
             migrate(&vault, owner)
                 .await
@@ -333,7 +399,7 @@ pub async fn command(args: &[String]) -> Result<(), &'static str> {
                 return Err("private subscription pipes required");
             }
             let input = read_input(MAX_FRAME)?;
-            let output = exchange(owner, &input).await?;
+            let output = exchange(&input).await?;
             io::stdout()
                 .lock()
                 .write_all(&output)
@@ -407,5 +473,13 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<JsonObject<Request>>(request).is_err());
         }
+        let mut command = json!({
+            "authorization":{"kind":"trial","key":format!("ra_{}", "a".repeat(64)),
+                "run_id":Uuid::new_v4()},
+            "request":{"action":"prepare_codex","model":"test"},
+        });
+        assert!(serde_json::from_value::<JsonObject<PlanCommand>>(command.clone()).is_ok());
+        command["authorization"]["owner_id"] = json!(Uuid::new_v4());
+        assert!(serde_json::from_value::<JsonObject<PlanCommand>>(command).is_err());
     }
 }

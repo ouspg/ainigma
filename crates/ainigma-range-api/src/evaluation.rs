@@ -231,6 +231,10 @@ enum EvaluationStatus {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct EvaluationSummary {
+    pub operator_id: Option<Uuid>,
+    pub operator_name: Option<String>,
+    /// Private agents have a release-scoped grouping ID and no management link.
+    agent_private: Option<bool>,
     evaluation_id: Uuid,
     agent_id: Uuid,
     release_id: Uuid,
@@ -249,7 +253,15 @@ struct EvaluationSummary {
 
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct EvaluationOperator {
+    operator_id: Uuid,
+    operator_name: String,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EvaluationList {
+    operators: Vec<EvaluationOperator>,
     #[schema(max_items = 30)]
     evaluations: Vec<EvaluationSummary>,
     #[schema(required = true)]
@@ -332,6 +344,9 @@ impl TelemetryWarnings {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct EvaluationTrial {
+    /// A removed run remains terminal and cannot be scheduled again.
+    deleted: Option<bool>,
+    pricing: Option<crate::model::RecordedPricing>,
     configuration_index: u8,
     repetition: u8,
     task_id: Uuid,
@@ -372,6 +387,10 @@ struct EvaluationAverage {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluationDetail {
+    pub operator_id: Option<Uuid>,
+    pub operator_name: Option<String>,
+    /// Private agents have a release-scoped grouping ID and no management link.
+    agent_private: Option<bool>,
     evaluation_id: Uuid,
     agent_id: Uuid,
     release_id: Uuid,

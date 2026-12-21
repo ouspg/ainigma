@@ -29,13 +29,80 @@ where k.key_id = t.id('owner-key-id');
 select t.remember('matrix-standings', jsonb_build_object(
   'release_id', t.ref('matrix')::jsonb->'release_id')::text);
 
+savepoint priced_trial;
+select t.remember('priced-request', (t.ref('matrix')::jsonb || jsonb_build_object(
+  'request_id', gen_random_uuid(), 'task_ids', jsonb_build_array(t.ref('matrix')::jsonb#>'{task_ids,0}'),
+  'configurations', '[{"provider":"chatgpt","model":"priced","harness":"fixture","effort":"high","repetitions":1,"timeout_seconds":45}]'::jsonb,
+  'rate_card', '{"revision":"first","sources":[{"provider":"chatgpt","tariff":"standard","models":[
+    {"model":"priced","input":"2","cacheRead":"0.5","cacheWrite":"3","output":"10"},{"model":"other","input":"7"}]}]}'::jsonb))::text);
+select t.remember('priced-plan', t.value('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('priced-request')::jsonb)$$));
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
+  jsonb_set(t.ref('priced-request')::jsonb, '{rate_card,revision}', '"replacement"'))$$,
+  t.ref('priced-plan')::jsonb, 'a price catalog update does not change request identity');
+select t.remember('priced-run', t.value('ainigma_range_api', $$select private.range_evaluation_claim(
+  t.ref('owner-key'), jsonb_build_object('request_id',gen_random_uuid()))#>>'{trial,run_id}'$$));
+savepoint two_creators;
+select t.remember('peer-agent', t.value('ainigma_range_api', $$select private.range_agent(
+  t.ref('emptyParticipant-session'), '{"name":"owner"}')$$));
+select t.remember('peer-plan', t.value('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('emptyParticipant-session'), t.ref('priced-request')::jsonb || t.ref('peer-agent')::jsonb)$$));
+select t.remember('peer-lease', t.value('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())->'lease'$$));
+select t.is('ainigma_range_api', $$select private.range_evaluation_plan_owner(t.ref('peer-lease')::jsonb->>'agent_key',
+  (t.ref('peer-lease')::jsonb#>>'{trial,run_id}')::uuid,'priced','high')$$,
+  t.user_id('emptyParticipant'), 'a free slot takes the second operator’s plan with their own credentials');
+select t.is('ainigma_range_api', $$select private.range_run(t.ref('staff-session'),
+  jsonb_build_object('run_id',t.id('priced-run')))->>'status'$$, 'running',
+  'filling the free slot does not interrupt the first operator');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_plan_owner(t.ref('peer-lease')::jsonb->>'agent_key',
+  t.id('priced-run'),'priced','high')$$,'PT404','run_not_found','a second live runner cannot use the first operator’s credentials');
+rollback to savepoint two_creators;
+select t.is('ainigma_range_api', $$select private.range_evaluation_plan_owner(t.ref('owner-key'),
+  t.id('priced-run'), 'priced', 'high')$$, t.user_id('staff'), 'runner credentials belong to the evaluation creator');
+select t.denied('ainigma_range_api', format($$select private.range_evaluation_plan_owner(t.ref(%L),
+  t.id('priced-run'), %L, %L)$$, key, model, effort), 'PT404', 'run_not_found',
+  'credential lookup must match the key, model and effort')
+from (values ('peer-key','priced','high'), ('owner-key','other','high'), ('owner-key','priced',null)) x(key,model,effort);
+select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), jsonb_build_object(
+  'run_id',t.id('priced-run'),'request_id',gen_random_uuid(),'outcome','completed',
+  'snapshot',jsonb_build_object('sequence',1,'captured_at',clock_timestamp(),'input_tokens',22,
+    'output_tokens',12,'cache_read_tokens',2,'cache_write_tokens',1,'reasoning_tokens',0)))$$);
+select t.denied('ainigma_range_api', $$select private.range_evaluation_plan_owner(t.ref('owner-key'),
+  t.id('priced-run'), 'priced', 'high')$$, 'PT404', 'run_not_found','a closed run cannot resolve credentials');
+select t.remember('price', t.value('ainigma_range_api', $$select private.range_run(t.ref('emptyParticipant-session'),
+  jsonb_build_object('run_id',t.id('priced-run')))->'pricing'$$));
+select extensions.is(t.ref('price')::jsonb, '{"provider":"chatgpt","model":"priced","tariff":"standard",
+  "coverage":"final_direct","input_tokens":22,"output_tokens":12,"cache_read_tokens":2,"cache_write_tokens":1,
+  "reasoning_tokens":0,"card":{"revision":"first","sources":[{"provider":"chatgpt","tariff":"standard",
+  "models":[{"model":"priced","input":"2","cacheRead":"0.5","cacheWrite":"3","output":"10"}]}]}}'::jsonb,
+  'the shared run preserves original matched rates and final token counts');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.ref('emptyParticipant-session'),
+  t.ref('priced-plan')::jsonb)#>'{trials,0,pricing}'$$, t.ref('price')::jsonb, 'the shared evaluation uses the same price evidence');
+select t.is_json('ainigma_range_api', $$select private.range_standings(t.ref('staff-session'),
+  t.ref('matrix-standings')::jsonb)#>'{runs,0,pricing}'$$, t.ref('price')::jsonb, 'the scoreboard uses the same price evidence');
+select t.is('ainigma_range_api', $$select (report->>'agent_id' <> t.ref('matrix')::jsonb->>'agent_id'
+  and report->>'agent_id' = board#>>'{runs,0,agent_id}' and (report->>'agent_private')::boolean
+  and report->>'instance_id' is null)
+  from (select private.range_run(t.ref('emptyParticipant-session'),jsonb_build_object('run_id',t.id('priced-run'))) report,
+    private.range_standings(t.ref('emptyParticipant-session'),t.ref('matrix-standings')::jsonb) board) reports$$,
+  true, 'peer benchmark grouping reveals no private agent or target ID');
+select t.act('ainigma_range_api', $$select private.range_delete_run(t.ref('staff-session'),
+  jsonb_build_object('run_id',t.id('priced-run')))$$);
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
+  t.ref('priced-plan')::jsonb)#>'{trials,0,deleted}'$$, 'true', 'a deleted trial is distinct from never-started work');
+select t.is_json('ainigma_range_api', $$select private.range_standings(t.ref('emptyParticipant-session'),
+  t.ref('matrix-standings')::jsonb)->'runs'$$, '[]', 'deleted results disappear from the shared scoreboard');
+select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
+  '{"lease":null}', 'deletion never reschedules the trial');
+rollback to savepoint priced_trial;
+
 select t.denied('ainigma_range_api', $$select * from private.range_evaluation_trials$$,
   '42501', null, 'the API cannot read the queue directly');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(
   t.ref('owner-key'), t.ref('matrix')::jsonb)$$, 'PT401', 'session_required', 'an agent cannot queue plans');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(
   t.ref('emptyParticipant-session'), t.ref('matrix')::jsonb)$$,
-  'PT403', 'staff_required', 'track access alone cannot queue a plan');
+  'PT404', 'agent_not_found', 'a peer cannot queue a plan for another operator’s agent');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   jsonb_set(t.ref('matrix')::jsonb, '{task_ids,1}', t.ref('published')::jsonb->'task_id'))$$,
   'PT404', 'task_not_found', 'an earlier release of the same task cannot enter a plan');
@@ -237,11 +304,14 @@ select t.denied('ainigma_range_api', $$select private.range_evaluation_create(t.
 rollback to savepoint disabled;
 select t.denied('ainigma_range_api', $$select private.range_evaluation_replay(t.ref('emptyParticipant-session'),
   t.ref('matrix')::jsonb)$$, 'PT404', 'evaluation_not_found', 'replay belongs to the creating operator');
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_list(
-  t.ref('emptyParticipant-session'), '{}')$$, '{"evaluations":[],"next_after":null}', 'other operators cannot list the plan');
+select t.is('ainigma_range_api', $$select private.range_evaluation_list(
+  t.ref('emptyParticipant-session'), '{}')#>>'{evaluations,0,operator_id}'$$, t.user_id('staff')::text,
+  'same-track history attributes plans to the creator');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_list(t.ref('emptyParticipant-session'),
+  jsonb_build_object('operator_id',t.user_id('emptyParticipant')))->'evaluations'$$, '[]'::jsonb,'Mine filters before pagination');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_list(t.ref('emptyParticipant-session'),
-  jsonb_build_object('after', t.ref('plan-id')::jsonb->'evaluation_id'))$$,
-  'PT404', 'evaluation_not_found', 'a cursor cannot reveal another operator’s plan');
+  jsonb_build_object('after', t.ref('plan-id')::jsonb->'evaluation_id','operator_id',t.user_id('emptyParticipant')))$$,
+  'PT404','evaluation_not_found','a cursor is scoped to its operator filter');
 savepoint paging;
 select t.act('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   t.ref('matrix')::jsonb || jsonb_build_object('request_id',gen_random_uuid()))$$) from generate_series(1,30);
@@ -256,9 +326,10 @@ select extensions.ok((select page->'next_after' = 'null'::jsonb and jsonb_array_
     jsonb_build_object('after', t.ref('page')::jsonb->'next_after')) as page) result),
   'an older evaluation remains reachable without repeating the cursor');
 rollback to savepoint paging;
-select t.denied('ainigma_range_api', $$select private.range_evaluation_get(
-  t.ref('emptyParticipant-session'), t.ref('plan-id')::jsonb)$$,
-  'PT404', 'evaluation_not_found', 'other operators cannot read a plan by ID');
+select t.is('ainigma_range_api', $$select private.range_evaluation_get(t.ref('emptyParticipant-session'),
+  t.ref('plan-id')::jsonb)#>>'{configurations,0,provider}'$$, 'private', 'private connection aliases stay hidden');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_delete(t.ref('emptyParticipant-session'),
+  t.ref('plan-id')::jsonb)$$, 'PT404','evaluation_not_found','a peer cannot delete a plan');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_cancel(
   t.ref('emptyParticipant-session'), t.ref('plan-id')::jsonb)$$,
   'PT404', 'evaluation_not_found', 'other operators cannot cancel a plan by ID');
@@ -299,7 +370,7 @@ select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.
   t.ref('claim')::jsonb)$$, t.ref('claimed')::jsonb, 'a lost claim response is recoverable without a second run');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_claim(t.ref('owner-key'),
   jsonb_build_object('request_id',gen_random_uuid()))$$, '{"trial":null}', 'a plan defaults to one live trial');
-select t.remember('inference', jsonb_build_object('run_id',t.id('trial-run'),'owner_id', t.user_id('staff'))::text);
+select t.remember('inference', jsonb_build_object('run_id',t.id('trial-run'))::text);
 select t.remember('other-key', t.value('ainigma_range_api',
   $$select private.range_issue_key(t.ref('staff-session'),
     jsonb_build_object('agent_id',t.ref('matrix')::jsonb->'agent_id'))->>'key'$$));
@@ -311,8 +382,8 @@ select t.denied('ainigma_range_api', $$select private.range_run(t.ref('other-key
 select t.denied('ainigma_range_api', $$select private.range_close(t.ref('other-key'),
   jsonb_build_object('run_id',t.id('trial-run'),'request_id',gen_random_uuid(),'outcome','cancelled'))$$,
   'PT404', 'run_not_found', 'another key for the agent cannot close a bound trial');
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('other-key'),
-  t.ref('inference')::jsonb)$$, '{"trial":null}', 'another key for the same agent cannot spend the inference grant');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('other-key'),
+  t.ref('inference')::jsonb)$$, 'PT404', 'run_not_found', 'another key for the same agent cannot spend the inference grant');
 savepoint ordinary;
 select t.remember('ordinary', t.value('ainigma_range_api', $$select private.range_start(t.ref('owner-key'),
   jsonb_build_object('request_id',gen_random_uuid(),'release_id', t.ref('matrix')::jsonb->'release_id',
@@ -332,30 +403,30 @@ select t.is('ainigma_range_api', $$select value ? 'configuration'
   where value->>'run_id' = t.ref('ordinary')$$, false,
   'an ordinary run of the same agent and task has no evaluation configuration');
 rollback to savepoint ordinary;
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('peer-key'),
-  t.ref('inference')::jsonb)$$, '{"trial":null}', 'a different agent cannot spend the inference grant');
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+select t.denied('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('peer-key'),
+  t.ref('inference')::jsonb)$$, 'PT404', 'run_not_found', 'a different agent cannot spend the inference grant');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
   t.ref('inference')::jsonb || jsonb_build_object('owner_id',t.user_id('owner')))$$,
-  '{"trial":null}', 'the inference host must be bound to the exact plan owner');
+  'PT400', 'invalid_run', 'the API cannot supply an inferred owner');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
-  t.ref('inference')::jsonb)$$, t.ref('claimed')::jsonb, 'the host receives the bound inference configuration');
+  t.ref('inference')::jsonb)$$, t.ref('claimed')::jsonb || jsonb_build_object('owner_id', t.user_id('staff')), 'the host receives the bound inference configuration');
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
-  t.ref('inference')::jsonb)$$, t.ref('claimed')::jsonb, 'a live trial may repeat backend-mediated inference')
+  t.ref('inference')::jsonb)$$, t.ref('claimed')::jsonb || jsonb_build_object('owner_id', t.user_id('staff')), 'a live trial may repeat backend-mediated inference')
 from generate_series(2,130) request;
 select extensions.is((select inference_requests from private.range_evaluation_trials
   where run_id = t.id('trial-run')), 130, 'a live trial has no fixed inference request cap');
 select t.row_count('private.range_audit', jsonb_build_object('action', 'evaluation_inference',
   'actor_id', t.id('owner-key-id'), 'resource_id', t.id('trial-run')), 130,
   'each reserved inference leaves one audit event without a fixed cap');
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
-  jsonb_build_object('run_id', gen_random_uuid(), 'owner_id', t.user_id('staff')))$$,
-  '{"trial":null}', 'an unknown run cannot reserve an inference');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+  jsonb_build_object('run_id', gen_random_uuid()))$$,
+  'PT404', 'run_not_found', 'an unknown run cannot reserve an inference');
 select t.remember('finish-trial', jsonb_build_object(
   'run_id', t.id('trial-run'), 'request_id', gen_random_uuid(), 'outcome', 'completed',
   'snapshot', jsonb_build_object('sequence', 1, 'captured_at', clock_timestamp(), 'input_tokens', 22))::text);
 select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), t.ref('finish-trial')::jsonb)$$);
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
-  t.ref('inference')::jsonb)$$, '{"trial":null}', 'a closed trial cannot reserve another inference');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+  t.ref('inference')::jsonb)$$, 'PT404', 'run_not_found', 'a closed trial cannot reserve another inference');
 select extensions.is((select inference_requests from private.range_evaluation_trials
   where run_id = t.id('trial-run')), 130, 'a closed trial leaves its request counter unchanged');
 select t.denied('ainigma_range_api', $$select private.range_close(t.ref('other-key'), t.ref('finish-trial')::jsonb)$$,
@@ -390,9 +461,9 @@ select extensions.ok((select plan->>'status' = 'cancelled'
   from (select private.range_evaluation_get(t.ref('staff-session'), t.ref('plan-id')::jsonb) as plan,
     private.range_run(t.ref('owner-key'), jsonb_build_object('run_id',t.id('trial-run'))) as report) result),
   'cancellation preserves prior evidence, closes live work and prevents unstarted trials');
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
-  jsonb_build_object('run_id', t.id('repeated-run'), 'owner_id', t.user_id('staff')))$$,
-  '{"trial":null}', 'a cancelled plan cannot reserve another inference');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.id('repeated-run')))$$,
+  'PT404', 'run_not_found', 'a cancelled plan cannot reserve another inference');
 select extensions.ok((select inference_requests = 0 and inference_requested_at is null
     from private.range_evaluation_trials where run_id = t.id('repeated-run')),
   'a rejected inference on cancelled work consumes no grant');
@@ -407,9 +478,9 @@ select t.remember('timed-plan', t.value('ainigma_range_api',
 select t.remember('timed-trial', t.value('ainigma_range_api',
   $$select private.range_evaluation_claim(t.ref('owner-key'), jsonb_build_object('request_id', gen_random_uuid()))
     ->'trial'$$));
-select t.is_json('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
-  jsonb_build_object('run_id', t.ref('timed-trial')::jsonb->'run_id', 'owner_id', t.user_id('staff')))$$,
-  '{"trial":null}', 'a different provider cannot use the compatible inference grant');
+select t.denied('ainigma_range_api', $$select private.range_evaluation_inference(t.ref('owner-key'),
+  jsonb_build_object('run_id', t.ref('timed-trial')::jsonb->'run_id'))$$,
+  'PT404', 'run_not_found', 'a different provider cannot use the compatible inference grant');
 select extensions.ok((select inference_requests = 0 and inference_requested_at is null
     from private.range_evaluation_trials where run_id = (t.ref('timed-trial')::jsonb->>'run_id')::uuid),
   'a rejected provider leaves the trial inference counter untouched');
@@ -457,7 +528,7 @@ select t.is_json('ainigma_range_api', $$select jsonb_build_array(
     jsonb_array_length(board->'cancelled'), jsonb_path_exists(board, '$.**.configuration'))
   from (select private.range_standings(t.ref('emptyParticipant-session'),
     t.ref('matrix-standings')::jsonb) as board) standings$$,
-  '[2,1,1,false]', 'shared release access does not disclose another operator''s trial configurations');
+  '[2,1,1,true]', 'shared standings disclose trial model and harness across operators');
 rollback to savepoint shared_standings;
 select t.is_json('ainigma_range_api', $$select private.range_record_stream(t.ref('owner-key'),
   jsonb_build_object('run_id', t.ref('delete-trial')::jsonb->'run_id', 'events', jsonb_build_array(

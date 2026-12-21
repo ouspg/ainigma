@@ -29,16 +29,13 @@ const sections = [
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <title>Ainigma Range · Operator console</title>
+    <title>Ainigma Range</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="shell">
       <header class="topbar" id="topbar" hidden>
-        <div class="brand">
-          <a href="#scoreboard" aria-label="Ainigma Range"><ArcadeTitle /></a>
-          <span>Operator console</span>
-        </div>
+        <a class="brand" href="#scoreboard" aria-label="Ainigma Range"><ArcadeTitle /></a>
         <div class="account">
           <span class="access-state">Signed in</span>
           <Chat />
@@ -54,7 +51,6 @@ const sections = [
             <h1 id="signin-heading" tabindex="-1">
               <span class="sr-only">Ainigma Range</span>
               <ArcadeTitle />
-              <span class="console-label">Operator console</span>
             </h1>
             <p class="sr-only">Publish approved releases, manage agent access, and inspect evaluation results. Sign in with an enrolled operator account and its authenticator.</p>
             <h2 class="sr-only">Sign in</h2>
@@ -80,7 +76,7 @@ const sections = [
         </section>
 
         <div class="workspace" id="workspace" hidden>
-          <nav class="navigation" aria-label="Operator console">
+          <nav class="navigation" aria-label="Main">
             {sections.map(([route, name]) => (
               <a href={`#${route}`} data-route={route}>
                 {route === "catalog" ? <span>Models<span class="nav-extra"> &amp; harnesses</span></span> : name}

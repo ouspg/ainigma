@@ -89,6 +89,8 @@ export function createRangeClient(origin: string) {
       // versions per page or 50 observations with their linked attempts.
       const large =
         schemaPath === "/v1/challenges" ||
+        schemaPath === "/v1/evaluations/{evaluation_id}" ||
+        schemaPath === "/v1/evaluations" ||
         schemaPath === "/v1/standings/{release_id}" ||
         schemaPath === "/v1/releases" ||
         schemaPath === "/v1/runs/{run_id}/evidence" ||

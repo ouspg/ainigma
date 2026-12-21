@@ -7,6 +7,7 @@
     <div class="button-row run-actions" id="run-actions" hidden>
       <button class="button secondary" id="refresh-run" type="button">Refresh run</button>
       <button class="button danger" id="cancel-run" type="button" aria-haspopup="dialog" hidden>Cancel run</button>
+      <button class="button danger" id="delete-run" type="button" aria-haspopup="dialog" hidden>Delete run</button>
     </div>
   </header>
   <details id="run-lookup" class="lookup-card">
@@ -24,6 +25,7 @@
   <p class="hint" id="run-live-message" role="status"></p>
   <p class="feedback" id="run-message" role="status"></p>
   <p class="feedback" id="run-cancellation-message" role="status"></p>
+  <p class="feedback" id="run-deletion-message" role="status"></p>
   <dialog class="card operator-dialog" id="cancel-run-dialog" aria-labelledby="cancel-run-heading" aria-describedby="cancel-run-hint">
     <form id="confirm-run-cancellation" method="dialog">
       <h2 id="cancel-run-heading">Cancel this run?</h2>
@@ -35,12 +37,24 @@
       </div>
     </form>
   </dialog>
+  <dialog class="card operator-dialog" id="delete-run-dialog" aria-labelledby="delete-run-heading" aria-describedby="delete-run-hint">
+    <form id="confirm-run-deletion" method="dialog">
+      <h2 id="delete-run-heading">Delete this run?</h2>
+      <p class="hint" id="delete-run-hint">The run will be removed from shared results.</p>
+      <p>Run <code id="delete-run-id"></code></p>
+      <div class="button-row">
+        <button class="button secondary" value="dismiss" autofocus>Keep run</button>
+        <button class="button danger" value="confirm">Delete run</button>
+      </div>
+    </form>
+  </dialog>
   <div id="run-result" hidden>
     <div class="metrics" id="run-metrics"></div>
     <div class="run-links">
       <a class="text-link" id="run-standings">Release scoreboard</a>
       <a class="text-link" id="run-agent">Agent details</a>
     </div>
+    <div id="run-cost"></div>
     <section class="run-reader" aria-labelledby="run-telemetry-heading">
       <h2 class="sr-only" id="run-telemetry-heading">Run telemetry</h2>
       <div id="run-trace-inspector"></div>

@@ -75,14 +75,24 @@ function start(binary, args, env, name) {
   };
 }
 
-function modelFixture(key) {
+function modelFixture(key, peerKey) {
   let discoveries = 0;
+  let peerDiscoveries = 0;
   let completions = 0;
   let failure;
   const provider = createServer(
     { requestTimeout: 5000, headersTimeout: 5000 },
     async (req, res) => {
       res.setHeader("content-type", "application/json");
+      if (
+        req.method === "GET" &&
+        req.url === "/v1/models" &&
+        req.headers.authorization === `Bearer ${peerKey}`
+      ) {
+        peerDiscoveries++;
+        res.end(JSON.stringify({ data: [{ id: model }] }));
+        return;
+      }
       if (req.headers.authorization !== `Bearer ${key}`) {
         failure ??= "Missing fixture provider authorization";
         res.writeHead(401).end();
@@ -164,7 +174,10 @@ function modelFixture(key) {
       assert.equal(failure, undefined, failure);
     },
     verify() {
-      assert.deepEqual({ discoveries, completions }, { discoveries: 1, completions: 2 });
+      assert.deepEqual(
+        { discoveries, peerDiscoveries, completions },
+        { discoveries: 1, peerDiscoveries: 1, completions: 2 },
+      );
     },
   };
 }
@@ -192,6 +205,7 @@ await test(
     const owner = personas.find(({ key }) => key === "staff").userId;
     const token = randomBytes(32).toString("hex");
     const key = randomBytes(32).toString("hex");
+    const peerKey = randomBytes(32).toString("hex");
     const temp = join(project, "trials");
     const marker = join(temp, "ready");
     await mkdir(temp, { mode: 0o700 });
@@ -203,7 +217,7 @@ await test(
       TMPDIR: temp,
     };
     const podmanArgs = ["--podman", "--podman-bin", podman, "--podman-image", harnessImage];
-    const fixture = modelFixture(key);
+    const fixture = modelFixture(key, peerKey);
     const { provider } = fixture;
     const ready = once(provider, "listening");
     provider.listen(0, "127.0.0.1");
@@ -215,7 +229,6 @@ await test(
       {
         HOME: temp,
         RANGE_DATABASE_URL: database,
-        RANGE_CATALOG_OWNER: owner,
         RANGE_LISTEN: "127.0.0.1:55400",
         RANGE_ORIGIN: process.env.RANGE_ORIGIN,
         RANGE_SUPABASE_URL: process.env.RANGE_SUPABASE_URL,
@@ -229,6 +242,7 @@ await test(
     );
     let runner;
     let operator;
+    let peer;
     let evaluation;
     let agent_id;
     const gatewayProcess = start(
@@ -249,6 +263,7 @@ await test(
           if (evaluation) await operator("evaluations/cancel", evaluation);
           if (agent_id) await operator("agents/disable", { agent_id });
           if (operator) await operator("logout", {});
+          if (peer) await peer("logout", {});
         } finally {
           try {
             await Promise.all([api.stop(), gatewayProcess.stop()]);
@@ -292,13 +307,28 @@ await test(
     const signedIn = await loginOperator();
     assert.equal(signedIn.session.user_id, owner);
     operator = signedIn.call;
+    const peerSession = await loginOperator(join(project, "peer.json"));
+    assert.notEqual(peerSession.session.user_id, owner);
+    peer = peerSession.call;
     const profile = randomBytes(8).toString("hex");
     const providerId = `compatible-${profile}`;
+    const base_url = `http://127.0.0.1:${provider.address().port}/v1`;
+    await peer("catalog/compatible", {
+      action: "create",
+      profile,
+      name: "Peer fixture",
+      base_url,
+      api_key: peerKey,
+    });
+    assert.equal(
+      (await operator("catalog")).providers.some(({ id }) => id === providerId),
+      false,
+    );
     const configured = await operator("catalog/compatible", {
       action: "create",
       profile,
       name: "Packaged runner fixture",
-      base_url: `http://127.0.0.1:${provider.address().port}/v1`,
+      base_url,
       api_key: key,
     });
     assertPublic(configured);
@@ -373,7 +403,6 @@ await test(
         RANGE_RUNNER_TOKEN: token,
         RANGE_GATEWAY_CERT: process.env.RANGE_GATEWAY_CERT,
         RANGE_API_BIN: apiBin,
-        RANGE_CATALOG_OWNER: owner,
         RANGE_DATABASE_URL: database,
       },
       "packaged runner",
@@ -416,14 +445,29 @@ await test(
       points: 0,
       solved: false,
     });
-    const [run, stream, telemetry] = await Promise.all([
+    const [run, stream, telemetry, sharedRun, sharedStream, sharedTelemetry] = await Promise.all([
       operator(`runs/${run_id}`),
       operator(`runs/${run_id}/stream`),
       operator(`runs/${run_id}/telemetry`),
+      peer(`runs/${run_id}`),
+      peer(`runs/${run_id}/stream`),
+      peer(`runs/${run_id}/telemetry`),
     ]);
-    const diagnostics = { run, stream, telemetry };
+    const diagnostics = { run, stream, telemetry, sharedRun, sharedStream, sharedTelemetry };
     assertPublic(diagnostics);
-    assert.ok(!JSON.stringify(diagnostics).includes(key), "Provider key leaked into diagnostics");
+    for (const privateSetting of [key, peerKey, base_url]) {
+      assert.ok(
+        !JSON.stringify(diagnostics).includes(privateSetting),
+        "Private provider data in diagnostics",
+      );
+    }
+    assert.equal(sharedRun.status, run.status);
+    for (const privateText of [message, reason]) {
+      assert.ok(
+        !JSON.stringify(sharedStream).includes(privateText),
+        "Private runner text in the shared stream",
+      );
+    }
     assert.deepEqual(
       [
         run.status,

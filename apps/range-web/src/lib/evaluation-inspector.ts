@@ -10,6 +10,7 @@ import { count, duration, timestamp } from "./format.ts";
 import {
   activityOutcomeLabel,
   httpCaptureState,
+  isRedactedHttpUrl,
   streamOutcomeLabel,
   outcomeLabels,
   toolCodeLabel,
@@ -155,11 +156,14 @@ function activityEntry(row: ActivityRowView): Entry {
   const title = row.kind === "tool" ? `${name} tool call` : name;
   const http = row.kind === "http" ? row.http : undefined;
   const url = http?.exchange?.url;
+  const redacted = isRedactedHttpUrl(url);
   const denied = row.kind === "http" && httpCaptureState(row) === "proxy_denied";
   const target = denied
     ? "Blocked by proxy"
-    : (url ?? (http ? `${http.destination} · URL unavailable` : undefined));
-  const parsed = httpTarget(url);
+    : redacted
+      ? "Destination redacted"
+      : (url ?? (http ? `${http.destination} · URL unavailable` : undefined));
+  const parsed = redacted ? undefined : httpTarget(url);
   const badge = badgeFor(row.outcome, activityBadgeLabel(row));
   return {
     key: row.key,

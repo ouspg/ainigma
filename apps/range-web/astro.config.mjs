@@ -12,6 +12,8 @@ export default defineConfig({
     server: {
       strictPort: true,
       cors: false,
+      // Astro can preload fonts before Vite has resolved the CSS imports.
+      fs: { allow: [".", "../../node_modules/@fontsource/stix-two-text/files"] },
       // Keep the browser on the operator origin, including cookies and CSRF.
       proxy: { "/v1/": { target: api, proxyTimeout: 18_000 } },
     },

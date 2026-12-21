@@ -677,15 +677,19 @@ mod tests {
             database.starts_with("postgresql://ainigma_range_api_dev:")
                 && database.ends_with("@127.0.0.1:58322/postgres")
         );
-        let owner = connection::owner().unwrap().unwrap();
         let db = ainigma_range_api::database().await.unwrap();
+        let mut operator = String::new();
+        std::io::stdin().read_line(&mut operator).unwrap();
+        let operator = operator.trim();
+        let owner = crate::routes::live_operator(&db, operator)
+            .await
+            .ok()
+            .unwrap()
+            .user_id;
         let sub = Subscription::new(db, owner, connection::LOCAL_ORIGIN.to_owned(), None).unwrap();
         let core = &sub.core;
         let old = core.read().await.ok().unwrap();
         assert!(old.profile.credentials.is_none());
-        let mut operator = String::new();
-        std::io::stdin().read_line(&mut operator).unwrap();
-        let operator = operator.trim();
         let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
         *core.provider.keys.lock().unwrap() = Some((Instant::now(), Arc::new(keys(&key))));
         let now = get_current_timestamp();

@@ -1,6 +1,6 @@
 # OpenAI-compatible endpoints
 
-Open **Models & harnesses** and add an endpoint using its display name, API base URL and optional key. The URL starts at `https://api.openai.com/v1` and can be changed when creating a connection. Include any API prefix required by your provider. The catalog owner can edit the connection name, OpenAI organization and project IDs, and custom headers, as well as rotate the key and refresh model discovery.
+Open **Models & harnesses** and add an endpoint using its display name, API base URL and optional key. The URL starts at `https://api.openai.com/v1` and can be changed when creating a connection. Include any API prefix required by your provider. Your connections belong to your operator account. You can edit the connection name, OpenAI organization and project IDs, and custom headers, as well as rotate the key and refresh model discovery.
 
 Rust discovers models before saving a connection or a connection edit. PostgreSQL stores the endpoint, model settings and public catalog metadata. Supabase Vault encrypts the key and custom header values. The console displays saved header names and accepts new values when editing them. A failed discovery or rotation keeps the existing connection. An endpoint ID stays bound to its original URL, so changing destinations requires a new endpoint. Disconnecting clears the saved credentials and ends access for new requests using that endpoint.
 

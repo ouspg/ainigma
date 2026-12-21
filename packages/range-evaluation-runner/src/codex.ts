@@ -11,6 +11,7 @@ import {
   SignInRequired,
   planProvider,
   prepareCodex,
+  type PlanAuthorization,
   responseText,
 } from "./chatgpt.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
@@ -361,9 +362,13 @@ async function invoke(
   }
 }
 
-export function codex(requested: ModelSelection, schema: z.ZodType): ModelProvider {
+export function codex(
+  requested: ModelSelection,
+  authorization: PlanAuthorization,
+  schema: z.ZodType,
+): ModelProvider {
   return planProvider(requested, "Codex", async (selection, prompt, signal) => {
-    const grant = await prepareCodex(selection, signal);
+    const grant = await prepareCodex(authorization, selection, signal);
     signal.throwIfAborted();
     const dir = await mkdtemp(resolve(tmpdir(), "ainigma-codex-"));
     try {

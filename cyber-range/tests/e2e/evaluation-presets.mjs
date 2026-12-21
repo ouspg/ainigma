@@ -80,6 +80,17 @@ export async function verifyEvaluationPresets(page, operator, original, taskId) 
     has: page.locator(`a[href="#evaluations/${evaluation_id}"]`),
   });
   await history.waitFor();
+  assert.ok(original.operator_name && (await history.innerText()).includes(original.operator_name));
+  const historyScope = page.locator("#evaluation-history-scope");
+  const historyOperator = page.locator("#evaluation-history-operator");
+  await historyScope.selectOption("mine");
+  await history.waitFor();
+  assert.equal(await historyOperator.isDisabled(), true);
+  await historyScope.selectOption("all");
+  await historyOperator.selectOption(original.operator_id);
+  await history.waitFor();
+  await page.locator("#evaluation-history-clear").click();
+  await history.waitFor();
   const search = page.locator("#evaluation-history-search");
   await search.fill(`missing-${evaluation_id}`);
   await history.waitFor({ state: "hidden" });

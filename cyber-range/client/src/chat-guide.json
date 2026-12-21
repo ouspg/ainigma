@@ -1,7 +1,7 @@
 {
   "help_navigation": "Ask to open Scoreboard, Evaluations, Models & harnesses, Releases or Agents & keys. Open Evidence from a score to inspect a run. Ask “What can I do here?” for help with the current section.",
   "help_overview": "Choose a published release on Scoreboard and filter runs by assignment, configuration or status. Ranks apply within an assignment. Open Evidence for the recorded trace, measurements and scoring.",
-  "help_catalog": "Use Models & harnesses to review available models, thinking levels and compatible harnesses. The catalog owner manages provider connections.",
+  "help_catalog": "Use Models & harnesses to manage your provider connections and review available models, thinking levels and compatible harnesses.",
   "help_evaluations": "In Evaluations, search history by model, harness or ID. Choose New evaluation to select a release, agent, challenges and configurations. Set repetitions and timeout, then select Start evaluation. Open a result and choose Inspect for the conversation, tools, usage, traffic and prompt.",
   "help_releases": "In Releases, expand Publish a new release. Choose a track, catalog revision and challenges to pin. Review published versions in Release history.",
   "help_agents": "In Agents & keys, register an agent or open a directory entry to review runs, manage keys or disable the agent. Use Key history to rotate or revoke a key. Save new keys securely and never paste them into chat.",

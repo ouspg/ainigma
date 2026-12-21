@@ -1,6 +1,6 @@
 import type { components } from "@ainigma/range-client";
 
-import { count, duration, timestamp } from "./format.ts";
+import { count, duration, providerLabel, timestamp } from "./format.ts";
 
 export type StreamEvent = components["schemas"]["StreamEvent"];
 export type ActivityEvent = components["schemas"]["ActivityEvent"];
@@ -194,6 +194,10 @@ type HttpActivityView = {
   exchange: HttpExchange | null;
 };
 
+export function isRedactedHttpUrl(url: string | undefined) {
+  return url === "https://redacted.invalid/";
+}
+
 export function httpRequestDiagnostics({
   exchange,
   duration_ms: elapsed,
@@ -386,7 +390,7 @@ function activityRow(
     outcome,
     duration_ms: durationMs,
     tool_code: toolCode,
-    provider: event?.kind === "inference" ? (event.provider ?? null) : null,
+    provider: event?.kind === "inference" && event.provider ? providerLabel(event.provider) : null,
     model: event?.kind === "inference" ? (event.model ?? null) : null,
     input_tokens: end?.input_tokens ?? null,
     output_tokens: end?.output_tokens ?? null,
@@ -410,7 +414,12 @@ function activityRow(
     };
     details.unshift(
       ["Method", http.method],
-      ["Destination", http.exchange?.url ?? http.destination],
+      [
+        "Destination",
+        isRedactedHttpUrl(http.exchange?.url)
+          ? "Redacted"
+          : (http.exchange?.url ?? http.destination),
+      ],
       [
         denied ? "Proxy response status" : "Status",
         http.status === null ? "Unknown" : String(http.status),
@@ -424,6 +433,6 @@ function activityRow(
     details.unshift(["Tool code", toolCodeLabel(toolCode)]);
     return { ...row, kind: event.kind, heading: "Tool call" };
   }
-  details.unshift(["Provider", event.provider ?? "Unknown"], ["Model", event.model ?? "Unknown"]);
+  details.unshift(["Provider", row.provider ?? "Unknown"], ["Model", row.model ?? "Unknown"]);
   return { ...row, kind: event.kind, heading: "Inference request" };
 }

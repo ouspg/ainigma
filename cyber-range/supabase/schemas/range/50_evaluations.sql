@@ -270,9 +270,9 @@ create table private.range_agents (
   agent_id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(name) between 1 and 64 and name = btrim(name)),
   track_key private.track_key not null,
-  enabled boolean not null default true,
-  unique (track_key, name)
+  enabled boolean not null default true
 );
+create index range_agents_directory_idx on private.range_agents (track_key, name);
 
 create table private.range_keys (
   key_id uuid primary key default gen_random_uuid(),
@@ -312,6 +312,7 @@ create table private.range_runs (
   status text not null default 'running' check (status in ('running','completed','cancelled','expired')),
   closed_at timestamptz,
   close_reason private.reason_text,
+  deleted_at timestamptz check (deleted_at is null or status <> 'running'),
   check ((closed_at is null) = (status = 'running')),
   check (close_reason is null or closed_at is not null)
 );
@@ -412,6 +413,8 @@ create table private.range_audit (
   actor_id uuid,
   resource_id uuid not null
 );
+create index range_audit_creation_idx on private.range_audit (resource_id, action)
+  where action in ('agent','issue_key','start','operator_start');
 create index range_audit_actor_time_idx on private.range_audit (actor_id, occurred_at);
 create index range_audit_activity_idx on private.range_audit (resource_id, occurred_at desc, event_id desc)
   where action <> 'admit';

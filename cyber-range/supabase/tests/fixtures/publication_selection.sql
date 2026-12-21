@@ -65,9 +65,9 @@ select t.is_json('ainigma_range_api', $$select private.range_publish_selection(t
   t.ref('selection-published')::jsonb, 'reordering a selection preserves every published identity');
 select t.row_count('private.range_audit', jsonb_build_object('action', 'publish',
   'resource_id', t.id('selection-release')), 1, 'selection retries preserve a single audit event');
-select t.denied('ainigma_range_api', $$select private.range_publish_selection(
-  t.ref('emptyParticipant-session'), t.ref('selection-body')::jsonb)$$,
-  'PT403', 'staff_required', 'replaying a selection requires membership in the original offering');
+select t.is('ainigma_range_api', $$select private.range_publish_selection(
+  t.ref('emptyParticipant-session'), t.ref('selection-body')::jsonb)->>'release_id'$$,
+  t.ref('selection-release'), 'equal operators reuse a shared publication');
 select extensions.ok((select jsonb_array_length(page->'manifests') = 1
     and page#>>'{manifests,0,manifest_digest}' = t.ref('selection-manifest')
     and jsonb_array_length(page#>'{manifests,0,tasks}') = 3

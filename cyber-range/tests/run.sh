@@ -41,7 +41,7 @@ if [[ $1 == vault ]]; then
   export RANGE_VAULT_TEST_BIN
   RANGE_PUBLISHABLE_KEY=$(timeout 15 supabase --workdir "$AINIGMA_DEV_SUPABASE_DIR" status -o json | jq -er .PUBLISHABLE_KEY)
   export RANGE_PUBLISHABLE_KEY RANGE_SUPABASE_URL=http://127.0.0.1:58321
-  export RANGE_ORIGIN=http://localhost:55410 RANGE_LISTEN=127.0.0.1:55410
+  export RANGE_ORIGIN=http://localhost:59412 RANGE_LISTEN=127.0.0.1:59412
   export RANGE_UI_DIR="$AINIGMA_DEV_SUPABASE_DIR/ui"
   timeout 90 vp run --filter @ainigma/range-operator build --outDir "$RANGE_UI_DIR"
   timeout 90 node --test cyber-range/tests/{provider-vault,chat-ui}.test.mjs
@@ -110,8 +110,10 @@ case $1 in
       --ro-bind "$PWD/node_modules" /repo/node_modules \
       --ro-bind "$PWD/supabase/tests/fixtures/totp.mjs" /supabase/tests/fixtures/totp.mjs \
       --ro-bind "$RANGE_TEST_ACCOUNT_FILE" /operator.json --ro-bind "$RANGE_GATEWAY_CERT" /gateway.pem \
+      --ro-bind "$AINIGMA_DEV_SUPABASE_DIR/peer.json" /peer.json \
       --ro-bind "$RANGE_GATEWAY_LEAF" /gateway-leaf.pem \
       --setenv HOME /tmp --setenv RANGE_TEST_ACCOUNT_FILE /operator.json \
+      --setenv RANGE_TEST_PEER_FILE /peer.json \
       --setenv RANGE_ORIGIN "$RANGE_ORIGIN" --setenv RANGE_GATEWAY_CERT /gateway.pem \
       --setenv RANGE_GATEWAY_LEAF /gateway-leaf.pem \
       --setenv RANGE_PLAYWRIGHT "$RANGE_PLAYWRIGHT" --setenv RANGE_CHROMIUM "$RANGE_CHROMIUM" \

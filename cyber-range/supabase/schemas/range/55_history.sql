@@ -19,11 +19,9 @@ begin
   v_release := (p_body->>'release_id')::uuid;
   with ordered as (
     select r.release_id, r.offering_id, r.digest, c.track_key, c.created_at,
-      m.status = 'active' and m.role in ('owner','staff') as visible
+      private.range_offering_access(v_operator.user_id, r.offering_id) as visible
     from private.range_releases r
     join private.track_releases c on c.id = r.release_id
-    left join private.auth_user_links l on l.auth_user_id = v_operator.user_id
-    left join public.offering_memberships m on m.profile_id = l.profile_id and m.offering_id = r.offering_id
     where private.managed_track_allowed(v_operator.track_key, c.track_key)
   ), history as (
     select *, lag(case when visible then release_id end) over (partition by track_key order by created_at, release_id) as previous_id

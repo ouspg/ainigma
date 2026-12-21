@@ -2,6 +2,8 @@ import type { components } from "@ainigma/range-client";
 import { details, routeLink } from "./dom.ts";
 import { configurationDescription } from "./evaluation-plan.ts";
 import { count, duration, runStatus, timestamp } from "./format.ts";
+import { operatorLabel } from "./operator.ts";
+import { totalTrialCost } from "./pricing/report.ts";
 
 export type EvaluationSummary = components["schemas"]["EvaluationSummary"];
 type Evaluation = components["schemas"]["EvaluationDetail"];
@@ -69,7 +71,8 @@ export function matchesHistory(item: EvaluationSummary, search: string, status: 
   const fields = [
     item.evaluation_id,
     item.release_id,
-    item.agent_id,
+    item.agent_private ? "" : item.agent_id,
+    item.operator_name,
     ...item.configurations.flatMap(({ model, harness }) => [model, harness]),
   ]
     .join(" ")
@@ -96,14 +99,18 @@ export function historyRow(item: EvaluationSummary) {
   const created = document.createElement("time");
   created.dateTime = item.created_at;
   created.textContent = timestamp(item.created_at);
-  link.setAttribute("aria-label", `${link.textContent}, ${created.textContent}`);
+  const operator = operatorLabel(item.operator_name);
+  link.setAttribute("aria-label", `${link.textContent}, ${operator}, ${created.textContent}`);
   const engines = document.createElement("p");
   engines.className = "hint evaluation-engine";
   engines.textContent =
     item.configurations.length === 1
       ? (item.configurations[0]?.harness ?? "")
       : item.configurations.map(({ model, harness }) => `${model} / ${harness}`).join(" · ");
-  identity.append(link, engines, created);
+  const byline = document.createElement("span");
+  byline.className = "hint evaluation-history-byline";
+  byline.append(operator, " · ", created);
+  identity.append(link, engines, byline);
 
   const trialProgress = document.createElement("div");
   trialProgress.className = "evaluation-history-progress";
@@ -116,13 +123,23 @@ export function historyRow(item: EvaluationSummary) {
   return row;
 }
 
-export function evaluationProgress(data: Evaluation) {
-  const byStatus = Map.groupBy(data.trials, (trial) => trial.status);
+export function evaluationTrialCounts(trials: readonly Evaluation["trials"][number][]) {
+  const byStatus = Map.groupBy(trials, (trial) => trial.status);
   const running = byStatus.get("running")?.length ?? 0;
   const queued = byStatus.get("queued")?.length ?? 0;
-  const finished = data.trials.filter((trial) => trial.run_id && trial.status !== "running").length;
-  const total = data.trials.length;
+  const deleted = trials.filter((trial) => trial.deleted).length;
+  const finished = trials.filter(
+    (trial) => trial.deleted || (trial.run_id && trial.status !== "running"),
+  ).length;
+  const total = trials.length;
   const cancelledBeforeStart = total - finished - running - queued;
+  return { running, queued, deleted, finished, total, cancelledBeforeStart };
+}
+
+export function evaluationProgress(data: Evaluation) {
+  const { running, queued, deleted, finished, total, cancelledBeforeStart } = evaluationTrialCounts(
+    data.trials,
+  );
   const label = document.createElement("strong");
   label.textContent = `${count(finished)} of ${count(total)} trials finished`;
   const title = document.createElement("div");
@@ -132,23 +149,27 @@ export function evaluationProgress(data: Evaluation) {
   breakdown.className = "hint";
   breakdown.textContent = [
     parallelism(data),
+    `Estimated API cost · ${totalTrialCost(data.trials)}`,
     ...(running ? [`${count(running)} running`] : []),
     ...(queued ? [`${count(queued)} queued`] : []),
+    ...(deleted ? [`${count(deleted)} with deleted runs`] : []),
     ...(cancelledBeforeStart ? [`${count(cancelledBeforeStart)} cancelled before start`] : []),
   ].join(" · ");
   return [title, progress(finished, total), breakdown];
 }
 
-export function evaluationRecord(data: Evaluation) {
+export function evaluationRecord(data: Evaluation, owned: boolean) {
+  const agentId = owned && !data.agent_private ? data.agent_id : null;
   const record = details([
     ["Release", ""],
-    ["Agent", ""],
+    ["Agent", agentId ? "" : data.operator_id ? "Private agent" : "Unavailable"],
+    ["Operator", operatorLabel(data.operator_name)],
     ["Evaluation ID", data.evaluation_id],
   ]);
   record[0]
     ?.querySelector("dd")
     ?.append(routeLink(`#standings/${data.release_id}`, data.release_id));
-  record[1]?.querySelector("dd")?.append(routeLink(`#agents/${data.agent_id}`, data.agent_id));
+  if (agentId) record[1]?.querySelector("dd")?.append(routeLink(`#agents/${agentId}`, agentId));
   return record;
 }
 
@@ -175,6 +196,7 @@ export function evaluationGroups(data: Evaluation) {
           trial,
           average: byTask.get(taskId),
           planned: runs.length,
+          cost: totalTrialCost(runs),
           inspectRunId: run?.run_id,
           status: runs.some((item) => item.status === "running")
             ? ("running" as const)
@@ -203,6 +225,7 @@ const resultColumns = [
   "Scored",
   "Mean points",
   "Mean elapsed",
+  "Estimated API cost",
   "Trial trace",
 ] as const;
 
@@ -268,7 +291,7 @@ function comparisonMatrix(groups: readonly Group[]) {
         cell.textContent = "Not assigned";
         return;
       }
-      const { trial, status, average, planned, inspectRunId } = entry;
+      const { trial, status, average, planned, inspectRunId, cost } = entry;
       const score = document.createElement("strong");
       const points = average?.mean_points;
       score.textContent =
@@ -291,6 +314,9 @@ function comparisonMatrix(groups: readonly Group[]) {
         .filter(Boolean)
         .join(" · ");
       cell.append(metrics);
+      const total = document.createElement("span");
+      total.textContent = `Estimated API cost · ${cost}`;
+      cell.append(total);
       if (inspectRunId) cell.append(inspectButton(index, trial, inspectRunId));
     });
   }
@@ -314,7 +340,7 @@ export function evaluationResults(data: Evaluation) {
       resultColumns,
     );
     results.wrapper.dataset["refreshKey"] = String(index);
-    for (const { trial, average, planned, inspectRunId } of challenges) {
+    for (const { trial, average, planned, inspectRunId, cost } of challenges) {
       const row = results.body.insertRow();
       row.setAttribute("role", "row");
       const name = document.createElement("th");
@@ -334,6 +360,7 @@ export function evaluationResults(data: Evaluation) {
       );
       const elapsed = average?.mean_elapsed_ms;
       resultCell(row, resultColumns[3], elapsed == null ? "—" : duration(elapsed));
+      resultCell(row, resultColumns[4], cost);
       const trace = row.insertCell();
       trace.className = "evaluation-result-trace";
       trace.setAttribute("role", "cell");

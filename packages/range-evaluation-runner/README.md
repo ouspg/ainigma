@@ -68,12 +68,12 @@ During an evaluation the custom harness sends the model generic security-audit g
 
 A completed structured response can report input, output, cached input, cache writes and reasoning tokens. Omitted usage stays unknown. The runner records zero model tool calls for a validated tool-free completion. The reported inference time includes the selection check. A plan limit or sign-in failure stops the batch after cleanup and preserves pending trials. No automatic retry or fallback uses another model or payment source; transient evaluation inference failures are retried against the same frozen selection.
 
-For a standalone prompt, use the local [plan module](src/plan.ts) with the model ID from the catalog. Pass a Zod schema as the optional second argument to constrain the response. Each call accepts a fresh prompt of up to 32 KiB and returns up to 64 KiB of plain text or one validated decision. The calling application owns the output and decides how to present it.
+For a standalone prompt, use the local [plan module](src/plan.ts) with a model ID from the operator's catalog and the operator's current MFA-verified Supabase Auth access token. Set `RANGE_SUPABASE_URL` and `RANGE_PUBLISHABLE_KEY` for the same Range project on the trusted host. Keep the token in memory. Pass a Zod schema as the optional third argument to constrain the response. Each call accepts a fresh prompt of up to 32 KiB and returns up to 64 KiB of plain text or one validated decision.
 
 ```ts
 import { chatgpt } from "@ainigma/range-evaluation-runner/plan";
 
-const model = chatgpt(modelId);
+const model = chatgpt(modelId, operatorAccessToken);
 const { text, usage } = await model.infer(
   "Explain what a cache hit is.",
   AbortSignal.timeout(30_000),
@@ -82,15 +82,26 @@ const { text, usage } = await model.infer(
 
 ### Connect the subscription
 
-The [local catalog](../../apps/range-web/README.md#local-catalog-and-api), host and standalone plan module use the same encrypted ChatGPT registration in the range project's Supabase Vault. On the trusted host, supply the restricted API login via `RANGE_DATABASE_URL` and the enabled operator's UUID via `RANGE_CATALOG_OWNER`. Set `RANGE_API_BIN` to the absolute path of the trusted `ainigma-range-api` executable, or build it in the range shell and use the default `$CARGO_TARGET_DIR/debug/ainigma-range-api`. Custom-harness evaluation inference is backend-mediated over fd 4: the harness receives only completions, never the provider credential, endpoint address or header values. Keep these settings out of the participant launcher, browser and harness.
+Each operator has an encrypted ChatGPT registration in the range project's Supabase Vault. The runner resolves the registration from the owner of the leased evaluation. On the trusted host, supply the restricted API login via `RANGE_DATABASE_URL` and set `RANGE_API_BIN` to the absolute path of the trusted `ainigma-range-api` executable. If you build it in the range shell, the default is `$CARGO_TARGET_DIR/debug/ainigma-range-api`. The custom harness receives completions through fd 4. Keep provider credentials, endpoint addresses and header values in the trusted service. [Local catalog setup](../../apps/range-web/README.md#local-catalog-and-api).
 
 On the VPS, open the [browser callback tunnel](../../infra/nix/README.md#run-an-evaluation) before browser sign-in. In **Models & harnesses**, use **Continue with ChatGPT** to complete browser sign-in, or **Import Codex auth.json** to provide an existing Codex login. The Rust API validates the credentials and stores them in Vault. **Disconnect** removes the saved tokens. Run the API and trusted hosts sharing one registration in the same Linux network namespace so they can serialize refreshes.
 
-For an older installation with `~/.local/state/ainigma/chatgpt/connection.json`, stop older writers and verify the intended range database and operator. Use the trusted Rust command `ainigma-range-api migrate-chatgpt` with that owner's settings. If the file contains more than the original host ID seed, explicitly set `RANGE_CHATGPT_MIGRATE_OWNER` to the same UUID as `RANGE_CATALOG_OWNER` for this command. Migration refuses conflicting registrations and removes the original only after verifying the exact value in Vault. The runner never reads local credentials.
+For an older installation with `~/.local/state/ainigma/chatgpt/connection.json`, stop older writers and verify the intended range database and operator. Set `RANGE_CHATGPT_MIGRATE_OWNER` to that operator's UUID for the trusted Rust command `ainigma-range-api migrate-chatgpt`. Migration refuses conflicting registrations and removes the original after verifying the committed value in Vault.
 
 ### Select a model, harness and thinking level
 
-Pass the catalog model ID and optional reasoning effort to the host for each evaluation. For a model that lists `low` among its supported efforts, use `selectProvider("chatgpt", "ainigma-acp-v2", { model: modelId, effort: "low" })`. Omit `effort` for the default. If you omit the entire third argument, the host reads `RANGE_CHATGPT_MODEL` and optional `RANGE_CHATGPT_EFFORT` instead. Operator chat and standalone prompts ignore both variables.
+Queued evaluations freeze the catalog model ID, harness and optional reasoning effort in each trial. When selecting a model for a standalone host call, provide the operator's current access token. Choose a reasoning effort advertised by the model or omit it to use the provider default.
+
+```ts
+const selected = host.selectProvider(
+  "chatgpt",
+  "ainigma-acp-v2",
+  { model: modelId, effort: "low" },
+  { kind: "operator", access_token: operatorAccessToken },
+);
+```
+
+Pass `undefined` for the third argument to read `RANGE_CHATGPT_MODEL` and optional `RANGE_CHATGPT_EFFORT` on the host.
 
 The direct harness uses [`reasoning.effort`](https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort) for `ainigma-acp-v2` and the Codex adapter uses [`effort` on `turn/start`](https://learn.chatgpt.com/docs/app-server#start-a-turn) for `codex`. An unsupported selection fails the turn. The returned provider's optional `effort` records the requested level. The provider may omit the effective level from its response.
 

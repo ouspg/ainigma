@@ -1,5 +1,4 @@
--- The identity and keys are shared within a track. A runner can refer to
--- models from a private provider catalog, so each operator owns their copy.
+-- Keep saved settings private, including historical copies of a formerly shared agent.
 create table private.range_agent_runners (
   agent_id uuid not null references private.range_agents (agent_id),
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -44,6 +43,7 @@ begin
   -- retries after a lost response leave the revision and audit untouched.
   select * into v_agent from private.range_agents
   where agent_id = (p_body->>'agent_id')::uuid and track_key = v_operator.track_key
+    and private.range_agent_owner(agent_id) = v_operator.user_id
   for no key update;
   if not found then raise sqlstate 'PT404' using message = 'agent_not_found'; end if;
   if not v_agent.enabled then raise sqlstate 'PT409' using message = 'agent_disabled'; end if;
@@ -76,14 +76,14 @@ declare
 begin
   if p_body->>'after' is not null then
     select name into v_after from private.range_agents
-    where track_key = v_operator.track_key and agent_id = (p_body->>'after')::uuid;
+    where track_key = v_operator.track_key and private.range_agent_owner(agent_id) = v_operator.user_id and agent_id = (p_body->>'after')::uuid;
     if not found then raise sqlstate 'PT404' using message = 'agent_not_found'; end if;
   end if;
   select coalesce(jsonb_agg(private.range_agent_summary(page.agent, v_operator.user_id)
     order by page.name), '[]'::jsonb) into v_agents
   from (
     select a as agent, a.name from private.range_agents a
-    where track_key = v_operator.track_key and name > v_after
+    where track_key = v_operator.track_key and private.range_agent_owner(agent_id) = v_operator.user_id and name > v_after
     order by name limit 51
   ) page;
   if jsonb_array_length(v_agents) > 50 then
@@ -108,11 +108,13 @@ declare
 begin
   select * into v_agent from private.range_agents
   where agent_id = (p_body->>'agent_id')::uuid and track_key = v_operator.track_key
+    and private.range_agent_owner(agent_id) = v_operator.user_id
   for share;
   if not found then raise sqlstate 'PT404' using message = 'agent_not_found'; end if;
   if v_after is not null then
     select created_at into v_created from private.range_keys
-    where key_id = v_after and agent_id = v_agent.agent_id;
+    where key_id = v_after and agent_id = v_agent.agent_id
+      and private.range_key_owner(key_id) = v_operator.user_id;
     if not found then raise sqlstate 'PT404' using message = 'key_not_found'; end if;
   end if;
   select coalesce(jsonb_agg(page order by page.created_at desc nulls last, page.key_id desc),
@@ -123,7 +125,7 @@ begin
            when k.expires_at <= statement_timestamp() then 'expired'
            else 'active' end as status
     from private.range_keys k
-    where k.agent_id = v_agent.agent_id and (
+    where k.agent_id = v_agent.agent_id and private.range_key_owner(k.key_id) = v_operator.user_id and (
       v_after is null or (coalesce(k.created_at, '-infinity'::timestamptz), k.key_id)
         < (coalesce(v_created, '-infinity'::timestamptz), v_after)
     )
@@ -141,10 +143,9 @@ begin
     select u.run_id, u.release_id, u.started_at, private.range_run_status(u) as status
     from private.range_runs u
     join private.range_releases r using (release_id)
-    join public.offering_memberships m using (offering_id)
-    join private.auth_user_links l on l.profile_id = m.profile_id
-    where u.agent_id = v_agent.agent_id and l.auth_user_id = v_operator.user_id
-      and m.status = 'active' and m.role in ('owner', 'staff')
+    where u.agent_id = v_agent.agent_id and u.deleted_at is null
+      and private.range_offering_access(v_operator.user_id, r.offering_id)
+      and private.range_run_owner(u) = v_operator.user_id
     order by u.started_at desc, u.run_id desc limit 20
   ) recent;
   return jsonb_build_object('agent', private.range_agent_summary(v_agent, v_operator.user_id),

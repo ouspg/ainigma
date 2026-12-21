@@ -345,6 +345,24 @@ begin
 end
 $function$;
 
+-- Construct the same sanitized projection for both paging directions.
+-- Only metadata is shared. Never expose a URL, header, body or free text.
+create function private.range_stream_report(s private.range_stream_events, p_own boolean)
+returns jsonb language sql stable set search_path = ''
+begin atomic
+  select jsonb_strip_nulls(jsonb_build_object(
+    'schema_version', s.schema_version, 'sequence', s.sequence, 'captured_at', s.captured_at,
+    'session_id', s.session_id, 'kind', s.kind, 'iteration', s.iteration,
+    'tool_call_id', s.tool_call_id, 'tool_name', s.tool_name, 'tool_code', s.tool_code, 'outcome', s.outcome,
+    'text', case when p_own then s.text when s.text is not null then '[redacted]' end,
+    'http_exchange', case when p_own then s.http_exchange when s.http_exchange is not null then
+      (s.http_exchange - array['request_body','response_body'])
+      || '{"url":"https://redacted.invalid/","request_headers":[],"response_headers":[],
+           "request_body_unavailable":"filtered","response_body_unavailable":"filtered",
+           "request_body_truncated":false,"response_body_truncated":false}'::jsonb end
+  ));
+end;
+
 -- Operator polling pages for the diagnostic stream and activity evidence.
 create function private.range_stream(p_credential text, p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
@@ -353,6 +371,7 @@ declare
   v_operator private.range_operators := private.range_operator(p_credential);
   v_run uuid := (p_body->>'run_id')::uuid;
   v_after bigint;
+  v_own boolean;
   v_before bigint;
   v_page jsonb;
   v_cursor bigint;
@@ -373,23 +392,11 @@ begin
   v_after := (p_body->>'after')::bigint;
   v_before := (p_body->>'before')::bigint;
   perform private.range_run_release(v_operator, p_body - 'after' - 'before');
+  select private.range_run_owner(r) = v_operator.user_id into v_own from private.range_runs r where run_id = v_run;
   if v_before is not null then
     -- Return the newest page older than the cursor, still chronological.
     with page as (
-      select s.sequence, jsonb_strip_nulls(jsonb_build_object(
-        'schema_version', s.schema_version,
-        'sequence', s.sequence,
-        'captured_at', s.captured_at,
-        'session_id', s.session_id,
-        'kind', s.kind,
-        'iteration', s.iteration,
-        'tool_call_id', s.tool_call_id,
-        'tool_name', s.tool_name,
-        'tool_code', s.tool_code,
-        'outcome', s.outcome,
-        'text', s.text,
-        'http_exchange', s.http_exchange
-      )) as event
+      select s.sequence, private.range_stream_report(s,v_own) as event
       from private.range_stream_events s
       where s.run_id = v_run and s.sequence < v_before
       order by s.sequence desc limit 100
@@ -413,20 +420,7 @@ begin
   -- Keep the serialized response under the client's 2 MiB limit, including
   -- JSON escaping and envelope fields. A short page may have a successor.
   with page as (
-    select s.sequence, jsonb_strip_nulls(jsonb_build_object(
-      'schema_version', s.schema_version,
-      'sequence', s.sequence,
-      'captured_at', s.captured_at,
-      'session_id', s.session_id,
-      'kind', s.kind,
-      'iteration', s.iteration,
-      'tool_call_id', s.tool_call_id,
-      'tool_name', s.tool_name,
-      'tool_code', s.tool_code,
-      'outcome', s.outcome,
-      'text', s.text,
-      'http_exchange', s.http_exchange
-    )) as event
+    select s.sequence, private.range_stream_report(s,v_own) as event
     from private.range_stream_events s
     where s.run_id = v_run and s.sequence > v_after
     order by s.sequence limit 100
@@ -447,6 +441,7 @@ declare
   v_operator private.range_operators := private.range_operator(p_credential);
   v_run uuid := (p_body->>'run_id')::uuid;
   v_after bigint;
+  v_own boolean;
   v_before bigint;
   v_page jsonb;
   v_cursor bigint;
@@ -467,9 +462,11 @@ begin
   v_after := (p_body->>'after')::bigint;
   v_before := (p_body->>'before')::bigint;
   perform private.range_run_release(v_operator, p_body - 'after' - 'before');
+  select private.range_run_owner(r) = v_operator.user_id into v_own from private.range_runs r where run_id = v_run;
   if v_before is not null then
     with page as (
-      select e.sequence, e.payload from private.range_activity_events e
+      select e.sequence, case when not coalesce(v_own,false) and e.payload->>'provider' like 'compatible-_%'
+        then e.payload || '{"provider":"private"}'::jsonb else e.payload end as payload from private.range_activity_events e
       where e.run_id = v_run and e.sequence < v_before
       order by e.sequence desc limit 100
     )
@@ -486,7 +483,8 @@ begin
   end if;
   v_after := coalesce(v_after, 0);
   with page as (
-    select e.sequence, e.payload from private.range_activity_events e
+    select e.sequence, case when not coalesce(v_own,false) and e.payload->>'provider' like 'compatible-_%'
+        then e.payload || '{"provider":"private"}'::jsonb else e.payload end as payload from private.range_activity_events e
     where e.run_id = v_run and e.sequence > v_after
     order by e.sequence limit 100
   )

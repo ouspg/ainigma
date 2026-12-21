@@ -59,7 +59,7 @@ in
           inherit pkgs;
           inherit (supabaseDockerPackage) databasePort gatewayListen;
           inherit (supabase) environmentFile;
-          inherit (config.ainigma.rangeCredentials) catalog;
+          track = config.ainigma.rangeCredentials.catalog;
         })
       ];
       # Keep the named db-config volume and container environment metadata on Cinder.

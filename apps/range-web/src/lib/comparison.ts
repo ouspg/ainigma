@@ -1,5 +1,7 @@
 import { element, message, required, routeLink } from "./dom.ts";
 import { count } from "./format.ts";
+import { operatorLabel } from "./operator.ts";
+import { priceBreakdown, reportPrice } from "./pricing/report.ts";
 import { configurationField, runSummary, runTiming, runUsage } from "./run-evidence.ts";
 import {
   assignmentLabel,
@@ -13,7 +15,15 @@ function row(label: string, first: string | Node, second: string | Node) {
   const heading = document.createElement("th");
   heading.scope = "row";
   heading.textContent = label;
-  if (typeof first === "string" && typeof second === "string" && first !== second) {
+  const displayedValue = (cell: string | Node) =>
+    typeof cell === "string"
+      ? cell
+      : cell instanceof HTMLDetailsElement
+        ? cell.firstElementChild?.textContent
+        : undefined;
+  const left = displayedValue(first);
+  const right = displayedValue(second);
+  if (left !== undefined && right !== undefined && left !== right) {
     result.dataset["difference"] = "true";
     heading.setAttribute("aria-label", `${label}, values differ`);
   }
@@ -77,12 +87,18 @@ export function setupComparison() {
     rows.replaceChildren(
       row("Model", configurationField(left, "model"), configurationField(right, "model")),
       row("Harness", configurationField(left, "harness"), configurationField(right, "harness")),
+      row("Operator", operatorLabel(left.operator_name), operatorLabel(right.operator_name)),
       row(
         "Run ID",
         routeLink(`#run/${left.run_id}`, left.run_id),
         routeLink(`#run/${right.run_id}`, right.run_id),
       ),
       row("Task rank", count(left.rank), count(right.rank)),
+      row(
+        "Estimated API cost",
+        priceBreakdown(reportPrice(left.pricing)),
+        priceBreakdown(reportPrice(right.pricing)),
+      ),
       ...[...runSummary, ...runTiming, ...runUsage].map(([label, value]) =>
         row(label, value(left), value(right)),
       ),
@@ -114,6 +130,7 @@ export function setupComparison() {
           `Rank ${count(run.rank)}`,
           configurationField(run, "model"),
           configurationField(run, "harness"),
+          operatorLabel(run.operator_name),
           run.run_id.slice(0, 8),
         ];
         group.append(new Option(label.join(" · "), run.run_id));

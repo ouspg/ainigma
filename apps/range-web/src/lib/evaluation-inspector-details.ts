@@ -4,6 +4,7 @@ import { count, duration, hitRate } from "./format.ts";
 import {
   httpCaptureState,
   httpRequestDiagnostics,
+  isRedactedHttpUrl,
   streamOutcomeLabel,
   toolCodeLabel,
   type ActivityRowView,
@@ -196,6 +197,7 @@ function exchangeSide(exchange: HttpExchange, side: "request" | "response") {
 
 function trafficDetails(row: HttpRow) {
   const { exchange } = row.http;
+  const redacted = isRedactedHttpUrl(exchange?.url);
   const state = httpCaptureState(row);
   const metadata = row.details.filter(([name]) => name !== "Destination" && name !== "Method");
   const overview = fieldGrid([
@@ -226,17 +228,19 @@ function trafficDetails(row: HttpRow) {
     traceElement("p", "trace-hint", "Time to response headers includes connection setup."),
     fieldGrid(connection),
   );
-  const payloads = exchange
-    ? [exchangeSide(exchange, "request"), exchangeSide(exchange, "response")]
-    : [
-        traceElement(
-          "p",
-          "trace-notice",
-          state === "awaiting_end"
-            ? "This section contains only the request start. The response and outcome are unknown."
-            : "HTTP exchange content is unavailable in the loaded telemetry.",
-        ),
-      ];
+  const payloads = redacted
+    ? [traceElement("p", "trace-notice", "URL, headers and bodies are hidden for shared runs.")]
+    : exchange
+      ? [exchangeSide(exchange, "request"), exchangeSide(exchange, "response")]
+      : [
+          traceElement(
+            "p",
+            "trace-notice",
+            state === "awaiting_end"
+              ? "This section contains only the request start. The response and outcome are unknown."
+              : "HTTP exchange content is unavailable in the loaded telemetry.",
+          ),
+        ];
   const captureOnly = row.phase === "Capture only";
   return [
     overview,

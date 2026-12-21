@@ -437,12 +437,15 @@ describe("range contract", () => {
       { model: "lab/model", harness: "fixture" },
       { model: "model-2", harness: "other" },
     ];
+    const operator = { operator_id: runId, operator_name: "Operator" };
     const history = (configurations: object[]) =>
       client.GET("/v1/evaluations", {
         fetch: async () =>
           Response.json({
+            operators: [operator],
             evaluations: [
               {
+                ...operator,
                 evaluation_id: runId,
                 agent_id: runId,
                 release_id: runId,
@@ -458,7 +461,9 @@ describe("range contract", () => {
             next_after: null,
           }),
       });
-    expect((await history(labels)).data?.evaluations[0]?.configurations).toEqual(labels);
+    const page = (await history(labels)).data;
+    expect(page?.operators).toEqual([operator]);
+    expect(page?.evaluations[0]).toMatchObject({ ...operator, configurations: labels });
     for (const invalid of [[], Array(9).fill(labels[0]), [{ ...labels[0], provider: "private" }]]) {
       await expect(history(invalid)).rejects.toThrow("Invalid range response");
     }

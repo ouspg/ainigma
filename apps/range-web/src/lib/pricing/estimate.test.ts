@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { dollars, estimateTokenPrice } from "./estimate.ts";
 import type { ModelRates, RateCard } from "./rates.ts";
+import { totalTrialCost } from "./report.ts";
 
 const rates = {
   model: "example",
@@ -138,5 +139,38 @@ describe("token price estimates", () => {
       kind: "unavailable",
       reason: expect.stringMatching(reason),
     });
+  });
+});
+
+describe("evaluation cost totals", () => {
+  const pricing = { card, ...usage };
+
+  it("sums exact recorded costs and excludes trials that never started", () => {
+    expect(
+      totalTrialCost([
+        { run_id: "first", pricing },
+        { run_id: "second", pricing },
+        { run_id: null },
+      ]),
+    ).toBe("$0.0127");
+  });
+
+  it("does not report a partial total when any started trial lacks complete evidence", () => {
+    expect(
+      totalTrialCost([
+        { run_id: "first", pricing },
+        { run_id: "second", pricing: { ...pricing, coverage: "incomplete" } },
+      ]),
+    ).toBe("Unavailable");
+    expect(totalTrialCost([{ run_id: null }])).toBe("Unavailable");
+  });
+
+  it("withholds the aggregate when a trial's run was deleted", () => {
+    expect(
+      totalTrialCost([
+        { run_id: "first", pricing },
+        { run_id: null, deleted: true },
+      ]),
+    ).toBe("Unavailable");
   });
 });

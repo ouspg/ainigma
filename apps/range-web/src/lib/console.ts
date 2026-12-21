@@ -27,6 +27,8 @@ const signOut = required("sign-out", HTMLButtonElement);
 const refreshRun = required("refresh-run", HTMLButtonElement);
 const cancelRun = required("cancel-run", HTMLButtonElement);
 const cancelRunDialog = required("cancel-run-dialog", HTMLDialogElement);
+const deleteRun = required("delete-run", HTMLButtonElement);
+const deleteRunDialog = required("delete-run-dialog", HTMLDialogElement);
 const channel = new BroadcastChannel("ainigma-operator-session");
 
 let session: ActiveSession | undefined;
@@ -37,9 +39,10 @@ let expiryTimer: number | undefined;
 let view: View | undefined;
 let navigationVersion = 0;
 let pendingMutation: Mutation | undefined;
-let cancellableRun: string | undefined;
+let displayedRun: Run | undefined;
 let checkingExpiry = false;
 const signedIn = () => session !== undefined && validSession(session);
+const operatorId = () => session?.identity.user_id;
 const scoreboard = setupScoreboard(api, readAuthorized);
 const runTrace = setupTraceReader(element("run-trace-inspector"), api, readAuthorized);
 const catalog = setupCatalog(api, readAuthorized, mutate, signedIn);
@@ -47,25 +50,33 @@ const historyView = setupHistory(api, readAuthorized);
 const releaseBuilder = setupReleaseBuilder(api, readAuthorized, mutate, (selectedRelease) => {
   void historyView.load({ selectedRelease });
 });
-const evaluations = setupEvaluations(api, readAuthorized, mutate, catalog);
+const evaluations = setupEvaluations(api, readAuthorized, mutate, catalog, operatorId);
 const agents = setupAgents(api, readAuthorized, mutate, signedIn, evaluations.useAgent);
 catalog.onSelection(evaluations.selectionChanged);
 const evidence = setupEvidence(api, readAuthorized);
+
+function ownsRun(run: Run | undefined) {
+  return !!run?.operator_id && run.operator_id === operatorId();
+}
+
 function syncRunControls() {
   refreshRun.setAttribute("aria-disabled", String(report !== undefined));
-  cancelRun.hidden = cancellableRun === undefined;
-  cancelRun.disabled = pendingMutation !== undefined;
+  const owned = ownsRun(displayedRun);
+  cancelRun.hidden = !owned || displayedRun?.status !== "running";
+  deleteRun.hidden = !owned || displayedRun?.status === "running";
+  cancelRun.disabled = deleteRun.disabled = pendingMutation !== undefined || report !== undefined;
+  if (cancelRun.hidden && cancelRunDialog.open) cancelRunDialog.close();
+  if (deleteRun.hidden && deleteRunDialog.open) deleteRunDialog.close();
 }
 
 function showRun(run: Run) {
-  renderRun(run);
+  displayedRun = run;
+  renderRun(run, ownsRun(run));
   runTrace.show(
     { run_id: run.run_id, reason: run.reason ?? null, status: run.status },
-    "Unavailable",
+    run.configuration?.harness ?? "Unavailable",
     run,
   );
-  if (run.status !== "running" && cancelRunDialog.open) cancelRunDialog.close();
-  cancellableRun = run.status === "running" ? run.run_id : undefined;
   syncRunControls();
 }
 
@@ -74,9 +85,11 @@ function clearRun() {
   liveRun = undefined;
   runTrace.clear();
   evidence.clear();
-  cancellableRun = undefined;
+  displayedRun = undefined;
   cancelRunDialog.close();
+  deleteRunDialog.close();
   element("cancel-run-id").textContent = "";
+  element("delete-run-id").textContent = "";
   syncRunControls();
   clearRunView();
 }
@@ -88,6 +101,7 @@ function clearReports() {
     section.open = false;
   element("run-actions").hidden = true;
   message("run-cancellation-message", "");
+  message("run-deletion-message", "");
   message("run-message", "");
 }
 
@@ -102,7 +116,7 @@ function lock(messageText = "", showSignin = true) {
   const hadPendingKey = pendingMutation === "issue" || pendingMutation === "rotate";
   checkingExpiry = false;
   pendingMutation = undefined;
-  document.title = "Ainigma Range · Operator console";
+  document.title = "Ainigma Range";
   workspace.hidden = true;
   topbar.hidden = true;
   signin.hidden = !showSignin;
@@ -524,16 +538,17 @@ async function loadReport(id: string) {
   }
 }
 
-function eligibleCancellation() {
+function eligibleRunAction(button: HTMLButtonElement) {
   const route = parseRoute(window.location.hash);
   if (
     route.view === "run" &&
-    route.id === cancellableRun &&
-    !pendingMutation &&
+    route.id === displayedRun?.run_id &&
+    !button.hidden &&
+    !button.disabled &&
     session &&
     validSession(session)
   )
-    return cancellableRun;
+    return route.id;
   return undefined;
 }
 
@@ -543,7 +558,7 @@ refreshRun.addEventListener("click", () => {
 });
 
 cancelRun.addEventListener("click", () => {
-  const id = eligibleCancellation();
+  const id = eligibleRunAction(cancelRun);
   if (!id) return;
   element("cancel-run-id").textContent = id;
   cancelRunDialog.showModal();
@@ -553,11 +568,10 @@ required("keep-run", HTMLButtonElement).addEventListener("click", () => cancelRu
 
 form("confirm-run-cancellation").addEventListener("submit", (event) => {
   event.preventDefault();
-  const id = eligibleCancellation();
+  const id = eligibleRunAction(cancelRun);
   if (!id || !cancelRunDialog.open) return;
   cancelRunDialog.close();
   refreshRun.focus();
-  cancellableRun = undefined;
   void mutate(
     "run-cancellation",
     (proof) => api.POST("/v1/runs/cancel", { ...proof, body: { run_id: id } }),
@@ -602,6 +616,48 @@ form("confirm-run-cancellation").addEventListener("submit", (event) => {
   );
 });
 
+deleteRun.addEventListener("click", () => {
+  const id = eligibleRunAction(deleteRun);
+  if (!id) return;
+  element("delete-run-id").textContent = id;
+  deleteRunDialog.showModal();
+});
+
+form("confirm-run-deletion").addEventListener("submit", (event) => {
+  if (!(event.submitter instanceof HTMLButtonElement) || event.submitter.value !== "confirm")
+    return;
+  event.preventDefault();
+  const id = eligibleRunAction(deleteRun);
+  if (!id || !deleteRunDialog.open) return;
+  deleteRunDialog.close();
+  refreshRun.focus();
+  const missing = "No run with this ID is available for deletion.";
+  void mutate(
+    "run-deletion",
+    (proof) => api.POST("/v1/runs/delete", { ...proof, body: { run_id: id } }),
+    (data, current) => {
+      if (data.run_id !== id) throw new Error("Deletion run mismatch");
+      if (!current) return;
+      window.history.replaceState(null, "", "#run");
+      navigate(true);
+      message("run-deletion-message", "Run deleted.", "success");
+    },
+    missing,
+    undefined,
+    (reply, current) => {
+      if (!current) return;
+      const feedback =
+        reply?.response.status === 409
+          ? "Wait for the run to finish before deleting it."
+          : reply && reply.response.status < 500
+            ? apiError(reply, missing)
+            : "Deletion could not be confirmed. Review the run status before retrying.";
+      message("run-deletion-message", feedback, "error");
+      void loadReport(id);
+    },
+  );
+});
+
 function navigate(focus = false) {
   if (!session) return;
   const route = parseRoute(window.location.hash);
@@ -640,7 +696,8 @@ function navigate(focus = false) {
               : "evaluation-detail-heading",
         )
       : element(`heading-${section}`);
-  document.title = `${heading.textContent?.trim() || "Operator console"} · Ainigma Range`;
+  const title = heading.textContent?.trim();
+  document.title = title ? `${title} · Ainigma Range` : "Ainigma Range";
   if (
     focus ||
     view !== section ||

@@ -201,6 +201,40 @@ async function badge(tab, count) {
     .waitFor();
 }
 
+const sharedTraffic = browserTest(
+  "shared traffic identifies redacted destinations and hides the payload panes",
+  async (t) => {
+    const record = capture(1, "shared-request", "unused.txt");
+    record.http_exchange = {
+      attempt_id: "shared-request",
+      url: "https://redacted.invalid/",
+      request_headers: [],
+      response_headers: [],
+      request_body_unavailable: "filtered",
+      response_body_unavailable: "filtered",
+      request_body_truncated: false,
+      response_body_truncated: false,
+    };
+    const { tab, panel, show } = await mount(t, {
+      [selectedRun]: {
+        stream: [record],
+        activity: [
+          activityEvent(1, "shared-request", "http", "start", {
+            method: "GET",
+            destination_class: "provider",
+          }),
+        ],
+      },
+    });
+    await show(selectedRun, "completed");
+    await badge(tab("Traffic"), 1);
+    await tab("Traffic").click();
+    await panel.getByRole("option", { name: /Destination redacted/ }).click();
+    await panel.getByText("URL, headers and bodies are hidden for shared runs.").waitFor();
+    assert.doesNotMatch(await panel.innerText(), /redacted\.invalid|Query parameters/);
+  },
+);
+
 const liveTrace = browserTest(
   "the live trace joins independent pages and keeps the selected request through completion",
   { timeout: 25_000 },
@@ -430,4 +464,4 @@ const traceRecovery = browserTest(
   },
 );
 
-await Promise.all([liveTrace, switchingTrial, traceRecovery]);
+await Promise.all([sharedTraffic, liveTrace, switchingTrial, traceRecovery]);

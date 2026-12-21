@@ -317,6 +317,7 @@ impl ChatCommand {
         self,
         service: &compatible::Service,
         owner: Uuid,
+        turns: &Turns,
     ) -> Result<ChatResult, Error> {
         let prompt = if let Some(intent) = &self.intent {
             let key = serde_json::to_value(intent).map_err(|_| Error::Internal)?;
@@ -330,7 +331,7 @@ impl ChatCommand {
         } else {
             self.conversation_prompt()?
         };
-        let _turn = service.begin_chat(owner, self.request_id)?;
+        let _turn = turns.begin(self.request_id)?;
         let response = service
             .complete(owner, &self.provider.0, &self.model, &prompt, None)
             .await?;

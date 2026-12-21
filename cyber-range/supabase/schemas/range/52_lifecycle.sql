@@ -10,6 +10,9 @@ begin
   select k.key_id into v_key.key_id from private.range_keys k join private.range_agents a using (agent_id)
   where k.verifier = private.range_hash(p_credential) and a.enabled
     and k.revoked_at is null and k.expires_at > clock_timestamp()
+    and private.range_agent_owner(a.agent_id) is not null
+    and (exists (select from private.range_runner_leases x where x.key_id = k.key_id)
+      or private.range_key_owner(k.key_id) = private.range_agent_owner(a.agent_id))
   for no key update of a;
   update private.range_keys set last_used_at = clock_timestamp()
   where key_id = v_key.key_id and revoked_at is null and expires_at > clock_timestamp()
@@ -121,8 +124,10 @@ declare
   v_release uuid := private.range_run_release(v_operator, p_body);
   v_run private.range_runs;
 begin
-  select * into strict v_run from private.range_runs
-  where run_id = (p_body->>'run_id')::uuid and release_id = v_release for update;
+  select * into v_run from private.range_runs r
+  where run_id = (p_body->>'run_id')::uuid and release_id = v_release
+    and private.range_run_owner(r) = v_operator.user_id and r.deleted_at is null for update;
+  if not found then raise sqlstate 'PT404' using message = 'run_not_found'; end if;
   if v_run.status = 'running' and clock_timestamp() < v_run.deadline_at then
     perform private.range_finish(v_run, 'operator_cancelled', v_operator.user_id);
   elsif v_run.status <> 'cancelled' then
@@ -240,7 +245,8 @@ begin
       '{"request_id":"string","agent_id":"string","release_id":"string","task_id":"string"}')
     then raise sqlstate 'PT400' using message = 'invalid_start'; end if;
   perform 1 from private.range_agents where agent_id = v_agent and enabled
-    and track_key = v_operator.track_key for no key update;
+    and track_key = v_operator.track_key
+    and private.range_agent_owner(agent_id) = v_operator.user_id for no key update;
   if not found then raise sqlstate 'PT404' using message = 'agent_not_found'; end if;
   select r.* into v_release from private.range_releases r
   join private.range_manifests m using (digest)
@@ -315,7 +321,7 @@ begin
   end if;
   if p_operation <> 'start' then
     select * into v_run from private.range_runs
-    where run_id = (p_body->>'run_id')::uuid and agent_id = v_key.agent_id for update;
+    where run_id = (p_body->>'run_id')::uuid and agent_id = v_key.agent_id and deleted_at is null for update;
     if not found or not private.range_key_can_access_run(v_run.run_id, v_key.key_id) then
       raise sqlstate 'PT404' using message = 'run_not_found';
     end if;

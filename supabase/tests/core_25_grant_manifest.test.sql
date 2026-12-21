@@ -289,6 +289,7 @@ insert into t.expected_privileges (role_name, kind, item) values
   ('ainigma_artifact_builder', 'execute', 'private.range_builder_history(uuid,uuid)'),
   ('ainigma_artifact_builder', 'execute', 'private.register_range_historical_release(uuid,uuid,text,jsonb)'),
   ('ainigma_maintenance', 'execute', 'private.register_range_operator(uuid,text)'),
+  ('ainigma_maintenance', 'execute', 'private.register_range_operator(uuid,text,text)'),
   ('ainigma_range_gateway', 'schema', 'public:USAGE'),
   ('ainigma_range_api', 'profile', null),
   ('ainigma_range_api', 'schema', 'public:USAGE'),
@@ -316,6 +317,7 @@ insert into t.expected_privileges (role_name, kind, item) values
   ('ainigma_range_api', 'execute', 'private.range_evaluation_delete(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_evaluation_claim(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_evaluation_inference(text,jsonb)'),
+  ('ainigma_range_api', 'execute', 'private.range_evaluation_plan_owner(text,uuid,text,text)'),
   ('ainigma_range_api', 'execute', 'private.range_release_history(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_evidence(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_publish(text,jsonb)'),
@@ -342,6 +344,7 @@ insert into t.expected_privileges (role_name, kind, item) values
   ('ainigma_range_api', 'execute', 'private.range_stream(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_activity_events(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_cancel(text,jsonb)'),
+  ('ainigma_range_api', 'execute', 'private.range_delete_run(text,jsonb)'),
   ('ainigma_range_api', 'execute', 'private.range_standings(text,jsonb)');
 \endif
 

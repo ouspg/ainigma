@@ -3,7 +3,6 @@
 set -euo pipefail
 umask 077
 export -n AINIGMA_DEV_ADMIN_PASSWORD
-source infra/dev/range-owner.sh
 case "${1:-}" in
   console|migrate-chatgpt) [[ $# == 1 ]] || exit 2 ;;
   *) exit 2 ;;

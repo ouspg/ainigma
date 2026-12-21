@@ -37,11 +37,11 @@ to a trusted source directory. Build inputs can control this account's Podman co
 ```
 
 Open **[http://localhost:55410](http://localhost:55410)**. Sign in with
-the printed password and authenticator. Rerun `./ainigma dev run range:supabase:operator`
-to show credentials. A missing `.ainigma/range-operator.json` causes reissue.
-
-The CLI reads the default operator UUID from the local staff fixture. To use
-another enabled operator, set `RANGE_CATALOG_OWNER` to their UUID. Reserve `local-range` for the shared catalog.
+the printed password and authenticator. The command provisions the development
+operator with a display name and verifies the TOTP factor. Rerun
+`./ainigma dev run range:supabase:operator` to show the cached credentials.
+A missing `.ainigma/range-operator.json` causes reissue. Configure provider
+connections for the signed-in operator in **Models & harnesses**.
 
 | Local endpoint                     | Port  |
 | ---------------------------------- | ----- |
@@ -52,6 +52,33 @@ another enabled operator, set `RANGE_CATALOG_OWNER` to their UUID. Reserve `loca
 Trust the `gateway-ca.pem` printed at startup for target HTTPS. Define
 [ports and readiness](../../crates/ainigma-artifact-builder/README.md#instance-services)
 in each track's `challenge.toml`.
+
+### Preview results with two operators
+
+```sh
+./ainigma dev start range-preview
+./ainigma dev logs range-preview
+```
+
+Open `http://127.0.0.1:59410` in the browser. The preview serves a snapshot
+of this checkout's built console from the Rust API. Supabase uses a disposable
+project on loopback ports 59320–59329. The separate browser hostname keeps
+preview sign-ins separate from the console at `http://localhost:55410`.
+
+In a private terminal, run
+`./ainigma dev exec node cyber-range/supabase/tests/fixtures/preview-login.mjs`
+to display both test logins with current TOTP codes. Rerun it for fresh codes.
+The logs also identify the private JSON files containing the authenticator
+setup keys. Use separate browser profiles to compare accounts side by side.
+Both operators can browse synthetic reports, usage, estimates and telemetry.
+Use **All**, **Mine** and the operator filter to compare views. The preview
+uses independent sample connections to `preview.invalid`. The accounts and
+Vault are disposable. Use test credentials only. You can queue evaluations,
+but there is no inference runner or challenge worker in the preview.
+
+Run `./ainigma dev restart range-preview` to rebuild from the checkout and
+start fresh fixtures. Run `./ainigma dev stop range-preview` to remove its
+database, accounts and temporary files.
 
 ### Refresh tracks
 
@@ -207,7 +234,7 @@ the applicable command.
 ```sh
 AINIGMA_DEV_OFFERING=test-course-a-test-course-a-local ./ainigma dev run dev:workers teaching register
 ./ainigma dev run dev:workers range register
-RANGE_CHATGPT_MIGRATE_OWNER="$RANGE_CATALOG_OWNER" ./ainigma dev run range:provider:migrate
+RANGE_CHATGPT_MIGRATE_OWNER="$operator_uuid" ./ainigma dev run range:provider:migrate
 ```
 
 ## Tests

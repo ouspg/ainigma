@@ -108,7 +108,11 @@
 .evaluation-history-filters {
   display: grid;
   gap: 0.65rem;
-  grid-template-columns: minmax(0, 29rem) minmax(8rem, 11rem);
+  grid-template-columns: minmax(10rem, 2fr) repeat(3, minmax(0, 1fr));
+}
+
+.evaluation-history-byline {
+  overflow-wrap: anywhere;
 }
 
 .evaluation-history-list {

@@ -91,6 +91,7 @@ services:
       - ../../.sqlx:${AINIGMA_DEV_WORKDIR:-/src}/.sqlx:ro
       - ../../crates:${AINIGMA_DEV_WORKDIR:-/src}/crates:ro
       - ../../cyber-range/client/src:${AINIGMA_DEV_WORKDIR:-/src}/cyber-range/client/src:ro
+      - ../../apps/range-web/src/lib/pricing:${AINIGMA_DEV_WORKDIR:-/src}/apps/range-web/src/lib/pricing:ro
       - ${AINIGMA_RUST_CACHE}/cargo/registry:${AINIGMA_RUST_CACHE}/cargo/registry:ro
       - ${AINIGMA_RUST_CACHE}/cargo/wrappers:${AINIGMA_RUST_CACHE}/cargo/wrappers:ro
       - ${AINIGMA_RUST_CACHE}/target:${AINIGMA_RUST_CACHE}/target
@@ -232,7 +233,6 @@ services:
       RANGE_SUPABASE_URL: ${RANGE_SUPABASE_URL:-http://127.0.0.1:55321}
       RANGE_LISTEN: ${RANGE_LISTEN:-127.0.0.1:55400}
       RANGE_ORIGIN: ${RANGE_ORIGIN:-http://localhost:55400}
-      RANGE_CATALOG_OWNER:
       RANGE_CATALOG_FILE:
       RANGE_ACP_HARNESS_AVAILABLE:
       RANGE_CODEX_AVAILABLE:

@@ -108,7 +108,7 @@ Only bound [proxy runners](benchmark.md#3-inference-proxy) obtain inference cred
 
 - Keep only references and nonsecret settings outside Vault. Exclude plaintext from persistent volumes, configuration, command arguments, browser storage, logs, database diagnostics, traces and reports.
 - The trusted registrar authenticates independently with a transient administrator credential. Deliver each service only its own secrets through process memory or private, short-lived, read-only files on memory-backed storage. Restart must preserve logins and revocations.
-- Deny service roles direct Vault access. Check the dedicated database login, enabled catalog operator and provider on every operation. Bind compatible keys to exact approved base URLs. Keep decrypted credentials inside trusted clients and out of participants, tools, model inputs and HTTP responses.
+- Deny service roles direct Vault access. Check the restricted database login and provider on every operation. Resolve the credential owner from the live operator session for catalog changes and chat, or from the evaluation owner after validating the runner's active trial lease. Bind compatible keys to exact approved base URLs. Keep decrypted credentials inside trusted clients and out of participants, tools, model inputs and HTTP responses.
 - Serialize refreshes. Require the previous value on updates. Remove subscription tokens on disconnect. Reject conflicts, unsafe parameter logging, missing secrets and Vault outages without plaintext fallback. Verify ownership and destination before import and the committed value before removing legacy plaintext.
 - Supabase Auth manages operator passwords and sessions. The application stores only agent key verifiers and ingress ticket digests.
 

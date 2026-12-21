@@ -21,6 +21,7 @@ export const mutationForms = [
   "revoke",
   "disable",
   "run-cancellation",
+  "run-deletion",
   "catalog-connection",
 ] as const;
 export type Mutation = (typeof mutationForms)[number];

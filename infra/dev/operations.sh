@@ -23,7 +23,7 @@ Check/test also support js, publisher, offering-admin and pulumi.
 Extra tests: cli, db and range-db (isolated), auth (running seeded teaching DB),
              e2e and packaged (require free Range ports).
 
-./ainigma dev start|stop|restart|status|logs|watch [teaching|range|docs|all]
+./ainigma dev start|stop|restart|status|logs|watch [teaching|range|range-preview|docs|all]
 ./ainigma dev restart|logs [teaching|range] SERVICE
 HELP
   exit "${1:-2}"
@@ -302,7 +302,7 @@ stack() {
   (( $# <= 3 )) || usage
   # Address only this checkout's units and containers, including across git worktrees.
   checkout_filter="label=com.docker.compose.project.working_dir=$root/infra/dev"
-  if [[ $# == 3 || ! $target =~ ^(teaching|range|docs|all)$ ]]; then
+  if [[ $# == 3 || ! $target =~ ^(teaching|range|range-preview|docs|all)$ ]]; then
     [[ $action == restart || $action == logs ]] || usage
     service=${3:-$target}
     [[ $service =~ ^(ingress|sandbox-worker|artifact-builder|range-api|range-gateway)$ ]] || usage
@@ -329,7 +329,7 @@ stack() {
     case $action in
       status)
         state=$(systemctl --user is-active "$unit" || :)
-        if [[ $state == inactive && $stack != docs ]]; then
+        if [[ $state == inactive && $stack =~ ^(teaching|range)$ ]]; then
           # A foreground or pre-CLI stack can already own this checkout's ports.
           project=ainigma-dev
           if [[ $stack == range ]]; then project=ainigma-range-dev; fi
@@ -347,13 +347,18 @@ stack() {
         if systemctl --user is-active -q "$unit"; then continue; fi
         command=(bash infra/dev/podman.sh --supervise bash infra/dev/workers.sh "$stack" serve)
         ready=(--service-type=notify -p NotifyAccess=all -p KillMode=mixed -p TimeoutStartSec=2400)
+        stop_timeout=100
         if [[ $stack == docs ]]; then command=(vp run dev:docs); ready=(--service-type=exec); fi
-        if [[ $stack == range ]]; then
-          source infra/dev/range-owner.sh
-          if [[ -v RANGE_RUNNER_CONCURRENCY ]]; then ready+=(--setenv=RANGE_RUNNER_CONCURRENCY); fi
+        if [[ $stack == range-preview ]]; then
+          command=(bash infra/dev/podman.sh --loopback --supervise bash infra/dev/test-supabase.sh range-preview)
+          ready+=(-p UMask=0077 -p LimitCORE=0)
+          stop_timeout=180
+        fi
+        if [[ $stack == range && -v RANGE_RUNNER_CONCURRENCY ]]; then
+          ready+=(--setenv=RANGE_RUNNER_CONCURRENCY)
         fi
         systemd-run --user --collect --unit="$unit" --working-directory="$root" "${ready[@]}" \
-          -p TimeoutStopSec=100 --setenv=PATH --setenv="RANGE_CATALOG_OWNER=${RANGE_CATALOG_OWNER:-}" \
+          -p "TimeoutStopSec=$stop_timeout" --setenv=PATH \
           --setenv="AINIGMA_DEV_OFFERING=${AINIGMA_DEV_OFFERING:-test-course-a-test-course-a-local}" \
           --setenv="AINIGMA_CHALLENGE_ROOT=${AINIGMA_CHALLENGE_ROOT:-$root/tracks/ainigma-challenges}" \
           "$(command -v nix)" develop .#range --no-write-lock-file -c "${command[@]}" ;;

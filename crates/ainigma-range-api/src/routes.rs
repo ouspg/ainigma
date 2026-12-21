@@ -135,7 +135,7 @@ pub fn api() -> (Router<App>, openapi::OpenApi) {
         Operator => [
             session, logout, catalog, catalog_connection, catalog_chat, compatible_endpoint,
             publish, publish_selection, agent, list_agents, agent_detail, save_agent_runner, disable_agent,
-            issue_key, rotate_key, revoke_key, activity, cancel_run, standings, benchmark,
+            issue_key, rotate_key, revoke_key, activity, cancel_run, delete_run, standings, benchmark,
             challenges, releases, assign_run, evidence, run_stream, run_telemetry,
             evaluation_policy, create_evaluation, list_evaluations, evaluation_detail, cancel_evaluation,
             delete_evaluation,
@@ -365,8 +365,8 @@ async fn admit<T: DeserializeOwned + Send + Unpin + 'static>(
 }
 
 #[derive(Deserialize)]
-struct Identity {
-    user_id: Uuid,
+pub(crate) struct Identity {
+    pub(crate) user_id: Uuid,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: time::OffsetDateTime,
 }
@@ -419,7 +419,7 @@ async fn finish_login(
     Ok(response)
 }
 
-async fn live_operator(db: &PgPool, token: &str) -> Result<Identity, Error> {
+pub(crate) async fn live_operator(db: &PgPool, token: &str) -> Result<Identity, Error> {
     let Json(identity) = call(db, "select private.range_session($1,$2)", token, json!({})).await?;
     Ok(identity)
 }
@@ -445,20 +445,19 @@ async fn session(
     }))
 }
 
-/// Read the host's latest harness and provider snapshot. An unconfigured host returns an empty catalog.
+/// Read the operator's provider catalog and the host's available harnesses.
 #[utoipa::path(get, path = "/v1/catalog", responses((status = 200, description = "Success", body = Catalog), Error))]
 async fn catalog(
     State(app): State<App>,
     Operator(token): Operator,
 ) -> Result<Json<Catalog>, Error> {
     let operator = live_operator(&app.db, &token).await?;
-    let mut catalog = match app.catalog_access.authorize(operator.user_id)? {
+    let controls = app.catalog_access.controls(operator.user_id)?;
+    let mut catalog = match &controls.managed {
         Some(manager) => manager.catalog().await?,
         None => Catalog::load(app.catalog_file).await?,
     };
-    if let Some(data) = app.compatible.list(operator.user_id).await? {
-        catalog.add_endpoints(data)?;
-    }
+    catalog.add_endpoints(app.compatible.list(operator.user_id).await?)?;
     if let Some(file) = std::env::var_os("RANGE_ACP_READY_FILE") {
         catalog.check_runner(std::path::Path::new(&file));
     }
@@ -474,13 +473,12 @@ async fn compatible_endpoint(
     Input(JsonObject(command)): Input<JsonObject<CompatibleCommand>>,
 ) -> Result<Json<CompatibleCatalog>, Error> {
     let owner = live_operator(&app.db, &token).await?.user_id;
-    app.catalog_access.authorize(owner)?;
     let result = app.compatible.apply(owner, &token, command).await;
-    live_operator(&app.db, &token).await?;
+    revalidate(&app.db, &token, owner).await?;
     result.map(Json)
 }
 
-/// Manage a local connection as its configured owner.
+/// Manage the signed-in operator's ChatGPT connection.
 #[utoipa::path(post, path = "/v1/catalog/connection", request_body = ConnectionCommand, responses((status = 200, description = "Success", body = ConnectionResult), Error))]
 async fn catalog_connection(
     State(app): State<App>,
@@ -488,10 +486,8 @@ async fn catalog_connection(
     Input(JsonObject(command)): Input<JsonObject<ConnectionCommand>>,
 ) -> Result<Json<ConnectionResult>, Error> {
     let owner = live_operator(&app.db, &token).await?.user_id;
-    let manager = app
-        .catalog_access
-        .authorize(owner)?
-        .ok_or(Error::Forbidden)?;
+    let controls = app.catalog_access.controls(owner)?;
+    let manager = controls.managed.as_ref().ok_or(Error::Forbidden)?;
     let result = command.execute(manager, &token).await;
     revalidate(&app.db, &token, owner).await?;
     result.map(Json)
@@ -513,10 +509,10 @@ async fn catalog_chat(
             }
         })?
         .user_id;
-    let manager = app.catalog_access.authorize(owner)?;
+    let controls = app.catalog_access.controls(owner)?;
     let result = if compatible {
         command
-            .compatible_reply(&app.compatible, owner)
+            .compatible_reply(&app.compatible, owner, &controls.compatible_turns)
             .await
             .inspect_err(|error| {
                 if matches!(error, Error::Unavailable) {
@@ -525,7 +521,7 @@ async fn catalog_chat(
             })
     } else {
         command
-            .subscription_reply(manager.ok_or(Error::Forbidden)?)
+            .subscription_reply(controls.managed.as_ref().ok_or(Error::Forbidden)?)
             .await
     };
     revalidate(&app.db, &token, owner)
@@ -679,7 +675,7 @@ async fn save_agent_runner(
     .await
 }
 
-fn canonical_uuid(value: &str) -> Result<Uuid, Error> {
+pub(crate) fn canonical_uuid(value: &str) -> Result<Uuid, Error> {
     if value.len() != 36 {
         return Err(Error::InvalidInput);
     }
@@ -801,22 +797,42 @@ async fn create_evaluation(
         &app.db,
         "select private.range_evaluation_create($1,$2)",
         &token,
-        input,
+        {
+            // Only the server supplies the immutable rate card. The database excludes it
+            // from the request fingerprint so retries span rate-card changes.
+            let card: RateCard = serde_json::from_str(include_str!(
+                "../../../apps/range-web/src/lib/pricing/rate-card.json"
+            ))
+            .map_err(|_| Error::Internal)?;
+            let mut plan = serde_json::to_value(input).map_err(|_| Error::Internal)?;
+            plan["rate_card"] = json!(card);
+            plan
+        },
     )
     .await
 }
 
-#[utoipa::path(get, path = "/v1/evaluations", params(("after" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = EvaluationList), Error))]
+#[utoipa::path(get, path = "/v1/evaluations", params(("after" = Option<Uuid>, Query), ("operator_id" = Option<Uuid>, Query)), responses((status = 200, description = "Success", body = EvaluationList), Error))]
 async fn list_evaluations(
     State(app): State<App>,
     Operator(token): Operator,
     query: RawQuery,
 ) -> Result<Json<EvaluationList>, Error> {
+    let mut filters = json!({});
+    if let Some(raw) = query.0 {
+        for pair in raw.split('&') {
+            let (field, value) = pair.split_once('=').ok_or(Error::InvalidInput)?;
+            if !matches!(field, "after" | "operator_id") || filters.get(field).is_some() {
+                return Err(Error::InvalidInput);
+            }
+            filters[field] = json!(canonical_uuid(value)?);
+        }
+    }
     call(
         &app.db,
         "select private.range_evaluation_list($1,$2)",
         &token,
-        json!({"after":after_cursor(query)?}),
+        filters,
     )
     .await
 }
@@ -895,15 +911,23 @@ async fn evaluation_inference(
     Input(JsonObject(input)): Input<JsonObject<EvaluationInference>>,
 ) -> Result<Json<Completion>, Error> {
     input.validate()?;
-    let owner = app.catalog_access.owner.ok_or(Error::Forbidden)?;
-    let Json(assignment): Json<EvaluationAssignment> = call(
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct InferenceAssignment {
+        owner_id: Uuid,
+        trial: AssignedTrial,
+    }
+    let Json(assignment): Json<InferenceAssignment> = call(
         &app.db,
         "select private.range_evaluation_inference($1,$2)",
         &token,
-        json!({"run_id":input.run_id,"owner_id":owner}),
+        json!({"run_id":input.run_id}),
     )
     .await?;
-    let trial = assignment.trial.ok_or(Error::Forbidden)?;
+    let InferenceAssignment {
+        owner_id: owner,
+        trial,
+    } = assignment;
     let remaining: Duration = (trial.deadline_at - time::OffsetDateTime::now_utc())
         .try_into()
         .map_err(|_| Error::Closed)?;
@@ -1349,17 +1373,15 @@ async fn run(
         RunId { run_id },
     )
     .await?;
-    run.endpoint = if matches!(
-        (&run.status, &run.target_state),
-        (Status::Running, TargetState::Ready)
-    ) {
-        let instance = run.instance_id.ok_or(Error::Internal)?;
-        Some(format!(
+    run.endpoint = match (&run.status, &run.target_state, run.instance_id) {
+        (Status::Running, TargetState::Ready, Some(instance)) => Some(format!(
             "https://{}/",
             ainigma_range_api::target_authority(instance)
-        ))
-    } else {
-        None
+        )),
+        (Status::Running, TargetState::Ready, None) if run.agent_private != Some(true) => {
+            return Err(Error::Internal);
+        }
+        _ => None,
     };
     Ok(Json(run))
 }
@@ -1398,6 +1420,22 @@ async fn cancel_run(
         return Err(Error::Internal);
     }
     Ok(result)
+}
+
+/// Delete a terminal run and its diagnostic records, retaining its audit trail.
+#[utoipa::path(post, path = "/v1/runs/delete", request_body = RunId, responses((status = 200, description = "Success", body = RunId), Error))]
+async fn delete_run(
+    State(app): State<App>,
+    Operator(token): Operator,
+    Input(body): Input<RunId>,
+) -> Result<Json<RunId>, Error> {
+    call(
+        &app.db,
+        "select private.range_delete_run($1,$2)",
+        &token,
+        body,
+    )
+    .await
 }
 
 /// View the release standings. Ranks are calculated separately for each task.

@@ -5,8 +5,9 @@ select extensions.no_plan();
 select t.executable_only_by('{ainigma_range_api}', 'only the range API manages compatible endpoints',
   'private.range_compatible_list(uuid)', 'private.range_compatible_save(uuid,jsonb,text,uuid)',
   'private.range_compatible_remove(uuid,text,uuid)');
-select t.executable_only_by('{}', 'the token validator is internal',
-  'private.range_compatible_tokens(jsonb,integer,text)');
+select t.executable_only_by('{}', 'the endpoint validators are internal',
+  'private.range_compatible_tokens(jsonb,integer,text)',
+  'private.range_compatible_check_binding(private.range_compatible_endpoints)');
 select t.tables_sealed('endpoint metadata has no direct client access', 'private.range_compatible_endpoints');
 
 select t.remember('body', '{"profile":"lab","name":"Lab","base_url":"http://[::1]:11434/v1",
@@ -21,9 +22,9 @@ select t.denied('ainigma_range_api', t.ref('list'), '42501', 'range_provider_own
   'listing requires a live operator');
 select t.denied('ainigma_range_api', t.ref('create'), '42501', 'range_provider_owner_required',
   'an unentitled caller cannot claim the login');
-select t.act('ainigma_maintenance', $$select private.register_range_operator(t.user_id('staff'), 'local-range')$$);
-select t.act('ainigma_maintenance', $$select private.register_range_operator(t.user_id('owner'), 'local-range')$$);
-select t.is('ainigma_range_api', t.ref('list'), '[]'::jsonb, 'an unbound login has no catalog');
+select t.act('ainigma_maintenance', $$select private.register_range_operator(t.user_id('staff'), 'local-range', 'Provider Staff')$$);
+select t.act('ainigma_maintenance', $$select private.register_range_operator(t.user_id('owner'), 'local-range', 'Provider Owner')$$);
+select t.is('ainigma_range_api', t.ref('list'), '[]'::jsonb, 'an operator without saved providers has an empty catalog');
 
 select t.denied('ainigma_range_api', format(
   $$select private.range_compatible_save(t.user_id('staff'), t.ref('body')::jsonb || %L::jsonb,
@@ -56,10 +57,10 @@ select t.denied('ainigma_range_api', t.ref('create'), '42501', null,
   'a failed metadata write fails the whole operation');
 grant insert on private.range_compatible_endpoints to ainigma_function_owner;
 select t.is('ainigma_range_api', t.ref('read'), null::text, 'the failed write left no credential');
-select extensions.is_empty($$select from private.range_provider_owners where database_login_role = session_user$$,
-  'failed saves did not bind the login');
+select extensions.is_empty($$select from private.range_provider_secrets where user_id = t.user_id('staff')$$,
+  'failed saves did not leave a Vault reference');
 
-select t.is('ainigma_range_api', t.ref('create'), true, 'explicitly keyless discovery binds the login');
+select t.is('ainigma_range_api', t.ref('create'), true, 'explicitly keyless discovery creates a personal connection');
 select t.is('ainigma_range_api', t.ref('read'), t.ref('keyless'), 'keyless authorization is explicit in Vault');
 select t.is('ainigma_range_api', t.ref('create'), false, 'two competing creates cannot both win');
 select t.remember('revision', (select revision::text from private.range_compatible_endpoints
@@ -67,14 +68,17 @@ select t.remember('revision', (select revision::text from private.range_compatib
 select t.is('ainigma_range_api', t.ref('list'),
   jsonb_build_array(t.ref('body')::jsonb || jsonb_build_object('revision', t.id('revision'))),
   'the catalog only contains public metadata and the revision');
-select t.denied('ainigma_range_api', $$select private.range_compatible_list(t.user_id('owner'))$$,
-  '42501', 'range_provider_owner_required', 'another enabled operator cannot list this catalog');
-select t.denied('ainigma_range_api', $$select private.range_compatible_save(
-  t.user_id('owner'), t.ref('body')::jsonb, t.ref('secret'), null)$$,
-  '42501', 'range_provider_owner_required', 'another enabled operator cannot overwrite this catalog');
-select t.denied('ainigma_range_api', $$select private.range_compatible_remove(
+select t.is('ainigma_range_api', $$select private.range_compatible_list(t.user_id('owner'))$$,
+  '[]'::jsonb, 'another enabled operator cannot list this catalog');
+select t.is('ainigma_range_api', $$select private.range_compatible_save(
+  t.user_id('owner'), t.ref('body')::jsonb || '{"name":"Peer","connection":{"org_id":"peer"}}',
+  t.ref('secret'), null)$$, true, 'another operator can use the same profile name independently');
+select t.is('ainigma_range_api', $$select private.range_compatible_remove(
   t.user_id('owner'), 'lab', t.id('revision'))$$,
-  '42501', 'range_provider_owner_required', 'even a known revision does not authorize removal');
+  false, 'a different operator cannot remove the profile with a known revision');
+select t.is('ainigma_range_api', t.ref('read'), t.ref('keyless'), 'the independent profile has its own credential');
+select t.is('ainigma_range_api', $$select private.range_compatible_list(t.user_id('owner'))->0->'connection'$$,
+  '{"org_id":"peer"}'::jsonb, 'the second operator sees their own connection settings');
 
 select t.remember('rebind', $$select private.range_compatible_save(
   t.user_id('staff'), t.ref('body')::jsonb || '{"base_url":"https://elsewhere.test/v1"}',
@@ -139,16 +143,18 @@ select t.is('ainigma_range_api', $$select private.range_compatible_remove(
 select t.is('ainigma_range_api', $$select private.range_provider_read(t.user_id('staff'), 'compatible-settings-lab')$$,
   '{"removed":true}', 'removal erases the custom header credentials');
 
--- A second login for the same owner cannot see or take over this profile.
+-- Historical profiles stay with the operator and at their original URL.
 select t.remember('other_login', 'api-' || gen_random_uuid());
 insert into private.range_provider_owners values (t.ref('other_login'), t.user_id('staff'));
+insert into private.range_provider_secrets (database_login_role, provider, vault_secret_id) values
+  (t.ref('other_login'), 'compatible-retired', vault.create_secret('{"removed":true}')),
+  (t.ref('other_login'), 'compatible-other', vault.create_secret(t.ref('secret'))),
+  (t.ref('other_login'), 'compatible-legacy', vault.create_secret(t.ref('secret')));
 insert into private.range_compatible_endpoints (user_id, profile, database_login_role, base_url)
 values (t.user_id('staff'), 'retired', t.ref('other_login'), t.ref('body')::jsonb->>'base_url');
 select t.is('ainigma_range_api', $$select private.range_compatible_save(
-  t.user_id('staff'), t.ref('body')::jsonb || '{"profile":"retired"}', t.ref('keyless'), null)$$, false,
-  'a different login cannot restore another login’s profile');
-insert into private.range_provider_secrets values
-  (t.ref('other_login'), 'compatible-other', vault.create_secret(t.ref('secret')));
+  t.user_id('staff'), t.ref('body')::jsonb || '{"profile":"retired"}', t.ref('keyless'), null)$$, true,
+  'a different API login can restore the same operator’s profile');
 select t.is('ainigma_range_api', $$select private.range_compatible_save(
   t.user_id('staff'), t.ref('body')::jsonb || '{"profile":"other","base_url":"https://elsewhere.test/v1"}',
   '{"base_url":"https://elsewhere.test/v1","api_key":null}', null)$$, false,
@@ -158,10 +164,23 @@ insert into private.range_compatible_endpoints
 values (t.user_id('staff'), 'other', t.ref('other_login'), t.ref('body')::jsonb->>'base_url',
   gen_random_uuid(), 'Other login', '[]', '{}');
 select t.is('ainigma_range_api', $$select jsonb_array_length(private.range_compatible_list(t.user_id('staff')))$$,
-  1, 'a login cannot list another login’s active profile for the same owner');
+  3, 'historical and personal profiles are listed together for the same operator');
+
+select t.remember('wrong_login', 'api-' || gen_random_uuid());
+insert into private.range_provider_owners values (t.ref('wrong_login'), t.user_id('owner'));
+insert into private.range_compatible_endpoints
+  (user_id, profile, database_login_role, base_url, revision, name, models, efforts)
+values (t.user_id('owner'), 'other', t.ref('other_login'), t.ref('body')::jsonb->>'base_url',
+  gen_random_uuid(), 'Inconsistent login', '[]', '{}');
+select t.denied('ainigma_range_api', $$select private.range_compatible_list(t.user_id('owner'))$$,
+  'P0002', 'range_provider_secret_missing', 'metadata cannot surface another operator’s legacy credential');
+insert into private.range_provider_secrets (database_login_role, provider, vault_secret_id)
+values (t.ref('wrong_login'), 'compatible-other', vault.create_secret(t.ref('keyless')));
+select t.denied('ainigma_range_api', $$select private.range_compatible_list(t.user_id('owner'))$$,
+  '42501', 'range_provider_owner_ambiguous', 'conflicting operator and login provenance fails closed');
+delete from private.range_compatible_endpoints where user_id = t.user_id('owner') and profile = 'other';
 
 -- Simulate a Vault entry created before the database held endpoint metadata.
-insert into private.range_provider_secrets values (session_user, 'compatible-legacy', vault.create_secret(t.ref('secret')));
 select t.is('ainigma_range_api', $$select private.range_compatible_save(
   t.user_id('staff'), t.ref('body')::jsonb || '{"profile":"legacy","base_url":"https://elsewhere.test/v1"}',
   '{"base_url":"https://elsewhere.test/v1","api_key":null}', null)$$, false,
@@ -175,7 +194,7 @@ select t.is('ainigma_range_api', $$select private.range_compatible_save(
 select t.is('ainigma_range_api', format($$select private.range_compatible_save(t.user_id('staff'),
   t.ref('body')::jsonb || jsonb_build_object('profile', %L), t.ref('keyless'), null)$$, 'lab-' || n),
   n <= 8, 'the eight active profiles per owner include all their logins')
-from generate_series(4, 9) n;
+from generate_series(5, 9) n;
 select t.is('ainigma_range_api', $$select private.range_provider_read(t.user_id('staff'), 'compatible-lab-9')$$,
   null::text, 'an excess credential is never stored');
 update private.range_operators set enabled = false where user_id = t.user_id('staff');

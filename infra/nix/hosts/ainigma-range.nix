@@ -236,7 +236,7 @@ in
           EnvironmentFile = apiEnvironment;
         };
         preStart = ''
-          [[ "$RANGE_ORIGIN" =~ ^https://[a-z0-9.-]+$ && -n "$RANGE_CATALOG_OWNER" ]]
+          [[ "$RANGE_ORIGIN" =~ ^https://[a-z0-9.-]+$ ]]
           [[ "$RANGE_LISTEN" == "${apiListen}" && "$RANGE_RUNNER_TOKEN" =~ ^[0-9a-f]{64}$ ]]
           [[ "$RANGE_SUPABASE_URL" == ${lib.escapeShellArg config.ainigma.rangeDatabase.authOrigin} ]]
         '';

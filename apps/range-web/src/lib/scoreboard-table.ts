@@ -1,5 +1,7 @@
 import { routeLink } from "./dom.ts";
 import { count, duration, localDateTime, runStatus } from "./format.ts";
+import { operatorLabel } from "./operator.ts";
+import { priceBreakdown, reportPrice } from "./pricing/report.ts";
 import { configurationField, score, stageProgress } from "./run-evidence.ts";
 import {
   assignmentLabel,
@@ -71,10 +73,12 @@ export function scoreboardTable(
   for (const label of [
     ...(ranked ? ["Rank"] : []),
     "Model / harness",
+    "Operator",
     "Points",
     "Stages solved",
     "Elapsed",
     "Reported tokens",
+    "Estimated API cost",
     "Run evidence",
     "Benchmark",
   ]) {
@@ -109,6 +113,7 @@ export function scoreboardTable(
       configuration.append(span("board-muted", "Configuration unavailable"));
     }
     row.append(configuration);
+    metric(row, "Operator", operatorLabel(run.operator_name));
     const points = span("board-points", score(run));
     if (run.max_points > 0) {
       const meter = document.createElement("progress");
@@ -121,6 +126,7 @@ export function scoreboardTable(
     metric(row, "Stages solved", stageProgress(run));
     metric(row, "Elapsed", duration(run.elapsed_ms));
     metric(row, "Reported tokens", tokens(run));
+    metric(row, "Estimated API cost", priceBreakdown(reportPrice(run.pricing)));
 
     const evidence = row.insertCell();
     evidence.className = "board-evidence";

@@ -252,6 +252,25 @@ describe("stream event rendering", () => {
 });
 
 describe("telemetry activity rows", () => {
+  it("labels a shared exchange's hidden destination and retains its timing", () => {
+    const capture = captureEvent(1);
+    const rows = activityRows(
+      [],
+      [
+        {
+          ...capture,
+          http_exchange: {
+            ...capture.http_exchange,
+            url: "https://redacted.invalid/",
+            response_headers_ms: 20,
+          },
+        },
+      ],
+    );
+    expect(detailMap(rows[0])["Destination"]).toBe("Redacted");
+    expect(rows[0]).toMatchObject({ http: { exchange: { response_headers_ms: 20 } } });
+  });
+
   it("groups start and end phases with typed measurements and run details", () => {
     const rows = activityRows([
       activityEvent(1, {

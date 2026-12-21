@@ -205,9 +205,10 @@ impl Subscription {
         )
     }
 
-    pub(crate) async fn disconnect(&self) -> Result<bool, Error> {
+    pub(crate) async fn disconnect(&self, operator_token: &str) -> Result<bool, Error> {
         let writer = writer(self.core.owner).await?;
         let core = self.core.clone();
+        routes::revalidate(&core.db, operator_token, core.owner).await?;
         core.flow.fetch_add(1, Ordering::AcqRel);
         self.listener.lock().await.shutdown().await;
         let mut record = core.read().await?;

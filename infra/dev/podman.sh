@@ -9,6 +9,12 @@ export AINIGMA_DEV_PODMAN_SOCKET="$run/engine.sock"
 export AINIGMA_DEV_TLS_DIR="$run/tls"
 export AINIGMA_DEV_CREDENTIALS_DIR="$run/credentials"
 export DOCKER_HOST="unix://$AINIGMA_DEV_PODMAN_SOCKET" DOCKER_CONFIG="$run"
+if [[ ${1:-} == --loopback ]]; then
+  # Apply only to this Podman service and its children.
+  printf '[network]\ndefault_host_ips = ["127.0.0.1"]\n' >"$run/containers.conf"
+  export CONTAINERS_CONF_OVERRIDE="$run/containers.conf"
+  shift
+fi
 # The mapped sandbox UID must traverse the engine's temporary mount parent.
 # Nix sets TMPDIR to a directory accessible only to the shell owner.
 export TMPDIR=/tmp

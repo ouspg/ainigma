@@ -40,9 +40,10 @@ select t.denied('ainigma_range_api', $$select private.range_stream(
 select t.denied('ainigma_range_api', $$select private.range_stream(
   t.ref('owner-session'), t.ref('run-body')::jsonb)$$,
   'PT404', 'run_not_found', 'another track cannot discover the HTTP diagnostic stream');
-select t.denied('ainigma_range_api', $$select private.range_stream(
-  t.ref('emptyParticipant-session'), t.ref('run-body')::jsonb)$$,
-  'PT403', 'staff_required', 'track access alone does not grant HTTP diagnostics');
+select t.is('ainigma_range_api', $$select x->>'response_headers_ms' = '9' and x->>'url' = 'https://redacted.invalid/'
+  and not x ? 'response_body' and x->'response_headers' = '[]'::jsonb
+  from (select private.range_stream(t.ref('emptyParticipant-session'), t.ref('run-body')::jsonb)
+    #>'{events,0,http_exchange}' x) report$$, true, 'peer trace carries timings without raw HTTP content');
 select t.is_json('ainigma_range_api', $$select private.range_stream(
   t.ref('staff-session'), t.ref('run-body')::jsonb)#>'{events,0,http_exchange}'$$,
   t.ref('exchange')::jsonb->'http_exchange', 'authorized staff read the exact bounded previews');

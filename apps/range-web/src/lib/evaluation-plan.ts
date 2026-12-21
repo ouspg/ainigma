@@ -1,6 +1,6 @@
 import type { components } from "@ainigma/range-client";
 import type { Draft } from "./chat-draft.ts";
-import { count, limitTime } from "./format.ts";
+import { count, limitTime, providerLabel } from "./format.ts";
 
 export type Configuration = components["schemas"]["EvaluationConfiguration"];
 export type EvaluationPolicy = components["schemas"]["EvaluationPolicy"];
@@ -154,7 +154,7 @@ export function trialCount(taskCount: number, configurations: Configuration[]) {
 export function configurationDescription(item: Configuration) {
   const tools = configurationTools(item).map(harnessToolLabel);
   return [
-    item.provider,
+    providerLabel(item.provider),
     item.harness,
     item.effort ?? "Provider default",
     item.tool_calling ? toolCallingLabel(item.tool_calling) : "Legacy tool calling",

@@ -142,7 +142,7 @@ async fn main() -> Result<(), &'static str> {
         )?,
         origin: ui_origin,
         catalog_file,
-        compatible: compatible::Service::new(catalog_access.owner, db.clone(), allow_dev_endpoints),
+        compatible: compatible::Service::new(db.clone(), allow_dev_endpoints),
         catalog_access,
         db,
         runner_token,

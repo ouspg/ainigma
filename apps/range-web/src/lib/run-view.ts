@@ -2,7 +2,9 @@ import type { components } from "@ainigma/range-client";
 
 import { element, message, required, setDetails } from "./dom.ts";
 import { count, runStatus, timestamp } from "./format.ts";
-import { runSummary, runTiming, runUsage } from "./run-evidence.ts";
+import { operatorLabel } from "./operator.ts";
+import { showReportPrice } from "./pricing/report.ts";
+import { configurationField, runSummary, runTiming, runUsage } from "./run-evidence.ts";
 type Run = components["schemas"]["Run"];
 type RunEvent = components["schemas"]["RunEvent"];
 
@@ -15,6 +17,7 @@ export function clearRunView() {
     "run-identities",
     "run-timing",
     "run-usage",
+    "run-cost",
     "run-activity-events",
   ])
     element(id).replaceChildren();
@@ -23,6 +26,7 @@ export function clearRunView() {
   message("run-live-message", "");
   element("run-standings").removeAttribute("href");
   element("run-agent").removeAttribute("href");
+  element("run-agent").hidden = true;
 }
 
 const targetStatus: Record<Run["target_state"], string> = {
@@ -36,8 +40,11 @@ const targetStatus: Record<Run["target_state"], string> = {
   failed: "Failed",
 };
 
-export function renderRun(run: Run) {
-  element("heading-run").textContent = run.agent_name;
+export function renderRun(run: Run, owned: boolean) {
+  const agentId = owned && !run.agent_private ? run.agent_id : null;
+  element("heading-run").textContent = agentId
+    ? run.agent_name
+    : (run.configuration?.model ?? "Run detail");
   const metrics: [string, string][] = [
     ["Target", targetStatus[run.target_state]],
     ...runSummary.map(([label, value]): [string, string] => [label, value(run)]),
@@ -67,11 +74,18 @@ export function renderRun(run: Run) {
       return row;
     }),
   );
-  const identities: [string, string][] = [
+  const identities: (readonly [string, string])[] = [
     ["Run ID", run.run_id],
     ["Release ID", run.release_id],
-    ["Agent", run.agent_name],
-    ["Agent ID", run.agent_id],
+    ["Operator", operatorLabel(run.operator_name)],
+    ["Model", configurationField(run, "model")],
+    ["Harness", configurationField(run, "harness")],
+    ...(agentId
+      ? ([
+          ["Agent", run.agent_name],
+          ["Agent ID", agentId],
+        ] as const)
+      : []),
     ["Task ID", run.task_id],
     ["Instance ID", run.instance_id ?? "Unavailable"],
     ["Started", timestamp(run.started_at)],
@@ -89,8 +103,12 @@ export function renderRun(run: Run) {
     "run-usage",
     runUsage.map(([label, value]) => [label, value(run)]),
   );
+  showReportPrice(element("run-cost"), run.pricing);
   required("run-standings", HTMLAnchorElement).href = `#standings/${run.release_id}`;
-  required("run-agent", HTMLAnchorElement).href = `#agents/${run.agent_id}`;
+  const agent = required("run-agent", HTMLAnchorElement);
+  agent.hidden = !agentId;
+  if (agentId) agent.href = `#agents/${agentId}`;
+  else agent.removeAttribute("href");
   element("run-result").hidden = false;
 }
 

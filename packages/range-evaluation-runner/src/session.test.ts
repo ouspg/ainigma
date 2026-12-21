@@ -44,13 +44,13 @@ it("reuses the transport and provider contract for a different task and harness"
   const serve = new URL("./serve.ts", import.meta.url);
   try {
     vi.stubEnv("RANGE_DATABASE_URL", "private");
-    vi.stubEnv("RANGE_CATALOG_OWNER", randomUUID());
+    vi.stubEnv("RANGE_PUBLISHABLE_KEY", randomUUID());
     vi.stubEnv("PGPASSWORD", "private");
     await writeFile(
       file,
       `
       import { serveHarness } from ${JSON.stringify(serve.href)};
-      if (process.env.RANGE_DATABASE_URL || process.env.RANGE_CATALOG_OWNER || process.env.PGPASSWORD)
+      if (process.env.RANGE_DATABASE_URL || process.env.RANGE_PUBLISHABLE_KEY || process.env.PGPASSWORD)
         process.exit(1);
       await serveHarness(async (input, model, signal) => {
         const response = await model.infer("Review " + input, signal);

@@ -131,7 +131,6 @@ code {
   padding-inline: 0;
 }
 .topbar,
-.brand,
 .account {
   display: flex;
   align-items: center;
@@ -143,12 +142,6 @@ code {
 }
 .brand {
   min-width: 0;
-  gap: 1.15rem;
-  color: var(--muted);
-  font-size: 1.1rem;
-  font-style: italic;
-}
-.brand a {
   width: clamp(10rem, 20vw, 12.5rem);
 }
 .account {
@@ -492,7 +485,6 @@ td:nth-child(n + 4) {
   }
 }
 @media (max-width: 660px) {
-  .brand > span,
   .access-state {
     display: none;
   }

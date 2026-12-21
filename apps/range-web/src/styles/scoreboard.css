@@ -140,14 +140,14 @@
   flex-shrink: 0;
 }
 .board-lookup summary,
-.board-tool summary {
+.board-tool > summary {
   color: var(--accent);
   font-weight: 600;
   cursor: pointer;
   width: fit-content;
 }
 .board-lookup summary:hover,
-.board-tool summary:hover {
+.board-tool > summary:hover {
   color: var(--gold);
 }
 .board-lookup-form {
@@ -214,11 +214,11 @@
 .board-tool[open] {
   grid-column: 1 / -1;
 }
-.board-tool summary {
+.board-tool > summary {
   width: auto;
   padding: 0.55rem 0.75rem;
 }
-.board-tool[open] summary {
+.board-tool[open] > summary {
   border-bottom: 1px solid var(--line);
 }
 .board-tool-body {
@@ -272,6 +272,7 @@
   align-items: baseline;
   gap: 0.25rem 0.65rem;
   padding: 0.67rem 0.85rem;
+  overflow-wrap: anywhere;
 }
 .board-group h2 {
   overflow-wrap: anywhere;
@@ -437,7 +438,7 @@
 }
 
 @media (max-width: 38rem) {
-  .board-tool summary {
+  .board-tool > summary {
     padding: 0.45rem 0.55rem;
     font-size: 0.8125rem;
   }

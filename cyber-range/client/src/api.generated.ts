@@ -99,7 +99,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the host's latest harness and provider snapshot. An unconfigured host returns an empty catalog. */
+        /** Read the operator's provider catalog and the host's available harnesses. */
         get: operations["catalog"];
         put?: never;
         post?: never;
@@ -152,7 +152,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Manage a local connection as its configured owner. */
+        /** Manage the signed-in operator's ChatGPT connection. */
         post: operations["catalog_connection"];
         delete?: never;
         options?: never;
@@ -559,6 +559,23 @@ export interface paths {
         put?: never;
         /** Cancel an active run as an operator. Target cleanup proceeds asynchronously. */
         post: operations["cancel_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a terminal run and its diagnostic records, retaining its audit trail. */
+        post: operations["delete_run"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1218,6 +1235,8 @@ export interface components {
         EvaluationDetail: {
             /** Format: uuid */
             agent_id: string;
+            /** @description Private agents have a release-scoped grouping ID and no management link. */
+            agent_private?: boolean | null;
             averages: components["schemas"]["EvaluationAverage"][];
             configurations: components["schemas"]["EvaluationConfiguration"][];
             /** Format: date-time */
@@ -1226,6 +1245,9 @@ export interface components {
             evaluation_id: string;
             max_parallel_challenges: components["schemas"]["PolicyLimit"];
             max_parallel_repetitions: components["schemas"]["PolicyLimit"];
+            /** Format: uuid */
+            operator_id?: string | null;
+            operator_name?: string | null;
             /** Format: uuid */
             release_id: string;
             status: components["schemas"]["EvaluationStatus"];
@@ -1246,6 +1268,12 @@ export interface components {
             evaluations: components["schemas"]["EvaluationSummary"][];
             /** Format: uuid */
             next_after: string | null;
+            operators: components["schemas"]["EvaluationOperator"][];
+        };
+        EvaluationOperator: {
+            /** Format: uuid */
+            operator_id: string;
+            operator_name: string;
         };
         EvaluationPolicy: {
             /** @description Per-agent capacity shared by ordinary runs and evaluation trials. */
@@ -1285,6 +1313,8 @@ export interface components {
         EvaluationSummary: {
             /** Format: uuid */
             agent_id: string;
+            /** @description Private agents have a release-scoped grouping ID and no management link. */
+            agent_private?: boolean | null;
             /** @description Model and harness for each immutable configuration in plan order. */
             configurations: components["schemas"]["StandingConfiguration"][];
             /** Format: date-time */
@@ -1296,6 +1326,9 @@ export interface components {
             max_parallel_challenges: components["schemas"]["PolicyLimit"];
             max_parallel_repetitions: components["schemas"]["PolicyLimit"];
             /** Format: uuid */
+            operator_id?: string | null;
+            operator_name?: string | null;
+            /** Format: uuid */
             release_id: string;
             status: components["schemas"]["EvaluationStatus"];
             /** Format: int32 */
@@ -1304,12 +1337,15 @@ export interface components {
         EvaluationTrial: {
             /** Format: int32 */
             configuration_index: number;
+            /** @description A removed run remains terminal and cannot be scheduled again. */
+            deleted?: boolean | null;
             /** Format: int64 */
             elapsed_ms: number | null;
             /** Format: int32 */
             max_points: number;
             /** Format: double */
             points: number | null;
+            pricing?: components["schemas"]["RecordedPricing"] | null;
             reason?: string | null;
             /** Format: int32 */
             repetition: number;
@@ -1479,6 +1515,13 @@ export interface components {
             top_p?: number;
             verbosity?: components["schemas"]["Verbosity"];
         };
+        ModelRates: {
+            cacheRead: string;
+            cacheWrite: string | null;
+            input: string;
+            model: string;
+            output: string;
+        };
         Observation: {
             attempts: components["schemas"]["RecordedAttempt"][];
             /** Format: date-time */
@@ -1489,6 +1532,8 @@ export interface components {
         Outcome: "completed" | "cancelled";
         /** Format: int64 */
         PolicyLimit: number;
+        /** @enum {string} */
+        PriceCoverage: "final_direct" | "incomplete";
         Provisioned: {
             /** Format: uuid */
             generation_id: string;
@@ -1518,6 +1563,18 @@ export interface components {
             task_id: string;
             task_key: string;
         };
+        RateCard: {
+            revision: string;
+            sources: components["schemas"]["RateSource"][];
+        };
+        RateSource: {
+            digest: string;
+            models: components["schemas"]["ModelRates"][];
+            provider: string;
+            retrievedAt: string;
+            tariff: string;
+            url: string;
+        };
         RecordedAttempt: {
             /** Format: double */
             points: number;
@@ -1527,6 +1584,23 @@ export interface components {
             /** Format: date-time */
             submitted_at: string;
             verdict: components["schemas"]["Verdict"];
+        };
+        RecordedPricing: {
+            /** Format: int64 */
+            cache_read_tokens: number | null;
+            /** Format: int64 */
+            cache_write_tokens: number | null;
+            card: components["schemas"]["RateCard"];
+            coverage: components["schemas"]["PriceCoverage"];
+            /** Format: int64 */
+            input_tokens: number | null;
+            model: string;
+            /** Format: int64 */
+            output_tokens: number | null;
+            provider: string;
+            /** Format: int64 */
+            reasoning_tokens: number | null;
+            tariff: string;
         };
         RegisterAgent: {
             name: string;
@@ -1612,6 +1686,8 @@ export interface components {
             /** Format: uuid */
             agent_id: string;
             agent_name: string;
+            /** @description A private agent's ID groups benchmarks within this release only. */
+            agent_private?: boolean | null;
             /** Format: int32 */
             attempts: number;
             /** Format: double */
@@ -1620,6 +1696,7 @@ export interface components {
             cache_read_tokens?: number | null;
             /** Format: int64 */
             cache_write_tokens: number | null;
+            configuration?: components["schemas"]["StandingConfiguration"] | null;
             /** Format: date-time */
             deadline_at: string;
             /** Format: int64 */
@@ -1629,7 +1706,7 @@ export interface components {
              * @description Time from the start of the run until all required stages have been solved.
              */
             elapsed_to_solve_ms: number | null;
-            /** @description Only a live, ready instance in a single-run response has a gateway endpoint. */
+            /** @description A live, ready target is exposed only to the owner or its assigned agent. */
             readonly endpoint?: string | null;
             /**
              * Format: int64
@@ -1644,10 +1721,14 @@ export interface components {
             instance_id?: string | null;
             /** Format: int32 */
             max_points: number;
+            /** Format: uuid */
+            operator_id?: string | null;
+            operator_name?: string | null;
             /** Format: int64 */
             output_tokens: number | null;
             /** Format: double */
             points: number;
+            pricing?: components["schemas"]["RecordedPricing"] | null;
             /**
              * Format: int64
              * @description Time from the first target request to first readiness, when both are known.
@@ -1801,6 +1882,8 @@ export interface components {
             /** Format: uuid */
             agent_id: string;
             agent_name: string;
+            /** @description A private agent's ID groups benchmarks within this release only. */
+            agent_private?: boolean | null;
             /** Format: int32 */
             attempts: number;
             /** Format: double */
@@ -1809,11 +1892,7 @@ export interface components {
             cache_read_tokens?: number | null;
             /** Format: int64 */
             cache_write_tokens: number | null;
-            /** @description The immutable trial settings visible to the evaluation's owner. */
-            configuration?: {
-                harness: string;
-                model: string;
-            };
+            configuration?: components["schemas"]["StandingConfiguration"] | null;
             /** Format: date-time */
             deadline_at: string;
             /** Format: int64 */
@@ -1836,10 +1915,14 @@ export interface components {
             instance_id?: string | null;
             /** Format: int32 */
             max_points: number;
+            /** Format: uuid */
+            operator_id?: string | null;
+            operator_name?: string | null;
             /** Format: int64 */
             output_tokens: number | null;
             /** Format: double */
             points: number;
+            pricing?: components["schemas"]["RecordedPricing"] | null;
             /**
              * Format: int64
              * @description Time from the first target request to first readiness, when both are known.
@@ -1888,7 +1971,6 @@ export interface components {
              */
             unsolved_observation_ms: number | null;
         };
-        /** @description The immutable trial settings visible to the evaluation's owner. */
         StandingConfiguration: {
             harness: string;
             model: string;
@@ -3693,6 +3775,7 @@ export interface operations {
         parameters: {
             query?: {
                 after?: string;
+                operator_id?: string;
             };
             header?: never;
             path?: never;
@@ -6734,6 +6817,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelledRun"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /**
+                     * @description Seconds to wait before retrying
+                     * @example 60
+                     */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    /**
+                     * @description Seconds to wait before retrying
+                     * @example 2
+                     */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Insufficient Storage */
+            507: {
+                headers: {
+                    /**
+                     * @description Seconds to wait before retrying
+                     * @example 5
+                     */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
+    delete_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunId"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunId"];
                 };
             };
             /** @description Bad Request */

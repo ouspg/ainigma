@@ -1,11 +1,16 @@
-//! The API owns the subscription and its public catalog. Only a live operator
-//! session matching the configured owner may read or change either.
-use std::{env, sync::Arc, time::Duration};
+//! The API keeps one catalog snapshot and connection flow per live operator.
+use std::{
+    collections::HashMap,
+    env,
+    sync::{Arc, Mutex as StateLock},
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tokio::{
     sync::{Mutex, OnceCell},
+    task::JoinSet,
     time::timeout,
 };
 use utoipa::ToSchema;
@@ -19,23 +24,30 @@ use crate::{
 };
 
 pub(crate) const LOCAL_ORIGIN: &str = "http://localhost:55410";
+const MAX_ACTIVE_OPERATORS: usize = 512;
+// Keep active callbacks (ten minutes) and duplicate-turn history alive.
+const OPERATOR_IDLE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Default)]
 pub struct Access {
-    pub(crate) owner: Option<Uuid>,
-    managed: Option<Arc<Manager>>,
+    browser: Option<Arc<BrowserConfig>>,
+    operators: Arc<StateLock<HashMap<Uuid, OperatorState>>>,
 }
 
-pub(crate) fn owner() -> Result<Option<Uuid>, &'static str> {
-    env::var_os("RANGE_CATALOG_OWNER")
-        .map(|value| {
-            value
-                .to_str()
-                .and_then(|id| Uuid::try_parse(id).ok())
-                .filter(|id| !id.is_nil())
-                .ok_or("invalid RANGE_CATALOG_OWNER")
-        })
-        .transpose()
+struct BrowserConfig {
+    db: PgPool,
+    origin: String,
+    callback: Option<Callback>,
+}
+
+struct OperatorState {
+    last_used: Instant,
+    controls: Arc<Controls>,
+}
+
+pub struct Controls {
+    pub managed: Option<Manager>,
+    pub compatible_turns: Turns,
 }
 
 impl Access {
@@ -44,49 +56,97 @@ impl Access {
             env::var_os("RANGE_CHATGPT_CALLBACK_PORT").as_deref(),
             env::var_os("RANGE_CHATGPT_CALLBACK_LISTEN_PORT").as_deref(),
         )?;
-        Self::configured(db, origin, external, owner()?, callback)
+        Ok(Self::configured(db, origin, external, callback))
     }
 
-    fn configured(
-        db: &PgPool,
-        origin: &str,
-        external: bool,
-        owner: Option<Uuid>,
-        callback: Option<Callback>,
-    ) -> Result<Self, &'static str> {
+    fn configured(db: &PgPool, origin: &str, external: bool, callback: Option<Callback>) -> Self {
         // A separately provisioned snapshot remains read-only. Never shadow
         // its provider IDs with a local subscription.
-        // The local console can discover an ephemeral port. An HTTPS console
+        // A loopback console can discover an ephemeral port. An HTTPS console
         // needs a fixed browser port for the operator's SSH forward.
-        let browser =
-            origin == LOCAL_ORIGIN || (origin.starts_with("https://") && callback.is_some());
-        let managed = owner
-            .filter(|_| !external && browser)
-            .map(|id| {
-                Subscription::new(db.clone(), id, origin.to_owned(), callback)
-                    .map(Manager::new)
-                    .map(Arc::new)
+        let browser = reqwest::Url::parse(origin).is_ok_and(|url| {
+            (url.scheme() == "http"
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+                || (url.scheme() == "https" && callback.is_some())
+        });
+        let browser = (!external && browser).then(|| {
+            Arc::new(BrowserConfig {
+                db: db.clone(),
+                origin: origin.to_owned(),
+                callback,
             })
-            .transpose()?;
-        Ok(Self { owner, managed })
+        });
+        Self {
+            browser,
+            operators: Arc::default(),
+        }
     }
 
     pub async fn drain(&self) -> Result<(), &'static str> {
-        if let Some(manager) = &self.managed {
-            manager
-                .subscription
-                .drain()
-                .await
-                .map_err(|_| "subscription shutdown deadline reached")?;
+        let live = std::mem::take(
+            &mut *self
+                .operators
+                .lock()
+                .map_err(|_| "subscription state lost")?,
+        );
+        let mut tasks = JoinSet::new();
+        for state in live.into_values() {
+            if let Some(manager) = &state.controls.managed {
+                let subscription = manager.subscription.clone();
+                tasks.spawn(async move { subscription.drain().await });
+            }
         }
-        Ok(())
+        let mut result = Ok(());
+        while let Some(join) = tasks.join_next().await {
+            if !matches!(join, Ok(Ok(()))) {
+                result = Err("subscription shutdown deadline reached");
+            }
+        }
+        result
     }
 
-    pub fn authorize(&self, user: Uuid) -> Result<Option<&Manager>, Error> {
-        if self.owner.is_some_and(|id| id != user) {
-            return Err(Error::Forbidden);
+    // The caller supplies the identity resolved from a verified operator
+    // session. Retain the same controls while a request still references them.
+    pub fn controls(&self, user: Uuid) -> Result<Arc<Controls>, Error> {
+        let mut operators = self.operators.lock().map_err(|_| Error::Internal)?;
+        let now = Instant::now();
+        operators.retain(|_, state| {
+            now.duration_since(state.last_used) < OPERATOR_IDLE
+                || Arc::strong_count(&state.controls) > 1
+        });
+        if let Some(state) = operators.get_mut(&user) {
+            state.last_used = now;
+            return Ok(state.controls.clone());
         }
-        Ok(self.managed.as_deref())
+        if operators.len() >= MAX_ACTIVE_OPERATORS {
+            return Err(Error::Throttled);
+        }
+        let managed = self
+            .browser
+            .as_ref()
+            .map(|config| {
+                Subscription::new(
+                    config.db.clone(),
+                    user,
+                    config.origin.clone(),
+                    config.callback,
+                )
+                .map(Manager::new)
+            })
+            .transpose()
+            .map_err(|_| Error::Unavailable)?;
+        let controls = Arc::new(Controls {
+            managed,
+            compatible_turns: Turns::default(),
+        });
+        operators.insert(
+            user,
+            OperatorState {
+                last_used: now,
+                controls: controls.clone(),
+            },
+        );
+        Ok(controls)
     }
 }
 
@@ -221,7 +281,7 @@ impl ConnectionCommand {
             }
             Self::Refresh {} => {}
             Self::Disconnect {} => {
-                result.revocation_unconfirmed = !subscription.disconnect().await?
+                result.revocation_unconfirmed = !subscription.disconnect(token).await?
             }
             Self::Import { auth } => subscription.import(token, auth).await?,
         }
@@ -240,38 +300,44 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn only_the_owner_can_manage_the_subscription() {
+    async fn operators_have_independent_connection_and_turn_state() {
         let owner = Uuid::new_v4();
         let db = PgPool::connect_lazy("postgresql://localhost/unused").unwrap();
         let callback = Callback::parse(Some("55411".as_ref()), Some("882".as_ref())).unwrap();
         let https = "https://range.example.test";
         for (origin, external, ports) in [
             (LOCAL_ORIGIN, true, None),
-            ("http://localhost:55400", false, callback),
+            ("http://range.example.test", false, callback),
             (https, false, None),
             (https, true, callback),
         ] {
-            let access = Access::configured(&db, origin, external, Some(owner), ports).unwrap();
-            assert!(matches!(access.authorize(owner), Ok(None)));
-            assert!(matches!(
-                access.authorize(Uuid::new_v4()),
-                Err(Error::Forbidden)
-            ));
+            let access = Access::configured(&db, origin, external, ports);
+            assert!(access.controls(owner).ok().unwrap().managed.is_none());
+            assert!(
+                access
+                    .controls(Uuid::new_v4())
+                    .ok()
+                    .unwrap()
+                    .managed
+                    .is_none()
+            );
         }
-        let unowned = Access::configured(&db, https, false, None, callback).unwrap();
-        assert!(matches!(unowned.authorize(owner), Ok(None)));
-        let local = Access::configured(&db, LOCAL_ORIGIN, false, Some(owner), None).unwrap();
-        assert!(matches!(local.authorize(owner), Ok(Some(_))));
-        let access = Access::configured(&db, https, false, Some(owner), callback).unwrap();
-        assert!(matches!(access.authorize(owner), Ok(Some(_))));
-        assert!(matches!(
-            access.authorize(Uuid::new_v4()),
-            Err(Error::Forbidden)
-        ));
-        let manager = access.authorize(owner).ok().flatten().unwrap();
+        let local = Access::configured(&db, "http://localhost:59412", false, None);
+        assert!(local.controls(owner).ok().unwrap().managed.is_some());
+        let access = Access::configured(&db, https, false, callback);
+        let first = access.controls(owner).ok().unwrap();
+        assert!(Arc::ptr_eq(&first, &access.controls(owner).ok().unwrap()));
+        let second = access.controls(Uuid::new_v4()).ok().unwrap();
+        let manager = first.managed.as_ref().unwrap();
+        let independent = second.managed.as_ref().unwrap();
+        let request = Uuid::new_v4();
+        let _first_turn = first.compatible_turns.begin(request).ok().unwrap();
+        let _second_turn = second.compatible_turns.begin(request).ok().unwrap();
         let turn = manager.subscription.watch().ok().unwrap();
+        let second_turn = independent.subscription.watch().ok().unwrap();
         let _busy = manager.subscription.begin_update().ok().unwrap();
         assert!(turn.has_changed().unwrap());
+        assert!(!second_turn.has_changed().unwrap());
         assert!(matches!(
             manager.subscription.watch(),
             Err(Error::Unavailable)

@@ -24,12 +24,16 @@ const credentials = process.env.AINIGMA_DEV_CREDENTIALS_DIR;
 const home = mkdtempSync(join(credentials, "host-"));
 const password = readFileSync(join(credentials, "api/password"), "utf8").trim();
 assert(/^[0-9a-f]{64}$/.test(password));
-const owner = sql("select user_id from private.range_operators where enabled;");
+const primary = await readAccount();
+const owner = sql(
+  "select o.user_id from private.range_operators o join auth.users u on u.id = o.user_id where o.enabled and u.email = :'email';",
+  { email: primary.credentials.email },
+);
+const peerFile = join(process.env.AINIGMA_DEV_SUPABASE_DIR, "peer.json");
 const binary = join(process.env.CARGO_TARGET_DIR, "debug", "ainigma-range-api");
 Object.assign(process.env, {
   HOME: home,
   RANGE_API_BIN: binary,
-  RANGE_CATALOG_OWNER: owner,
   RANGE_DATABASE_URL: `postgresql://ainigma_range_api_dev:${password}@127.0.0.1:58322/postgres`,
 });
 delete process.env.RANGE_CHATGPT_MIGRATE_OWNER;
@@ -39,7 +43,6 @@ function migrate(operator, confirmed = true) {
     env: {
       HOME: home,
       RANGE_DATABASE_URL: process.env.RANGE_DATABASE_URL,
-      RANGE_CATALOG_OWNER: operator,
       ...(confirmed ? { RANGE_CHATGPT_MIGRATE_OWNER: operator } : {}),
     },
     encoding: "utf8",
@@ -69,13 +72,18 @@ await test("Ainigma migration verifies owner and durable Vault contents before r
   put(JSON.stringify({ hostId: "urn:uuid:" + randomUUID() }));
   assert(!migrate(owner));
   assert(existsSync(file));
-  const result = spawnSync(binary, ["plan"], {
-    input: JSON.stringify({ action: "prepare_codex", model: "fixture" }),
+});
+
+function plan(authorization) {
+  return spawnSync(binary, ["plan"], {
+    input: JSON.stringify({
+      authorization,
+      request: { action: "prepare_codex", model: "fixture" },
+    }),
     encoding: "utf8",
     timeout: 10000,
   });
-  assert(result.status === 0 && result.stdout === '{"error":"sign_in_required"}');
-});
+}
 
 async function withApi(run) {
   const server = spawn(binary, [], {
@@ -83,7 +91,6 @@ async function withApi(run) {
     env: Object.fromEntries(
       [
         "RANGE_UI_DIR",
-        "RANGE_CATALOG_OWNER",
         "RANGE_DATABASE_URL",
         "RANGE_ORIGIN",
         "RANGE_LISTEN",
@@ -167,6 +174,26 @@ await test("one Rust API enforces operator login and CSRF, validates imports and
     );
     assert.equal((await call("catalog")).providers[0].status, "sign_in_required");
     const { continue_url } = await call(route, { action: "connect" });
+    const peer = await loginOperator(peerFile);
+    const peerConnection = await peer.call(route, { action: "connect" });
+    assert.notEqual(peerConnection.continue_url, continue_url);
+    assert.notEqual(peer.session.user_id, session.user_id);
+    assert.equal(
+      sql(
+        `
+      select count(distinct (v.decrypted_secret::jsonb)->>'hostId')
+      from private.range_provider_secrets p
+      join vault.decrypted_secrets v on v.id = p.vault_secret_id
+      where p.provider = 'chatgpt' and p.user_id in (:'first', :'peer');
+      `,
+        { first: session.user_id, peer: peer.session.user_id },
+      ),
+      "2",
+    );
+    const peerCatalog = await peer.call("catalog");
+    assert.equal(peerCatalog.providers[0].status, "sign_in_required");
+    await peer.call(route, { action: "disconnect" });
+    await peer.call("logout", {});
     assert.match(continue_url, /^http:\/\/127\.0\.0\.1:[0-9]+\/connect\/[0-9a-f]{64}$/);
     const open = () =>
       fetch(continue_url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
@@ -178,6 +205,14 @@ await test("one Rust API enforces operator login and CSRF, validates imports and
     assert.notEqual((await open()).status, 303);
     await call(route, { action: "refresh" });
     await call(route, { action: "disconnect" });
+    const access_token = headers.cookie
+      .split("; ")
+      .find((cookie) => cookie.startsWith("__Host-range_session="))
+      .slice("__Host-range_session=".length);
+    const result = plan({ kind: "operator", access_token });
+    assert(result.status === 0 && result.stdout === '{"error":"sign_in_required"}');
+    assert.notEqual(plan({ kind: "operator", access_token: sessionId }).status, 0);
+    assert.notEqual(plan({ kind: "operator", access_token, owner_id: owner }).status, 0);
     await t.test(
       "a signed submission reaches the same Vault profile and rejects stale writes",
       () => {
@@ -192,7 +227,7 @@ await test("one Rust API enforces operator login and CSRF, validates imports and
             encoding: "utf8",
             timeout: 15000,
             input: sessionId,
-            env: { RANGE_DATABASE_URL: process.env.RANGE_DATABASE_URL, RANGE_CATALOG_OWNER: owner },
+            env: { RANGE_DATABASE_URL: process.env.RANGE_DATABASE_URL },
           },
         );
         assert(
@@ -465,7 +500,7 @@ async function compatibleEndpoints(call, headers) {
       select count(*) from private.range_provider_secrets p
       join vault.decrypted_secrets v on v.id = p.vault_secret_id
       join private.range_compatible_endpoints e
-        on e.database_login_role = p.database_login_role and p.provider = ('compatible-' || e.profile)
+        on e.user_id = p.user_id and p.provider = ('compatible-' || e.profile)
       where p.provider = :'provider'
         and (v.decrypted_secret::jsonb)->>'base_url' = :'base_url'
         and (v.decrypted_secret::jsonb)->>'api_key' = :'replacement'
@@ -578,6 +613,6 @@ await test("the provider records point to encrypted values in Vault", () => {
     join vault.decrypted_secrets v on v.id = p.vault_secret_id
     where length(v.decrypted_secret) > 0 and strpos(v.secret, v.decrypted_secret) = 0;
   `),
-    "2",
+    "3",
   );
 });

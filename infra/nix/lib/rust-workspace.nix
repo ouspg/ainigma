@@ -8,7 +8,10 @@
   craneLib = crane.mkLib pkgs;
   packageInfo = member: (builtins.fromTOML (builtins.readFile (root + "/${member}/Cargo.toml"))).package;
 
-  rangeChatGuide = root + "/cyber-range/client/src/chat-guide.json";
+  rangeApiInputs = lib.fileset.unions [
+    (root + "/cyber-range/client/src/chat-guide.json")
+    (root + "/apps/range-web/src/lib/pricing/rate-card.json")
+  ];
   rangeHttpTrace = lib.fileset.unions [
     (root + "/crates/range-http-trace.rs")
     (root + "/cyber-range/client/src/http-trace-policy.json")
@@ -43,7 +46,7 @@
   rustSource = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions (
-      [ workspaceManifests externalAccessInputs artifactBuilderTestInputs rangeChatGuide rangeHttpTrace ]
+      [ workspaceManifests externalAccessInputs artifactBuilderTestInputs rangeApiInputs rangeHttpTrace ]
       ++ map memberSources workspaceMembers
     );
   };
@@ -71,7 +74,7 @@
       ++ lib.optional (builtins.elem worker [ "ainigma-artifact-builder" "ainigma-sandbox-worker" ])
         (craneLib.fileset.rust (root + "/crates/ainigma-task-service/src"))
       ++ lib.optional (worker == "ainigma-artifact-builder") artifactBuilderTestInputs
-      ++ lib.optional (worker == "ainigma-range-api") rangeChatGuide
+      ++ lib.optional (worker == "ainigma-range-api") rangeApiInputs
       ++ lib.optional (builtins.elem worker [ "ainigma-range-api" "ainigma-range-proxy" ]) rangeHttpTrace
       ++ lib.optional (worker == "ainigma-sandbox-worker") ingressLibrary
       ++ lib.optional (worker == "ainigma-external-access-worker") externalAccessInputs

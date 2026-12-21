@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { codex, codexExecutable } from "./codex.ts";
-import { fixturePlan } from "./fixture-plan.ts";
+import { fixtureOperator, fixturePlan } from "./fixture-plan.ts";
 import { policy } from "./fixture-policy.ts";
 import { createHost } from "./host.ts";
 
@@ -23,7 +23,8 @@ const hostOnlySecrets = [
   "DATABASE_URL",
   "RANGE_AGENT_KEY",
   "RANGE_DATABASE_URL",
-  "RANGE_CATALOG_OWNER",
+  "RANGE_SUPABASE_URL",
+  "RANGE_PUBLISHABLE_KEY",
   "PGPASSWORD",
 ];
 
@@ -161,7 +162,7 @@ input.on("line", (line) => {
 }
 
 const invoke = (signal = AbortSignal.timeout(4_000), input = prompt) =>
-  codex({ model }, decision).infer(input, signal);
+  codex({ model }, fixtureOperator, decision).infer(input, signal);
 const started = async () => JSON.parse(await readFile(join(dir, "started"), "utf8"));
 const requests = async () =>
   (await readFile(join(dir, "requests"), "utf8"))
@@ -243,10 +244,15 @@ describe("Codex app server", () => {
 
   it("sends the advertised effort on turn/start and rejects a stale choice before launching Codex", async () => {
     await fixture();
-    const provider = createHost(policy).selectProvider("chatgpt", "codex", {
-      model,
-      effort: "low",
-    });
+    const provider = createHost(policy).selectProvider(
+      "chatgpt",
+      "codex",
+      {
+        model,
+        effort: "low",
+      },
+      fixtureOperator,
+    );
     await expect(provider.infer(prompt, AbortSignal.timeout(4000))).resolves.toMatchObject({
       text,
     });
@@ -448,9 +454,11 @@ describe("Codex app server", () => {
   });
 
   it("validates inputs and honors prior cancellation before accessing the plan", async () => {
-    expect(() => codex({ model: "--profile" }, decision)).toThrow(/^Invalid Codex model$/);
+    expect(() => codex({ model: "--profile" }, fixtureOperator, decision)).toThrow(
+      /^Invalid Codex model$/,
+    );
     // @ts-expect-error The public boundary also receives untyped JavaScript inputs.
-    expect(() => codex(undefined, decision)).toThrow(/^Invalid Codex model$/);
+    expect(() => codex(undefined, fixtureOperator, decision)).toThrow(/^Invalid Codex model$/);
     await expect(invoke(AbortSignal.abort(diagnostic))).rejects.toThrow(
       /^ChatGPT cancelled or timed out$/,
     );

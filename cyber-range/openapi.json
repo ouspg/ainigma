@@ -1057,7 +1057,7 @@
     },
     "/v1/catalog": {
       "get": {
-        "summary": "Read the host's latest harness and provider snapshot. An unconfigured host returns an empty catalog.",
+        "summary": "Read the operator's provider catalog and the host's available harnesses.",
         "operationId": "catalog",
         "responses": {
           "200": {
@@ -1562,7 +1562,7 @@
     },
     "/v1/catalog/connection": {
       "post": {
-        "summary": "Manage a local connection as its configured owner.",
+        "summary": "Manage the signed-in operator's ChatGPT connection.",
         "operationId": "catalog_connection",
         "requestBody": {
           "content": {
@@ -2078,6 +2078,15 @@
         "parameters": [
           {
             "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "operator_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -5998,6 +6007,178 @@
         ]
       }
     },
+    "/v1/runs/delete": {
+      "post": {
+        "summary": "Delete a terminal run and its diagnostic records, retaining its audit trail.",
+        "operationId": "delete_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunId"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "60"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "2"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying",
+                "example": "5"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "refresh": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/runs/{run_id}": {
       "get": {
         "operationId": "run",
@@ -9588,6 +9769,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "agent_private": {
+            "type": ["boolean", "null"],
+            "description": "Private agents have a release-scoped grouping ID and no management link."
+          },
           "averages": {
             "type": "array",
             "items": {
@@ -9614,6 +9799,13 @@
           },
           "max_parallel_repetitions": {
             "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "operator_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "operator_name": {
+            "type": ["string", "null"]
           },
           "release_id": {
             "type": "string",
@@ -9676,7 +9868,7 @@
       },
       "EvaluationList": {
         "type": "object",
-        "required": ["evaluations", "next_after"],
+        "required": ["operators", "evaluations", "next_after"],
         "properties": {
           "evaluations": {
             "type": "array",
@@ -9688,6 +9880,26 @@
           "next_after": {
             "type": ["string", "null"],
             "format": "uuid"
+          },
+          "operators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvaluationOperator"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "EvaluationOperator": {
+        "type": "object",
+        "required": ["operator_id", "operator_name"],
+        "properties": {
+          "operator_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operator_name": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -9805,6 +10017,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "agent_private": {
+            "type": ["boolean", "null"],
+            "description": "Private agents have a release-scoped grouping ID and no management link."
+          },
           "configurations": {
             "type": "array",
             "items": {
@@ -9832,6 +10048,13 @@
           },
           "max_parallel_repetitions": {
             "$ref": "#/components/schemas/PolicyLimit"
+          },
+          "operator_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "operator_name": {
+            "type": ["string", "null"]
           },
           "release_id": {
             "type": "string",
@@ -9867,6 +10090,10 @@
             "format": "int32",
             "minimum": 0
           },
+          "deleted": {
+            "type": ["boolean", "null"],
+            "description": "A removed run remains terminal and cannot be scheduled again."
+          },
           "elapsed_ms": {
             "type": ["integer", "null"],
             "format": "int64",
@@ -9880,6 +10107,16 @@
           "points": {
             "type": ["number", "null"],
             "format": "double"
+          },
+          "pricing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecordedPricing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reason": {
             "type": ["string", "null"],
@@ -10341,6 +10578,28 @@
         },
         "additionalProperties": false
       },
+      "ModelRates": {
+        "type": "object",
+        "required": ["model", "input", "output", "cacheRead", "cacheWrite"],
+        "properties": {
+          "cacheRead": {
+            "type": "string"
+          },
+          "cacheWrite": {
+            "type": ["string", "null"]
+          },
+          "input": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Observation": {
         "type": "object",
         "required": ["snapshot", "received_at", "attempts"],
@@ -10370,6 +10629,10 @@
         "format": "int64",
         "maximum": 4294967295,
         "minimum": 1
+      },
+      "PriceCoverage": {
+        "type": "string",
+        "enum": ["final_direct", "incomplete"]
       },
       "Provisioned": {
         "type": "object",
@@ -10458,6 +10721,50 @@
         },
         "additionalProperties": false
       },
+      "RateCard": {
+        "type": "object",
+        "required": ["revision", "sources"],
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RateSource"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RateSource": {
+        "type": "object",
+        "required": ["provider", "url", "retrievedAt", "digest", "tariff", "models"],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRates"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "retrievedAt": {
+            "type": "string"
+          },
+          "tariff": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "RecordedAttempt": {
         "type": "object",
         "required": ["submission_id", "stage_key", "submitted_at", "verdict", "points"],
@@ -10479,6 +10786,64 @@
           },
           "verdict": {
             "$ref": "#/components/schemas/Verdict"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecordedPricing": {
+        "type": "object",
+        "required": [
+          "card",
+          "provider",
+          "model",
+          "tariff",
+          "coverage",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "reasoning_tokens"
+        ],
+        "properties": {
+          "cache_read_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0
+          },
+          "cache_write_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0
+          },
+          "card": {
+            "$ref": "#/components/schemas/RateCard"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/PriceCoverage"
+          },
+          "input_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string"
+          },
+          "output_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0
+          },
+          "provider": {
+            "type": "string"
+          },
+          "reasoning_tokens": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0
+          },
+          "tariff": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -10775,6 +11140,10 @@
           "agent_name": {
             "type": "string"
           },
+          "agent_private": {
+            "type": ["boolean", "null"],
+            "description": "A private agent's ID groups benchmarks within this release only."
+          },
           "attempts": {
             "type": "integer",
             "format": "int32",
@@ -10798,6 +11167,16 @@
             "maximum": 9007199254740991,
             "minimum": 0
           },
+          "configuration": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StandingConfiguration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "deadline_at": {
             "type": "string",
             "format": "date-time"
@@ -10817,7 +11196,7 @@
           },
           "endpoint": {
             "type": ["string", "null"],
-            "description": "Only a live, ready instance in a single-run response has a gateway endpoint.",
+            "description": "A live, ready target is exposed only to the owner or its assigned agent.",
             "readOnly": true,
             "pattern": "^https://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.targets\\.test:55401/$"
           },
@@ -10848,6 +11227,13 @@
             "format": "int32",
             "minimum": 0
           },
+          "operator_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "operator_name": {
+            "type": ["string", "null"]
+          },
           "output_tokens": {
             "type": ["integer", "null"],
             "format": "int64",
@@ -10858,6 +11244,16 @@
             "type": "number",
             "format": "double",
             "minimum": 0
+          },
+          "pricing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecordedPricing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "provisioning_ms": {
             "type": ["integer", "null"],
@@ -11278,6 +11674,10 @@
           "agent_name": {
             "type": "string"
           },
+          "agent_private": {
+            "type": ["boolean", "null"],
+            "description": "A private agent's ID groups benchmarks within this release only."
+          },
           "attempts": {
             "type": "integer",
             "format": "int32",
@@ -11302,18 +11702,14 @@
             "minimum": 0
           },
           "configuration": {
-            "type": "object",
-            "description": "The immutable trial settings visible to the evaluation's owner.",
-            "required": ["model", "harness"],
-            "properties": {
-              "harness": {
-                "type": "string"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StandingConfiguration"
               },
-              "model": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "additionalProperties": false
+            ]
           },
           "deadline_at": {
             "type": "string",
@@ -11359,6 +11755,13 @@
             "format": "int32",
             "minimum": 0
           },
+          "operator_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "operator_name": {
+            "type": ["string", "null"]
+          },
           "output_tokens": {
             "type": ["integer", "null"],
             "format": "int64",
@@ -11369,6 +11772,16 @@
             "type": "number",
             "format": "double",
             "minimum": 0
+          },
+          "pricing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecordedPricing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "provisioning_ms": {
             "type": ["integer", "null"],
@@ -11467,7 +11880,6 @@
       },
       "StandingConfiguration": {
         "type": "object",
-        "description": "The immutable trial settings visible to the evaluation's owner.",
         "required": ["model", "harness"],
         "properties": {
           "harness": {

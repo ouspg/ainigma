@@ -442,7 +442,7 @@ impl Supabase {
 
     // Supabase Auth validates the exact bearer, including its signature and
     // expiration. The database checks the live session on every operation.
-    async fn validate(&self, access: &str) -> Result<Verified, Error> {
+    pub(crate) async fn validate(&self, access: &str) -> Result<Verified, Error> {
         let user: User = self
             .request(
                 self.client

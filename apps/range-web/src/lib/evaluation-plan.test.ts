@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   resultMatrix,
   evaluationGroups,
+  evaluationTrialCounts,
   matchesHistory,
   type EvaluationSummary,
 } from "./evaluation-history.ts";
@@ -202,6 +203,28 @@ describe("evaluation plan", () => {
 });
 
 describe("evaluation results", () => {
+  it("counts deleted runs as finished separately from trials cancelled before starting", () => {
+    const trial = {
+      task_id: "challenge",
+      task_key: "Challenge",
+      configuration_index: 0,
+      repetition: 1,
+      run_id: null,
+      status: "cancelled" as const,
+      points: null,
+      max_points: 10,
+      elapsed_ms: null,
+    };
+    expect(evaluationTrialCounts([trial, { ...trial, repetition: 2, deleted: true }])).toEqual({
+      running: 0,
+      queued: 0,
+      deleted: 1,
+      finished: 1,
+      total: 2,
+      cancelledBeforeStart: 1,
+    });
+  });
+
   it("keeps averages for the same challenge separate by configuration", () => {
     const trial = {
       task_id: "challenge-b",

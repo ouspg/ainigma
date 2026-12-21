@@ -94,11 +94,16 @@ alter function private.range_builder_history(uuid, uuid) owner to ainigma_functi
 alter function private.register_range_historical_release(uuid, uuid, text, jsonb) owner to ainigma_function_owner;
 alter function private.range_release_registered(uuid) owner to ainigma_function_owner;
 alter function private.register_range_operator(uuid, text) owner to ainigma_function_owner;
+alter function private.register_range_operator(uuid, text, text) owner to ainigma_function_owner;
+alter function private.range_operator_name(uuid) owner to ainigma_function_owner;
+alter function private.range_agent_owner(uuid) owner to ainigma_function_owner;
+alter function private.range_key_owner(uuid) owner to ainigma_function_owner;
 alter function private.range_hash(text) owner to ainigma_function_owner;
 alter function private.range_live_session(text) owner to ainigma_function_owner;
 alter function private.range_operator(text) owner to ainigma_function_owner;
 alter function private.range_session(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_login(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_offering_access(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_require_staff(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_run_release(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_logout(text, jsonb) owner to ainigma_function_owner;
@@ -146,20 +151,29 @@ alter function private.range_list_agents(text, jsonb) owner to ainigma_function_
 alter function private.range_agent_detail(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_release_history(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evidence(text, jsonb) owner to ainigma_function_owner;
-alter function private.range_key_can_access_run(uuid, uuid) owner to ainigma_function_owner;
 alter function private.range_evaluation_fingerprint(jsonb) owner to ainigma_function_owner;
 alter function private.range_find_evaluation(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_replay(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_valid_configuration(jsonb, integer) owner to ainigma_function_owner;
 alter function private.range_valid_parallelism(jsonb, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_create(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_visible_evaluation(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_owned_evaluation(private.range_operators, jsonb) owner to ainigma_function_owner;
-alter function private.range_evaluation_summary(private.range_evaluations) owner to ainigma_function_owner;
+alter function private.range_run_owner(private.range_runs) owner to ainigma_function_owner;
+alter function private.range_key_can_access_run(uuid, uuid) owner to ainigma_function_owner;
+alter function private.range_price_terms(uuid, jsonb, jsonb) owner to ainigma_function_owner;
+alter function private.range_pricing(private.range_runs, jsonb) owner to ainigma_function_owner;
+alter function private.range_report_agent(uuid, uuid, uuid, uuid) owner to ainigma_function_owner;
+alter function private.range_operator_report(private.range_runs, uuid) owner to ainigma_function_owner;
+alter function private.range_evaluation_summary(private.range_evaluations, uuid) owner to ainigma_function_owner;
 alter function private.range_evaluation_list(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_get(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_cancel(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_clear_evidence(uuid[]) owner to ainigma_function_owner;
+alter function private.range_delete_run(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_delete(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_live_trial(uuid, uuid) owner to ainigma_function_owner;
+alter function private.range_evaluation_plan_owner(text, uuid, text, text) owner to ainigma_function_owner;
 alter function private.range_evaluation_inference(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_ready_trials(uuid, bigint) owner to ainigma_function_owner;
 alter function private.range_start_trial(uuid) owner to ainigma_function_owner;
@@ -175,8 +189,10 @@ alter function private.range_valid_stream_event(jsonb) owner to ainigma_function
 alter function private.range_valid_activity_event(jsonb) owner to ainigma_function_owner;
 alter function private.range_record_activity(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_record_stream(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_stream_report(s private.range_stream_events, boolean) owner to ainigma_function_owner;
 alter function private.range_stream(text, jsonb) owner to ainigma_function_owner;
 alter function private.range_activity_events(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_compatible_check_binding(private.range_compatible_endpoints) owner to ainigma_function_owner;
 alter function private.range_compatible_list(uuid) owner to ainigma_function_owner;
 alter function private.range_compatible_tokens(jsonb, integer, text) owner to ainigma_function_owner;
 alter function private.range_compatible_save(uuid, jsonb, text, uuid) owner to ainigma_function_owner;
@@ -210,11 +226,16 @@ revoke all on function
   private.register_range_historical_release(uuid, uuid, text, jsonb),
   private.range_release_registered(uuid),
   private.register_range_operator(uuid, text),
+  private.register_range_operator(uuid, text, text),
+  private.range_operator_name(uuid),
+  private.range_agent_owner(uuid),
+  private.range_key_owner(uuid),
   private.range_hash(text),
   private.range_live_session(text),
   private.range_operator(text),
   private.range_session(text, jsonb),
   private.range_login(text, jsonb),
+  private.range_offering_access(uuid, uuid),
   private.range_require_staff(uuid, uuid),
   private.range_run_release(private.range_operators, jsonb),
   private.range_logout(text, jsonb),
@@ -262,20 +283,29 @@ revoke all on function
   private.range_agent_detail(text, jsonb),
   private.range_release_history(text, jsonb),
   private.range_evidence(text, jsonb),
-  private.range_key_can_access_run(uuid, uuid),
   private.range_evaluation_fingerprint(jsonb),
   private.range_find_evaluation(private.range_operators, jsonb),
   private.range_evaluation_replay(text, jsonb),
   private.range_valid_configuration(jsonb, integer),
   private.range_valid_parallelism(jsonb, jsonb),
   private.range_evaluation_create(text, jsonb),
+  private.range_visible_evaluation(private.range_operators, jsonb),
   private.range_owned_evaluation(private.range_operators, jsonb),
-  private.range_evaluation_summary(private.range_evaluations),
+  private.range_run_owner(private.range_runs),
+  private.range_key_can_access_run(uuid, uuid),
+  private.range_price_terms(uuid, jsonb, jsonb),
+  private.range_pricing(private.range_runs, jsonb),
+  private.range_report_agent(uuid, uuid, uuid, uuid),
+  private.range_operator_report(private.range_runs, uuid),
+  private.range_evaluation_summary(private.range_evaluations, uuid),
   private.range_evaluation_list(text, jsonb),
   private.range_evaluation_get(text, jsonb),
   private.range_evaluation_cancel(text, jsonb),
+  private.range_clear_evidence(uuid[]),
+  private.range_delete_run(text, jsonb),
   private.range_evaluation_delete(text, jsonb),
   private.range_live_trial(uuid, uuid),
+  private.range_evaluation_plan_owner(text, uuid, text, text),
   private.range_evaluation_inference(text, jsonb),
   private.range_ready_trials(uuid, bigint),
   private.range_start_trial(uuid),
@@ -292,8 +322,10 @@ revoke all on function
   private.range_valid_activity_event(jsonb),
   private.range_record_activity(text, jsonb),
   private.range_record_stream(text, jsonb),
+  private.range_stream_report(s private.range_stream_events, boolean),
   private.range_stream(text, jsonb),
   private.range_activity_events(text, jsonb),
+  private.range_compatible_check_binding(private.range_compatible_endpoints),
   private.range_compatible_list(uuid),
   private.range_compatible_tokens(jsonb, integer, text),
   private.range_compatible_save(uuid, jsonb, text, uuid),

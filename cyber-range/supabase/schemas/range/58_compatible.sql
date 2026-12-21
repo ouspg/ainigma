@@ -1,9 +1,9 @@
 -- Evaluation plans retain the owner and profile. Never point either an active
--- or a retired profile at another URL, even through a replacement API login.
+-- or a retired profile at another URL.
 create table private.range_compatible_endpoints (
   user_id uuid not null,
   profile text collate "C" not null,
-  database_login_role name not null references private.range_provider_owners,
+  database_login_role name references private.range_provider_owners,
   base_url text collate "C" not null,
   revision uuid,
   name text,
@@ -16,11 +16,33 @@ create table private.range_compatible_endpoints (
   check (num_nonnulls(revision, name, models, efforts) in (0, 4))
 );
 
+create function private.range_compatible_check_binding(p_entry private.range_compatible_endpoints)
+returns void language plpgsql stable set search_path = ''
+as $function$
+declare
+  v_id uuid;
+begin
+  if p_entry.profile is null then return; end if;
+  v_id := private.range_provider_id(p_entry.user_id, 'compatible-' || p_entry.profile);
+  if v_id is null then
+    raise no_data_found using message = 'range_provider_secret_missing';
+  end if;
+  if p_entry.database_login_role is not null and not exists (
+    select from private.range_provider_secrets
+    where vault_secret_id = v_id and database_login_role = p_entry.database_login_role
+  ) then
+    raise insufficient_privilege using message = 'range_provider_owner_ambiguous';
+  end if;
+end
+$function$;
+
 create function private.range_compatible_list(p_owner uuid)
 returns jsonb language plpgsql stable security definer set search_path = ''
 as $function$
 begin
   perform private.range_require_provider_owner(p_owner);
+  perform private.range_compatible_check_binding(e)
+  from private.range_compatible_endpoints e where user_id = p_owner and revision is not null;
   return (
     select coalesce(jsonb_agg(jsonb_build_object(
       'profile', profile, 'name', name, 'base_url', base_url, 'revision', revision,
@@ -31,7 +53,7 @@ begin
       'model_defaults', nullif(model_defaults, '{}'::jsonb)
     )) order by profile), '[]'::jsonb)
     from private.range_compatible_endpoints
-    where user_id = p_owner and database_login_role = session_user and revision is not null
+    where user_id = p_owner and revision is not null
   );
 end
 $function$;
@@ -126,14 +148,14 @@ begin
     ) then raise invalid_parameter_value using message = 'invalid_range_endpoint_credential'; end if;
   end if;
 
-  -- Serialize the quota and initial profile binding across all of this owner's
-  -- logins. The Vault writer also serializes first use of a database login.
+  -- Serialize the quota and initial profile binding for this operator.
   perform pg_advisory_xact_lock(hashtextextended('range-compatible:' || p_owner, 0));
-  v_previous := private.range_provider_read(p_owner, 'compatible-' || v_profile);
   select * into v_entry from private.range_compatible_endpoints
   where user_id = p_owner and profile = v_profile;
+  perform private.range_compatible_check_binding(v_entry);
+  v_previous := private.range_provider_read(p_owner, 'compatible-' || v_profile);
   if v_entry.revision is distinct from p_expected_revision
-    or v_entry.database_login_role <> session_user or v_entry.base_url <> v_base
+    or v_entry.base_url <> v_base
     or (v_entry.revision is null and p_secret is null)
     or (p_secret is null and v_entry.header_names <> v_header_names)
   then return false; end if;
@@ -147,29 +169,20 @@ begin
   if v_entry.profile is not null and v_previous is null then
     raise no_data_found using message = 'range_provider_secret_missing';
   end if;
-  -- Legacy Vault entries predate the metadata table. Reserve the profile
-  -- across logins without reading any other login's credential. Only the
-  -- original login may adopt it, and only at its original destination.
-  if v_entry.profile is null then
-    if exists (
-      select from private.range_provider_owners b
-      join private.range_provider_secrets s using (database_login_role)
-      where b.user_id = p_owner and b.database_login_role <> session_user
-        and s.provider = 'compatible-' || v_profile
-    ) then return false; end if;
-    if v_previous is not null then
-      if not pg_input_is_valid(v_previous, 'jsonb') then return false; end if;
-      if (v_previous::jsonb->>'base_url') collate "C" is distinct from v_base then return false; end if;
-    end if;
+  -- Older Vault entries predate endpoint metadata. Adopt one only at its
+  -- original destination and reuse its Vault reference.
+  if v_entry.profile is null and v_previous is not null then
+    if not pg_input_is_valid(v_previous, 'jsonb') then return false; end if;
+    if (v_previous::jsonb->>'base_url') collate "C" is distinct from v_base then return false; end if;
   end if;
   if p_secret is not null and not private.range_provider_store(
     p_owner, 'compatible-' || v_profile, p_secret, v_previous
   ) then return false; end if;
 
   insert into private.range_compatible_endpoints
-    (user_id, profile, database_login_role, base_url, revision, name, models, efforts,
+    (user_id, profile, base_url, revision, name, models, efforts,
       connection, header_names, model_defaults)
-  values (p_owner, v_profile, session_user, v_base, gen_random_uuid(), p_body->>'name', p_body->'models', v_efforts,
+  values (p_owner, v_profile, v_base, gen_random_uuid(), p_body->>'name', p_body->'models', v_efforts,
     v_connection, v_header_names, v_model_defaults)
   on conflict (user_id, profile) do update set
     revision = excluded.revision, name = excluded.name, models = excluded.models, efforts = excluded.efforts,
@@ -182,14 +195,16 @@ create function private.range_compatible_remove(p_owner uuid, p_profile text, p_
 returns boolean language plpgsql security definer set search_path = ''
 as $function$
 declare
+  v_entry private.range_compatible_endpoints;
   v_previous text;
 begin
   perform pg_advisory_xact_lock(hashtextextended('range-compatible:' || p_owner, 0));
+  perform private.range_require_provider_owner(p_owner);
+  select * into v_entry from private.range_compatible_endpoints
+  where user_id = p_owner and profile = p_profile and revision = p_expected_revision;
+  if not found then return false; end if;
+  perform private.range_compatible_check_binding(v_entry);
   v_previous := private.range_provider_read(p_owner, 'compatible-' || p_profile);
-  if not exists (
-    select from private.range_compatible_endpoints where user_id = p_owner
-      and database_login_role = session_user and profile = p_profile and revision = p_expected_revision
-  ) then return false; end if;
   if v_previous is null then raise no_data_found using message = 'range_provider_secret_missing'; end if;
 
   -- Keep the Vault reference but erase the old credential. This marker cannot

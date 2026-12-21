@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { fixturePlan } from "./fixture-plan.ts";
+import { fixtureOperator, fixturePlan } from "./fixture-plan.ts";
 import { policy } from "./fixture-policy.ts";
 import { createHost } from "./host.ts";
 import { chatgpt } from "./plan.ts";
@@ -33,7 +33,7 @@ afterEach(async () => {
 
 describe("private plan pipe", () => {
   it("uses a fresh process for each prompt and preserves exact text and unknown measurements", async () => {
-    const provider = chatgpt(model);
+    const provider = chatgpt(model, fixtureOperator.access_token);
     expect(provider.id).toBe("chatgpt:" + model);
     const long = "é".repeat(32 * 1024 - 1) + "\n ";
     const inputs = [prompt, "é".repeat(16 * 1024)];
@@ -46,6 +46,7 @@ describe("private plan pipe", () => {
     expect(turns.map((turn) => turn.request)).toEqual(
       inputs.map((prompt) => ({ action: "complete", model, prompt })),
     );
+    expect(turns.map((turn) => turn.authorization)).toEqual([fixtureOperator, fixtureOperator]);
     expect(turns[0]!.pid).not.toBe(turns[1]!.pid);
   });
 
@@ -53,7 +54,7 @@ describe("private plan pipe", () => {
     vi.stubEnv("RANGE_CHATGPT_MODEL", "other-model");
     vi.stubEnv("RANGE_CHATGPT_EFFORT", "high");
     const selection = { model, effort: "low" };
-    const provider = selectProvider("chatgpt", "ainigma-acp-v2", selection);
+    const provider = selectProvider("chatgpt", "ainigma-acp-v2", selection, fixtureOperator);
     selection.effort = "high";
     expect(provider).toMatchObject({ id: "chatgpt:" + model, effort: "low" });
     const measured = {
@@ -89,8 +90,10 @@ describe("private plan pipe", () => {
     vi.stubEnv("CARGO_TARGET_DIR", dir);
     vi.stubEnv("RANGE_CHATGPT_MODEL", model);
     vi.stubEnv("RANGE_CHATGPT_EFFORT", "low");
-    expect(selectProvider("chatgpt", "codex")).toMatchObject({ effort: "low" });
-    const provider = selectProvider("chatgpt", "ainigma-acp-v2", { model });
+    expect(selectProvider("chatgpt", "codex", undefined, fixtureOperator)).toMatchObject({
+      effort: "low",
+    });
+    const provider = selectProvider("chatgpt", "ainigma-acp-v2", { model }, fixtureOperator);
     expect(provider).not.toHaveProperty("effort");
     await expect(provider.infer(prompt, active())).resolves.toStrictEqual(complete);
     expect((await plan.calls())[0]!.request).not.toHaveProperty("effort");
@@ -102,7 +105,7 @@ describe("private plan pipe", () => {
     ["unavailable", "PLAN_UNAVAILABLE"],
   ])("returns only a stable public error for %s and never retries", async (error, code) => {
     await plan.reply({ error });
-    const result = chatgpt(model).infer(prompt, active());
+    const result = chatgpt(model, fixtureOperator.access_token).infer(prompt, active());
     await expect(result).rejects.toMatchObject({
       code,
       message: expect.not.stringContaining(diagnostic),
@@ -114,7 +117,9 @@ describe("private plan pipe", () => {
   it("rejects malformed settings and selection before starting the command", async () => {
     await plan.reply(complete);
     for (const invalid of ["", "chatgpt:other", "x".repeat(65), "model\n"])
-      expect(() => chatgpt(invalid)).toThrow(/^Invalid ChatGPT model$/);
+      expect(() => chatgpt(invalid, fixtureOperator.access_token)).toThrow(
+        /^Invalid ChatGPT model$/,
+      );
     for (const invalid of [
       null,
       {},
@@ -123,28 +128,32 @@ describe("private plan pipe", () => {
       { model, effort: "high\n" },
     ]) {
       // @ts-expect-error The public boundary also receives untyped JavaScript inputs.
-      expect(() => selectProvider("chatgpt", "ainigma-acp-v2", invalid)).toThrow(
+      expect(() => selectProvider("chatgpt", "ainigma-acp-v2", invalid, fixtureOperator)).toThrow(
         /^Invalid ChatGPT model$/,
       );
       // @ts-expect-error Both harnesses validate the same model selection.
-      expect(() => selectProvider("chatgpt", "codex", invalid)).toThrow(/^Invalid Codex model$/);
+      expect(() => selectProvider("chatgpt", "codex", invalid, fixtureOperator)).toThrow(
+        /^Invalid Codex model$/,
+      );
     }
     for (const [key, value] of [
       ["RANGE_API_BIN", "./ainigma-range-api"],
       ["RANGE_DATABASE_URL", undefined],
-      ["RANGE_CATALOG_OWNER", diagnostic],
     ] as const) {
       const previous = process.env[key];
       vi.stubEnv(key, value);
-      await expect(chatgpt(model).infer(prompt, active())).rejects.toThrow(failed);
+      await expect(
+        chatgpt(model, fixtureOperator.access_token).infer(prompt, active()),
+      ).rejects.toThrow(failed);
       vi.stubEnv(key, previous);
     }
+    await expect(chatgpt(model, "").infer(prompt, active())).rejects.toThrow(failed);
     expect(await readdir(dir)).toEqual(["ainigma-range-api"]);
   });
 
   it("keeps a failed turn distinct from an unavailable plan", async () => {
     await plan.reply({ error: "inference_failed" });
-    const result = chatgpt(model).infer(prompt, active());
+    const result = chatgpt(model, fixtureOperator.access_token).infer(prompt, active());
     await expect(result).rejects.toThrow(failed);
     await expect(result).rejects.not.toHaveProperty("code");
     expect(await plan.calls()).toHaveLength(1);
@@ -153,12 +162,16 @@ describe("private plan pipe", () => {
   it("rejects invalid prompts, oversized requests and prior cancellation without launching", async () => {
     await plan.reply(complete);
     for (const input of [" \n", "é".repeat(16 * 1024) + "!"])
-      await expect(chatgpt(model).infer(input, active())).rejects.toThrow(failed);
+      await expect(
+        chatgpt(model, fixtureOperator.access_token).infer(input, active()),
+      ).rejects.toThrow(failed);
     const oversized = decision.describe("é".repeat(128 * 1024));
-    await expect(chatgpt(model, oversized).infer(prompt, active())).rejects.toThrow(failed);
-    await expect(chatgpt(model).infer(prompt, AbortSignal.abort(diagnostic))).rejects.toThrow(
-      /^ChatGPT cancelled or timed out$/,
-    );
+    await expect(
+      chatgpt(model, fixtureOperator.access_token, oversized).infer(prompt, active()),
+    ).rejects.toThrow(failed);
+    await expect(
+      chatgpt(model, fixtureOperator.access_token).infer(prompt, AbortSignal.abort(diagnostic)),
+    ).rejects.toThrow(/^ChatGPT cancelled or timed out$/);
     expect(await readdir(dir)).toEqual(["ainigma-range-api"]);
   });
 
@@ -169,11 +182,15 @@ describe("private plan pipe", () => {
       complete.text.padStart(4097),
     ]) {
       await plan.reply({ text, usage });
-      await expect(chatgpt(model, decision).infer(prompt, active())).rejects.toThrow(failed);
+      await expect(
+        chatgpt(model, fixtureOperator.access_token, decision).infer(prompt, active()),
+      ).rejects.toThrow(failed);
     }
     await plan.reply({ text: "{}", usage });
     const expanded = z.strictObject({ note: z.string().default("x".repeat(4097)) });
-    await expect(chatgpt(model, expanded).infer(prompt, active())).rejects.toThrow(failed);
+    await expect(
+      chatgpt(model, fixtureOperator.access_token, expanded).infer(prompt, active()),
+    ).rejects.toThrow(failed);
   });
 
   it("rejects unexpected grants, diagnostics, missing tool counts and impossible accounting", async () => {
@@ -190,7 +207,7 @@ describe("private plan pipe", () => {
       { text: "ok", usage: { ...usage, unknown: diagnostic } },
     ]) {
       await plan.reply(value);
-      const result = chatgpt(model).infer(prompt, active());
+      const result = chatgpt(model, fixtureOperator.access_token).infer(prompt, active());
       await expect(result).rejects.toThrow(failed);
       await expect(result).rejects.not.toHaveProperty("cause");
     }
@@ -203,7 +220,7 @@ describe("private plan pipe", () => {
     'process.stdout.write(JSON.stringify({ text: "ok", usage: {tool_calls: 0} })); process.exitCode = 1',
   ])("discards malformed output and command errors", async (body) => {
     await plan.script(body);
-    const result = chatgpt(model).infer(prompt, active());
+    const result = chatgpt(model, fixtureOperator.access_token).infer(prompt, active());
     await expect(result).rejects.toThrow(failed);
     await expect(result).rejects.not.toHaveProperty("cause");
     expect(await plan.calls()).toHaveLength(1);
@@ -218,9 +235,9 @@ describe("private plan pipe", () => {
       setInterval(() => {}, 1_000);
     `);
     const controller = new AbortController();
-    const result = expect(chatgpt(model).infer(prompt, controller.signal)).rejects.toThrow(
-      /^ChatGPT cancelled or timed out$/,
-    );
+    const result = expect(
+      chatgpt(model, fixtureOperator.access_token).infer(prompt, controller.signal),
+    ).rejects.toThrow(/^ChatGPT cancelled or timed out$/);
     try {
       await vi.waitFor(async () => expect(await plan.calls()).toHaveLength(1), { timeout: 3_000 });
     } finally {
@@ -235,9 +252,9 @@ describe("private plan pipe", () => {
   it("forces a stuck process to exit after the cancellation grace period", async () => {
     await plan.script('process.on("SIGTERM", () => {}); setInterval(() => {}, 1_000)');
     const controller = new AbortController();
-    const result = expect(chatgpt(model).infer(prompt, controller.signal)).rejects.toThrow(
-      /^ChatGPT cancelled or timed out$/,
-    );
+    const result = expect(
+      chatgpt(model, fixtureOperator.access_token).infer(prompt, controller.signal),
+    ).rejects.toThrow(/^ChatGPT cancelled or timed out$/);
     await vi.waitFor(async () => expect(await plan.calls()).toHaveLength(1), { timeout: 3_000 });
     const pid = (await plan.calls())[0]!.pid;
     vi.useFakeTimers({ toFake: ["setTimeout"] });
@@ -276,7 +293,7 @@ describe("private plan pipe", () => {
       usage: { input_tokens: 12, output_tokens: 3, tool_calls: 1 },
     };
     await plan.reply(reply);
-    const provider = chatgpt(model);
+    const provider = chatgpt(model, fixtureOperator.access_token);
     expect(provider).toHaveProperty("chat");
     await expect(provider.chat!(request, active())).resolves.toStrictEqual(reply);
     expect((await plan.calls()).map((turn) => turn.request)).toEqual([
@@ -309,7 +326,7 @@ describe("private plan pipe", () => {
     ]) {
       await expect(
         // @ts-expect-error The provider boundary also receives untyped JavaScript inputs.
-        chatgpt(model).chat!(invalid, active()),
+        chatgpt(model, fixtureOperator.access_token).chat!(invalid, active()),
       ).rejects.toThrow(failed);
     }
     expect(await readdir(dir)).toEqual(["ainigma-range-api"]);
@@ -323,7 +340,9 @@ describe("private plan pipe", () => {
       { text: "", tool_calls: [{ ...call, arguments: "bad" }], usage: { tool_calls: 1 } },
     ]) {
       await plan.reply(invalid);
-      await expect(chatgpt(model).chat!(request, active())).rejects.toThrow(failed);
+      await expect(
+        chatgpt(model, fixtureOperator.access_token).chat!(request, active()),
+      ).rejects.toThrow(failed);
     }
   });
 });

@@ -34,6 +34,19 @@ import "../styles/evaluations.css";
             <option value="cancelled">Cancelled</option>
           </select>
         </div>
+        <div class="evaluation-field">
+          <label for="evaluation-history-scope">History scope</label>
+          <select id="evaluation-history-scope">
+            <option value="all">All</option>
+            <option value="mine">Mine</option>
+          </select>
+        </div>
+        <div class="evaluation-field">
+          <label for="evaluation-history-operator">Operator</label>
+          <select id="evaluation-history-operator">
+            <option value="">All operators</option>
+          </select>
+        </div>
       </div>
       <p class="feedback" role="status" id="evaluation-history-message"></p>
       <p class="feedback" role="status" id="evaluation-history-notice-message"></p>
@@ -65,7 +78,7 @@ import "../styles/evaluations.css";
         <div class="evaluation-block-header">
           <h2 id="evaluation-record-heading" tabindex="-1">Overview</h2>
           <div class="button-row">
-            <button class="button secondary compact" id="evaluation-rerun" type="button">Review and rerun</button>
+            <button class="button secondary compact" id="evaluation-rerun" type="button" hidden>Review and rerun</button>
             <button class="button danger compact" id="evaluation-cancel-button" type="button" hidden>Cancel evaluation</button>
             <button class="button danger compact" id="evaluation-delete-button" type="button" hidden>Delete evaluation</button>
           </div>
@@ -101,6 +114,7 @@ import "../styles/evaluations.css";
         </div>
         <div id="evaluation-trial-summary" class="evaluation-trial-summary" hidden>
           <dl id="evaluation-trial-metrics"></dl>
+          <div id="evaluation-trial-cost"></div>
           <span class="hint" id="evaluation-trial-ingress"></span>
           <a id="evaluation-trial-run" href="#run" class="text-link">Open run detail</a>
         </div>
@@ -123,7 +137,7 @@ import "../styles/evaluations.css";
   <dialog class="operator-dialog" id="evaluation-delete-dialog" aria-labelledby="evaluation-delete-heading" aria-describedby="evaluation-delete-warning">
     <form id="evaluation-delete" method="dialog">
       <h2 id="evaluation-delete-heading">Delete this evaluation?</h2>
-      <p id="evaluation-delete-warning">This permanently removes the evaluation, its runs and all recorded telemetry.</p>
+      <p id="evaluation-delete-warning">The evaluation and its runs will be removed from shared results.</p>
       <div class="button-row">
         <button class="button secondary" value="dismiss" autofocus>Keep evaluation</button>
         <button class="button danger" value="confirm">Delete evaluation</button>

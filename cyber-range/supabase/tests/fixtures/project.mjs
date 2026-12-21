@@ -8,10 +8,13 @@ import { seedRangeOperator } from "./range-auth.mjs";
 const main = import.meta.url === pathToFileURL(process.argv[1]).href;
 const local = main && process.argv[2] === "--local";
 const dir = local ? "cyber-range" : process.env.AINIGMA_DEV_SUPABASE_DIR;
-const localCredentials = fileURLToPath(new URL("../../../../.ainigma/range-operator.json", import.meta.url));
+const localCredentials = fileURLToPath(
+  new URL("../../../../.ainigma/range-operator.json", import.meta.url),
+);
 export const project = basename(dir);
+const preview = /^range-preview-[0-9a-f]{16}$/.test(project);
 if (!local) {
-  assert.match(project, /^range-test-[0-9a-f]{16}$/);
+  assert.match(project, /^range-(?:test|preview)-[0-9a-f]{16}$/);
   assert.equal(dir, "/tmp/" + project);
   const info = lstatSync(dir);
   assert.ok(info.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077));
@@ -22,13 +25,21 @@ const status = JSON.parse(
     timeout: 15_000,
   }),
 );
-assert.equal(status.API_URL, local ? "http://127.0.0.1:55321" : "http://127.0.0.1:58321");
+const portPrefix = local ? "5532" : preview ? "5932" : "5832";
+assert.equal(status.API_URL, "http://127.0.0.1:" + portPrefix + "1");
 const url = new URL(status.DB_URL);
-assert.equal(url.host, local ? "127.0.0.1:55322" : "127.0.0.1:58322");
+assert.equal(url.host, "127.0.0.1:" + portPrefix + "2");
 assert.equal(url.username, "postgres");
 assert.equal(url.pathname, "/postgres");
 
-export function sql(input, variables = {}) {
+export function sql(
+  input,
+  variables = {},
+  login = {
+    user: url.username,
+    password: decodeURIComponent(url.password),
+  },
+) {
   const args = [
     "-XqAt",
     "-v",
@@ -38,7 +49,7 @@ export function sql(input, variables = {}) {
     "-p",
     url.port,
     "-U",
-    url.username,
+    login.user,
     "-d",
     "postgres",
   ];
@@ -50,7 +61,7 @@ export function sql(input, variables = {}) {
     env: {
       PATH: process.env.PATH,
       PGCONNECT_TIMEOUT: "5",
-      PGPASSWORD: decodeURIComponent(url.password),
+      PGPASSWORD: login.password,
     },
     input: "set statement_timeout = '10s'; set lock_timeout = '3s';\n" + input,
     encoding: "utf8",
@@ -86,5 +97,12 @@ if (main) {
     console.log("Authenticator setup key", operator.secret);
   } else {
     writeFileSync(dir + "/operator.json", JSON.stringify(operator), { mode: 0o600, flag: "wx" });
+    if (preview || ["e2e", "vault", "packaged"].includes(process.argv[2])) {
+      const peer = await seedRangeOperator({ status, sql }, "local-range", {
+        account: { email: "peer@local.ainigma" },
+        displayName: "Peer Operator",
+      });
+      writeFileSync(dir + "/peer.json", JSON.stringify(peer), { mode: 0o600, flag: "wx" });
+    }
   }
 }

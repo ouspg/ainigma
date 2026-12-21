@@ -1249,6 +1249,17 @@ pub struct StageProgress {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    /// A private agent's ID groups benchmarks within this release only.
+    pub agent_private: Option<bool>,
+    pub operator_id: Option<Uuid>,
+    pub operator_name: Option<String>,
+    pub pricing: Option<RecordedPricing>,
+    #[serde(
+        default,
+        deserialize_with = "present_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    configuration: Option<StandingConfiguration>,
     pub run_id: Uuid,
     pub task_id: Uuid,
     pub release_id: Uuid,
@@ -1288,7 +1299,7 @@ pub struct Run {
     pub requested_at: Option<OffsetDateTime>,
     pub target_state: TargetState,
     pub instance_id: Option<Uuid>,
-    /// Only a live, ready instance in a single-run response has a gateway endpoint.
+    /// A live, ready target is exposed only to the owner or its assigned agent.
     #[serde(
         default,
         deserialize_with = "reject_derived",
@@ -1339,7 +1350,62 @@ pub struct Run {
     pub solved_at: Option<OffsetDateTime>,
 }
 
-/// The immutable trial settings visible to the evaluation's owner.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ModelRates {
+    model: String,
+    input: String,
+    output: String,
+    cache_read: String,
+    #[schema(required = true)]
+    cache_write: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RateSource {
+    provider: String,
+    url: String,
+    retrieved_at: String,
+    digest: String,
+    tariff: String,
+    models: Vec<ModelRates>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RateCard {
+    revision: String,
+    sources: Vec<RateSource>,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum PriceCoverage {
+    FinalDirect,
+    Incomplete,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedPricing {
+    card: RateCard,
+    provider: String,
+    model: String,
+    tariff: String,
+    coverage: PriceCoverage,
+    #[schema(required = true)]
+    input_tokens: Option<u64>,
+    #[schema(required = true)]
+    output_tokens: Option<u64>,
+    #[schema(required = true)]
+    cache_read_tokens: Option<u64>,
+    #[schema(required = true)]
+    cache_write_tokens: Option<u64>,
+    #[schema(required = true)]
+    reasoning_tokens: Option<u64>,
+}
+
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StandingConfiguration {
@@ -1348,29 +1414,17 @@ pub(crate) struct StandingConfiguration {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Standing {
-    #[serde(flatten)]
-    run: Run,
-    #[serde(
-        default,
-        deserialize_with = "present_object",
-        skip_serializing_if = "Option::is_none"
-    )]
-    configuration: Option<StandingConfiguration>,
-}
+#[serde(transparent)]
+pub struct Standing(Run);
 
 // Derive the report fields from Run so every metric has one definition.
-// Standings add trial labels to the run fields and never disclose a live URL.
+// Standings never disclose a live URL.
 impl PartialSchema for Standing {
     fn schema() -> RefOr<Schema> {
         let RefOr::T(Schema::Object(mut report)) = Run::schema() else {
             unreachable!("Run must be an object")
         };
         report.properties.remove("endpoint");
-        report
-            .properties
-            .insert("configuration".into(), StandingConfiguration::schema());
         RefOr::T(Schema::Object(report))
     }
 }

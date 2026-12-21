@@ -151,6 +151,7 @@ create function private.range_run(p_credential text, p_body jsonb)
 returns jsonb language plpgsql security definer set search_path = ''
 as $function$
 declare
+  v_operator private.range_operators;
   v_run_id uuid := (p_body->>'run_id')::uuid;
   v_release uuid;
   v_key private.range_keys;
@@ -159,11 +160,12 @@ begin
   if left(p_credential, 3) = 'ra_' then
     v_key := private.range_key(p_credential);
   else
-    v_release := private.range_run_release(private.range_operator(p_credential), p_body);
+    v_operator := private.range_operator(p_credential);
+    v_release := private.range_run_release(v_operator, p_body);
   end if;
   -- Read status and metrics in the same snapshot, including during closure.
-  select private.range_report(u) into v_result from private.range_runs u
-  where u.run_id = v_run_id and (u.release_id = v_release or
+  select case when v_release is null then private.range_report(u) else private.range_operator_report(u, v_operator.user_id) end into v_result from private.range_runs u
+  where u.run_id = v_run_id and u.deleted_at is null and (u.release_id = v_release or
     (u.agent_id = v_key.agent_id and private.range_key_can_access_run(u.run_id, v_key.key_id)));
   if not found then raise sqlstate 'PT404' using message = 'run_not_found'; end if;
   return v_result;
@@ -220,7 +222,7 @@ begin
       private.range_awarded_points(u.profile_id, coalesce(u.task_id, r.task_id)) as points,
       private.range_duration_ms(u.started_at, private.range_run_cutoff(u)) as elapsed_ms
     from private.range_runs u join private.range_releases r using (release_id)
-    where u.release_id = v_release
+    where u.release_id = v_release and u.deleted_at is null
   ), ordered as (
     select evaluation, bucket,
       rank() over (partition by bucket, assignment order by points desc, elapsed_ms asc) as place,
@@ -233,17 +235,9 @@ begin
     select *, position <= case when bucket = 'ranked' then 100 else 25 end as visible
     from ordered
   ), entries as (
-    -- Release standings are shared, but only the evaluation owner may see
-    -- its trial settings. Direct runs have no configuration.
     select bucket, position, visible, place,
-      private.range_report(evaluation) || case when e.evaluation_id is null then '{}'::jsonb
-        else jsonb_build_object('configuration', jsonb_build_object(
-          'model', e.configurations->t.configuration_index->'model',
-          'harness', e.configurations->t.configuration_index->'harness')) end as report
+      case when visible then private.range_operator_report(evaluation, v_operator.user_id) end as report
     from page
-    left join private.range_evaluation_trials t on visible and t.run_id = (evaluation).run_id
-    left join private.range_evaluations e on e.evaluation_id = t.evaluation_id
-      and e.release_id = v_release and e.user_id = v_operator.user_id
   )
   select jsonb_build_object(
     'runs', coalesce(jsonb_agg(report || jsonb_build_object('rank', place)

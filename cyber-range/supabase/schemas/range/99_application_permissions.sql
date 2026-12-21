@@ -2,7 +2,7 @@ grant usage on schema private to ainigma_range_api;
 grant select on private.range_verified_sessions, private.range_operators
   to ainigma_function_owner;
 grant insert on private.range_operators to ainigma_function_owner;
-grant execute on function private.register_range_operator(uuid, text) to ainigma_maintenance;
+grant execute on function private.register_range_operator(uuid, text), private.register_range_operator(uuid, text, text) to ainigma_maintenance;
 grant select, insert on private.range_manifests to ainigma_function_owner;
 grant select, insert, delete on private.range_historical_registrations to ainigma_function_owner;
 grant select on private.range_current_inventories, private.range_builder_git_sources to ainigma_function_owner;
@@ -80,6 +80,8 @@ grant execute on function
   private.range_run(text, jsonb),
   private.range_activity(text, jsonb),
   private.range_cancel(text, jsonb),
+  private.range_delete_run(text, jsonb),
+  private.range_evaluation_plan_owner(text, uuid, text, text),
   private.range_standings(text, jsonb),
   private.range_expire()
 to ainigma_range_api;

@@ -4,17 +4,15 @@ import json
 import os
 import re
 import runpy
-import stat
 import sys
 import warnings
 from contextlib import closing
 from getpass import GetPassWarning, getpass
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
+from unicodedata import category
 from uuid import UUID
 
-PENDING = Path("/etc/ainigma-range-owner.pending")
-SITE = Path("/etc/ainigma-range.env")
 # GoTrue returns a QR code as an inline SVG even when using the setup key.
 MAX_RESPONSE = 2 * 1024 * 1024
 FACTOR_NAME = "Ainigma Range"
@@ -104,25 +102,21 @@ def challenge_input(auth, user, token):
         print("\033[?1049l", end="", file=sys.stderr, flush=True)
 
 
-def provision(auth, email, password, catalog="range", owner=None):
+def provision(auth, email, password, track):
     credentials = {"email": email, "password": password}
     create = {
         **credentials,
         "email_confirm": True,
-        "app_metadata": {"ainigma_range_operator": catalog},
+        "app_metadata": {"ainigma_range_operator": track},
     }
-    if owner:
-        create["id"] = str(owner)
     try:
         expected = UUID(auth.post("/admin/users", create)["id"])
-        if owner and expected != owner:
-            sys.exit("Auth did not assign the reserved catalog owner")
     except AuthError as error:
         if error.status != 422 or error.code != "email_exists":
             raise
         # Recover an interrupted enrollment only after authenticating the
         # original account. Only an administrator can set app_metadata.
-        expected = owner
+        expected = None
 
     session = auth.post("/token?grant_type=password", credentials)
     token = session["access_token"]
@@ -133,7 +127,7 @@ def provision(auth, email, password, catalog="range", owner=None):
             (expected and user_id != expected)
             or user.get("email") != email
             or not user.get("email_confirmed_at")
-            or user.get("app_metadata", {}).get("ainigma_range_operator") != catalog
+            or user.get("app_metadata", {}).get("ainigma_range_operator") != track
         ):
             sys.exit("Refusing to provision an unrelated or unconfirmed account")
 
@@ -156,36 +150,12 @@ def provision(auth, email, password, catalog="range", owner=None):
         auth.post("/logout?scope=local", {}, token)
 
 
-def pending_owner():
-    site = SITE.lstat()
-    if site.st_uid != 0 or site.st_mode != (stat.S_IFREG | 0o600):
-        sys.exit("Expected a root-owned mode-0600 Range site file")
-    try:
-        marker = PENDING.lstat()
-    except FileNotFoundError:
-        return None
-    if marker.st_uid != 0 or marker.st_mode != (stat.S_IFREG | 0o600):
-        sys.exit("Expected a root-owned mode-0600 owner reservation")
-    raw = PENDING.read_text()
-    owner = UUID(raw.rstrip("\n"))
-    settings = [
-        s
-        for s in SITE.read_text().splitlines()
-        if re.match(r"\s*RANGE_CATALOG_OWNER\s*=", s)
-    ]
-    if (
-        owner.version != 4
-        or raw != f"{owner}\n"
-        or settings != [f"RANGE_CATALOG_OWNER={owner}"]
+def setup(auth, track, register):
+    display_name = input("Display name: ").strip()
+    if not 1 <= len(display_name) <= 100 or any(
+        category(character) == "Cc" for character in display_name
     ):
-        sys.exit("The reserved owner does not match the Range site configuration")
-    return owner
-
-
-def setup(auth, catalog, register):
-    owner = pending_owner()
-    if owner:
-        print("This operator will own the Range model catalog.")
+        sys.exit("Display name must contain 1–100 characters without control characters")
     email = input("Email: ").strip().lower()
     if len(email.encode()) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
         sys.exit("Invalid email address")
@@ -194,12 +164,8 @@ def setup(auth, catalog, register):
         sys.exit("Invalid password length")
     if password != getpass("Confirm password: "):
         sys.exit("Passwords do not match")
-    user_id = provision(auth, email, password, catalog, owner)
-    if pending_owner() != owner:
-        sys.exit("The catalog owner reservation changed during setup")
-    register(user_id)
-    if owner:
-        PENDING.unlink()
+    user_id = provision(auth, email, password, track)
+    register(user_id, display_name)
     print(f"Registered Range operator {user_id}. Sign in with a fresh code.")
 
 
@@ -219,32 +185,22 @@ def main():
         setting(lines, "SUPABASE_PUBLISHABLE_KEY", credentials["PUBLISHABLE"]),
         setting(lines, "SUPABASE_SECRET_KEY", r"sb_secret_[A-Za-z0-9_-]+"),
     )
-    catalog = os.environ["RANGE_CATALOG"]
+    track = os.environ["RANGE_OPERATOR_TRACK"]
     database = credentials["Database"](
         "127.0.0.1", int(os.environ["RANGE_DATABASE_PORT"]), {"sslmode": "disable"}
     )
 
-    def register(user_id):
+    def register(user_id, display_name):
         with credentials["admin_connection"](database, lines) as db:
-            if db.execute(
-                """
-                select 1 from private.range_audit a
-                where a.action = 'provision_operator' and a.resource_id = %s
-                and not exists (
-                  select from private.range_operators where user_id = a.resource_id for share
-                )
-                """,
-                (user_id,),
-            ).fetchone():
-                sys.exit("Refusing to restore a removed operator")
             db.execute("set local role ainigma_maintenance")
             if db.execute(
-                "select private.register_range_operator(%s, %s)", (user_id, catalog)
+                "select private.register_range_operator(%s, %s, %s)",
+                (user_id, track, display_name),
             ).fetchone() != (user_id,):
                 sys.exit("Unexpected operator registration result")
 
     try:
-        setup(auth, catalog, register)
+        setup(auth, track, register)
     except credentials["psycopg"].Error:
         sys.exit(
             "Range registration failed. Check the database and operator entitlement."
@@ -259,6 +215,4 @@ if __name__ == "__main__":
     except (EOFError, KeyboardInterrupt, GetPassWarning):
         sys.exit("Operator setup cancelled")
     except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError):
-        sys.exit(
-            "Check the local Supabase services, site configuration and owner reservation"
-        )
+        sys.exit("Check the local Supabase services and Range configuration")

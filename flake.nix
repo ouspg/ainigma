@@ -61,7 +61,7 @@
           # Match npm-workspace.nix. Use Git-tracked flake inputs only.
           # NPM_FETCHER_VERSION=2 nix shell --inputs-from . nixpkgs#prefetch-npm-deps \
           #   -c prefetch-npm-deps package-lock.json
-          npmDepsHash = "sha256-Lxx0XNIA0TNhlDOon/pB0IKqYobHnm/HkxHHW0lwRyk=";
+          npmDepsHash = "sha256-Y3P/hWUfb3r7CiusOPXjKgRwz+GCpo3QsDUqu9gl4xc=";
         };
       };
       stablePackages = nixpkgs.lib.genAttrs developmentSystems (

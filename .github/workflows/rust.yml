@@ -12,8 +12,14 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    outputs:
+      nix-key: ${{ steps.archive.outputs.key }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -26,14 +32,19 @@ jobs:
       - uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select the Nix archive
+        id: archive
+        env:
+          NIX_KEY: nix-v2-${{ runner.arch }}-${{ hashFiles('flake.*', 'Cargo.*', 'crates/*/Cargo.toml', 'package-lock.json', '**/package.json', 'infra/nix/lib/rust-workspace.nix', 'infra/nix/packages/*.nix') }}
+        run: echo "key=$NIX_KEY" >> "$GITHUB_OUTPUT"
       - name: Restore Nix store and save successful branch builds
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           # Reuse the immutable archive across source-only changes.
-          primary-key: nix-v2-${{ runner.arch }}-${{ hashFiles('flake.*', 'Cargo.*', 'crates/*/Cargo.toml', 'package-lock.json', '**/package.json', 'infra/nix/lib/rust-workspace.nix', 'infra/nix/packages/*.nix') }}
+          primary-key: ${{ steps.archive.outputs.key }}
           restore-prefixes-first-match: nix-v2-${{ runner.arch }}-
           save: ${{ github.event_name == 'push' }}
-          gc-max-store-size: 7G
+          gc-max-store-size: 1G
       - name: Keep shared dependencies live through cache collection
         run: nix build --out-link "$RUNNER_TEMP/range-build-inputs" --print-build-logs .#range-build-inputs
       - name: Check release builds, database isolation and admission
@@ -127,3 +138,35 @@ jobs:
             gh api --silent --method PATCH "$repo/git/refs/heads/range-release" -f sha="$GITHUB_SHA" -F force=false
           fi
           check_head range-release "$GITHUB_SHA"
+
+  # Post-job upload must finish before an older fallback is removed.
+  retain-cache:
+    needs: build
+    if: github.event_name == 'push' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Keep the verified Nix cache for this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ needs.build.outputs.nix-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          caches=$(gh api "$repo/actions/caches?ref=$GITHUB_REF&key=nix-v&per_page=100" |
+            jq '[.actions_caches[] | select(.ref == env.GITHUB_REF and
+              (.key | test("^nix-v[0-9]+-X64-")) and .size_in_bytes > 0)]')
+          if ! jq -e 'any(.[]; .key == env.CACHE_KEY)' <<< "$caches" >/dev/null; then
+            echo "::warning::Replacement cache not visible, keeping previous archives"
+            exit 0
+          fi
+          # Never let a superseded push remove the next commit's cache.
+          [[ $(gh api "$repo/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) == "$GITHUB_SHA" ]] || exit 0
+          for id in $(jq -r '.[] | select(.key != env.CACHE_KEY) | .id' <<< "$caches"); do
+            gh api --method DELETE "$repo/actions/caches/$id" --silent
+          done

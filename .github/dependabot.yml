@@ -28,33 +28,3 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
-
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    target-branch: "range"
-    schedule:
-      interval: "weekly"
-    groups:
-      actions:
-        patterns: ["*"]
-
-  - package-ecosystem: "npm"
-    directory: "/"
-    target-branch: "range"
-    schedule:
-      interval: "weekly"
-    ignore:
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-major"]
-    groups:
-      npm:
-        patterns: ["*"]
-
-  - package-ecosystem: "cargo"
-    directory: "/"
-    target-branch: "range"
-    schedule:
-      interval: "weekly"
-    groups:
-      cargo:
-        patterns: ["*"]

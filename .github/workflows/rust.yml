@@ -12,8 +12,14 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    outputs:
+      nix-key: ${{ steps.archive.outputs.key }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -27,22 +33,27 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Select the Rust dependency cache
-        id: cache
-        run: echo "prefix=nix-v3-${{ runner.arch }}-${{ hashFiles('flake.lock', 'Cargo.*', 'crates/*/Cargo.toml', 'infra/nix/lib/rust-workspace.nix') }}-" >> "$GITHUB_OUTPUT"
+      - name: Select the Nix archive
+        id: archive
+        env:
+          PREFIX: nix-v3-${{ runner.arch }}-${{ hashFiles('flake.lock', 'Cargo.*', 'crates/*/Cargo.toml', 'infra/nix/lib/rust-workspace.nix') }}-
+          SOURCES: >-
+            ${{ hashFiles(
+              'crates/**/*.rs', 'crates/**/*.snap', 'crates/**/fixtures/**', '.sqlx/**',
+              'tracks/software-hardware-security/track.toml', 'cyber-range/client/src/*.json',
+              'rust-toolchain.toml', 'flake.nix', 'infra/nix/packages/*.nix', 'package-lock.json', '**/package.json') }}
+        run: |
+          echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
+          echo "key=$PREFIX$SOURCES" >> "$GITHUB_OUTPUT"
       - name: Restore Nix outputs and retain successful branch builds
         id: store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           # GitHub archives are immutable. Reuse the last matching dependencies
           # on a source edit, then save the newly tested binaries under a new key.
-          primary-key: >-
-            ${{ steps.cache.outputs.prefix }}${{ hashFiles(
-              'crates/**/*.rs', 'crates/**/*.snap', 'crates/**/fixtures/**', '.sqlx/**',
-              'tracks/software-hardware-security/track.toml', 'cyber-range/client/src/*.json',
-              'rust-toolchain.toml', 'flake.nix', 'infra/nix/packages/*.nix', 'package-lock.json', '**/package.json') }}
+          primary-key: ${{ steps.archive.outputs.key }}
           restore-prefixes-first-match: |
-            ${{ steps.cache.outputs.prefix }}
+            ${{ steps.archive.outputs.prefix }}
             nix-v3-${{ runner.arch }}-
           save: ${{ github.event_name == 'push' }}
           # Collect unrooted paths. Nix retains the out-links below even over this target.
@@ -125,3 +136,35 @@ jobs:
     steps:
       - name: Record the eligible Range commit
         run: echo "Eligible for Range deployment at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  # Post-job upload must finish before an older fallback is removed.
+  retain-cache:
+    needs: build
+    if: github.event_name == 'push' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Keep the verified Nix cache for this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ needs.build.outputs.nix-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          caches=$(gh api "$repo/actions/caches?ref=$GITHUB_REF&key=nix-v&per_page=100" |
+            jq '[.actions_caches[] | select(.ref == env.GITHUB_REF and
+              (.key | test("^nix-v[0-9]+-X64-")) and .size_in_bytes > 0)]')
+          if ! jq -e 'any(.[]; .key == env.CACHE_KEY)' <<< "$caches" >/dev/null; then
+            echo "::warning::Replacement cache not visible, keeping previous archives"
+            exit 0
+          fi
+          # Never let a superseded push remove the next commit's cache.
+          [[ $(gh api "$repo/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) == "$GITHUB_SHA" ]] || exit 0
+          for id in $(jq -r '.[] | select(.key != env.CACHE_KEY) | .id' <<< "$caches"); do
+            gh api --method DELETE "$repo/actions/caches/$id" --silent
+          done

@@ -43,6 +43,11 @@ let
       runner = units.ainigma-range-runner;
       api = units.ainigma-range-api;
       gateway = units.ainigma-range-gateway;
+      sandbox = units.ainigma-sandbox-worker;
+      builder = units.ainigma-artifact-builder;
+      builderWorkDirectory = builder.environment.WORKDIR;
+      sharedWritableDirectories = pkgs.lib.intersectLists sandbox.serviceConfig.ReadWritePaths
+        builder.serviceConfig.ReadWritePaths;
       platform = units.ainigma-range-deploy;
       challenges = units.ainigma-challenges-deploy;
       timers = c.systemd.timers;
@@ -67,11 +72,17 @@ let
       && builtins.elem "ainigma-range-credentials.service" units.${name}.requires
       && builtins.elem "ainigma-range-credentials.service" units.${name}.partOf
     ) consumers;
-    assert runner.serviceConfig.User != units.ainigma-sandbox-worker.serviceConfig.User;
+    assert runner.serviceConfig.User != sandbox.serviceConfig.User;
     assert runner.serviceConfig.Delegate && runner.serviceConfig.User == "ainigma-range-runner";
     assert runner.serviceConfig.DelegateSubgroup == "runner";
-    assert units.ainigma-sandbox-worker.serviceConfig.DelegateSubgroup == "worker";
-    assert units.ainigma-artifact-builder.serviceConfig.DelegateSubgroup == "builder";
+    assert sandbox.serviceConfig.DelegateSubgroup == "worker";
+    assert builder.serviceConfig.DelegateSubgroup == "builder";
+    # Podman writes the image ID in the sandbox worker's mount namespace.
+    assert
+      pkgs.lib.hasPrefix "/" builderWorkDirectory
+      && builtins.any (
+        directory: pkgs.lib.hasPrefix "${directory}/" builderWorkDirectory
+      ) sharedWritableDirectories;
     assert pkgs.lib.hasInfix "--service --podman --podman-image localhost/ainigma-range-harness:"
       runner.serviceConfig.ExecStart;
     assert pkgs.lib.hasInfix "--podman-proxy-image localhost/ainigma-range-proxy:"
@@ -104,12 +115,9 @@ let
     assert challenges.serviceConfig.LoadCredentialEncrypted == deployCredentials "challenges";
     assert challenges.environment.RANGE_PROBE_HOST == platform.environment.RANGE_PROBE_HOST;
     assert challenges.environment.RANGE_PROBE == platform.environment.RANGE_PROBE;
-    assert
-      challenges.environment.RANGE_CHALLENGE_ROOT
-      == units.ainigma-artifact-builder.environment.AINIGMA_CHALLENGE_ROOT;
+    assert challenges.environment.RANGE_CHALLENGE_ROOT == builder.environment.AINIGMA_CHALLENGE_ROOT;
     assert challenges.serviceConfig.Group == "ainigma-catalog";
-    assert builtins.elem challenges.serviceConfig.Group
-      units.ainigma-artifact-builder.serviceConfig.SupplementaryGroups;
+    assert builtins.elem challenges.serviceConfig.Group builder.serviceConfig.SupplementaryGroups;
     assert challenges.serviceConfig.Group != units.ainigma-ingress-worker.serviceConfig.Group;
     assert challenges.serviceConfig.UMask == "0027";
     assert challenges.serviceConfig.ProtectSystem == "strict";

@@ -17,7 +17,11 @@ let
   # must exist in the sandbox worker's namespace: the shared state directory
   # below, its runtime directory, the shared image store, or the read-only Nix
   # store.
-  podmanTmpDirectory = "/var/lib/ainigma-sandbox-worker/podman-tmp";
+  workerHome = sandbox.environment.HOME;
+  podmanTmpDirectory = "${workerHome}/podman-tmp";
+  # podman build writes --iidfile inside the per-lease output directory.
+  # The builder's own StateDirectory would be read-only to the pause process.
+  buildDirectory = "${workerHome}/artifact-builder";
   builderPath = lib.makeBinPath [
     pkgs.podman
     pkgs.crun
@@ -88,6 +92,7 @@ in
 
     systemd.tmpfiles.rules = [
       "d ${podmanTmpDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -"
+      "d ${buildDirectory} 0700 ainigma-sandbox-worker ainigma-challenge -"
     ];
 
     sops.secrets = lib.mkIf usesSops (
@@ -147,8 +152,8 @@ in
         # Podman's own temporary area. Its default /var/tmp is this unit's
         # private tmpfs, which podman cannot see.
         TMPDIR = podmanTmpDirectory;
-        WORKDIR = "/var/lib/ainigma-artifact-builder";
-        HOME = sandbox.environment.HOME;
+        WORKDIR = buildDirectory;
+        HOME = workerHome;
         XDG_RUNTIME_DIR = sandbox.environment.XDG_RUNTIME_DIR;
         CONTAINERS_CONF = sandbox.environment.CONTAINERS_CONF;
         PATH = lib.mkForce "/run/wrappers/bin:${builderPath}";
@@ -161,12 +166,9 @@ in
           if usesSops then config.sops.templates."ainigma-artifact-builder.env".path else cfg.environmentFile;
         User = "ainigma-sandbox-worker";
         Group = "ainigma-challenge";
-        StateDirectory = "ainigma-artifact-builder";
-        StateDirectoryMode = "0700";
         ReadWritePaths = [
-          "/var/lib/ainigma-artifact-builder"
-          "/var/lib/ainigma-sandbox-worker"
-          "/run/ainigma-sandbox-worker"
+          workerHome
+          sandbox.environment.XDG_RUNTIME_DIR
         ];
         Delegate = true;
         Restart = "on-failure";

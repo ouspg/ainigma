@@ -5,7 +5,11 @@
   nodejs,
 }: let
   lib = pkgs.lib;
-  craneLib = crane.mkLib pkgs;
+  # Select the linker before Crane builds dependencies so workers and Clippy
+  # reuse the same Cargo fingerprints in CI and on the NixOS builder.
+  craneLib = (crane.mkLib pkgs).overrideScope (_: _: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+    stdenvSelector = p: p.stdenvAdapters.useMoldLinker p.stdenv;
+  });
   packageInfo = member: (builtins.fromTOML (builtins.readFile (root + "/${member}/Cargo.toml"))).package;
 
   executionPolicy = root + "/cyber-range/client/src/execution-policy.json";
@@ -131,6 +135,7 @@
     (builtins.fromTOML (builtins.readFile (root + "/rust-toolchain.toml"))).toolchain.channel;
 in {
   inherit dependencies;
+  linker = (craneLib.stdenvSelector pkgs).cc;
 
   mkWorker = worker: extraArgs:
     let
@@ -160,6 +165,15 @@ in {
         version = (packageInfo "crates/${crate}").version;
       }
       // extraArgs
+      // {
+        # Inspect the installed ELF before the sandbox worker wraps its binary.
+        postInstall = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+          if ! readelf -p .comment "$out/bin/${worker}" | grep -F 'mold '; then
+            echo "Expected ${worker} to be linked with mold" >&2
+            exit 1
+          fi
+        '' + (extraArgs.postInstall or "");
+      }
     );
 
   checks = {

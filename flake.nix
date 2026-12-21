@@ -515,12 +515,30 @@
             rangeDependencyOutputs targetSystem // {
               inherit (unstablePackages.${targetSystem}) rustc;
               cargo-tool = unstablePackages.${targetSystem}.cargo;
-              linker = unstablePackages.${targetSystem}.stdenv.cc;
+              inherit (rustWorkspaces.${targetSystem}) linker;
               node = stablePackages.${targetSystem}.${pins.web.nodejs};
               npm = (webInputs targetSystem).npm;
               inherit (rangeWebPackages.${targetSystem}) npmDeps;
               inherit (stablePackages.${targetSystem}) esbuild;
             }
+          );
+          # Keep the existing controller's store name while rooting just the
+          # deployable Range outputs on builders that use the binary cache.
+          range-release-inputs = stablePackages.${targetSystem}.linkFarm "range-build-inputs" (
+            nixpkgs.lib.getAttrs [
+              "artifact-builder"
+              "ingress-worker"
+              "range-api"
+              "range-gateway"
+              "range-proxy"
+              "sandbox-worker"
+              "range-runner"
+              "range-web"
+              "range-harness-image"
+              "range-proxy-image"
+              "range-supabase"
+              "range-probe"
+            ] self.packages.${targetSystem}
           );
           web = webPackages.production.${targetSystem};
           web-staging = webPackages.staging.${targetSystem};

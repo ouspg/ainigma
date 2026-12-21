@@ -19,6 +19,8 @@ concurrency:
 jobs:
   build:
     outputs:
+      artifact-id: ${{ steps.stage.outputs.artifact-id }}
+      artifact-digest: ${{ steps.stage.outputs.artifact-digest }}
       nix-key: ${{ steps.archive.outputs.key }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -28,7 +30,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - &install-nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Select the Nix archive
@@ -38,7 +41,9 @@ jobs:
           SOURCES: >-
             ${{ hashFiles(
               'crates/**/*.rs', 'crates/**/*.snap', 'crates/**/fixtures/**', '.sqlx/**',
-              'tracks/software-hardware-security/track.toml', 'cyber-range/client/src/*.json',
+              'tracks/software-hardware-security/track.toml', 'cyber-range/client/src/**',
+              'apps/range-web/src/**', 'apps/range-web/astro.config.mjs', 'apps/range-web/tsconfig.json',
+              'packages/range-evaluation-runner/src/**', 'vite.config.ts', 'cyber-range/supabase/config.toml',
               'rust-toolchain.toml', 'flake.nix', 'infra/nix/packages/*.nix', 'package-lock.json', '**/package.json') }}
         run: |
           echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
@@ -59,29 +64,23 @@ jobs:
       - name: Prepare shared package dependencies
         run: nix build --out-link "$RUNNER_TEMP/ci-inputs" --print-build-logs .#range-ci-inputs
       - name: Verify the VPS dependency bundle before saving a new cache
-        if: steps.store.outputs.hit-primary-key != 'true'
+        if: vars.RANGE_CACHE_ENABLED != 'true' && steps.store.outputs.hit-primary-key != 'true'
         run: nix build --no-link --print-build-logs .#range-build-inputs
       - name: Test Range releases and deployment
         run: python3 -m unittest discover -s infra/nix/tests -p 'test_*.py'
       - name: Check Range hosts and credentials
-        run: nix build --no-link --print-build-logs .#range-probe .#checks.x86_64-linux.{range-hosts,range-credentials}
+        run: nix build --no-link --print-build-logs .#checks.x86_64-linux.{range-hosts,range-credentials}
       - name: Verify Rust toolchain pin
         run: nix build --no-link --print-build-logs .#checks.x86_64-linux.rust-toolchain
       - name: Format
         run: nix build --no-link --print-build-logs .#checks.x86_64-linux.fmt
       - name: Clippy
         run: nix build --out-link "$RUNNER_TEMP/clippy" --print-build-logs .#checks.x86_64-linux.clippy
-      - name: Build and test workers
-        # crane's buildPackage runs each worker's tests before installation.
-        # Keep successful outputs live through the cache action's garbage collection.
+      - name: Build and test the release and the teaching worker
+        # Crane runs package tests. Root the outputs through cache collection.
         run: |
-          nix build --max-jobs 2 --cores 2 --out-link "$RUNNER_TEMP/range-workers" --print-build-logs \
-            .#packages.x86_64-linux.artifact-builder \
-            .#packages.x86_64-linux.external-access-worker \
-            .#packages.x86_64-linux.ingress-worker \
-            .#packages.x86_64-linux.range-gateway \
-            .#packages.x86_64-linux.range-proxy \
-            .#packages.x86_64-linux.sandbox-worker
+          nix build --max-jobs 2 --cores 2 --out-link "$RUNNER_TEMP/range-release" --print-build-logs .#range-release-inputs
+          nix build --out-link "$RUNNER_TEMP/teaching-worker" --print-build-logs .#external-access-worker
       - &setup-vp
         uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
@@ -92,7 +91,7 @@ jobs:
       - name: Build and test the range services and verify the HTTP contract
         shell: bash
         run: |
-          package=$(nix build --out-link "$RUNNER_TEMP/range-api" --print-out-paths --print-build-logs .#packages.x86_64-linux.range-api)
+          package="$RUNNER_TEMP/range-release/range-api"
           "$package/bin/ainigma-range-api" openapi | vp fmt --stdin-filepath cyber-range/openapi.json > "$RUNNER_TEMP/openapi.json"
           diff -u cyber-range/openapi.json "$RUNNER_TEMP/openapi.json"
           vp run range:client
@@ -101,8 +100,22 @@ jobs:
           vp run range:check-runner
           vp run --filter @ainigma/range-operator check
           vp run --filter @ainigma/range-operator test
-          nix build --no-link --print-build-logs .#range-web .#range-supabase .#range-runner
-          nix build --out-link "$RUNNER_TEMP/images" --print-build-logs .#range-harness-image .#range-proxy-image
+      - name: Export the release closure
+        if: &publish-cache >-
+          vars.RANGE_CACHE_ENABLED == 'true' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/range' && github.ref_protected &&
+          !github.event.forced && github.event.after == github.sha
+        run: bash infra/nix/scripts/range-cache.sh
+      - name: Stage the tested binaries for the signing job
+        id: stage
+        if: *publish-cache
+        uses: &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: range-unsigned-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/range-cache/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
   range-db:
     name: range-db
@@ -119,19 +132,60 @@ jobs:
       - name: Check Range schema drift, database lint and pgTAP suites
         run: XDG_RUNTIME_DIR="$RUNNER_TEMP" vp exec bash infra/dev/test-supabase.sh range-db
 
-  # The VPS verifies these jobs for this exact push before fetching the commit.
-  # No release ref, repository write permission or deployment secret is needed.
-  promote:
+  # Only the new controller understands this approval. Legacy hosts must
+  # upgrade before consuming the new migration format and signed artifacts.
+  promote-signed:
     needs: [build, range-db]
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/range' &&
-      github.ref_protected && !github.event.forced && github.event.after == github.sha
+    if: *publish-cache
+    environment: range-cache
     runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions: {}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Record the eligible Range commit
-        run: echo "Eligible for Range deployment at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - *checkout
+      - *install-nix
+      - name: Check the archive from this build without running its code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          DIGEST: ${{ needs.build.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          DIGEST=${DIGEST#sha256:}
+          [[ $ARTIFACT_ID =~ ^[0-9]+$ && $DIGEST =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/archive.zip"
+          echo "$DIGEST  $RUNNER_TEMP/archive.zip" | sha256sum --check
+          mkdir "$RUNNER_TEMP/range-cache"
+          PYTHONPATH=infra/nix/scripts python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from range_cache import unpack
+          root = Path(os.environ["RUNNER_TEMP"])
+          unpack(root / "archive.zip", root / "range-cache")
+          PY
+      - name: Sign the verified binary cache
+        env:
+          RANGE_CACHE_SIGNING_KEY: ${{ secrets.RANGE_CACHE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp /dev/shm/range-key.XXXXXXXX)
+          trap 'rm -- "$key"' EXIT
+          printf '%s\n' "${RANGE_CACHE_SIGNING_KEY:?}" > "$key"
+          unset RANGE_CACHE_SIGNING_KEY
+          cache="file://$RUNNER_TEMP/range-cache"
+          nix store sign --store "$cache" --key-file "$key" --all
+          nix store verify --store "$cache" --all --sigs-needed 1 --option trusted-public-keys "$(cat infra/nix/range-cache.pub)"
+      - name: Publish the signed binary cache
+        uses: *upload
+        with:
+          name: range-cache-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/range-cache/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   # Post-job upload must finish before an older fallback is removed.
   retain-cache:

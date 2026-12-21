@@ -320,10 +320,11 @@ Protect `ouspg/ainigma:range` against force pushes and deletion. Anyone who
 can merge or push to this branch can deploy code as root. Restrict write
 access accordingly and require reviewed pull requests when collaborating.
 The [Rust workflow](../../.github/workflows/rust.yml) marks a successful
-protected, non-forced push with the read-only `promote` job. A pull request
-run or a push to `main` cannot deploy. No GitHub deployment secret is needed.
+protected, non-forced push with the isolated `promote-signed` job. A pull request
+run or a push to `main` cannot deploy. The signing job has no VPS credentials or repository write access.
 
-After verifying first boot, enable updates on the VPS.
+After verifying first boot and [setting up signed releases](#reuse-signed-ci-binaries),
+enable updates on the VPS.
 
 ```sh
 sudo install -m 0600 /dev/null /etc/ainigma-range-auto-deploy
@@ -334,9 +335,9 @@ sudo cat /var/lib/ainigma-deployment/deployment.json
 
 Every four minutes the [controller](modules/range-deployment.nix) checks
 the protected `range` tip. It requires the latest push attempt for the exact
-SHA to pass `build` and `promote`. Promotion also requires the parallel
-`range-db` job to pass on a disposable Supabase project. The public repository uses anonymous
-HTTPS. A custom platform repository requires its own read-only host credential
+SHA to pass `build` and `promote-signed`. Promotion also requires the parallel
+`range-db` job to pass on a disposable Supabase project. Source-only deployments from the public repository use anonymous
+HTTPS. A custom source-only repository requires a read-only host credential
 named `github` at `/etc/credstore.encrypted/ainigma-range-github`.
 
 The VPS waits for idle workers, builds with pinned dependencies, rechecks
@@ -344,29 +345,64 @@ approval and tests the generation before making it bootable. If health
 checks fail, it restores the prior generation. To disable platform updates, stop
 the timer, wait for the service to finish and remove only the opt-in file.
 
+#### Reuse signed CI binaries
+
+The Range host requires signed CI outputs. For initial setup generate a dedicated
+Nix signing key with `nix key generate-secret --key-name ainigma-range-1` on a
+trusted machine. Pipe it to a secret manager and derive its public half with
+`nix key convert-secret-to-public` on stdin. Protect the private key like root access.
+
+1. Restrict a GitHub environment named `range-cache` to the protected `range`
+   branch. Store the private key as its secret `RANGE_CACHE_SIGNING_KEY`.
+   Set the repository variable `RANGE_CACHE_ENABLED` to `true`.
+   Commit the public key to `infra/nix/range-cache.pub`. The signing job and
+   the Range host both verify signatures against this file.
+2. Verify a successful protected push produced `range-cache-<sha>-<attempt>`.
+   Install a platform token with Actions read and Contents read on the VPS
+   even for the public repository. Pipe it to
+   `sudo systemd-creds encrypt --with-key=host --name=github - /etc/credstore.encrypted/ainigma-range-release-download-github`.
+
+The controller verifies the exact run, archive digest and Nix signatures before
+draining work. Only this import trusts the key. The host still assembles the
+NixOS generation. Missing or invalid artifacts stop deployment. After seven
+days, rerun the entire workflow for a fresh artifact. Disabling publication stops promotion of new
+commits. A source-only host still requires a successful promotion.
+
 #### Automatic database migrations
 
-On the single VPS, generate changes with `./ainigma dev run range:supabase:schema:sync`
-and run `./ainigma dev test range-db`. Review the SQL against existing data and
-the **currently running** application. If the old generation can still run
-after the change, add the generated filename to
-[`automatic-migrations.json`](../../cyber-range/supabase/automatic-migrations.json)
-in the same commit. Only list new, compatible migrations. Keep backups current.
+**One-time upgrade for existing hosts.** Older controllers wait for the former promotion job
+and ignore `promote-signed`. This prevents a redundant source build and a
+switch using an incompatible migration policy. Pause both deployment timers and wait for active jobs.
+Follow the [storage preflight](range-storage.md) before switching a host that
+still mounts the worker home. Compare installed migration history with the
+reviewed release. If the old controller cannot apply pending changes, drain work,
+back up and [apply the database changes manually](#first-boot) before the
+[first switch](#switch-an-existing-nixos-vps). Verify service health and the
+installed database revision before resuming timers. Subsequent releases use the
+new controller and the signed cache.
 
-After draining work the updater verifies the exact push's `range-db` result,
-the installed migration hashes and the live version and name history. It runs
-the pinned Supabase CLI on the candidate's new migrations, checks the resulting
-history and reapplies Vault policy before switching. The password file lives
-only in the updater's private runtime directory. No database credential goes to CI.
+Generate changes with `./ainigma dev run range:supabase:schema:sync` and run
+`./ainigma dev test range-db`. A migration committed to protected `range`
+is approved for execution once the release passes CI. Review every migration
+for compatibility with existing data and the **currently running** application,
+including after a rollback. Stage incompatible changes across releases. Keep
+backups current.
 
-Remote databases, changed history, unlisted additions and changes to roles,
-Vault policy or the database package require manual review. A failed migration
-keeps admission closed until recovery verifies either complete history and
-reapplies Vault policy. Partial history requires operator repair. Never remove
-the maintenance marker to bypass recovery. A `database-review` result also
-follows an application rollback after migration. Check the actual migration
-history before completing the upgrade and switching manually. NixOS leaves
-committed SQL in place.
+On the single host the updater drains work and rechecks the exact push's
+`build`, `range-db` and `promote-signed` jobs. It requires the installed migration
+filenames and checksums to be an unchanged prefix of the release, unique
+timestamps in increasing order and matching live versions and names.
+The pinned Supabase CLI applies all newer files before activation. The updater
+checks the resulting history and reconciles Vault access. The password file
+lives only in the updater's private runtime directory.
+
+Remote databases, changed history, or changes to roles, Vault policy or the
+database package require manual review. After an interrupted migration,
+admission stays closed until recovery verifies either the full old or full
+new history and reapplies Vault policy. Partial history requires operator
+repair. Never remove the maintenance marker to bypass recovery. Application
+rollback leaves committed SQL in place and records `database-review`.
+Check the actual history before completing the upgrade manually.
 
 ## Update a teaching host
 

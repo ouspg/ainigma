@@ -9,12 +9,14 @@ import subprocess
 import time
 from pathlib import Path
 
+import range_cache
 import range_migrate
 from range_release import (
     PLATFORM_JOBS,
     STATE,
     STORE,
     approved,
+    cache_enabled,
     evaluate,
     fetch,
     release,
@@ -212,7 +214,7 @@ def recover():
     if phase == "draining":
         run("systemctl", "stop", BUILD, timeout=120)
     elif phase == "migrating":
-        upgrade = range_migrate.reviewed_upgrade(previous, plan["system"])
+        upgrade = range_migrate.append_only_upgrade(previous, plan["system"])
         if current() != previous or upgrade is None:
             raise RuntimeError("Cannot reconcile database with the active generation")
         range_migrate.apply(upgrade, begin=None)
@@ -259,7 +261,7 @@ def activate(plan):
     previous, system = plan["previous"], plan["system"]
     upgrade = None
     if database_version(system) != plan["database"]:
-        upgrade = range_migrate.reviewed_upgrade(previous, system)
+        upgrade = range_migrate.append_only_upgrade(previous, system)
         if upgrade is None:
             return record(plan, "database-review")
 
@@ -340,6 +342,9 @@ def main():
     ).resolve() == Path(plan["inputs"]):
         record(plan, "deployed")
         return
+
+    if cache_enabled():
+        range_cache.restore(sha, plan["inputs"], os.environ["RANGE_CACHE_PUBLIC_KEY"])
 
     mark(plan, phase="draining")
     try:

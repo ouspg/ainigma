@@ -15,8 +15,14 @@ let
   deploy = "ainigma-range-deploy";
   challenges = "ainigma-challenges-deploy";
   catalogReaders = "ainigma-catalog";
+  cacheEnabled = cfg.cachePublicKey != null;
   github =
-    if cfg.repository == "ouspg/ainigma" then null else "/etc/credstore.encrypted/ainigma-range-github";
+    if cacheEnabled then
+      "/etc/credstore.encrypted/ainigma-range-release-download-github"
+    else if cfg.repository != "ouspg/ainigma" then
+      "/etc/credstore.encrypted/ainigma-range-github"
+    else
+      null;
   challengeCredential = "/etc/credstore.encrypted/ainigma-challenges-github";
   repositoryType = lib.types.strMatching "[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+";
   migrations = ../../../cyber-range/supabase/migrations;
@@ -39,6 +45,7 @@ let
   digest = value: builtins.hashString "sha256" (builtins.toJSON value);
   controller = pkgs.runCommand "ainigma-range-deployment" { } ''
     mkdir "$out"
+    cp ${../scripts/range_cache.py} "$out/range_cache.py"
     cp ${../scripts/range_release.py} "$out/range_release.py"
     cp ${../scripts/range_deploy.py} "$out/range_deploy.py"
     cp ${../scripts/range_migrate.py} "$out/range_migrate.py"
@@ -106,6 +113,11 @@ let
     };
 in
 {
+  options.ainigma.rangeDeployment.cachePublicKey = lib.mkOption {
+    type = lib.types.nullOr (lib.types.strMatching "[a-zA-Z0-9._-]+:[a-zA-Z0-9+/]{43}=");
+    default = null;
+    description = "Require release artifacts signed by this Nix public key.";
+  };
   options.ainigma.rangeDeployment.repository = lib.mkOption {
     type = repositoryType;
     default = "ouspg/ainigma";
@@ -133,9 +145,6 @@ in
       text = builtins.toJSON {
         host = digest host;
         inherit files;
-        automatic = builtins.fromJSON (
-          builtins.readFile ../../../cyber-range/supabase/automatic-migrations.json
-        );
       };
     };
     environment.etc."ainigma/range-migrations" = lib.mkIf (remote == null) { source = migrations; };
@@ -192,6 +201,8 @@ in
       credential = github;
       script = "range_deploy.py";
       extraEnvironment = {
+        RANGE_CACHE_ENABLED = if cacheEnabled then "1" else "0";
+        RANGE_CACHE_PUBLIC_KEY = if cacheEnabled then cfg.cachePublicKey else "";
         RANGE_ACP_READY_FILE = config.systemd.services.ainigma-range-api.environment.RANGE_ACP_READY_FILE;
         RANGE_MIN_FREE_GIB = toString config.ainigma.challengeWorkers.minFreeGiB;
       };

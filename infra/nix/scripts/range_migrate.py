@@ -1,4 +1,4 @@
-"""Apply reviewed, backwards-compatible additions to local Range Supabase."""
+"""Apply append-only migrations from approved releases to local Range Supabase."""
 
 import json
 import os
@@ -20,8 +20,8 @@ class Upgrade(NamedTuple):
     after: list[str]
 
 
-def reviewed_upgrade(previous, system):
-    """Only an approved, append-only change on the local host can run unattended."""
+def append_only_upgrade(previous, system) -> Upgrade | None:
+    """Require the same local host and an unchanged prefix of migration hashes."""
     if os.environ.get("RANGE_PROBE_HOST"):
         return None
     target = Path(system) / "etc/ainigma"
@@ -33,16 +33,14 @@ def reviewed_upgrade(previous, system):
     except FileNotFoundError:
         return None
     before, after = sorted(old["files"]), sorted(new["files"])
-    added = after[len(before) :]
     if (
         old["host"] == new["host"]
         and before
-        and added
+        and len(after) > len(before)
         and before == after[: len(before)]
         and all(old["files"][name] == new["files"][name] for name in before)
         and all(re.fullmatch(r"[0-9]{14}_[a-zA-Z0-9_]+\.sql", name) for name in after)
         and len({name[:14] for name in after}) == len(after)
-        and set(added).issubset(new["automatic"])
     ):
         return Upgrade(target, before, after)
     return None

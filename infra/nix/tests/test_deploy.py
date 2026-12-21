@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import range_deploy as deploy
@@ -18,6 +18,7 @@ EARLIER, INITIAL, ADDITION, LATER = (
 )
 INSTALLED = {INITIAL: "1" * 64}
 APPENDED = {**INSTALLED, ADDITION: "2" * 64}
+MULTIPLE = {LATER: "3" * 64, **APPENDED}
 
 
 class ReadinessTests(unittest.TestCase):
@@ -125,10 +126,13 @@ class DeploymentTests(unittest.TestCase):
     def database_upgrade(self, **changes):
         config = self.new / "etc/ainigma"
         (config / "range-database-revision").write_text("updated")
-        installed = {"host": "a" * 64, "files": INSTALLED, "automatic": []}
-        candidate = {**installed, "files": APPENDED, "automatic": [ADDITION], **changes}
+        installed = {"host": "a" * 64, "files": INSTALLED}
+        candidate = {**installed, "files": APPENDED, **changes}
         (self.old / "etc/ainigma/range-database.json").write_text(json.dumps(installed))
         (config / "range-database.json").write_text(json.dumps(candidate))
+
+    def write_bootstrap_password(self):
+        range_migrate.BOOTSTRAP.write_text(f"POSTGRES_PASSWORD={'x' * 24}\n")
 
     def assert_open(self, system, outcome=None):
         self.assertEqual(deploy.current(), str(system))
@@ -138,6 +142,17 @@ class DeploymentTests(unittest.TestCase):
         else:
             record = json.loads(deploy.RECORD.read_text())
             self.assertEqual((record["sha"], record["outcome"]), (SHA, outcome))
+
+    def test_bad_cache_does_not_close_admission_or_trigger_recompilation(self):
+        with (
+            patch.dict(os.environ, RANGE_CACHE_ENABLED="1", RANGE_CACHE_PUBLIC_KEY="key"),
+            patch.object(deploy.range_cache, "restore", side_effect=ValueError),
+            self.assertRaises(ValueError),
+        ):
+            deploy.main()
+        self.assert_open(self.old)
+        self.build.assert_not_called()
+        self.switch.assert_not_called()
 
     def assert_no_retry(self):
         self.fetch.reset_mock()
@@ -240,25 +255,36 @@ class DeploymentTests(unittest.TestCase):
         deploy.main()
         self.assert_open(self.old, "rolled-back")
 
-    def test_only_reviewed_append_only_local_upgrades_can_run(self):
+    def test_only_append_only_local_upgrades_can_run(self):
         cases = {
             "host changed": {"host": "b" * 64},
             "edited": {"files": {**APPENDED, INITIAL: "3" * 64}},
             "removed": {"files": {ADDITION: APPENDED[ADDITION]}},
-            "inserted": {
-                "files": {**APPENDED, EARLIER: "3" * 64},
-                "automatic": [EARLIER, ADDITION],
+            "inserted": {"files": {**APPENDED, EARLIER: "3" * 64}},
+            "malformed name": {
+                "files": {**APPENDED, f"{LATER[:14]}_invalid-name.sql": "3" * 64}
             },
-            "unreviewed": {"files": {**APPENDED, LATER: "3" * 64}},
+            "duplicate version": {
+                "files": {**APPENDED, f"{ADDITION[:14]}_duplicate.sql": "3" * 64}
+            },
+            "unchanged": {"files": INSTALLED},
         }
         for reason, changes in cases.items():
             with self.subTest(reason=reason):
                 self.database_upgrade(**changes)
-                self.assertIsNone(range_migrate.reviewed_upgrade(self.old, self.new))
+                self.assertIsNone(range_migrate.append_only_upgrade(self.old, self.new))
         self.database_upgrade()
         with patch.dict(os.environ, RANGE_PROBE_HOST="database.example"):
             deploy.main()
         self.assert_open(self.old, "database-review")
+
+    def test_legacy_installed_descriptor_can_upgrade(self):
+        self.database_upgrade()
+        path = self.old / "etc/ainigma/range-database.json"
+        descriptor = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(descriptor, legacy_metadata=[])))
+        upgrade = range_migrate.append_only_upgrade(self.old, self.new)
+        self.assertEqual(upgrade.after, [INITIAL, ADDITION])
 
     def test_missing_installed_descriptor_requires_manual_review(self):
         self.database_upgrade()
@@ -278,18 +304,51 @@ class DeploymentTests(unittest.TestCase):
             deploy.main()
         self.assert_open(self.old)
 
-    def test_reviewed_upgrade_finishes_before_activation(self):
-        def migrate(upgrade, *, begin):
-            self.assertEqual(upgrade.target, self.new / "etc/ainigma")
-            self.assertTrue(deploy.MARKER.is_file())
-            self.assertEqual(deploy.current(), str(self.old))
-            begin()
-            return True
+    def test_applies_one_appended_migration_before_activation(self):
+        self.assert_database_upgrade_deploys(APPENDED)
 
-        self.database_upgrade()
-        with patch.object(range_migrate, "apply", side_effect=migrate) as apply:
+    def test_applies_multiple_appended_migrations_before_activation(self):
+        self.assert_database_upgrade_deploys(MULTIPLE)
+
+    def assert_database_upgrade_deploys(self, files):
+        self.database_upgrade(files=files)
+        self.write_bootstrap_password()
+        expected_approval = call(SHA, required=(*deploy.PLATFORM_JOBS, "range-db"))
+        responses = iter([INITIAL, "", "\n".join(sorted(files)), ""])
+
+        def run(*args, **_):
+            self.switch.assert_not_called()
+            self.assertTrue(deploy.MARKER.is_file())
+            if args[0] == "supabase":
+                self.assertEqual(
+                    self.approved.call_args_list, [call(SHA), expected_approval]
+                )
+                self.assertEqual(
+                    json.loads(deploy.MARKER.read_text())["phase"], "migrating"
+                )
+                migrations = Path(args[2]) / "supabase/migrations"
+                self.assertEqual(
+                    migrations.readlink(), self.new / "etc/ainigma/range-migrations"
+                )
+            return next(responses)
+
+        with patch.object(range_migrate, "run", side_effect=run) as commands:
             deploy.main()
-            apply.assert_called_once()
+        history, push, checked, vault = (
+            command.args for command in commands.call_args_list
+        )
+        self.assertEqual(history[0], "psql")
+        self.assertEqual(history, checked)
+        self.assertIn(
+            "from supabase_migrations.schema_migrations order by version", history[-1]
+        )
+        self.assertEqual(push[0], "supabase")
+        self.assertIn("--skip-vault", push)
+        self.assertEqual(vault[:-2], history[:-2])
+        self.assertEqual(vault[-2:], ("-f", self.new / "etc/ainigma/range-vault.sql"))
+        self.assertEqual(
+            self.approved.call_args_list, [call(SHA), expected_approval, expected_approval]
+        )
         self.assert_open(self.new, "deployed")
 
     def test_rollback_after_an_upgrade_requires_database_review(self):
@@ -305,32 +364,42 @@ class DeploymentTests(unittest.TestCase):
 
     def test_unexpected_database_history_requires_review(self):
         self.database_upgrade()
-        with patch.object(range_migrate, "apply", return_value=False):
+        self.write_bootstrap_password()
+        with patch.object(range_migrate, "run", return_value=EARLIER) as command:
             deploy.main()
+        command.assert_called_once()
+        self.assertEqual(command.call_args.args[0], "psql")
         self.assert_open(self.old, "database-review")
 
     def test_interrupted_migration_holds_admission_until_reconciled_without_replay(
         self,
     ):
-        def interrupt(_upgrade, *, begin):
-            begin()
-            raise subprocess.SubprocessError()
-
-        self.database_upgrade()
+        self.database_upgrade(files=MULTIPLE)
+        self.write_bootstrap_password()
         with (
-            patch.object(range_migrate, "apply", side_effect=interrupt),
+            patch.object(
+                range_migrate, "run", side_effect=[INITIAL, subprocess.SubprocessError()]
+            ),
             self.assertRaises(subprocess.SubprocessError),
         ):
             deploy.main()
         self.assertTrue(deploy.MARKER.exists())
 
-        with patch.object(
-            range_migrate, "apply", side_effect=[RuntimeError(), True]
-        ) as reconcile:
-            with self.assertRaises(RuntimeError):
-                deploy.main()
-            self.assertTrue(deploy.MARKER.exists())
+        with (
+            patch.object(
+                range_migrate, "run", return_value=f"{INITIAL}\n{ADDITION}"
+            ) as partial,
+            self.assertRaisesRegex(RuntimeError, "Partial migration history"),
+        ):
             deploy.main()
-            for call in reconcile.call_args_list:
-                self.assertIsNone(call.kwargs["begin"])
+        partial.assert_called_once()
+        self.assertTrue(deploy.MARKER.exists())
+
+        with patch.object(
+            range_migrate, "run", side_effect=["\n".join(sorted(MULTIPLE)), ""]
+        ) as reconcile:
+            deploy.main()
+        history, vault = (command.args for command in reconcile.call_args_list)
+        self.assertEqual(history[0], "psql")
+        self.assertEqual(vault[-2:], ("-f", self.new / "etc/ainigma/range-vault.sql"))
         self.assert_open(self.old, "database-review")

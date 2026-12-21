@@ -121,6 +121,7 @@ in
     source = "${state}/challenges";
     environmentFile = "${credentials}/builder.env";
   };
+  ainigma.rangeDeployment.cachePublicKey = lib.removeSuffix "\n" (builtins.readFile ../range-cache.pub);
   ainigma.rangeDeployment.challengeRepository = lib.mkDefault "Nicceboy/ainigma-challenges";
 
   # An unprovisioned Glance image boots to SSH only. The site file is the final

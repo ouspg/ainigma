@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import sys
@@ -47,6 +48,27 @@ class WorkerReadinessTests(unittest.TestCase):
         self.command.return_value = "1000000\n30000000\ninvalid"
         with self.assertRaises(ValueError):
             range_deploy.workers_ready()
+
+    def test_running_services_require_the_same_ready_file_as_the_catalog(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        marker = root / "ready"
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {"RANGE_PROBE_HOST": "", "RANGE_ACP_READY_FILE": str(marker)},
+            )
+        )
+        self.enterContext(patch.object(range_deploy, "check_http", return_value=True))
+        self.enterContext(patch.object(range_deploy, "probe", return_value=True))
+        self.command.return_value = "1000000\n" * len(range_deploy.WORKERS)
+        self.assertFalse(range_deploy.healthy())
+        target = root / "another-file"
+        target.touch()
+        marker.symlink_to(target)
+        self.assertFalse(range_deploy.healthy())
+        marker.unlink()
+        marker.touch()
+        self.assertTrue(range_deploy.healthy())
 
 
 class DeploymentTests(unittest.TestCase):

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -102,6 +103,7 @@ def check_http():
     return (
         run(*local, f"https://{host}/") == "200"
         and run(*local, f"https://{host}/v1/session") == "401"
+        and run(*local, f"https://{host}/v1/catalog") == "401"
         and run(*local, "-X", "POST", f"https://{host}/v1/runner/lease") == "404"
         and run(
             *curl,
@@ -132,7 +134,16 @@ def healthy():
     try:
         for unit in units:
             run("systemctl", "is-active", "--quiet", unit)
-        return workers_ready() and check_http() and probe("health")
+        # Match the API's readiness rule. A running process alone does not
+        # mean the console can schedule an evaluation.
+        marker = Path(os.environ["RANGE_ACP_READY_FILE"])
+        return (
+            workers_ready()
+            and marker.is_absolute()
+            and stat.S_ISREG(marker.lstat().st_mode)
+            and check_http()
+            and probe("health")
+        )
     except (subprocess.SubprocessError, OSError, ValueError) as error:
         print(f"Health probe failed ({type(error).__name__})")
         return False

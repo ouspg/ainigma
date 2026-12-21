@@ -24,6 +24,24 @@ let
   proxy = rangePackages.range-proxy-image;
   image = archive: "${archive.imageName}:${archive.imageTag}";
   cleanup = "${pkgs.bash}/bin/bash ${../scripts/range-runner-cleanup.sh}";
+  # Podman enables cgroup controllers during preflight. Launching another
+  # main process from systemd after that can fail with EBUSY. Keep the same
+  # main PID in the delegated subgroup through the probes and service exec.
+  start = pkgs.writeShellScript "ainigma-range-runner-start" ''
+    set -euo pipefail
+    (
+      export -n RANGE_RUNNER_TOKEN
+      unset RANGE_DATABASE_URL RANGE_PUBLISHABLE_KEY NOTIFY_SOCKET
+      mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR"
+      [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]]
+      [[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]]
+      ${cleanup}
+      podman load --quiet --input ${harness}
+      podman load --quiet --input ${proxy}
+      source ${../scripts/range-runner-preflight.sh} ${runner} ${image harness} ${image proxy}
+    )
+    exec systemd-notify --ready --exec ';' -- "$@"
+  '';
 in
 {
   options.ainigma.rangeRunner.concurrency = lib.mkOption {
@@ -95,7 +113,7 @@ in
         RANGE_API_BIN = "${rangePackages.range-api}/bin/ainigma-range-api";
       };
       serviceConfig = {
-        Type = "exec";
+        Type = "notify";
         User = name;
         Group = name;
         StateDirectory = name;
@@ -109,6 +127,7 @@ in
         Environment = "RANGE_GATEWAY_CERT=%d/gateway-ca.pem";
         # Only the trusted host calls the API or spawns the plan pipe.
         ExecStart = lib.concatStringsSep " " [
+          start
           runner
           "--service --podman"
           "--podman-image ${image harness}"
@@ -139,18 +158,6 @@ in
           "/var/tmp"
         ];
       };
-      preStart = ''
-        set -euo pipefail
-        export -n RANGE_RUNNER_TOKEN
-        unset RANGE_DATABASE_URL RANGE_PUBLISHABLE_KEY
-        mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR"
-        [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]]
-        [[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]]
-        ${cleanup}
-        podman load --quiet --input ${harness}
-        podman load --quiet --input ${proxy}
-        source ${../scripts/range-runner-preflight.sh} ${runner} ${image harness} ${image proxy}
-      '';
     };
   };
 }

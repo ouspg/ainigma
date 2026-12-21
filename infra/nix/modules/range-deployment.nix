@@ -166,6 +166,8 @@ in
       repository = cfg.repository;
       credential = github;
       script = "range_deploy.py";
+      extraEnvironment.RANGE_ACP_READY_FILE =
+        config.systemd.services.ainigma-range-api.environment.RANGE_ACP_READY_FILE;
       extraPath = [
         config.nix.package
         pkgs.curl

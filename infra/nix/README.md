@@ -9,6 +9,30 @@ The `ainigma-range` NixOS configuration runs Supabase, Caddy, the operator
 console and API, builder, sandbox, ingress, private gateway and evaluation
 runner. Only SSH and HTTPS need inbound access. Restrict SSH to administrators.
 
+The local Supabase bridge uses `10.89.241.0/28`. Check for a route conflict
+before first boot. The [Range package](packages/range-supabase.nix) defines
+the subnet and supplies the database address to the credential units. They
+connect to localhost and allow that one forwarded destination.
+
+### Data volume and recovery keys
+
+For guest-managed encryption, provision the confirmed blank Cinder device
+once with a LUKS2 label of `ainigma-range-luks` and an ext4 filesystem
+labelled `ainigma-range` inside it. Use a random binary key file. Seal the
+same bytes with `systemd-creds encrypt --with-key=host --name=volume.key`
+at `/etc/credstore.encrypted/ainigma-range-volume`. Back up those bytes
+to a separate encrypted recovery location before writing data. The unlock
+unit never formats anything. Without this credential the host expects
+provider-encrypted ext4. Verify the source and filesystem before continuing.
+
+The host key lives at `/var/lib/systemd/credential.secret`. Anyone with root
+or a readable boot-disk snapshot could recover the host-sealed secrets.
+Protect boot snapshots and administrator access accordingly. Preserve a
+separate copy of the recovery private key and its passphrase offline. Keep
+the volume key, Supabase environment, site settings and database backup
+together under recovery encryption. The cold backup must include the
+Podman `db-config` volume. Take new backups as the data changes.
+
 Before rollout, run `./ainigma dev test packaged` on x86_64 Linux with rootless
 Podman and free [fixture ports](../../cyber-range/README.md#run-the-local-fixture).
 It exercises the Nix API, runner and proxy against a disposable Range database,
@@ -70,10 +94,13 @@ DNS and HTTPS access. The switch leaves application services gated on setup.
    sudo mountpoint /var/lib/ainigma-sandbox-worker
    sudo systemd-tmpfiles --create --prefix=/var/lib/ainigma --prefix=/var/lib/ainigma-sandbox-worker
    sudo ainigma-supabase-init
-   sudo systemctl start supabase.service
+   sudo systemctl start --no-block supabase.service
    ```
 
-3. Forward localhost port 15432 over SSH to `127.0.0.1:5432` on the VPS.
+3. On first boot PostgREST waits for the `range_public` schema. Once
+   `sudo podman ps` shows healthy `supabase-db`, `supabase-auth` and
+   `supabase-storage` containers, apply the baseline while the unit starts.
+   Forward localhost port 15432 over SSH to `127.0.0.1:5432` on the VPS.
    Supply the bootstrap database password from the protected host environment
    via a temporary mode-0600 `PGPASSFILE` on tmpfs for both logins. Review the
    dry run before applying the **fresh database** baseline. Never seed production.
@@ -87,22 +114,61 @@ DNS and HTTPS access. The switch leaves application services gated on setup.
    ./ainigma dev exec psql -Xw -v ON_ERROR_STOP=1 --dbname="$owner" -f supabase/vault_access.sql
    ```
 
-4. On the database host, run `sudo systemctl start ainigma-range-register.service`
-   once to create restricted logins and Vault references. Provision a confirmed
-   user via the private Supabase Auth admin API on `127.0.0.1:881`. Enroll and
-   verify TOTP. As `ainigma_maintenance`, call
-   `private.register_range_operator(user_uuid, 'range')`. Close the tunnel
+4. On the database host, confirm `systemctl is-active supabase.service` and
+   check all five containers. Run `sudo systemctl start ainigma-range-register.service`
+   once to create restricted logins and Vault references. Close the tunnel
    and remove the temporary password file.
 5. Install the [private challenge repository](#private-challenge-repository).
    Preserve every [published Git commit](../dev/README.md#run-an-older-release).
-6. Activate last. Atomically install the following as `/etc/ainigma-range.env`,
-   owned by root with mode 0600. Use the actual console origin without a
-   trailing slash and the provisioned operator's UUID.
+6. On a fresh host, reserve a UUID for the first operator before activating
+   the site. Replace the origin with the actual HTTPS origin. Run once as
+   root. Preserve the original site file and owner when restoring a host.
 
-   ```dotenv
-   RANGE_ORIGIN=https://range.example.org
-   RANGE_CATALOG_OWNER=<operator-uuid>
+   ```sh
+   (
+     set -euC
+     umask 077
+     site=/etc/ainigma-range.env
+     test ! -e "$site"
+     pending=/etc/ainigma-range-owner.pending
+     if test ! -e "$pending"; then cat /proc/sys/kernel/random/uuid > "$pending"; fi
+     test "$(stat -c '%u:%a:%F' "$pending")" = '0:600:regular file'
+     owner=$(cat "$pending")
+     printf '%s\n' "$owner" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+     tmp=$(mktemp /etc/ainigma-range.env.XXXXXXXX)
+     trap 'rm -f -- "$tmp"' EXIT
+     printf 'RANGE_ORIGIN=https://range.example.org\nRANGE_CATALOG_OWNER=%s\n' "$owner" >| "$tmp"
+     ln "$tmp" "$site"
+   )
    ```
+
+7. On the single-host deployment, run `ssh -t ainigma-range sudo ainigma-range-operator`
+   from a private terminal. Enter your email, password and authenticator code.
+   The command creates a confirmed Supabase Auth account and grants access only
+   after verifying TOTP. The first operator owns the model catalog. If interrupted,
+   retry with the same email and password. Use the same command for subsequent
+   operators. Sign in to the console with a fresh code.
+
+### Recover Supabase settings
+
+The host-encrypted credential is `/etc/credstore.encrypted/ainigma-supabase`.
+Root can read the runtime file in memory while the database is running. To
+inspect a single value in a private SSH session, for example, use
+`sudo grep '^POSTGRES_PASSWORD=' /run/ainigma-range-bootstrap/supabase.env`.
+Keep terminal recording off. Never copy the environment to the checkout or CI.
+
+Host encryption alone cannot recover a lost boot disk. From a trusted
+workstation, stream a separate backup to an offline recovery recipient.
+Keep the recovery key separate from the server and verify the backup before
+replacing a host. The bootstrap environment does not include the database or
+the Podman `db-config` Vault keys. Back these up together.
+
+```bash
+set -euo pipefail
+umask 077
+ssh -T ainigma-range 'sudo -n systemd-creds decrypt --name=supabase.env /etc/credstore.encrypted/ainigma-supabase -' |
+  age -r "$RECOVERY_RECIPIENT" -o "$HOME/range-supabase-$(date -u +%Y%m%dT%H%M%SZ).age"
+```
 
 The credential service generates the runner token and a private gateway CA
 in tmpfs on activation. The CA signing key is discarded. To keep an existing
@@ -175,7 +241,7 @@ ordinary checkouts.
 ### Automatic challenge updates
 
 Set `ainigma.rangeDeployment.challengeRepository` if the private GitHub
-repository differs from `ouspg/ainigma-challenges`. Protect `main`, require
+repository differs from `Nicceboy/ainigma-challenges`. Protect `main`, require
 review and the `verify` check, and block force pushes, deletion and bypasses.
 Install the private repository's `.github/workflows/challenges.yml` and
 `ci/` together. For a separate database, upgrade the
@@ -184,7 +250,8 @@ on the database host first.
 
 After first boot, pipe a dedicated repository-only token with Contents and
 Actions read access from the secret manager into the first command on the VPS.
-The platform and challenge timers each require their own credential.
+If you already encrypted it with the name `github` and the suffix `.pending`,
+activate it by renaming that file to the destination below instead.
 
 ```sh
 sudo systemd-creds encrypt --with-key=host --name=github - /etc/credstore.encrypted/ainigma-challenges-github
@@ -221,11 +288,37 @@ From a reviewed checkout on the VPS, switch with
 `ainigma-range-credentials.service` after changing credentials or the site
 file. This restarts the consumers together. Check the units and HTTPS again.
 For planned downtime stop `ainigma-range.path` before `ainigma-range.target`.
-Start the path to resume. The optional [release controller](modules/range-deployment.nix)
-requires a protected `range-release` branch, the [promotion workflow](../../.github/workflows/rust.yml)
-and a separate read-only GitHub credential. It drains work and checks the
-runner, gateway, API, worker heartbeats and public route restrictions before
-accepting a new generation.
+Start the path to resume.
+
+### Automatic platform updates
+
+Protect `ouspg/ainigma:range` against force pushes and deletion. Anyone who
+can merge or push to this branch can deploy code as root. Restrict write
+access accordingly and require reviewed pull requests when collaborating.
+The [Rust workflow](../../.github/workflows/rust.yml) marks a successful
+protected, non-forced push with the read-only `promote` job. A pull request
+run or a push to `main` cannot deploy. No GitHub deployment secret is needed.
+
+After verifying first boot, enable updates on the VPS.
+
+```sh
+sudo install -m 0600 /dev/null /etc/ainigma-range-auto-deploy
+sudo systemctl start ainigma-range-deploy.service
+sudo journalctl -u ainigma-range-deploy -u ainigma-range-build -n 50
+sudo cat /var/lib/ainigma-deployment/deployment.json
+```
+
+Every four minutes the [controller](modules/range-deployment.nix) checks
+the protected `range` tip. It requires the latest push attempt for the exact
+SHA to pass both `build` and `promote`. The public repository uses anonymous
+HTTPS. A custom platform repository requires its own read-only host credential
+named `github` at `/etc/credstore.encrypted/ainigma-range-github`.
+
+The VPS waits for idle workers, builds with pinned dependencies, rechecks
+approval and tests the generation before making it bootable. If health
+checks fail, it restores the prior generation. A `database-review` result
+requires a manual migration and switch. To disable platform updates, stop
+the timer, wait for the service to finish and remove only the opt-in file.
 
 ## Update a teaching host
 

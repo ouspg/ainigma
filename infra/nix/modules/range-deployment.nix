@@ -15,7 +15,7 @@ let
   deploy = "ainigma-range-deploy";
   challenges = "ainigma-challenges-deploy";
   catalogReaders = "ainigma-catalog";
-  github = "/etc/credstore.encrypted/ainigma-range-github";
+  github = if cfg.repository == "ouspg/ainigma" then null else "/etc/credstore.encrypted/ainigma-range-github";
   challengeCredential = "/etc/credstore.encrypted/ainigma-challenges-github";
   repositoryType = lib.types.strMatching "[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+";
   migrations = ../../../cyber-range/supabase/migrations;
@@ -41,11 +41,11 @@ let
     cp ${../scripts/range_deploy.py} "$out/range_deploy.py"
     cp ${../scripts/range_challenges.py} "$out/range_challenges.py"
   '';
-  timer = {
+  timer = interval: {
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnBootSec = "2min";
-      OnUnitInactiveSec = "2min";
+      OnUnitInactiveSec = interval;
       RandomizedDelaySec = "15s";
     };
   };
@@ -69,10 +69,9 @@ let
       ];
       wants = [ "network-online.target" ];
       unitConfig = {
-        ConditionPathExists = [
-          "/etc/ainigma-range.env"
-          credential
-        ];
+        ConditionPathExists = [ "/etc/ainigma-range.env" ]
+          ++ lib.optional (script == "range_deploy.py") "/etc/ainigma-range-auto-deploy"
+          ++ lib.optional (credential != null) credential;
         AssertPathIsMountPoint = "/var/lib/ainigma";
       };
       restartIfChanged = false;
@@ -94,9 +93,7 @@ let
       serviceConfig = serviceConfig // {
         Type = "oneshot";
         LimitCORE = 0;
-        LoadCredentialEncrypted = [
-          "github:${credential}"
-        ]
+        LoadCredentialEncrypted = lib.optional (credential != null) "github:${credential}"
         ++ lib.optional (remote != null) "probe:/etc/credstore.encrypted/ainigma-range-probe";
         ExecStart = "${pkgs.util-linux}/bin/flock -n -E 0 ${state}/deploy.lock ${pkgs.python3}/bin/python3 -Esu ${controller}/${script}";
       };
@@ -106,7 +103,7 @@ in
   options.ainigma.rangeDeployment.repository = lib.mkOption {
     type = repositoryType;
     default = "ouspg/ainigma";
-    description = "GitHub repository with the protected range-release branch.";
+    description = "GitHub repository with the protected range branch.";
   };
   options.ainigma.rangeDeployment.challengeRepository = lib.mkOption {
     type = repositoryType;
@@ -161,8 +158,9 @@ in
         UMask = "0077";
       };
     };
-    systemd.timers.${deploy} = timer;
-    systemd.timers.${challenges} = timer;
+    # Allow for two API calls per poll while CI is pending, plus activation rechecks.
+    systemd.timers.${deploy} = timer "4min";
+    systemd.timers.${challenges} = timer "2min";
     systemd.services.${deploy} = deployment {
       description = "Verify and activate an approved Ainigma range release";
       repository = cfg.repository;

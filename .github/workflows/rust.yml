@@ -18,19 +18,19 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Test range deployment scripts
         run: python3 -m unittest discover -s infra/nix/tests -p 'test_*.py'
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Restore Nix store and save successful branch builds
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          # Reuse the immutable archive across source-only changes.
-          primary-key: nix-v2-${{ runner.arch }}-${{ hashFiles('flake.*', 'Cargo.*', 'crates/*/Cargo.toml', 'package-lock.json', '**/package.json', 'infra/nix/lib/rust-workspace.nix', 'infra/nix/packages/*.nix') }}
+          # Keep one archive per dependency set. Nix rechecks each package's inputs.
+          primary-key: nix-v2-${{ runner.arch }}-${{ hashFiles('flake.*', 'Cargo.*', 'crates/*/Cargo.toml', 'package-lock.json', '**/package.json', 'infra/nix/lib/rust-workspace.nix', 'infra/nix/packages/*.nix') }}-binaries
           restore-prefixes-first-match: nix-v2-${{ runner.arch }}-
           save: ${{ github.event_name == 'push' }}
           gc-max-store-size: 7G
@@ -49,15 +49,16 @@ jobs:
         run: nix build --no-link --print-build-logs .#checks.x86_64-linux.clippy
       - name: Build and test workers
         # crane's buildPackage runs each worker's tests before installation.
+        # Keep successful outputs live through the cache action's garbage collection.
         run: |
-          nix build --no-link --print-build-logs \
+          nix build --out-link "$RUNNER_TEMP/range-workers" --print-build-logs \
             .#packages.x86_64-linux.artifact-builder \
             .#packages.x86_64-linux.external-access-worker \
             .#packages.x86_64-linux.ingress-worker \
             .#packages.x86_64-linux.range-gateway \
             .#packages.x86_64-linux.range-proxy \
             .#packages.x86_64-linux.sandbox-worker
-      - uses: voidzero-dev/setup-vp@v1.21.1
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: "24"
           cache: true
@@ -66,7 +67,7 @@ jobs:
       - name: Build and test the range services and verify the HTTP contract
         shell: bash
         run: |
-          package=$(nix build --no-link --print-out-paths --print-build-logs .#packages.x86_64-linux.range-api)
+          package=$(nix build --out-link "$RUNNER_TEMP/range-api" --print-out-paths --print-build-logs .#packages.x86_64-linux.range-api)
           "$package/bin/ainigma-range-api" openapi | vp fmt --stdin-filepath cyber-range/openapi.json > "$RUNNER_TEMP/openapi.json"
           diff -u cyber-range/openapi.json "$RUNNER_TEMP/openapi.json"
           vp run range:client
@@ -78,52 +79,16 @@ jobs:
           nix build --no-link --print-build-logs .#range-web .#range-supabase \
             .#range-runner .#range-harness-image .#range-proxy-image
 
+  # The VPS verifies both jobs for this exact push before fetching the commit.
+  # No release ref, repository write permission or deployment secret is needed.
   promote:
     needs: build
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/range' &&
-      github.ref_protected && !github.event.forced && github.event.after == github.sha &&
-      vars.RANGE_RELEASE_ENABLED == 'true'
-    environment: range-release
+      github.ref_protected && !github.event.forced && github.event.after == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions: {}
     steps:
-      # Fresh runner, no checkout, caches or artifacts from the build job.
-      - name: Fast-forward the protected range release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.RANGE_RELEASE_TOKEN }}
-        run: |
-          set -euo pipefail
-          : "${GH_TOKEN:?Missing range-release environment token}"
-          [[ "$GITHUB_REF" == refs/heads/range ]]
-          repo="repos/$GITHUB_REPOSITORY"
-
-          check_head() {
-            gh api "$repo/branches/$1" |
-              jq -e --arg name "$1" --arg sha "$2" \
-                '.name == $name and .protected == true and .commit.sha == $sha' >/dev/null || {
-              echo "::error::$1 must be protected and point at $2"
-              exit 1
-            }
-          }
-
-          # Active rules apply even before the first release branch exists.
-          gh api "$repo/rules/branches/range-release?per_page=100" |
-            jq -e '(["creation", "update", "deletion", "non_fast_forward"] - map(.type)) == []' >/dev/null || {
-            echo "::error::Missing required range-release branch rules"
-            exit 1
-          }
-          current=$(gh api "$repo/git/matching-refs/heads/range-release" \
-            --jq '.[] | select(.ref == "refs/heads/range-release") | .object.sha')
-          if [[ -n "$current" ]]; then
-            check_head range-release "$current"
-          fi
-          check_head range "$GITHUB_SHA"
-          if [[ -z "$current" ]]; then
-            gh api --silent --method POST "$repo/git/refs" -f ref=refs/heads/range-release -f sha="$GITHUB_SHA"
-          elif [[ "$current" != "$GITHUB_SHA" ]]; then
-            gh api --silent --method PATCH "$repo/git/refs/heads/range-release" -f sha="$GITHUB_SHA" -F force=false
-          fi
-          check_head range-release "$GITHUB_SHA"
+      - name: Record the eligible Range commit
+        run: echo "Eligible for Range deployment at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

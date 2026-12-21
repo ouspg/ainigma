@@ -4,7 +4,7 @@
 set -euo pipefail
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
-git init -q --initial-branch=range-release "$fixture/release"
+git init -q --initial-branch=range "$fixture/release"
 shell=$(dirname "$(dirname "$(readlink -f "$(command -v bash)")")")
 cat > "$fixture/release/flake.nix" <<NIX
 {

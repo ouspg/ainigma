@@ -135,7 +135,7 @@ def recover(plan):
 
 
 def verified(sha):
-    return approved(sha, branch="main", workflow="challenges.yml", job="verify")
+    return approved(sha, branch="main", workflow="challenges.yml", required=("verify",))
 
 
 def main():

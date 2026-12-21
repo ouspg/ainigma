@@ -48,7 +48,7 @@ let
       timers = c.systemd.timers;
       deployCredentials =
         name:
-        [ "github:/etc/credstore.encrypted/ainigma-${name}-github" ]
+        pkgs.lib.optional (name == "challenges") "github:/etc/credstore.encrypted/ainigma-${name}-github"
         ++ pkgs.lib.optional (
           c.ainigma.rangeDatabase.remote != null
         ) "probe:/etc/credstore.encrypted/ainigma-range-probe";
@@ -96,7 +96,10 @@ let
       gateway.serviceConfig.LoadCredential;
     assert pkgs.lib.hasInfix "respond /v1/runner/* 404" c.services.caddy.extraConfig;
     assert !c.system.autoUpgrade.enable;
-    assert timers.ainigma-range-deploy.timerConfig == timers.ainigma-challenges-deploy.timerConfig;
+    assert timers.ainigma-range-deploy.timerConfig.OnUnitInactiveSec == "4min";
+    assert timers.ainigma-challenges-deploy.timerConfig.OnUnitInactiveSec == "2min";
+    assert builtins.elem "/etc/ainigma-range-auto-deploy" platform.unitConfig.ConditionPathExists;
+    assert builtins.elem "/etc/credstore.encrypted/ainigma-challenges-github" challenges.unitConfig.ConditionPathExists;
     assert platform.serviceConfig.LoadCredentialEncrypted == deployCredentials "range";
     assert challenges.serviceConfig.LoadCredentialEncrypted == deployCredentials "challenges";
     assert challenges.environment.RANGE_PROBE_HOST == platform.environment.RANGE_PROBE_HOST;
@@ -145,7 +148,7 @@ assert builtins.all (
 assert local.ainigma.supabase.enable && local.systemd.services ? ainigma-range-register;
 assert
   local.systemd.services.ainigma-challenges-deploy.environment.RANGE_REPOSITORY
-  == "ouspg/ainigma-challenges";
+  == "Nicceboy/ainigma-challenges";
 assert
   remote.systemd.services.ainigma-challenges-deploy.environment.RANGE_REPOSITORY
   == "example/private-tracks";

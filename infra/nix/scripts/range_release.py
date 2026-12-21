@@ -8,7 +8,9 @@ import subprocess
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-REPO = os.environ.get("RANGE_REPOSITORY", "ouspg/ainigma")
+PUBLIC_REPO = "ouspg/ainigma"
+REPO = os.environ.get("RANGE_REPOSITORY", PUBLIC_REPO)
+PLATFORM_BRANCH = "range"
 REMOTE = f"https://github.com/{REPO}.git"
 STATE = Path("/var/lib/ainigma-deployment")
 SOURCE = STATE / "source.git"
@@ -22,6 +24,8 @@ def run(*args, timeout=30, **kwargs):
 
 
 def token():
+    if REPO == PUBLIC_REPO and "RANGE_CHALLENGE_ROOT" not in os.environ:
+        return None
     value = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "github").read_text().strip()
     if not re.fullmatch(r"[a-zA-Z0-9_]+", value):
         raise ValueError("Invalid GitHub credential")
@@ -37,18 +41,19 @@ def github(path):
     request = Request(
         f"https://api.github.com/repos/{REPO}{path}",
         headers={
-            "Authorization": f"Bearer {token()}",
             "Accept": "application/vnd.github+json",
             "User-Agent": "ainigma-range-deploy",
         },
     )
+    if credential := token():
+        request.add_unredirected_header("Authorization", f"Bearer {credential}")
     with build_opener(ProxyHandler({}), NoRedirect).open(
         request, timeout=15
     ) as response:
         return json.loads(response.read(8 * 1024 * 1024))
 
 
-def release(name="range-release"):
+def release(name=PLATFORM_BRANCH):
     branch = github(f"/branches/{name}")
     sha = branch["commit"]["sha"]
     if (
@@ -60,16 +65,19 @@ def release(name="range-release"):
     return sha
 
 
-def approved(sha, *, workflow="rust.yml", branch="range", job="promote"):
+def approved(
+    sha, *, workflow="rust.yml", branch=PLATFORM_BRANCH, required=("build", "promote")
+):
     runs = github(
-        f"/actions/workflows/{workflow}/runs?event=push&branch={branch}&head_sha={sha}"
+        f"/actions/workflows/{workflow}/runs?event=push&branch={branch}&head_sha={sha}&per_page=1"
     )
     # Never substitute a previous successful run for a failed or pending rerun.
     if not runs["workflow_runs"]:
         return False
     item = runs["workflow_runs"][0]
     if (
-        item["event"] != "push"
+        item["path"] != f".github/workflows/{workflow}"
+        or item["event"] != "push"
         or item["head_branch"] != branch
         or item["head_sha"] != sha
         or item["status"] != "completed"
@@ -79,32 +87,48 @@ def approved(sha, *, workflow="rust.yml", branch="range", job="promote"):
     jobs = github(
         f"/actions/runs/{int(item['id'])}/attempts/{int(item['run_attempt'])}/jobs"
     )
-    return any(
-        result["name"] == job
-        and result["status"] == "completed"
-        and result["conclusion"] == "success"
+    passed = {
+        result["name"]
         for result in jobs["jobs"]
-    )
+        if result["status"] == "completed" and result["conclusion"] == "success"
+    }
+    return passed.issuperset(required)
 
 
 def git_environment():
-    # No credentials in remotes, argv, persisted Git config or error output.
-    auth = base64.b64encode(f"x-access-token:{token()}".encode()).decode()
-    return dict(
-        os.environ,
+    # Never inherit Git tracing, credential helpers or an ambient auth header.
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SSL_CERT_FILE", "GIT_ALLOW_PROTOCOL")
+        if key in os.environ
+    }
+    env.update(
+        HOME="/var/empty",
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL="/dev/null",
         GIT_TERMINAL_PROMPT="0",
-        GIT_CONFIG_COUNT="1",
-        GIT_CONFIG_KEY_0="http.https://github.com/.extraHeader",
-        GIT_CONFIG_VALUE_0=f"Authorization: Basic {auth}",
     )
+    if credential := token():
+        auth = base64.b64encode(f"x-access-token:{credential}".encode()).decode()
+        env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"http.{REMOTE}.extraHeader",
+            GIT_CONFIG_VALUE_0=f"Authorization: Basic {auth}",
+        )
+    return env
 
 
 def fetch(sha):
     env = git_environment()
     if not SOURCE.exists():
-        run("git", "init", "--bare", "--initial-branch=range-release", SOURCE, env=env)
+        run(
+            "git",
+            "init",
+            "--bare",
+            f"--initial-branch={PLATFORM_BRANCH}",
+            SOURCE,
+            env=env,
+        )
     git = (
         "git",
         "-C",
@@ -114,7 +138,7 @@ def fetch(sha):
         "-c",
         "fetch.fsckObjects=true",
     )
-    ref = "refs/heads/range-release"
+    ref = f"refs/heads/{PLATFORM_BRANCH}"
     run(*git, "fetch", "--no-tags", REMOTE, f"{ref}:{ref}", env=env, timeout=300)
     if run(*git, "rev-parse", ref, env=env) != sha:
         raise ValueError("Release changed during fetch")
@@ -149,7 +173,7 @@ def derivations(document):
 
 
 def evaluate(sha):
-    flake = f"git+{SOURCE.as_uri()}?ref=range-release&rev={sha}"
+    flake = f"git+{SOURCE.as_uri()}?ref={PLATFORM_BRANCH}&rev={sha}"
     result = run(
         "nix",
         "derivation",

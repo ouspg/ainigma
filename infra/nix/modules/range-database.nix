@@ -54,6 +54,14 @@ in
       ainigma.rangeDatabase.authOrigin = if local then supabase.publicUrl else remote.authOrigin;
     }
     (lib.mkIf local {
+      environment.systemPackages = [
+        (import ../packages/range-operator.nix {
+          inherit pkgs;
+          inherit (supabaseDockerPackage) databasePort gatewayListen;
+          inherit (supabase) environmentFile;
+          inherit (config.ainigma.rangeCredentials) catalog;
+        })
+      ];
       # Keep the named db-config volume and container environment metadata on Cinder.
       virtualisation.containers.storage.rootful.settings.storage.graphroot = "${state}/containers";
       ainigma.supabase = {

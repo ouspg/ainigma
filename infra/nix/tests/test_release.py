@@ -15,27 +15,59 @@ OTHER_SHA = "b" * 40
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_public_fetch_drops_ambient_credentials_and_tracing(self):
+        with (
+            patch.object(range_release, "REPO", "ouspg/ainigma"),
+            patch.dict(
+                os.environ, {"GIT_TRACE_CURL": "1", "GIT_CONFIG_COUNT": "2"}, clear=True
+            ),
+        ):
+            env = range_release.git_environment()
+            self.assertNotIn("GIT_CONFIG_COUNT", env)
+            self.assertNotIn("GIT_TRACE_CURL", env)
+            self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_private_catalog_requires_its_own_credential(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(
+                os.environ,
+                {
+                    "CREDENTIALS_DIRECTORY": directory,
+                    "RANGE_CHALLENGE_ROOT": "/private",
+                },
+            ),
+        ):
+            with self.assertRaises(FileNotFoundError):
+                range_release.git_environment()
+            Path(directory, "github").write_text("test_only")
+            env = range_release.git_environment()
+            self.assertEqual(
+                env["GIT_CONFIG_KEY_0"], f"http.{range_release.REMOTE}.extraHeader"
+            )
+            self.assertNotIn("CREDENTIALS_DIRECTORY", env)
+
     def test_reads_protected_release_tip(self):
         response = {
-            "name": "range-release",
+            "name": "range",
             "protected": True,
             "commit": {"sha": SHA},
         }
         with patch.object(range_release, "github", return_value=response) as github:
             self.assertEqual(range_release.release(), SHA)
-        github.assert_called_once_with("/branches/range-release")
+        github.assert_called_once_with("/branches/range")
 
     def test_rejects_unprotected_or_invalid_release_tip(self):
         for fields in (
             {"protected": False},
             {"protected": "true"},
-            {"name": "range"},
+            {"name": "main"},
             {"commit": {"sha": "a" * 39}},
             {"commit": {"sha": "A" * 40}},
             {"commit": {"sha": "g" * 40}},
         ):
             response = {
-                "name": "range-release",
+                "name": "range",
                 "protected": True,
                 "commit": {"sha": SHA},
             }
@@ -48,14 +80,14 @@ class ReleaseTests(unittest.TestCase):
                 range_release.release()
 
     def test_release_missing_commit_fails_closed(self):
-        response = {"name": "range-release", "protected": True, "commit": {}}
+        response = {"name": "range", "protected": True, "commit": {}}
         with (
             patch.object(range_release, "github", return_value=response),
             self.assertRaises((ValueError, KeyError)),
         ):
             range_release.release()
 
-    def check_approval(self, run_fields=None, job_fields=None):
+    def check_approval(self, run_fields=None, job_fields=None, build="success"):
         run = {
             "id": 123,
             "run_attempt": 1,
@@ -81,7 +113,8 @@ class ReleaseTests(unittest.TestCase):
                 "/actions/runs/123/jobs",
                 "/actions/runs/123/attempts/1/jobs",
             ):
-                return {"total_count": 1, "jobs": [job]}
+                result = {"name": "build", "status": "completed", "conclusion": build}
+                return {"total_count": 2, "jobs": [result, job]}
             self.fail(f"Unexpected GitHub endpoint: {endpoint}")
 
         with patch.object(range_release, "github", side_effect=github):
@@ -89,7 +122,9 @@ class ReleaseTests(unittest.TestCase):
 
     def test_approval_requires_promotion_of_exact_commit(self):
         self.assertTrue(self.check_approval())
+        self.assertFalse(self.check_approval(build="skipped"))
         for fields in (
+            {"path": ".github/workflows/other.yml"},
             {"head_sha": OTHER_SHA},
             {"head_branch": "main"},
             {"event": "pull_request"},
@@ -131,7 +166,7 @@ class FetchTests(unittest.TestCase):
                 },
             )
         )
-        self.git("init", "--initial-branch=range-release")
+        self.git("init", "--initial-branch=range")
         for name, value in (
             ("user.name", "Release Test"),
             ("user.email", "release@example.invalid"),
@@ -163,7 +198,7 @@ class FetchTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def fetched_tip(self):
-        return self.git("rev-parse", "refs/heads/range-release", repository=self.source)
+        return self.git("rev-parse", "refs/heads/range", repository=self.source)
 
     def test_fetch_accepts_initial_release_and_fast_forward_retries(self):
         first = self.commit("First release")

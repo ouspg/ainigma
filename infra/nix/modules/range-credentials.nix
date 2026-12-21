@@ -19,6 +19,7 @@ in
     inherit pkgs remote;
     application = config.ainigma;
     inherit (supabaseDockerPackage) databasePort;
+    forwardedAddress = if remote == null then supabaseDockerPackage.databaseAddress else null;
     inherit (config.ainigma.supabase) environmentFile;
     databaseUnit = if remote == null then "supabase.service" else null;
   };

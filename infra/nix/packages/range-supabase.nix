@@ -11,6 +11,10 @@ let
   inherit (range) auth;
   jwtExpiry = toString auth.jwt_expiry;
   databasePort = 5432;
+  # systemd's IPAddressAllow sees the destination after Podman port forwarding.
+  # Keep the database address stable without granting access to the whole bridge.
+  subnet = "10.89.241";
+  databaseAddress = "${subnet}.2";
   gatewayListen = "127.0.0.1:881";
 in
 assert !auth.enable_signup && !auth.enable_anonymous_sign_ins && !auth.external.github.enabled;
@@ -20,14 +24,19 @@ assert range.api.schemas == [ "range_public" ];
 pkgs.runCommand "ainigma-range-supabase"
   {
     nativeBuildInputs = [ pkgs.yq-go ];
-    passthru = { inherit databasePort gatewayListen; };
+    passthru = { inherit databasePort databaseAddress gatewayListen; };
   }
   ''
     cp -R ${supabaseDocker} "$out"
     chmod -R u+w "$out"
     cd "$out"
+    # Podman has no unqualified search registry. Retain the pinned digest
+    # and remove the redundant tag for transports that reject tag@digest.
     yq -i '
       .services |= pick(["db", "auth", "api-gw", "rest", "storage"]) |
+      .services[].image |= ("docker.io/" + sub(":[^:@/]+@"; "@")) |
+      .networks.default.ipam.config = [{"subnet": "${subnet}.0/28"}] |
+      .services.db.networks.default.ipv4_address = "${databaseAddress}" |
       .volumes |= pick(["db-config"]) |
       del(.services.api-gw.depends_on.studio, .services.storage.depends_on.imgproxy,
           .services.storage.environment.IMGPROXY_URL) |
@@ -57,6 +66,6 @@ pkgs.runCommand "ainigma-range-supabase"
       .services.db.environment.JWT_EXP = "${jwtExpiry}"
     ' docker-compose.yml
     yq -e '(.services | length) == 5 and
-      ([.services[].image | select(test("@sha256:[0-9a-f]{64}$"))] | length) == 5 and
+      ([.services[].image | select(test("^docker[.]io/[a-z0-9._-]+/[a-z0-9._-]+@sha256:[0-9a-f]{64}$"))] | length) == 5 and
       ([.services[].ports[] | select(test("^127[.]0[.]0[.]1:") | not)] | length) == 0' docker-compose.yml >/dev/null
   ''

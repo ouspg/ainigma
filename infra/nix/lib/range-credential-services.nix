@@ -6,6 +6,7 @@
   databasePort,
   environmentFile,
   databaseUnit ? null,
+  forwardedAddress ? null,
   remote ? null,
 }:
 let
@@ -52,7 +53,7 @@ let
           LoadCredential = "supabase.env:${environmentFile}";
           RestrictAddressFamilies = [ "AF_INET" ];
           IPAddressDeny = "any";
-          IPAddressAllow = "127.0.0.1";
+          IPAddressAllow = [ "127.0.0.1" ] ++ lib.optional (forwardedAddress != null) forwardedAddress;
         }
       else
         {

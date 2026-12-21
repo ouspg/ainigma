@@ -78,7 +78,7 @@ in
     fsType = "ext4";
     options = [
       "nofail"
-      "x-systemd.device-timeout=30s"
+      "x-systemd.device-timeout=45s"
     ];
   };
   fileSystems."${workerState}" = {
@@ -107,6 +107,7 @@ in
     source = "${state}/challenges";
     environmentFile = "${credentials}/builder.env";
   };
+  ainigma.rangeDeployment.challengeRepository = lib.mkDefault "Nicceboy/ainigma-challenges";
 
   # An unprovisioned Glance image boots to SSH only. The site file is the final
   # activation step. Registration and migrations are never boot-time operations.
@@ -123,6 +124,30 @@ in
   };
   systemd.services = lib.mkMerge [
     {
+      # A provider-encrypted ext4 volume needs no guest unlock credential.
+      ainigma-range-unlock = {
+        description = "Unlock the Range data volume";
+        requiredBy = [ "var-lib-ainigma.mount" ];
+        before = [ "var-lib-ainigma.mount" "umount.target" ];
+        after = [ "systemd-udev-trigger.service" ];
+        conflicts = [ "umount.target" ];
+        restartIfChanged = false;
+        stopIfChanged = false;
+        unitConfig = {
+          DefaultDependencies = false;
+          ConditionPathExists = "/etc/credstore.encrypted/ainigma-range-volume";
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          TimeoutStartSec = "30s";
+          LimitCORE = 0;
+          LoadCredentialEncrypted = "volume.key:/etc/credstore.encrypted/ainigma-range-volume";
+          ExecStartPre = "${pkgs.systemd}/bin/udevadm wait --timeout=20 /dev/disk/by-label/ainigma-range-luks";
+          ExecStart = "${pkgs.cryptsetup}/bin/cryptsetup open --type luks2 --key-file %d/volume.key /dev/disk/by-label/ainigma-range-luks ainigma-range";
+          ExecStop = "${pkgs.cryptsetup}/bin/cryptsetup close ainigma-range";
+        };
+      };
       podman-restart.enable = false;
       ainigma-podman-prune = {
         unitConfig.ConditionPathIsMountPoint = workerState;

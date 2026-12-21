@@ -321,15 +321,39 @@ sudo cat /var/lib/ainigma-deployment/deployment.json
 
 Every four minutes the [controller](modules/range-deployment.nix) checks
 the protected `range` tip. It requires the latest push attempt for the exact
-SHA to pass both `build` and `promote`. The public repository uses anonymous
+SHA to pass `build` and `promote`. Promotion also requires the parallel
+`range-db` job to pass on a disposable Supabase project. The public repository uses anonymous
 HTTPS. A custom platform repository requires its own read-only host credential
 named `github` at `/etc/credstore.encrypted/ainigma-range-github`.
 
 The VPS waits for idle workers, builds with pinned dependencies, rechecks
 approval and tests the generation before making it bootable. If health
-checks fail, it restores the prior generation. A `database-review` result
-requires a manual migration and switch. To disable platform updates, stop
+checks fail, it restores the prior generation. To disable platform updates, stop
 the timer, wait for the service to finish and remove only the opt-in file.
+
+#### Automatic database migrations
+
+On the single VPS, generate changes with `./ainigma dev run range:supabase:schema:sync`
+and run `./ainigma dev test range-db`. Review the SQL against existing data and
+the **currently running** application. If the old generation can still run
+after the change, add the generated filename to
+[`automatic-migrations.json`](../../cyber-range/supabase/automatic-migrations.json)
+in the same commit. Only list new, compatible migrations. Keep backups current.
+
+After draining work the updater verifies the exact push's `range-db` result,
+the installed migration hashes and the live version and name history. It runs
+the pinned Supabase CLI on the candidate's new migrations, checks the resulting
+history and reapplies Vault policy before switching. The password file lives
+only in the updater's private runtime directory. No database credential goes to CI.
+
+Remote databases, changed history, unlisted additions and changes to roles,
+Vault policy or the database package require manual review. A failed migration
+keeps admission closed until recovery verifies either complete history and
+reapplies Vault policy. Partial history requires operator repair. Never remove
+the maintenance marker to bypass recovery. A `database-review` result also
+follows an application rollback after migration. Check the actual migration
+history before completing the upgrade and switching manually. NixOS leaves
+committed SQL in place.
 
 ## Update a teaching host
 

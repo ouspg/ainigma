@@ -9,6 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from range_migrate import automatic, migrate, reconcile
 from range_release import STATE, STORE, approved, evaluate, fetch, release, run
 
 PROFILE = Path("/nix/var/nix/profiles/system")
@@ -203,8 +204,16 @@ def recover():
         # If a dependency is down, retry the health check without repeatedly
         # rewriting the system profile and bootloader.
         mark(plan, phase="restored")
-    if plan["phase"] == "restored":
-        record(plan, "rolled-back")
+    if plan["phase"] == "migrating":
+        # A killed CLI may already have committed. Verify the ledger and
+        # restore Vault policy, never replay a failed migration on recovery.
+        if current() != previous or not automatic(previous, plan["system"]):
+            raise RuntimeError("Cannot reconcile database with the active generation")
+        reconcile(previous, plan["system"])
+        record(plan, "database-review")
+    elif plan["phase"] == "restored":
+        # Restoring the system profile cannot undo committed SQL.
+        record(plan, "database-review" if plan.get("migrated") else "rolled-back")
     elif plan["phase"] == "draining":
         run("systemctl", "stop", BUILD, timeout=120)
     else:
@@ -241,21 +250,30 @@ def deploy(plan, drvs):
         except subprocess.SubprocessError:
             record(plan, "build-failed")
             raise
-        if database_version(system) != plan["database"]:
+        changed = database_version(system) != plan["database"]
+        if changed and not automatic(previous, system):
             record(plan, "database-review")
             return
-        if (
-            current() != previous
-            or release() != plan["sha"]
-            or not approved(plan["sha"])
-            or not probe("idle")
-        ):
-            raise RuntimeError(
-                "Release, active generation or idle status changed during build"
-            )
+        required = ("build", "range-db", "promote") if changed else ("build", "promote")
+
+        def verify_release():
+            if (
+                current() != previous
+                or release() != plan["sha"]
+                or not approved(plan["sha"], required=required)
+                or not probe("idle")
+            ):
+                raise RuntimeError("Release, active generation or idle status changed")
+
+        verify_release()
         if system != previous:
             pin("range-previous", previous)
-            mark(plan, phase="switching")
+            if changed:
+                if not migrate(previous, system, lambda: mark(plan, phase="migrating")):
+                    record(plan, "database-review")
+                    return
+                verify_release()
+            mark(plan, phase="switching", migrated=changed)
             switch(system, "test")
             if not wait_for(healthy, 120):
                 raise RuntimeError("Candidate failed health checks")
@@ -266,7 +284,7 @@ def deploy(plan, drvs):
         record(plan, "deployed")
         reopen()
     finally:
-        if MARKER.exists():
+        if MARKER.exists() and plan["phase"] != "migrating":
             recover()
 
 

@@ -66,7 +66,7 @@ dispose() {
 trap dispose EXIT
 if [[ $suite == range-preview ]]; then trap 'exit 0' TERM; fi
 echo "Starting isolated Supabase project $project"
-if ! project_cli start -x studio,postgres-meta,logflare,vector,supavisor,edge-runtime,imgproxy,realtime,inbucket >/dev/null; then
+if ! project_cli start -x studio,postgres-meta,logflare,vector,supavisor,edge-runtime,imgproxy,realtime,mailpit >/dev/null; then
   echo "Failed to start $project on ports ${ports}0–${ports}9." >&2
   exit 1
 fi

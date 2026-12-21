@@ -18,7 +18,8 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Test range deployment scripts
@@ -74,7 +75,8 @@ jobs:
             .#packages.x86_64-linux.range-gateway \
             .#packages.x86_64-linux.range-proxy \
             .#packages.x86_64-linux.sandbox-worker
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+      - &setup-vp
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: "24"
           cache: true
@@ -95,10 +97,25 @@ jobs:
           nix build --no-link --print-build-logs .#range-web .#range-supabase .#range-runner
           nix build --out-link "$RUNNER_TEMP/images" --print-build-logs .#range-harness-image .#range-proxy-image
 
-  # The VPS verifies both jobs for this exact push before fetching the commit.
+  range-db:
+    name: range-db
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/range' && github.ref_protected) ||
+      (github.event_name == 'pull_request' && github.base_ref == 'range')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *setup-vp
+      - run: vp install --frozen-lockfile
+      # Use the runner's Docker and psql with the lockfile's Supabase CLI.
+      - name: Check Range schema drift, database lint and pgTAP suites
+        run: XDG_RUNTIME_DIR="$RUNNER_TEMP" vp exec bash infra/dev/test-supabase.sh range-db
+
+  # The VPS verifies these jobs for this exact push before fetching the commit.
   # No release ref, repository write permission or deployment secret is needed.
   promote:
-    needs: build
+    needs: [build, range-db]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/range' &&
       github.ref_protected && !github.event.forced && github.event.after == github.sha

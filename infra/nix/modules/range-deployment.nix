@@ -19,26 +19,27 @@ let
   challengeCredential = "/etc/credstore.encrypted/ainigma-challenges-github";
   repositoryType = lib.types.strMatching "[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+";
   migrations = ../../../cyber-range/supabase/migrations;
-  # Refuse unattended changes to the database contract or its hosting profile.
-  databaseRevision = builtins.hashString "sha256" (
-    builtins.toJSON {
-      inherit remote;
-      localPackage =
-        if remote == null then
-          builtins.unsafeDiscardStringContext (toString supabaseDockerPackage)
-        else
-          null;
-      files = lib.mapAttrs (name: _: builtins.hashFile "sha256" (migrations + "/${name}")) (
-        builtins.readDir migrations
-      );
-      roles = builtins.hashFile "sha256" ../../../cyber-range/supabase/roles.sql;
-      vault = builtins.hashFile "sha256" ../../../supabase/vault_access.sql;
-    }
-  );
+  # Keep the existing revision stable when only the controller changes.
+  host = {
+    inherit remote;
+    localPackage =
+      if remote == null then
+        builtins.unsafeDiscardStringContext (toString supabaseDockerPackage)
+      else
+        null;
+    roles = builtins.hashFile "sha256" ../../../cyber-range/supabase/roles.sql;
+    vault = builtins.hashFile "sha256" ../../../supabase/vault_access.sql;
+  };
+  files = lib.mapAttrs (name: type:
+    assert type == "regular";
+    builtins.hashFile "sha256" (migrations + "/${name}")
+  ) (builtins.readDir migrations);
+  digest = value: builtins.hashString "sha256" (builtins.toJSON value);
   controller = pkgs.runCommand "ainigma-range-deployment" { } ''
     mkdir "$out"
     cp ${../scripts/range_release.py} "$out/range_release.py"
     cp ${../scripts/range_deploy.py} "$out/range_deploy.py"
+    cp ${../scripts/range_migrate.py} "$out/range_migrate.py"
     cp ${../scripts/range_challenges.py} "$out/range_challenges.py"
   '';
   timer = interval: {
@@ -116,7 +117,18 @@ in
     users.groups.${catalogReaders} = { };
     systemd.services.ainigma-artifact-builder.serviceConfig.SupplementaryGroups = [ catalogReaders ];
     environment.systemPackages = [ pkgs.gitMinimal ];
-    environment.etc."ainigma/range-database-revision".text = databaseRevision;
+    environment.etc."ainigma/range-database-revision".text = digest (host // { inherit files; });
+    environment.etc."ainigma/range-database.json" = lib.mkIf (remote == null) {
+      text = builtins.toJSON {
+        host = digest host;
+        inherit files;
+        automatic = builtins.fromJSON (builtins.readFile ../../../cyber-range/supabase/automatic-migrations.json);
+      };
+    };
+    environment.etc."ainigma/range-migrations" = lib.mkIf (remote == null) { source = migrations; };
+    environment.etc."ainigma/range-vault.sql" = lib.mkIf (remote == null) {
+      source = ../../../supabase/vault_access.sql;
+    };
     systemd.tmpfiles.rules = [ "d ${state} 0755 root root -" ];
     systemd.services.ainigma-range-api.environment.RANGE_MAINTENANCE_FILE = "${state}/maintenance";
 
@@ -171,9 +183,14 @@ in
       extraPath = [
         config.nix.package
         pkgs.curl
+      ] ++ lib.optionals (remote == null) [
+        rangePackages.supabase-cli
+        pkgs.postgresql_17.out
       ];
       serviceConfig = {
         TimeoutStartSec = "130min";
+        RuntimeDirectory = deploy;
+        RuntimeDirectoryMode = "0700";
         UMask = "0077";
       };
     };

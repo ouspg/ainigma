@@ -254,12 +254,15 @@
           buildInputs = pkgs.lib.optional platform.isLinux pkgs.stdenv.cc.cc.lib;
           dontStrip = true;
         };
+      supabaseCli = pkgs:
+        let node = pkgs.stdenv.hostPlatform.node;
+        in npmTool pkgs "supabase-cli" "@supabase/cli-${node.platform}-${node.arch}"
+          "install -Dm755 bin/supabase $out/bin/supabase";
       rustDevShells = nixpkgs.lib.genAttrs developmentSystems (workerSystem:
         let
           pkgs = stablePackages.${workerSystem};
           node = pkgs.stdenv.hostPlatform.node;
-          cli = npmTool pkgs "supabase-cli" "@supabase/cli-${node.platform}-${node.arch}"
-            "install -Dm755 bin/supabase $out/bin/supabase";
+          cli = supabaseCli pkgs;
           # tsrs resolves its standard library relative to its own executable.
           tsrs = npmTool pkgs "tsrs" "@tsrs/linux-${node.arch}-gnu" ''
             install -Dm755 tsrs $out/bin/tsrs
@@ -426,6 +429,7 @@
           inherit system;
           specialArgs = workerArgs // composeArgs // {
             rangePackages = {
+              supabase-cli = supabaseCli stablePackages.${system};
               inherit (self.packages.${system})
                 range-api
                 range-gateway

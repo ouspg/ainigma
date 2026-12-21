@@ -14,6 +14,13 @@ import range_deploy
 
 SHA = "a" * 40
 SUPERSEDED = "b" * 40
+INSTALLED_MIGRATIONS = {
+    "20261221104106_initial_schema.sql": "1" * 64,
+    "20261221135833_operator_ownership.sql": "2" * 64,
+}
+NEW_MIGRATION = "20261221152451_declarative_sync.sql"
+CANDIDATE_MIGRATIONS = {**INSTALLED_MIGRATIONS, NEW_MIGRATION: "3" * 64}
+MIGRATION_CHECKS = ("build", "range-db", "promote")
 
 
 class WorkerReadinessTests(unittest.TestCase):
@@ -99,6 +106,7 @@ class DeploymentTests(unittest.TestCase):
         self.marker = self.state / "maintenance"
         self.record = self.state / "deployment.json"
 
+        self.enterContext(patch.dict(os.environ, {"RANGE_PROBE_HOST": ""}))
         self.enterContext(
             patch.multiple(
                 range_deploy,
@@ -155,6 +163,22 @@ class DeploymentTests(unittest.TestCase):
         revision = Path(system) / "etc/ainigma/range-database-revision"
         revision.parent.mkdir(parents=True, exist_ok=True)
         revision.write_text(version)
+
+    def prepare_database_upgrade(self, **candidate_changes):
+        self.set_database_version(self.candidate, "new-database")
+        previous = {"host": "a" * 64, "files": INSTALLED_MIGRATIONS, "automatic": []}
+        candidate = {
+            **previous,
+            "files": CANDIDATE_MIGRATIONS,
+            "automatic": [NEW_MIGRATION],
+            **candidate_changes,
+        }
+        for system, descriptor in (
+            (self.previous, previous),
+            (self.candidate, candidate),
+        ):
+            path = Path(system) / "etc/ainigma/range-database.json"
+            path.write_text(json.dumps(descriptor))
 
     def set_link(self, path, target):
         path.unlink()
@@ -320,14 +344,153 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assert_noop()
 
-    def test_database_revision_change_requires_review(self):
-        self.set_database_version(self.candidate, "new-database")
-        range_deploy.main()
+    def test_database_upgrade_without_installed_descriptor_requires_review(self):
+        self.prepare_database_upgrade()
+        (Path(self.previous) / "etc/ainigma/range-database.json").unlink()
+        with patch.object(range_deploy, "migrate") as migrate:
+            range_deploy.main()
 
+        migrate.assert_not_called()
         self.assert_active(self.previous)
         self.assert_outcome("database-review")
         self.assertFalse(self.marker.exists())
         self.assert_noop()
+
+    def test_approved_append_only_migration_runs_before_candidate_activation(self):
+        self.prepare_database_upgrade()
+        test_switch = (self.candidate + "/bin/switch-to-configuration", "test")
+
+        def verify_migration_order(previous, system, begin):
+            self.assertEqual((previous, system), (self.previous, self.candidate))
+            self.assertEqual(json.loads(self.marker.read_text())["phase"], "draining")
+            begin()
+            self.assertEqual(json.loads(self.marker.read_text())["phase"], "migrating")
+            self.assert_active(self.previous)
+            self.assertNotIn(test_switch, self.commands)
+            self.approved.assert_any_call(SHA, required=MIGRATION_CHECKS)
+            return True
+
+        with patch.object(
+            range_deploy, "migrate", side_effect=verify_migration_order
+        ) as migrate:
+            range_deploy.main()
+            self.assert_noop()
+
+        migrate.assert_called_once()
+        self.assertIn(test_switch, self.commands)
+        self.assert_active(self.candidate)
+        self.assert_outcome("deployed")
+        self.assertFalse(self.marker.exists())
+
+    def test_unexpected_live_history_defers_without_entering_migration(self):
+        self.prepare_database_upgrade()
+        with patch.object(range_deploy, "migrate", return_value=False):
+            range_deploy.main()
+        self.assert_active(self.previous)
+        self.assert_outcome("database-review")
+        self.assertFalse(self.marker.exists())
+
+    def test_incompatible_database_changes_require_review(self):
+        initial = next(iter(INSTALLED_MIGRATIONS))
+        inserted = "20261221120000_inserted.sql"
+        unreviewed = "20261221153000_unreviewed.sql"
+        cases = {
+            "host changed": {"host": "b" * 64},
+            "history edited": {"files": {**CANDIDATE_MIGRATIONS, initial: "4" * 64}},
+            "history removed": {
+                "files": {
+                    name: digest
+                    for name, digest in CANDIDATE_MIGRATIONS.items()
+                    if name != initial
+                }
+            },
+            "older timestamp inserted": {
+                "files": {**CANDIDATE_MIGRATIONS, inserted: "4" * 64},
+                "automatic": [inserted, NEW_MIGRATION],
+            },
+            "one addition lacks review": {
+                "files": {**CANDIDATE_MIGRATIONS, unreviewed: "4" * 64}
+            },
+        }
+        for name, changes in cases.items():
+            with self.subTest(name=name):
+                self.record.unlink(missing_ok=True)
+                self.prepare_database_upgrade(**changes)
+                with patch.object(range_deploy, "migrate") as migrate:
+                    range_deploy.main()
+                migrate.assert_not_called()
+                self.assert_active(self.previous)
+                self.assert_outcome("database-review")
+                self.assertFalse(self.marker.exists())
+
+    def test_remote_database_upgrade_requires_review(self):
+        self.prepare_database_upgrade()
+        with (
+            patch.dict(os.environ, {"RANGE_PROBE_HOST": "database.example"}),
+            patch.object(range_deploy, "migrate") as migrate,
+        ):
+            range_deploy.main()
+
+        migrate.assert_not_called()
+        self.assert_active(self.previous)
+        self.assert_outcome("database-review")
+        self.assertFalse(self.marker.exists())
+
+    def test_migration_requires_successful_database_ci(self):
+        self.prepare_database_upgrade()
+        self.approved.side_effect = lambda sha, **checks: (
+            "range-db" not in checks.get("required", ())
+        )
+        with (
+            patch.object(range_deploy, "migrate") as migrate,
+            self.assertRaises(RuntimeError),
+        ):
+            range_deploy.main()
+
+        self.approved.assert_any_call(SHA, required=MIGRATION_CHECKS)
+        migrate.assert_not_called()
+        self.assert_active(self.previous)
+        self.assertFalse(self.marker.exists())
+
+    def test_failed_migration_retains_maintenance_until_database_is_verified(self):
+        self.prepare_database_upgrade()
+        error = subprocess.CalledProcessError(1, ("database-migration",))
+
+        def fail_after_start(previous, system, begin):
+            begin()
+            raise error
+
+        with (
+            patch.object(
+                range_deploy, "migrate", side_effect=fail_after_start
+            ) as migrate,
+            patch.object(
+                range_deploy, "reconcile", side_effect=[error, None]
+            ) as reconcile,
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                range_deploy.main()
+            marker = self.marker.read_text()
+            self.assertEqual(json.loads(marker)["phase"], "migrating")
+            reconcile.assert_not_called()
+            self.assert_active(self.previous)
+            self.assertFalse(self.record.exists())
+            commands = self.commands.copy()
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                range_deploy.main()
+            self.assertEqual(self.marker.read_text(), marker)
+            self.assertFalse(self.record.exists())
+
+            range_deploy.main()
+
+        self.assertEqual(reconcile.call_count, 2)
+        reconcile.assert_called_with(self.previous, self.candidate)
+        migrate.assert_called_once()
+        self.assertEqual(self.commands, commands)
+        self.assert_active(self.previous)
+        self.assert_outcome("database-review")
+        self.assertFalse(self.marker.exists())
 
     def test_busy_range_leaves_current_generation_running(self):
         self.probe.return_value = False
@@ -361,10 +524,15 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(self.commands)
 
     def test_superseded_release_during_build_is_not_activated(self):
+        self.prepare_database_upgrade()
         self.release_during_build = SUPERSEDED
-        with self.assertRaises(RuntimeError):
+        with (
+            patch.object(range_deploy, "migrate") as migrate,
+            self.assertRaises(RuntimeError),
+        ):
             range_deploy.main()
 
+        migrate.assert_not_called()
         self.assert_active(self.previous)
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.record.exists())

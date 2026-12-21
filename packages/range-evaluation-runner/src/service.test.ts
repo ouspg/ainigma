@@ -10,6 +10,10 @@ type Trial = components["schemas"]["AssignedTrial"];
 const token = randomBytes(32).toString("hex");
 const agentId = randomUUID();
 
+function singleSlot(controller: AbortController) {
+  return { token, signal: controller.signal, intervalMs: 1, concurrency: 1 };
+}
+
 function expiry(ms = 120_000) {
   return new Date(Date.now() + ms).toISOString();
 }
@@ -93,9 +97,7 @@ describe("runner lease service", () => {
       }
     });
     await runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
+      ...singleSlot(controller),
       async run(key, trial, signal) {
         const { client, headers } = agentSession(key);
         await client.POST("/v1/targets", {
@@ -135,6 +137,24 @@ describe("runner lease service", () => {
     },
   );
 
+  it("polls four slots by default with independent request IDs", async () => {
+    vi.useFakeTimers({ fakeNodeBuiltins: true });
+    const controller = new AbortController();
+    const ids: (string | null)[] = [];
+    api((_path, _body, request) => {
+      ids.push(request.headers.get("x-runner-request-id"));
+      return { lease: null };
+    });
+    const run = vi.fn();
+    const running = runRunnerService({ token, signal: controller.signal, intervalMs: 1, run });
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort();
+    await running;
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(4);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("polls empty queues with fresh request IDs without running work", async () => {
     const controller = new AbortController();
     const ids: (string | null)[] = [];
@@ -146,7 +166,7 @@ describe("runner lease service", () => {
     });
     const run = vi.fn(async () => result(lease().trial));
     const onError = vi.fn();
-    await runRunnerService({ token, signal: controller.signal, intervalMs: 1, run, onError });
+    await runRunnerService({ ...singleSlot(controller), run, onError });
     expect(new Set(ids).size).toBe(3);
     for (const id of ids) expect(id).toMatch(/^[a-f0-9-]{36}$/);
     expect(run).not.toHaveBeenCalled();
@@ -170,9 +190,7 @@ describe("runner lease service", () => {
     });
     const onResult = vi.fn(() => controller.abort());
     await runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
+      ...singleSlot(controller),
       heartbeatMs: 1_000,
       run,
       onResult,
@@ -216,9 +234,7 @@ describe("runner lease service", () => {
     const onResult = vi.fn();
     const onError = vi.fn();
     const running = runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
+      ...singleSlot(controller),
       async run(_key, trial, signal) {
         started.resolve(signal);
         await sleep(38_000, undefined, { signal });
@@ -256,9 +272,7 @@ describe("runner lease service", () => {
       throw new Error("Unexpected path " + path);
     });
     await runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
+      ...singleSlot(controller),
       heartbeatMs: 1_000,
       async run(_key, trial, signal) {
         const confirmed = result(trial);
@@ -369,9 +383,7 @@ describe("runner lease service", () => {
     });
     const onResult = vi.fn();
     await runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
+      ...singleSlot(controller),
       heartbeatMs: 1_000,
       async run(_key, trial, signal) {
         await sleep(3_000, undefined, { signal });
@@ -402,7 +414,7 @@ describe("runner lease service", () => {
         throw new Error("Unexpected path " + path);
       });
       const run = vi.fn(async () => result(grant.trial));
-      await runRunnerService({ token, signal: controller.signal, intervalMs: 1, run });
+      await runRunnerService({ ...singleSlot(controller), run });
       expect(run).not.toHaveBeenCalled();
       expect(released).toEqual([{ lease_id: grant.lease_id }]);
     },
@@ -429,9 +441,7 @@ describe("runner lease service", () => {
     const run = vi.fn(async () => result(grant.trial));
     const onError = vi.fn();
     await runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
+      ...singleSlot(controller),
       run,
       onResult: () => controller.abort(),
       onError,
@@ -456,9 +466,7 @@ describe("runner lease service", () => {
       throw new Error("Unexpected path " + path);
     });
     await runRunnerService({
-      token,
-      signal: controller.signal,
-      intervalMs: 1,
+      ...singleSlot(controller),
       run: async () => result(grant.trial),
       onResult: () => controller.abort(),
       onError,
@@ -475,7 +483,7 @@ describe("runner lease service", () => {
     });
     const onError = vi.fn(() => controller.abort());
     const run = vi.fn(async () => result(lease().trial));
-    await runRunnerService({ token, signal: controller.signal, intervalMs: 1, run, onError });
+    await runRunnerService({ ...singleSlot(controller), run, onError });
     expect(ids).toHaveLength(3);
     expect(new Set(ids).size).toBe(1);
     expect(onError).toHaveBeenCalledOnce();
@@ -497,7 +505,8 @@ describe("runner lease service", () => {
     await expect(runRunnerService({ ...options, concurrency: 9 })).rejects.toThrow(
       "Invalid runner concurrency",
     );
-    expect(runnerConcurrency()).toBe(1);
+    expect(runnerConcurrency()).toBe(4);
+    expect(runnerConcurrency("1")).toBe(1);
     expect(runnerConcurrency("8")).toBe(8);
     for (const invalid of ["", "0", "09", "1.5", "2e0", " 2", "0x2", "-1", "9", Infinity, NaN])
       expect(() => runnerConcurrency(invalid)).toThrow("Invalid runner concurrency");

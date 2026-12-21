@@ -77,6 +77,13 @@ export function matchesHistory(item: EvaluationSummary, search: string, status: 
   return search.split(/\s+/).every((part) => fields.includes(part));
 }
 
+function parallelism(
+  data: Pick<EvaluationSummary, "max_parallel_challenges" | "max_parallel_repetitions">,
+) {
+  const { max_parallel_challenges: challenges, max_parallel_repetitions: repetitions } = data;
+  return `Parallelism · ${count(challenges)} ${challenges === 1 ? "challenge" : "challenges"} × ${count(repetitions)} ${repetitions === 1 ? "repetition" : "repetitions"}`;
+}
+
 export function historyRow(item: EvaluationSummary) {
   const row = document.createElement("li");
   row.className = "evaluation-history-row";
@@ -102,7 +109,9 @@ export function historyRow(item: EvaluationSummary) {
   trialProgress.className = "evaluation-history-progress";
   const summary = document.createElement("span");
   summary.textContent = `${count(item.finished_count)}/${count(item.trial_count)} trials finished`;
-  trialProgress.append(summary, progress(item.finished_count, item.trial_count));
+  const settings = document.createElement("span");
+  settings.textContent = parallelism(item);
+  trialProgress.append(summary, progress(item.finished_count, item.trial_count), settings);
   row.append(identity, stateLabel(item.status), trialProgress);
   return row;
 }
@@ -122,11 +131,11 @@ export function evaluationProgress(data: Evaluation) {
   const breakdown = document.createElement("p");
   breakdown.className = "hint";
   breakdown.textContent = [
+    parallelism(data),
     ...(running ? [`${count(running)} running`] : []),
     ...(queued ? [`${count(queued)} queued`] : []),
     ...(cancelledBeforeStart ? [`${count(cancelledBeforeStart)} cancelled before start`] : []),
   ].join(" · ");
-  breakdown.hidden = !breakdown.textContent;
   return [title, progress(finished, total), breakdown];
 }
 
@@ -135,10 +144,6 @@ export function evaluationRecord(data: Evaluation) {
     ["Release", ""],
     ["Agent", ""],
     ["Evaluation ID", data.evaluation_id],
-    [
-      "Parallelism",
-      `${count(data.max_parallel_challenges)} challenges × ${count(data.max_parallel_repetitions)} repetitions`,
-    ],
   ]);
   record[0]
     ?.querySelector("dd")

@@ -37,7 +37,7 @@ Environment:
   RANGE_AGENT_KEY          Agent key issued by an operator (required unless --service)
   RANGE_RUNNER_TOKEN       64-hex trusted runner token (required with --service)
   RANGE_RUNNER_API_PORT    Loopback range API port for --service (default RANGE_AGENT_API_PORT)
-  RANGE_RUNNER_CONCURRENCY Simultaneous --service trials per process (1-${maxRunnerConcurrency}, default 1)
+  RANGE_RUNNER_CONCURRENCY Simultaneous --service trials per process (1-${maxRunnerConcurrency}, default ${runnerConcurrency()})
   RANGE_AGENT_API_PORT     Loopback range API port, 880, 55400 or 55411 (default 55400)
   RANGE_GATEWAY_CERT       Optional CA certificate path for the local target gateway
   RANGE_PROXY_BIN          Optional path to ainigma-range-proxy (auto-detected when installed)

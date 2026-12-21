@@ -46,7 +46,7 @@ in
 {
   options.ainigma.rangeRunner.concurrency = lib.mkOption {
     type = lib.types.ints.between 1 8;
-    default = lib.min 8 worker.maxSandboxes;
+    default = lib.min 4 worker.maxSandboxes;
     description = "Simultaneous evaluation trials on the range host.";
   };
 

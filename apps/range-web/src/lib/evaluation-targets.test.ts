@@ -1,6 +1,7 @@
 import type { components } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
-import { ingressLimitSummary, orderedTasks } from "./evaluation-targets.ts";
+import { ingressDescription } from "./ingress.ts";
+import { orderedTasks } from "./evaluation-targets.ts";
 
 type Task = components["schemas"]["VersionedTask"];
 
@@ -38,20 +39,31 @@ describe("copied benchmarks", () => {
 
 describe("ingress limit summary", () => {
   it("renders every effective rate limit", () => {
-    expect(ingressLimitSummary(task())).toEqual([
-      "8 concurrent sessions",
-      "60 burst requests",
-      "60 requests per 1 min",
-      "1,000 requests per hour",
-    ]);
-    expect(ingressLimitSummary(task({ max_concurrent_sessions: 1 }))[0]).toBe(
-      "1 concurrent session",
+    expect(ingressDescription(task())).toBe(
+      "Rate limits enabled · 8 concurrent sessions · 60 burst requests · 60 requests per 1 min · 1,000 requests per hour",
+    );
+    expect(ingressDescription(task({ max_concurrent_sessions: 1 }))).toContain(
+      "1 concurrent session ·",
     );
   });
 
-  it("shows when rate limiting is disabled", () => {
-    expect(ingressLimitSummary(task({ rate_limit_enabled: false }))).toEqual([
-      "Rate limits disabled",
-    ]);
+  it("distinguishes inactive settings from enforced limits", () => {
+    expect(ingressDescription(task({ rate_limit_enabled: false }))).toBe(
+      "Rate limits disabled (configured values inactive) · 8 concurrent sessions · 60 burst requests · 60 requests per 1 min · 1,000 requests per hour",
+    );
+  });
+
+  it("does not invent missing limits or assume an unknown policy is active", () => {
+    expect(
+      ingressDescription(
+        task({
+          rate_limit_enabled: null,
+          max_concurrent_sessions: null,
+          bucket_capacity: null,
+          refill_period_seconds: null,
+          rolling_hour_limit: null,
+        }),
+      ),
+    ).toBe("Rate limit status unknown");
   });
 });

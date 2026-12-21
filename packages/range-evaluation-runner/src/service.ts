@@ -15,7 +15,7 @@ type Lease = components["schemas"]["RunnerLeaseGrant"];
 const tokenSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const maxRunnerConcurrency = 8;
 
-export function runnerConcurrency(value: string | number = 1): number {
+export function runnerConcurrency(value: string | number = 4): number {
   const count = Number(value);
   if (
     !Number.isSafeInteger(count) ||

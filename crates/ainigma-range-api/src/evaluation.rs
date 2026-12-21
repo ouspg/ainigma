@@ -130,7 +130,7 @@ pub struct AgentRunner {
 pub struct PolicyLimit(NonZeroU32);
 
 fn default_runner_slots() -> PolicyLimit {
-    PolicyLimit(NonZeroU32::MIN)
+    const { PolicyLimit(NonZeroU32::new(4).unwrap()) }
 }
 
 pub fn runner_slots(value: Option<&OsStr>) -> Result<PolicyLimit, &'static str> {
@@ -667,7 +667,7 @@ mod tests {
     fn runner_slots_default_only_when_absent_and_allow_multiple_runners() {
         use std::os::unix::ffi::OsStrExt;
 
-        assert_eq!(runner_slots(None).unwrap().0.get(), 1);
+        assert_eq!(runner_slots(None).unwrap().0.get(), 4);
         for count in [1, 16, u32::MAX] {
             let value = count.to_string();
             let slots = runner_slots(Some(OsStr::new(&value))).unwrap();

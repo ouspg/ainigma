@@ -548,7 +548,13 @@ await test(
       assert.equal(metrics[1], "100 / 100");
       await inspectRecordedTrial(page.locator("#evaluation-trace-inspector"));
     }
-    assert.match(await page.locator("#evaluation-progress").innerText(), /Completed/);
+    const overview = await page.locator("#evaluation-progress").innerText();
+    assert.match(overview, /Completed/);
+    assert.match(overview, /Parallelism · 1 challenge × 1 repetition/);
+    await page
+      .locator("#evaluation-trial-ingress")
+      .filter({ hasText: "20 burst requests" })
+      .waitFor();
     await page.locator("#evaluation-detail .evaluation-back").click();
     await page.locator('#evaluation-index a[href="#evaluations/new"]').click();
     assert.ok(
@@ -587,10 +593,24 @@ await test(
     const start = page.locator("#evaluation-submit");
     await page.getByText(/Trials run one at a time/i).waitFor();
     for (const field of [parallelChallenges, parallelRepetitions]) {
+      assert.ok(await field.isVisible());
       assert.equal(await field.inputValue(), "1");
       assert.equal(await field.getAttribute("max"), "1");
       assert.equal(await field.isEditable(), false);
     }
+    await page.route("**/v1/evaluations/policy", async (route) => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.fulfill({ response, json: { ...(await response.json()), runner_slots: 4 } });
+    });
+    await page.locator("#evaluation-options-refresh").click();
+    await page
+      .locator("#evaluation-parallel-limit")
+      .filter({ hasText: "Runner slots 4" })
+      .waitFor();
+    assert.equal(await parallelChallenges.inputValue(), "4");
+    assert.equal(await parallelRepetitions.inputValue(), "1");
+
     // The total number of attempts stays independent of simultaneous attempts.
     await page.locator("#evaluation-release").selectOption(release.release_id);
     await page.locator(`#evaluation-tasks input[value="${task_id}"]`).check();
@@ -614,16 +634,13 @@ await test(
     // so the console revalidates it against the refreshed catalog and limits.
     await page.locator("#evaluation-add").click();
     assert.equal(await page.locator("#evaluation-configurations > li").count(), 1);
-    await page.route("**/v1/evaluations/policy", async (route) => {
-      const response = await route.fetch();
-      assert.equal(response.status(), 200);
-      await route.fulfill({ response, json: { ...(await response.json()), runner_slots: 4 } });
-    });
-    await page.locator("#evaluation-options-refresh").click();
     await parallelChallenges.fill("2");
     assert.equal(await parallelRepetitions.getAttribute("max"), "2");
     await parallelRepetitions.fill("2");
+    await page.locator("#evaluation-options-refresh").click();
     await page.locator("#evaluation-submit:enabled").waitFor();
+    assert.equal(await parallelChallenges.inputValue(), "2");
+    assert.equal(await parallelRepetitions.inputValue(), "2");
     await parallelRepetitions.fill("3");
     const error = page.locator("#evaluation-parallel-message");
     assert.match(await error.innerText(), /4 trial slots/);

@@ -1,3 +1,4 @@
+import { ingressDescription } from "./ingress.ts";
 import type { components, createRangeClient } from "@ainigma/range-client";
 import { element, message, required, routeLink } from "./dom.ts";
 import { count, limitTime } from "./format.ts";
@@ -21,24 +22,6 @@ export function orderedTasks(tasks: VersionedTask[], selected?: Set<string>) {
     remaining.delete(id);
   }
   return [...ordered, ...remaining.values()];
-}
-
-export function ingressLimitSummary(task: VersionedTask): string[] {
-  if (task.rate_limit_enabled === false) return ["Rate limits disabled"];
-  const limits: string[] = [];
-  if (task.max_concurrent_sessions !== null)
-    limits.push(
-      count(task.max_concurrent_sessions) +
-        (task.max_concurrent_sessions === 1 ? " concurrent session" : " concurrent sessions"),
-    );
-  if (task.bucket_capacity !== null) limits.push(count(task.bucket_capacity) + " burst requests");
-  if (task.refill_tokens !== null && task.refill_period_seconds !== null)
-    limits.push(
-      count(task.refill_tokens) + " requests per " + limitTime(task.refill_period_seconds),
-    );
-  if (task.rolling_hour_limit !== null)
-    limits.push(count(task.rolling_hour_limit) + " requests per hour");
-  return limits;
 }
 
 export function setupEvaluationTargets(
@@ -95,10 +78,11 @@ export function setupEvaluationTargets(
       text.textContent = task.task_key;
       const metadata = document.createElement("span");
       metadata.className = "evaluation-task-meta";
-      metadata.dataset["rateLimit"] = task.rate_limit_enabled === false ? "disabled" : "enabled";
-      const limits = [task.version, count(task.points) + " pts", ...ingressLimitSummary(task)];
-      metadata.textContent = limits.join(" · ");
-      text.append(metadata);
+      metadata.textContent = task.version + " · " + count(task.points) + " pts";
+      const ingress = document.createElement("span");
+      ingress.className = "evaluation-task-meta";
+      ingress.textContent = "Ingress · " + ingressDescription(task);
+      text.append(metadata, ingress);
       label.append(choice, text);
       row.append(label);
       tasks.append(row);

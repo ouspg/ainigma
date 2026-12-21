@@ -1,6 +1,7 @@
 import type { components, createRangeClient } from "@ainigma/range-client";
 import { details, element, message, required } from "./dom.ts";
 import { count, limitTime, localDateTime, timestamp } from "./format.ts";
+import { ingressDescription } from "./ingress.ts";
 import { apiError, type Read } from "./operations.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
@@ -66,14 +67,27 @@ export function setupHistory(api: Client, read: Read) {
       ? "Version change"
       : "Version";
 
-    function taskRow(key: string, version: string, points: string, change: string) {
+    function taskRow(
+      key: string,
+      version: string,
+      points: string,
+      change: string,
+      task?: Release["tasks"][number],
+    ) {
       const row = rows.insertRow();
       row.dataset["change"] = change;
       const name = document.createElement("th");
       name.scope = "row";
       name.textContent = key;
       row.append(name);
-      row.insertCell().textContent = version;
+      const revision = row.insertCell();
+      revision.textContent = version;
+      if (task) {
+        const ingress = document.createElement("p");
+        ingress.className = "hint";
+        ingress.textContent = "Ingress · " + ingressDescription(task);
+        revision.append(ingress);
+      }
       row.insertCell().textContent = points;
     }
 
@@ -83,12 +97,13 @@ export function setupHistory(api: Client, read: Read) {
         task.previous_version + " → " + task.version,
         count(task.points),
         "updated",
+        task,
       );
     for (const task of added)
-      taskRow(task.task_key, task.version + " · Added", count(task.points), "added");
+      taskRow(task.task_key, task.version + " · Added", count(task.points), "added", task);
     for (const key of current.removed) taskRow(key, "Removed", "—", "removed");
     for (const task of unchanged)
-      taskRow(task.task_key, task.version, count(task.points), "unchanged");
+      taskRow(task.task_key, task.version, count(task.points), "unchanged", task);
     element("release-limits").textContent =
       "Run limit " +
       limitTime(current.duration_seconds) +

@@ -52,6 +52,7 @@ export function setupEvaluationDraft(
   let policyLoad: AbortController | undefined;
   let pendingSelection: Configuration | undefined;
   let timeoutWasEdited = false;
+  let explicitParallelism = false;
   let busy = false;
   let copiedFrom: string | undefined;
 
@@ -91,6 +92,7 @@ export function setupEvaluationDraft(
   }
 
   function applyRunner(runner: Runner) {
+    explicitParallelism = true;
     parallelChallenges.value = String(runner.max_parallel_challenges);
     parallelRepetitions.value = String(runner.max_parallel_repetitions);
     reconcileCapacity();
@@ -275,14 +277,19 @@ export function setupEvaluationDraft(
       field.disabled = capacity === undefined;
       field.readOnly = capacity === 1;
     }
-    element("evaluation-parallel-fields").hidden = !capacity || capacity === 1;
+    element("evaluation-parallel-fields").hidden = !capacity;
     parallelLimit.textContent = "";
     parallelHint.textContent = "";
     if (!next || capacity === undefined) return;
-    parallelLimit.textContent =
-      capacity === 1
-        ? "Trials run one at a time."
-        : `Up to ${count(capacity)} trial slots. Multiply parallel challenges by parallel repetitions to stay within this limit.`;
+    if (!explicitParallelism) {
+      parallelChallenges.value = String(Math.min(4, capacity));
+      parallelRepetitions.value = "1";
+    }
+    parallelLimit.textContent = [
+      `Runner slots ${count(next.runner_slots)}`,
+      `Per-agent limit ${count(next.max_active_runs)}`,
+      capacity === 1 ? "Trials run one at a time." : `Up to ${count(capacity)} simultaneous trials`,
+    ].join(" · ");
     if (capacity > 1)
       parallelHint.textContent =
         "The runner starts distinct challenges first, then uses free slots for repetitions. Evaluations share capacity.";
@@ -379,6 +386,7 @@ export function setupEvaluationDraft(
       required("evaluation-advanced", HTMLDetailsElement).open = false;
       pendingSelection = undefined;
       timeoutWasEdited = false;
+      explicitParallelism = false;
       comparison.set([]);
       for (const field of [repetitions, timeout, iterationLimit, ...parallelFields])
         field.value = field.defaultValue;
@@ -410,6 +418,10 @@ export function setupEvaluationDraft(
   timeout.addEventListener("input", () => {
     timeoutWasEdited = true;
   });
+  for (const field of parallelFields)
+    field.addEventListener("input", () => {
+      explicitParallelism = true;
+    });
   for (const field of [timeout, repetitions, iterationLimit, ...parallelFields])
     field.addEventListener("input", selectionChanged);
   for (const field of [showTimeRemaining, showStageCount])

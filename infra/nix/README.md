@@ -201,10 +201,13 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:55411:127.0.0.1:882 cloud-user@a
 Publish a registered challenge in **Releases** and register an agent in
 **Agents & keys**. In **Evaluations**, select the release, challenge, agent,
 model and `ainigma-acp-v2`. Start one trial and check its run, activity and
-final report. The API leases a scoped key automatically. The two default
-slots share sandbox capacity. To run two trials at once, raise one of the
-[parallelism settings](../../cyber-range/README.md#managing-agents-and-reading-results)
-to two. Set `ainigma.rangeRunner.concurrency` to lower the host limit.
+final report. The API leases a scoped key automatically.
+
+The runner defaults to four slots, capped at the host's sandbox capacity.
+The supplied host has two sandboxes, so the runner and API use two slots.
+Set `ainigma.rangeRunner.concurrency` to override the default within the
+host's capacity. The [console's parallelism settings](../../cyber-range/README.md#managing-agents-and-reading-results)
+limit how each evaluation uses those slots.
 
 ### Private challenge repository
 

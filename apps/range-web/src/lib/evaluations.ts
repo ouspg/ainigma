@@ -23,6 +23,7 @@ import {
 } from "./evaluation-live.ts";
 import { count, duration, timestamp, uuid } from "./format.ts";
 import { apiError, type Mutate, type Read, type Reply } from "./operations.ts";
+import { ingressDescription } from "./ingress.ts";
 import { setupTraceReader } from "./trace-reader.ts";
 
 type Client = ReturnType<typeof createRangeClient>;
@@ -136,6 +137,41 @@ export function setupEvaluations(
     liveAbort = undefined;
   }
 
+  const trialIngress = element("evaluation-trial-ingress");
+  let releaseLoad: AbortController | undefined;
+  const ingressByTask = new Map<string, string>();
+
+  function showIngress() {
+    const entry = inspectableTrials.get(traceTrial.value);
+    const description = entry && ingressByTask.get(entry.trial.task_id);
+    trialIngress.textContent =
+      "Ingress · " + (description ?? (releaseLoad ? "Loading limits…" : "Limits unavailable"));
+  }
+
+  // Fetch only the evaluation's pinned release, independently of live trace polling.
+  async function loadIngress(release_id: string) {
+    releaseLoad?.abort();
+    const controller = new AbortController();
+    releaseLoad = controller;
+    try {
+      const reply = await read(
+        (proof) => api.GET("/v1/releases", { ...proof, params: { query: { release_id } } }),
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      const release = reply?.data?.releases.find((item) => item.release_id === release_id);
+      for (const task of release?.tasks ?? [])
+        ingressByTask.set(task.task_id, ingressDescription(task));
+    } catch {
+      // A release lookup failure must leave the trial trace available.
+    } finally {
+      if (releaseLoad === controller) {
+        releaseLoad = undefined;
+        showIngress();
+      }
+    }
+  }
+
   function showInspection() {
     const entry = inspectableTrials.get(traceTrial.value);
     trialSummary.hidden = !entry;
@@ -144,6 +180,7 @@ export function setupEvaluations(
       return;
     }
     const { trial, harness, label } = entry;
+    showIngress();
     trialRun.href = `#run/${trial.run_id}`;
     setDetails("evaluation-trial-metrics", [
       ["Configuration", label],
@@ -255,6 +292,9 @@ export function setupEvaluations(
   function clearDetail() {
     stopLive();
     if (detailData) document.title = "Evaluation · Ainigma Range";
+    releaseLoad?.abort();
+    releaseLoad = undefined;
+    ingressByTask.clear();
     detailData = undefined;
     detailVerified = false;
     clearInspection();
@@ -449,6 +489,7 @@ export function setupEvaluations(
         return;
       }
       if (data.evaluation_id !== evaluation_id) throw new Error("Evaluation mismatch");
+      if (!ingressByTask.size) void loadIngress(data.release_id);
       showDetail(data);
       message("evaluation-detail-message", "");
       if (confirmCancellation)

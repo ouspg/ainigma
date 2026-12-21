@@ -96,8 +96,8 @@ export function setupComparison() {
       row("Task rank", count(left.rank), count(right.rank)),
       row(
         "Estimated API cost",
-        priceBreakdown(reportPrice(left.pricing)),
-        priceBreakdown(reportPrice(right.pricing)),
+        priceBreakdown(reportPrice(left)),
+        priceBreakdown(reportPrice(right)),
       ),
       ...[...runSummary, ...runTiming, ...runUsage].map(([label, value]) =>
         row(label, value(left), value(right)),

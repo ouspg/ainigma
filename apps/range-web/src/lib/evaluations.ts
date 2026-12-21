@@ -213,7 +213,7 @@ export function setupEvaluations(
       ["Points", resultPoints(trial.points, trial.max_points)],
       ["Elapsed", trial.elapsed_ms === null ? "—" : duration(trial.elapsed_ms)],
     ]);
-    showReportPrice(trialCost, trial.pricing);
+    showReportPrice(trialCost, trial);
     inspector.show(trial, harness);
   }
 

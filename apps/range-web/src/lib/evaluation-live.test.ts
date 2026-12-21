@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { evaluationGroups } from "./evaluation-history.ts";
 import {
   trialReason,
   liveEvaluationView,
   startEvaluationLive,
   type Evaluation,
 } from "./evaluation-live.ts";
+import { priceLabel, reportPrice, totalTrialCost } from "./pricing/report.ts";
 import { activityRows, type ActivityEvent, type StreamEvent } from "./run-trace.ts";
 
 const capturedAt = "2026-01-01T00:00:00Z";
@@ -94,6 +96,60 @@ function evaluation(overrides: Partial<Evaluation> = {}): Evaluation {
 afterEach(() => vi.useRealTimers());
 
 describe("live evaluation view", () => {
+  it("updates the challenge, inspector and plan costs while a second challenge is still running", () => {
+    const model = "deepseek-flash";
+    const source = {
+      provider: "deepseek",
+      tariff: "base",
+      url: "https://example.com/prices",
+      retrievedAt: capturedAt,
+      digest: "a".repeat(64),
+      models: [{ model, input: "0.15", output: "0.6", cacheRead: "0.003", cacheWrite: "0.15" }],
+    };
+    const pricing: NonNullable<Evaluation["trials"][number]["pricing"]> = {
+      card: { revision: "first", sources: [source] },
+      provider: source.provider,
+      tariff: source.tariff,
+      model,
+      coverage: "incomplete",
+      input_tokens: null,
+      cache_read_tokens: null,
+      cache_write_tokens: null,
+      output_tokens: null,
+      reasoning_tokens: null,
+    };
+    const done = trial(0, id(200), "catalog-union", 1, id(1), "completed", {
+      pricing: {
+        ...pricing,
+        coverage: "final_direct",
+        input_tokens: 1_000_000,
+        cache_read_tokens: 100_000,
+        output_tokens: 63_667,
+      },
+    });
+    const costs = (tokens: Partial<typeof pricing>) => {
+      const active = trial(0, id(201), "link-preview", 1, id(2), "running", {
+        pricing: { ...pricing, ...tokens },
+      });
+      const data = evaluation({
+        configurations: [{ ...evaluation().configurations[0]!, model, repetitions: 1 }],
+        trials: [done, active],
+      });
+      const results = evaluationGroups(data)[0]!.challenges;
+      const inspected = liveEvaluationView(data).configurations[0]!.trials[1]!;
+      return [
+        results[0]!.cost,
+        results[1]!.cost,
+        priceLabel(reportPrice(inspected)),
+        totalTrialCost(data.trials),
+      ];
+    };
+    expect(costs({})).toEqual(["$0.1735", "$0.00", "$0.00", "$0.1735"]);
+    expect(
+      costs({ input_tokens: 100_000, cache_read_tokens: 10_000, output_tokens: 5_000 }),
+    ).toEqual(["$0.1735", "$0.0165", "$0.0165", "$0.19"]);
+  });
+
   it("shows disk-full warnings for affected running trials and clears them after recovery", () => {
     const affected = trial(0, id(200), "alpha", 1, id(1), "running", {
       telemetry_warning: "storage_full",

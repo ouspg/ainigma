@@ -311,16 +311,23 @@ begin
 end
 $function$;
 
+-- A queued trial has no run yet. Keep its pinned rates visible before the
+-- first snapshot without turning unreported counters into measured zeros.
 create function private.range_pricing(p_run private.range_runs, p_terms jsonb)
-returns jsonb language sql stable strict set search_path = ''
+returns jsonb language sql stable set search_path = ''
 begin atomic
   select p_terms || jsonb_build_object(
-    'coverage', case when p_run.status = 'completed' then 'final_direct' else 'incomplete' end,
+    'coverage', case when trial.status = 'completed' then 'final_direct' else 'incomplete' end,
     'input_tokens', counters->'input_tokens', 'output_tokens', counters->'output_tokens',
     'cache_read_tokens', counters->'cache_read_tokens', 'cache_write_tokens', counters->'cache_write_tokens',
     'reasoning_tokens', counters->'reasoning_tokens')
-  from private.range_snapshots where run_id = p_run.run_id and p_run.deleted_at is null
-    and jsonb_typeof(p_terms) = 'object' order by sequence desc limit 1;
+  from (values (p_run.run_id, private.range_run_status(p_run))) trial(run_id, status)
+  left join lateral (
+    select s.counters from private.range_snapshots s
+    where s.run_id = trial.run_id order by s.sequence desc limit 1
+  ) sample on true
+  where jsonb_typeof(p_terms) = 'object' and p_run.deleted_at is null
+    and (trial.run_id is null or trial.status = 'running' or sample.counters is not null);
 end;
 
 -- Benchmark selection needs a stable equality key within one release.
@@ -442,7 +449,8 @@ begin
       select jsonb_agg(jsonb_build_object(
         'configuration_index', t.configuration_index, 'repetition', t.repetition,
         'task_id', t.task_id, 'task_key', a.task_key, 'run_id', r.run_id,
-        'pricing', private.range_pricing(r,e.pricing->t.configuration_index),
+        'pricing', case when r.run_id is not null or (t.run_id is null and e.cancelled_at is null)
+          then private.range_pricing(r,e.pricing->t.configuration_index) end,
         'deleted', t.run_id is not null and r.run_id is null,
         'status', case when t.run_id is not null and r.run_id is null then 'cancelled' else coalesce(private.range_run_status(r),
           case when e.cancelled_at is null then 'queued' else 'cancelled' end) end,

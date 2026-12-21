@@ -14,6 +14,8 @@ Use **Models & harnesses** to connect providers and review their available model
 
 Open **Evaluations** to search recent history by model, harness or ID. Select **New evaluation** to start a plan. Choose a published release, enabled agent and one or more challenges, then configure a model, harness, optional thinking level, tool-calling mode, harness tools, optional iteration limit, model-visible remaining time and stage count, repetitions and timeout. The assigned target URL is included in the model prompt. Add configurations to compare them in one evaluation. Evaluation history stores the evaluation, each trial and per-challenge averages. The provider default omits the effort override. The operator chat model is independent. The range host runner executes queued work. Open a result to compare scores and elapsed time by challenge. Inspect a trial or change the selected repetition to follow its trace.
 
+When the plan has saved rates for the model, estimated API cost starts at $0.00 and updates as the runner reports token counts. Challenge costs sum all repetitions, including running trials. Missing rates or insufficient final usage data leave the cost unavailable.
+
 ## Reading a trace
 
 **Evidence** on the scoreboard and **Inspect** inside an evaluation use the same reader. Signed-in operators can inspect shared run results, execution settings and sanitized telemetry for releases they can access. The operator who owns the run controls its management actions.

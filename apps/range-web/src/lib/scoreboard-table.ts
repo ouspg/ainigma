@@ -126,7 +126,7 @@ export function scoreboardTable(
     metric(row, "Stages solved", stageProgress(run));
     metric(row, "Elapsed", duration(run.elapsed_ms));
     metric(row, "Reported tokens", tokens(run));
-    metric(row, "Estimated API cost", priceBreakdown(reportPrice(run.pricing)));
+    metric(row, "Estimated API cost", priceBreakdown(reportPrice(run)));
 
     const evidence = row.insertCell();
     evidence.className = "board-evidence";

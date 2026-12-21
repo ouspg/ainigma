@@ -103,7 +103,7 @@ export function renderRun(run: Run, owned: boolean) {
     "run-usage",
     runUsage.map(([label, value]) => [label, value(run)]),
   );
-  showReportPrice(element("run-cost"), run.pricing);
+  showReportPrice(element("run-cost"), run);
   required("run-standings", HTMLAnchorElement).href = `#standings/${run.release_id}`;
   const agent = required("run-agent", HTMLAnchorElement);
   agent.hidden = !agentId;

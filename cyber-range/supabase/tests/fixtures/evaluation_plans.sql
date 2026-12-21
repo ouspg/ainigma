@@ -52,8 +52,16 @@ select t.remember('priced-plan', t.value('ainigma_range_api', $$select private.r
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_create(t.ref('staff-session'),
   jsonb_set(t.ref('priced-request')::jsonb, '{rate_card,revision}', '"replacement"'))$$,
   t.ref('priced-plan')::jsonb, 'a price catalog update does not change request identity');
+select t.is_json('ainigma_range_api', $$select jsonb_build_array(trial->'status', trial#>'{pricing,card,revision}',
+  trial#>'{pricing,coverage}', trial#>'{pricing,input_tokens}', trial#>'{pricing,output_tokens}')
+  from (select private.range_evaluation_get(t.ref('staff-session'), t.ref('priced-plan')::jsonb)#>'{trials,0}' as trial) result$$,
+  '["queued","first","incomplete",null,null]', 'a queued trial exposes pinned rates without inventing token counts');
 select t.remember('priced-run', t.value('ainigma_range_api', $$select private.range_evaluation_claim(
   t.ref('owner-key'), jsonb_build_object('request_id',gen_random_uuid()))#>>'{trial,run_id}'$$));
+select t.is_json('ainigma_range_api', $$select jsonb_build_array(report->'status', report#>'{pricing,card,revision}',
+  report#>'{pricing,coverage}', report#>'{pricing,input_tokens}', report#>'{pricing,output_tokens}')
+  from (select private.range_run(t.ref('staff-session'), jsonb_build_object('run_id',t.id('priced-run'))) report) result$$,
+  '["running","first","incomplete",null,null]', 'a running trial retains its rates before the first sample');
 savepoint two_creators;
 select t.remember('peer-agent', t.value('ainigma_range_api', $$select private.range_agent(
   t.ref('emptyParticipant-session'), '{"name":"owner"}')$$));
@@ -75,9 +83,16 @@ select t.denied('ainigma_range_api', format($$select private.range_evaluation_pl
   t.id('priced-run'), %L, %L)$$, key, model, effort), 'PT404', 'run_not_found',
   'credential lookup must match the key, model and effort')
 from (values ('peer-key','priced','high'), ('owner-key','other','high'), ('owner-key','priced',null)) x(key,model,effort);
+select t.act('ainigma_range_api', $$select private.range_snapshot(t.ref('owner-key'), jsonb_build_object(
+  'run_id',t.id('priced-run'), 'snapshot',jsonb_build_object('sequence',1,'captured_at',clock_timestamp(),
+    'input_tokens',10,'output_tokens',5,'cache_read_tokens',2,'cache_write_tokens',1)))$$);
+select t.is_json('ainigma_range_api', $$select jsonb_build_array(trial->'status', trial#>'{pricing,card,revision}',
+  trial#>'{pricing,coverage}', trial#>'{pricing,input_tokens}', trial#>'{pricing,output_tokens}')
+  from (select private.range_evaluation_get(t.ref('staff-session'), t.ref('priced-plan')::jsonb)#>'{trials,0}' as trial) result$$,
+  '["running","first","incomplete",10,5]', 'the evaluation reports cumulative tokens before closure');
 select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), jsonb_build_object(
   'run_id',t.id('priced-run'),'request_id',gen_random_uuid(),'outcome','completed',
-  'snapshot',jsonb_build_object('sequence',1,'captured_at',clock_timestamp(),'input_tokens',22,
+  'snapshot',jsonb_build_object('sequence',2,'captured_at',clock_timestamp(),'input_tokens',22,
     'output_tokens',12,'cache_read_tokens',2,'cache_write_tokens',1,'reasoning_tokens',0)))$$);
 select t.denied('ainigma_range_api', $$select private.range_evaluation_plan_owner(t.ref('owner-key'),
   t.id('priced-run'), 'priced', 'high')$$, 'PT404', 'run_not_found','a closed run cannot resolve credentials');
@@ -102,6 +117,8 @@ select t.act('ainigma_range_api', $$select private.range_delete_run(t.ref('staff
   jsonb_build_object('run_id',t.id('priced-run')))$$);
 select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
   t.ref('priced-plan')::jsonb)#>'{trials,0,deleted}'$$, 'true', 'a deleted trial is distinct from never-started work');
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
+  t.ref('priced-plan')::jsonb)#>'{trials,0,pricing}'$$, 'null', 'deleted evidence does not look like a queued trial');
 select t.is_json('ainigma_range_api', $$select private.range_standings(t.ref('emptyParticipant-session'),
   t.ref('matrix-standings')::jsonb)->'runs'$$, '[]', 'deleted results disappear from the shared scoreboard');
 select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
@@ -125,6 +142,8 @@ select t.remember('deepseek-plan', t.value('ainigma_range_api', $$select private
     'rate_card', '{"revision":"deepseek-rates","providers":{"https://api.deepseek.com":"deepseek"},"sources":[
       {"provider":"deepseek","tariff":"base","models":[
         {"model":"deepseek-flash","input":"0.15","output":"0.6","cacheRead":"0.003","cacheWrite":"0.15"}]}]}'::jsonb))$$));
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
+  t.ref('deepseek-plan')::jsonb)#>'{trials,1,pricing}'$$, 'null', 'a queued model without a matching endpoint stays unpriced');
 select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), jsonb_build_object(
   'run_id', private.range_evaluation_claim(t.ref('owner-key'),
     jsonb_build_object('request_id', gen_random_uuid()))#>'{trial,run_id}',

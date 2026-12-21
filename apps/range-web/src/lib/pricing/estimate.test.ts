@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { dollars, estimateTokenPrice } from "./estimate.ts";
 import type { ModelRates, RateCard } from "./rates.ts";
-import { totalTrialCost } from "./report.ts";
+import { reportPrice, totalTrialCost } from "./report.ts";
 
 const rates = {
   model: "example",
@@ -157,34 +157,75 @@ describe("token price estimates", () => {
 });
 
 describe("evaluation cost totals", () => {
-  const pricing = { card, ...usage };
+  const completed = { run_id: "first", status: "completed", pricing: { card, ...usage } } as const;
+  const pending = {
+    ...completed.pricing,
+    coverage: "incomplete",
+    input_tokens: null,
+    output_tokens: null,
+    cache_read_tokens: null,
+    cache_write_tokens: null,
+    reasoning_tokens: null,
+  } as const;
+  const queued = { run_id: null, status: "queued", pricing: pending } as const;
+  const running = { run_id: "second", status: "running", pricing: pending } as const;
+  const live = { ...completed.pricing, coverage: "incomplete" } as const;
 
-  it("sums exact recorded costs and excludes trials that never started", () => {
-    expect(
-      totalTrialCost([
-        { run_id: "first", pricing },
-        { run_id: "second", pricing },
-        { run_id: null },
-      ]),
-    ).toBe("$0.0127");
+  it("starts priced trials at zero without reporting measured tokens", () => {
+    expect(totalTrialCost([queued])).toBe("$0.00");
+    expect(totalTrialCost([running])).toBe("$0.00");
+    expect(reportPrice(running)).toMatchObject({ kind: "estimated", picoUsd: 0n, lines: [] });
+    expect(totalTrialCost([completed, queued, running])).toBe("$0.0064");
   });
 
-  it("does not report a partial total when any started trial lacks complete evidence", () => {
-    expect(
-      totalTrialCost([
-        { run_id: "first", pricing },
-        { run_id: "second", pricing: { ...pricing, coverage: "incomplete" } },
-      ]),
-    ).toBe("Unavailable");
-    expect(totalTrialCost([{ run_id: null }])).toBe("Unavailable");
+  it("uses the latest cumulative sample once and rounds only after summing repetitions", () => {
+    const first = { ...running, pricing: { ...live, ...zero, input_tokens: 1_000 } };
+    const next = { ...running, pricing: live };
+    expect(totalTrialCost([completed, first])).toBe("$0.0084");
+    expect(totalTrialCost([completed, next])).toBe("$0.0127");
+    expect(totalTrialCost([completed, { ...completed, run_id: "second" }])).toBe("$0.0127");
   });
 
-  it("withholds the aggregate when a trial's run was deleted", () => {
+  it("prices available live categories without double-counting subsets", () => {
+    const partial = { ...pending, cache_read_tokens: 500, reasoning_tokens: 100 };
+    expect(totalTrialCost([{ ...running, pricing: partial }])).toBe("$0.0009");
+    expect(totalTrialCost([{ ...running, pricing: { ...partial, output_tokens: 400 } }])).toBe(
+      "$0.0033",
+    );
     expect(
       totalTrialCost([
-        { run_id: "first", pricing },
-        { run_id: null, deleted: true },
+        { ...running, pricing: { ...live, output_tokens: null, reasoning_tokens: null } },
       ]),
-    ).toBe("Unavailable");
+    ).toBe("$0.0032");
+    expect(totalTrialCost([{ ...running, pricing: live }])).toBe("$0.0064");
+  });
+
+  it("keeps missing rates and invalid live evidence unavailable", () => {
+    expect(totalTrialCost([{ ...queued, pricing: null }])).toBe("Unavailable");
+    expect(totalTrialCost([{ ...running, pricing: null }])).toBe("Unavailable");
+    expect(totalTrialCost([{ ...running, pricing: { ...pending, model: "unknown" } }])).toBe(
+      "Unavailable",
+    );
+    expect(totalTrialCost([{ ...running, pricing: { ...live, input_tokens: 599 } }])).toBe(
+      "Unavailable",
+    );
+    expect(totalTrialCost([{ ...running, pricing: { ...live, cache_read_tokens: null } }])).toBe(
+      "Unavailable",
+    );
+  });
+
+  it.each(["completed", "cancelled", "expired"] as const)(
+    "does not treat incomplete %s usage as a live estimate",
+    (status) => {
+      expect(totalTrialCost([completed, { ...running, status, pricing: live }])).toBe(
+        "Unavailable",
+      );
+    },
+  );
+
+  it("excludes cancellations before start but not deleted runs", () => {
+    const cancelled = { run_id: null, status: "cancelled" } as const;
+    expect(totalTrialCost([completed, cancelled])).toBe("$0.0064");
+    expect(totalTrialCost([completed, { ...cancelled, deleted: true }])).toBe("Unavailable");
   });
 });

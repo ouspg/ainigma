@@ -42,9 +42,13 @@ function perToken(rate: string): bigint {
   return BigInt(whole + fraction.padEnd(6, "0"));
 }
 
-// Price estimates require explicit provider, model, tariff and complete usage data.
-export function estimateTokenPrice(card: RateCard, usage: Measurement): TokenPrice {
-  if (usage.coverage !== "final_direct" && usage.coverage !== "settled_proxy")
+export function estimateTokenPrice(
+  card: RateCard,
+  usage: Measurement,
+  scope: "live" | "final" = "final",
+): TokenPrice {
+  const live = scope === "live" && usage.coverage === "incomplete";
+  if (!live && usage.coverage !== "final_direct" && usage.coverage !== "settled_proxy")
     return unavailable("A complete, settled usage report is required.");
   const sources = card.sources.filter(
     (item) => item.provider === usage.provider && item.tariff === usage.tariff,
@@ -70,17 +74,18 @@ export function estimateTokenPrice(card: RateCard, usage: Measurement): TokenPri
     cache_write_tokens: writes,
     reasoning_tokens: reasoning,
   } = usage;
-  if (input === null || output === null) return unavailable("Input or output tokens are missing.");
+  if (!live && (input === null || output === null))
+    return unavailable("Input or output tokens are missing.");
   if (
     [input, output, reads, writes, reasoning].some(
       (n) => n !== null && (!Number.isSafeInteger(n) || n < 0),
     ) ||
-    (reads ?? 0) + (writes ?? 0) > input ||
-    (reasoning ?? 0) > output
+    (input !== null && (reads ?? 0) + (writes ?? 0) > input) ||
+    (output !== null && (reasoning ?? 0) > output)
   )
     return unavailable("Inconsistent token counts.");
 
-  const remainder = input - (reads ?? 0) - (writes ?? 0);
+  const remainder = input === null ? null : input - (reads ?? 0) - (writes ?? 0);
   const sameAsInput = (rate: string | null) =>
     rate !== null && perToken(rates.input) === perToken(rate);
   if (remainder && reads === null && !sameAsInput(rates.cacheRead))
@@ -89,12 +94,13 @@ export function estimateTokenPrice(card: RateCard, usage: Measurement): TokenPri
     return unavailable("Cache write tokens are missing.");
 
   const lines: Line[] = [];
-  // Reasoning is already part of output. Cache writes include base input.
+  // Live snapshots can report subsets first. Once the total arrives, it
+  // includes those tokens; never add reasoning to output or caches to input.
   for (const [category, tokens, rate] of [
     [reads === null || writes === null ? "Other input" : "Ordinary input", remainder, rates.input],
     ["Cache read", reads, rates.cacheRead],
     ["Cache write", writes, rates.cacheWrite],
-    ["Output", output, rates.output],
+    [output === null ? "Reasoning" : "Output", output ?? reasoning, rates.output],
   ] as const) {
     if (tokens === null) continue;
     if (rate === null && tokens > 0) return unavailable(category + " rate is missing.");

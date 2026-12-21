@@ -18,12 +18,12 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Test range deployment scripts
         run: python3 -m unittest discover -s infra/nix/tests -p 'test_*.py'
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Restore Nix store and save successful branch builds
@@ -57,7 +57,7 @@ jobs:
             .#packages.x86_64-linux.range-gateway \
             .#packages.x86_64-linux.range-proxy \
             .#packages.x86_64-linux.sandbox-worker
-      - uses: voidzero-dev/setup-vp@v1.21.1
+      - uses: voidzero-dev/setup-vp@v1.23.1
         with:
           node-version: "24"
           cache: true

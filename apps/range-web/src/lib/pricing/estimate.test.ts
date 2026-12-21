@@ -106,6 +106,20 @@ describe("token price estimates", () => {
     expect(price).toMatchObject({ kind: "estimated", picoUsd: 7_200_000_000n });
   });
 
+  it("prices discounted cache reads when unreported cache writes cost the base input rate", () => {
+    const price = estimateTokenPrice(
+      cardWith({ input: "0.15", cacheRead: "0.003", cacheWrite: "0.15", output: "0.6" }),
+      {
+        ...usage,
+        input_tokens: 1_145_109,
+        cache_read_tokens: 301_312,
+        cache_write_tokens: null,
+        output_tokens: 45_170,
+      },
+    );
+    expect(price).toMatchObject({ kind: "estimated", picoUsd: 154_575_486_000n });
+  });
+
   it.each([
     ["incomplete coverage", { coverage: "incomplete" }, /complete/i],
     ["another provider", { provider: "elsewhere" }, /provider/i],

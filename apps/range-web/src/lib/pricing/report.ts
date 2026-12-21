@@ -38,6 +38,15 @@ export function priceBreakdown(price: TokenPrice, label?: string) {
   const source = document.createElement("p");
   source.textContent = `${price.source.provider} · ${price.source.tariff} · Rate revision ${price.revision}`;
   details.append(lines, source);
+  if (
+    price.source.tariff === "base" &&
+    /^https:\/\/models\.dev\/experimental\/v2\.0\/providers\/[^/?#]+\.json$/.test(price.source.url)
+  ) {
+    const basis = document.createElement("p");
+    basis.textContent =
+      "Equivalent API cost at models.dev base text rates. Excludes peak, long-context, and special pricing.";
+    details.append(basis);
+  }
   return details;
 }
 

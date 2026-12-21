@@ -96,6 +96,39 @@ select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.leas
   '{"lease":null}', 'deletion never reschedules the trial');
 rollback to savepoint priced_trial;
 
+savepoint deepseek_pricing;
+select t.is('ainigma_range_api', format($$select private.range_compatible_save(t.user_id('staff'),
+  jsonb_build_object('profile', profile, 'name', 'DeepSeek', 'base_url', base_url, 'models', '["deepseek-flash"]'::jsonb),
+  jsonb_build_object('base_url', base_url, 'api_key', null)::text, null)
+  from (values (%L, %L)) as endpoint(profile, base_url)$$, profile, base_url),
+  true, 'save DeepSeek pricing fixture ' || profile)
+from (values ('official-deepseek', 'https://api.deepseek.com'),
+  ('deepseek', 'https://api.deepseek.com.example.test')) as endpoint(profile, base_url);
+select t.remember('deepseek-plan', t.value('ainigma_range_api', $$select private.range_evaluation_create(
+  t.ref('staff-session'), t.ref('matrix')::jsonb || jsonb_build_object(
+    'request_id', gen_random_uuid(), 'task_ids', jsonb_build_array(t.ref('matrix')::jsonb#>'{task_ids,0}'),
+    'configurations', '[
+      {"provider":"compatible-official-deepseek","model":"deepseek-flash","harness":"fixture","repetitions":1,"timeout_seconds":45},
+      {"provider":"compatible-deepseek","model":"deepseek-flash","harness":"fixture","repetitions":1,"timeout_seconds":45}]'::jsonb,
+    'rate_card', '{"revision":"deepseek-rates","providers":{"https://api.deepseek.com":"deepseek"},"sources":[
+      {"provider":"deepseek","tariff":"base","models":[
+        {"model":"deepseek-flash","input":"0.15","output":"0.6","cacheRead":"0.003","cacheWrite":"0.15"}]}]}'::jsonb))$$));
+select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), jsonb_build_object(
+  'run_id', private.range_evaluation_claim(t.ref('owner-key'),
+    jsonb_build_object('request_id', gen_random_uuid()))#>'{trial,run_id}',
+  'request_id', gen_random_uuid(), 'outcome', 'completed',
+  'snapshot', jsonb_build_object('sequence', 1, 'captured_at', clock_timestamp(), 'input_tokens', 22)))$$)
+from generate_series(1, 2);
+select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.ref('staff-session'),
+  t.ref('deepseek-plan')::jsonb)#>'{trials,0,pricing,card}'$$,
+  '{"revision":"deepseek-rates","sources":[{"provider":"deepseek","tariff":"base","models":[
+    {"model":"deepseek-flash","input":"0.15","output":"0.6","cacheRead":"0.003","cacheWrite":"0.15"}]}]}'::jsonb,
+  'the official DeepSeek endpoint freezes the model rates');
+select t.is_json('ainigma_range_api', $$select jsonb_build_array(trial->'status', trial->'pricing')
+  from (select private.range_evaluation_get(t.ref('staff-session'), t.ref('deepseek-plan')::jsonb)#>'{trials,1}' as trial) result$$,
+  '["completed",null]', 'a lookalike endpoint using the same model remains unpriced');
+rollback to savepoint deepseek_pricing;
+
 select t.denied('ainigma_range_api', $$select * from private.range_evaluation_trials$$,
   '42501', null, 'the API cannot read the queue directly');
 select t.denied('ainigma_range_api', $$select private.range_evaluation_create(

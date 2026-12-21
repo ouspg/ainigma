@@ -194,28 +194,41 @@ struct Usage {
     completion_tokens_details: Option<JsonObject<CompletionDetails>>,
 }
 
-fn usage_counts(
-    usage: Option<JsonObject<Usage>>,
-) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
-    let usage = usage.map(|u| u.0).unwrap_or_default();
-    (
-        usage.prompt_tokens,
-        usage.completion_tokens,
-        usage.prompt_tokens_details.and_then(|d| d.0.cached_tokens),
-        usage
-            .completion_tokens_details
-            .and_then(|d| d.0.reasoning_tokens),
-    )
-}
-
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct PromptDetails {
     cached_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct CompletionDetails {
     reasoning_tokens: Option<u64>,
+}
+
+fn completion(
+    text: String,
+    thinking: Option<String>,
+    tool_calls: Option<Vec<InferenceToolCall>>,
+    usage: Option<JsonObject<Usage>>,
+) -> Result<Completion, Error> {
+    let usage = usage.map(|u| u.0).unwrap_or_default();
+    let prompt = usage.prompt_tokens_details.map(|d| d.0).unwrap_or_default();
+    let response = Completion {
+        text,
+        thinking,
+        tool_calls,
+        input_tokens: usage.prompt_tokens,
+        output_tokens: usage.completion_tokens,
+        cache_read_tokens: prompt.cached_tokens,
+        cache_write_tokens: prompt.cache_write_tokens,
+        reasoning_tokens: usage
+            .completion_tokens_details
+            .and_then(|d| d.0.reasoning_tokens),
+    };
+    response
+        .valid_usage()
+        .then_some(response)
+        .ok_or(Error::Unavailable)
 }
 
 pub(super) fn validate_key(key: &str) -> Result<(), Error> {
@@ -361,22 +374,7 @@ impl Authorized {
         {
             return Err(Error::Unavailable);
         }
-        let (input_tokens, output_tokens, cache_read_tokens, reasoning_tokens) =
-            usage_counts(usage);
-        let response = Completion {
-            text: content,
-            thinking: None,
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens: None,
-            reasoning_tokens,
-            tool_calls: None,
-        };
-        response
-            .valid_usage()
-            .then_some(response)
-            .ok_or(Error::Unavailable)
+        completion(content, None, None, usage)
     }
 
     /// Tool-capable completion using standard structured tool calls. The
@@ -414,21 +412,6 @@ impl Authorized {
             &|value| self.echoes_completion_credential(value),
             &|value| self.echoes_credential(value),
         )?;
-        let (input_tokens, output_tokens, cache_read_tokens, reasoning_tokens) =
-            usage_counts(usage);
-        let response = Completion {
-            text: decoded.text,
-            thinking: decoded.thinking,
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens: None,
-            reasoning_tokens,
-            tool_calls: decoded.tool_calls,
-        };
-        response
-            .valid_usage()
-            .then_some(response)
-            .ok_or(Error::Unavailable)
+        completion(decoded.text, decoded.thinking, decoded.tool_calls, usage)
     }
 }

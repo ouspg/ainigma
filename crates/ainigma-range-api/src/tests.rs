@@ -93,6 +93,7 @@ fn app(permits: usize) -> App {
         .connect_lazy("postgresql://127.0.0.1:1/unreachable")
         .unwrap();
     App {
+        pricing: Arc::default(),
         compatible: crate::compatible::Service::new(db.clone(), true),
         db,
         auth: Supabase::new(origin, "sb_publishable_unused").unwrap(),
@@ -1686,6 +1687,42 @@ fn benchmark_rejects_mixed_authorities_missing_rows_and_unsafe_totals() {
     rows[1].release_id = rows[0].release_id;
     rows[0].input_tokens = Some(MAX_SAFE_INTEGER);
     assert!(selection.score(&rows).is_err());
+}
+
+#[tokio::test]
+async fn evaluation_prices_use_only_exact_models_and_reuse_one_provider_response() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut pricing = crate::model::pricing::Pricing::default();
+    pricing.origin = Some(format!("http://{}", listener.local_addr().unwrap()));
+    let response = json!({"id":"openai","models":{
+        "codex":{"id":"codex","cost":{"text":{"input":{"price":1.75,"cache":{"read":0.175}},"output":{"price":14}}}},
+        "long":{"id":"long","cost":{"text":{"input":{"price":8,"cache":{"read":0.4,"write":{"30m":10,"12h":20}}},"output":{"price":40}}}},
+        "codex-new":{"id":"codex","cost":{"text":{"input":{"price":1,"cache":{"read":0}},"output":{"price":1}}}},
+        "bad":{"id":"bad","cost":{"text":{"input":{"price":1,"cache":{"read":0.1}},"output":{"price":-1}}}}
+    }});
+    let router = Router::new().route(
+        "/experimental/v2.0/providers/openai.json",
+        axum::routing::get(move || async move { axum::Json(response) }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let config = |model: &str| {
+        serde_json::from_value(json!({
+        "provider":"chatgpt","model":model,"harness":"codex","timeout_seconds":45,"repetitions":1
+    })).unwrap()
+    };
+    let first = pricing
+        .card(&[config("codex"), config("bad"), config("codex-new")], &[])
+        .await;
+    assert_eq!(first["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        first["sources"][0]["models"][0],
+        json!({
+            "model":"codex","input":"1.75","cacheRead":"0.175","cacheWrite":"1.75","output":"14"
+        })
+    );
+    server.abort();
+    let second = pricing.card(&[config("long")], &[]).await;
+    assert_eq!(second["sources"][0]["models"][0]["cacheWrite"], "10");
 }
 
 #[test]

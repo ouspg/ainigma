@@ -106,7 +106,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
- "tower-http",
+ "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
  "utoipa",
@@ -1567,9 +1567,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-rustls"
-version = "0.27.10"
+version = "0.27.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
+checksum = "9c0534eaceb2efbacd90cfc1e9263d6b58a94340cafa4f0c3f093181ff5826a1"
 dependencies = [
  "http",
  "hyper",
@@ -2711,7 +2711,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tower",
- "tower-http",
+ "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
@@ -2754,7 +2754,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tower",
- "tower-http",
+ "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
@@ -3234,9 +3234,9 @@ dependencies = [
 
 [[package]]
 name = "smol-cloud"
-version = "1.40.5"
+version = "1.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "163806dec0a7740f85d72d3c557f0c31000e12cd181b257be13ad15a186e977f"
+checksum = "4a6abc73bfacb46254af789cd9b2f78f4b1de958ce035ada118f64d7c7255506"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -3250,9 +3250,9 @@ dependencies = [
 
 [[package]]
 name = "smolmachines"
-version = "1.40.5"
+version = "1.41.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78c174f190e40056c7cf9952b345a362aad084556f5aaec6b024d2256046f4e5"
+checksum = "645f485f8dd9794bcb0470f2d0c270d697dbfe155f397729bf9ef4bdf711c308"
 dependencies = [
  "flate2",
  "futures-util",
@@ -3868,6 +3868,21 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "url",
+]
+
+[[package]]
+name = "tower-http"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
+dependencies = [
+ "bitflags",
+ "bytes",
+ "http",
+ "percent-encoding",
+ "pin-project-lite",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]

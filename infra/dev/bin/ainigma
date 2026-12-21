@@ -51,6 +51,12 @@ fi
 unset AINIGMA_DEV_RELOADING
 shift 2
 
+# On macOS Nix creates its scratch directory under the /tmp symlink.
+# Give tests a physical path so strict no-symlink file access still works.
+if [[ $OSTYPE == darwin* && -n ${TMPDIR:-} ]]; then
+  TMPDIR=$(realpath "$TMPDIR")
+fi
+
 runner=("$AINIGMA_JUST" --justfile infra/dev/justfile --working-directory "$PWD" --no-dotenv --one)
 case $action in
   list)

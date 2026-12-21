@@ -6,6 +6,7 @@ use crate::contract::MAX_RANGE_BYTES;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::thread;
@@ -52,8 +53,19 @@ pub(super) fn discover(
 
     // The pinned directory is opened component by component with O_NOFOLLOW.
     // Git only sees its own repository and no credentials from the worker.
-    let mut child = Command::new("git")
-        .current_dir(format!("/proc/self/fd/{}", repo.as_raw_fd()))
+    let mut command = Command::new("git");
+    let directory = repo.as_raw_fd();
+    // SAFETY: repo stays open through spawn. Only the child changes directory,
+    // using async-signal-safe fchdir without resolving the path a second time.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fchdir(directory) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("GIT_CONFIG_NOSYSTEM", "1")

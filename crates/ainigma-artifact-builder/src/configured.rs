@@ -1532,10 +1532,14 @@ ln -s /etc/hosts "$AINIGMA_OUTPUT_DIR/first.txt"
 
     #[test]
     fn failed_entrypoint_redacts_intact_and_clipped_flags_in_logs_and_failure_reason() {
-        // Register the error callsite before installing the test subscriber.
-        // Other tests can reach it concurrently with no subscriber.
-        let (_root, builder, cfg, job) = fixture(ARTIFACT, "echo warmup >&2\nexit 3\n");
-        assert!(builder.build(&cfg, &job, &AtomicBool::new(false)).is_err());
+        // With just one scoped subscriber, tracing can cache "never" for the
+        // whole process if a different test logs this error first. Keep both
+        // dispatchers registered so tracing checks the active one per thread.
+        let _disabled = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::level_filters::LevelFilter::OFF)
+                .finish(),
+        );
 
         // Move the capture boundary through the flag prefix and into the answer.
         for clipped in [0, 1, 5, 6] {
@@ -1554,7 +1558,6 @@ exit 3
                 .with_writer(File::create(&log).unwrap())
                 .finish();
             let error = tracing::subscriber::with_default(subscriber, || {
-                tracing::callsite::rebuild_interest_cache();
                 builder
                     .build(&cfg, &job, &AtomicBool::new(false))
                     .err()

@@ -45,7 +45,7 @@ thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known", "parsing", "formatting"] }
 tokio = "1.54.2"
 tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.6.11", features = ["set-header"] }
+tower-http = { version = "0.7.1", features = ["set-header"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 webpki-roots = "1.0.12"

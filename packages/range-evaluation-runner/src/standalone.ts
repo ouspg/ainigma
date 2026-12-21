@@ -906,16 +906,7 @@ async function executeTrial(
   const workspace = await mkdtemp(join(tmpdir(), "ainigma-run-"));
   try {
     try {
-      const provision = { run_id, request_id: randomUUID() };
-      const waiting = AbortSignal.any([active, AbortSignal.timeout(40_000)]);
-      await request(waiting, () =>
-        client.POST("/v1/targets", { headers, signal: waiting, body: provision }),
-      );
-      let report = await run.readActive(waiting);
-      while (report.target_state === "queued" || report.target_state === "provisioning") {
-        await sleep(250, undefined, { signal: waiting });
-        report = await run.readActive(waiting);
-      }
+      const report = await run.provision(active);
       const instance = readyInstance(report);
       const credential = await request(
         active,

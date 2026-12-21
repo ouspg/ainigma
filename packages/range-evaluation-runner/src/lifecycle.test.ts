@@ -140,6 +140,7 @@ function range(intercept?: (path: string) => Response | undefined) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -379,6 +380,53 @@ describe("ordinary run", () => {
       },
     ]);
   });
+
+  it.each([
+    { trialMs: 60_000, outcome: "completed" },
+    { trialMs: 20_100, outcome: "cancelled" },
+  ])(
+    "closes a trial as $outcome when a slow target has $trialMs ms to start",
+    async ({ trialMs, outcome }) => {
+      vi.useFakeTimers({ fakeNodeBuiltins: true });
+      // Node's native AbortSignal.timeout uses an internal timer.
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((delay) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), delay);
+        return controller.signal;
+      });
+      const queued = Promise.withResolvers<void>();
+      const readyAt = Date.now() + 45_000;
+      const { start, report, bodies } = range((path) => {
+        if (path === readPath && Date.now() < readyAt) {
+          queued.resolve();
+          return Response.json({
+            ...report,
+            target_state: "queued",
+            ready_at: null,
+            instance_id: null,
+            endpoint: null,
+          });
+        }
+        return undefined;
+      });
+      start.deadline_at = report.deadline_at = timestamp(trialMs);
+      const solve = vi.fn(async () => unsolved);
+      const evaluation = evaluate(assignment, solve, signal);
+      void evaluation.catch(() => undefined);
+
+      await queued.promise;
+      await vi.advanceTimersByTimeAsync(Math.min(trialMs, 47_000));
+
+      if (outcome === "completed") {
+        await expect(evaluation).resolves.toMatchObject({ run_id, status: "unsolved" });
+        expect(solve).toHaveBeenCalledOnce();
+      } else {
+        await expect(evaluation).rejects.toThrow();
+        expect(solve).not.toHaveBeenCalled();
+      }
+      expect(bodies("/v1/close")).toMatchObject([{ run_id, outcome }]);
+    },
+  );
 
   it("rejects a partial award for a declared single-stage task", async () => {
     const { score, bodies } = range();

@@ -159,6 +159,7 @@ export function targetUrl(instance: Target["instance"]) {
 }
 
 export function readyInstance(run: Api["Run"]) {
+  if (run.target_state === "failed") throw new EvaluationError("Target provisioning failed");
   const instance = instanceSchema.safeParse(run.instance_id);
   if (
     run.target_state !== "ready" ||
@@ -256,6 +257,20 @@ export function observeRun(
     }
     return report;
   };
+  // The trial deadline covers both the artifact queue and instance startup.
+  // The platform starts its own provisioning limit when a worker claims the instance.
+  const provision = async (active: AbortSignal) => {
+    const body = { run_id, request_id: randomUUID() };
+    await request(active, () => client.POST("/v1/targets", { headers, signal: active, body }));
+    let report = await readActive(active);
+    let delay = 250;
+    while (report.target_state === "queued" || report.target_state === "provisioning") {
+      await sleep(delay, undefined, { signal: active });
+      delay = Math.min(delay * 2, 1_000);
+      report = await readActive(active);
+    }
+    return report;
+  };
   const close = async (body: Api["Close"], signal: AbortSignal) => {
     if (body.run_id !== run_id) throw new EvaluationError("Run assignment mismatch");
     const closed = await request(signal, () => client.POST("/v1/close", { headers, body, signal }));
@@ -279,7 +294,7 @@ export function observeRun(
       throw new EvaluationError("Inconsistent evaluation history");
     }
   };
-  return { read, readActive, checkUnstarted, close, confirm, deadline };
+  return { read, readActive, provision, checkUnstarted, close, confirm, deadline };
 }
 
 export async function evaluate(
@@ -303,7 +318,7 @@ export async function evaluate(
   }
   const run = claimed ? { ...claimed, task_id } : await startRun();
   const { run_id, started_at } = run;
-  const { confirm, readActive, checkUnstarted, close, deadline } = observeRun(session, {
+  const { confirm, readActive, provision, checkUnstarted, close, deadline } = observeRun(session, {
     ...run,
     release_id,
     task_id,
@@ -316,16 +331,7 @@ export async function evaluate(
       throw new EvaluationError("Run assignment mismatch");
     }
     const active = until(signal, deadline);
-    const provision = { run_id, request_id: randomUUID() };
-    const waiting = AbortSignal.any([active, AbortSignal.timeout(40_000)]);
-    await request(waiting, () =>
-      client.POST("/v1/targets", { headers, signal: waiting, body: provision }),
-    );
-    let report = await readActive(waiting);
-    while (report.target_state === "queued" || report.target_state === "provisioning") {
-      await sleep(250, undefined, { signal: waiting });
-      report = await readActive(waiting);
-    }
+    const report = await provision(active);
     // This single-decision harness can submit one answer. A staged controller
     // must submit each stage separately and use the core completion timestamp.
     if (report.stages.length !== 1) throw new EvaluationError("Expected a single-stage task");

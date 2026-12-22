@@ -8,8 +8,7 @@ const explanations = {
     "Could not connect. Check the API base URL, DNS, network access and TLS certificate.",
   connection_lost:
     "The connection ended without a complete reply. Check whether the request finished before repeating it.",
-  request_timeout:
-    "The request timed out. The provider may still be processing it. Check before repeating it.",
+  request_timeout: "The request timed out without a usable result.",
   invalid_response:
     "Range could not use the reply. Check the API base URL and OpenAI compatibility.",
   completion_truncated:
@@ -75,6 +74,18 @@ export function providerErrorMessage(
 ) {
   const { error, provider_status: status, retry_after_seconds: wait } = failure;
   const source = status === null ? "Model provider" : `Model provider (HTTP ${status})`;
+  let timeout: string | undefined;
+  if (status === 408) timeout = "The provider reported that the request timed out.";
+  else if (status === 504) timeout = "The gateway timed out waiting for an upstream response.";
+  else if (error === "request_timeout") timeout = explanations[error];
+  if (timeout) {
+    const warning =
+      operation === "completion"
+        ? " Completion and billing are unknown. Check provider usage before repeating the request."
+        : "";
+    return `${source}: ${timeout}${warning}`;
+  }
+
   const detail =
     operation === "discovery" && error === "resource_not_found"
       ? "Model list not found. Check the API base URL and any required prefix, such as /v1. Range appends /models."

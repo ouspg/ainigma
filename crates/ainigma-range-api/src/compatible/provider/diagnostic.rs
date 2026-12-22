@@ -1,5 +1,5 @@
 //! Display-only details. Neither classification nor retries consume this type.
-use std::{fmt, sync::LazyLock};
+use std::{fmt, sync::LazyLock, time::Duration};
 
 use axum::http::{HeaderMap, header::AUTHORIZATION};
 use regex::Regex;
@@ -111,6 +111,26 @@ fn display_text(raw: &str, headers: &HeaderMap, limit: usize) -> Option<String> 
 }
 
 impl ProviderDiagnostic {
+    // Only the local HTTP client can identify this phase. A provider can also
+    // report a timeout in a complete HTTP 200 response.
+    pub(super) fn timeout(error: &reqwest::Error, elapsed: Duration) -> Box<Self> {
+        let phase = if error.is_connect() {
+            "while connecting to the provider"
+        } else if error.is_body() || error.is_decode() {
+            // reqwest reports errors reading Response::chunk as decode errors.
+            "while reading the response body"
+        } else {
+            "before receiving response headers"
+        };
+        Box::new(Self {
+            message: Some(format!(
+                "Range timed out after {} ms {phase}.",
+                elapsed.as_millis()
+            )),
+            ..Self::default()
+        })
+    }
+
     pub(super) fn validation(issue: &ReplyError) -> Box<Self> {
         Box::new(Self {
             field: Some(issue.field),

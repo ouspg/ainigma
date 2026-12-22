@@ -832,10 +832,33 @@ mod tests {
         let decode = serde_json::from_value::<JsonObject<EvaluationPolicy>>;
         let JsonObject(mut policy) = decode(limits.clone()).unwrap();
         policy.runner_slots = runner_slots(Some(OsStr::new("2"))).unwrap();
-        let execution: serde_json::Value = serde_json::from_str(include_str!(
+        let mut execution: serde_json::Value = serde_json::from_str(include_str!(
             "../../../cyber-range/client/src/execution-policy.json"
         ))
         .unwrap();
+        let fields = execution.as_object_mut().unwrap();
+        let provider_overhead = fields
+            .remove("range_provider_handler_overhead_seconds")
+            .unwrap()
+            .as_u64()
+            .unwrap();
+        let request_overhead = fields
+            .remove("range_request_overhead_seconds")
+            .unwrap()
+            .as_u64()
+            .unwrap();
+        let provider_handler =
+            fields["compatible_request_seconds"].as_u64().unwrap() + provider_overhead;
+        let request = fields["range_handler_seconds"]
+            .as_u64()
+            .unwrap()
+            .max(provider_handler)
+            + request_overhead;
+        fields.insert(
+            "range_provider_handler_seconds".into(),
+            json!(provider_handler),
+        );
+        fields.insert("range_request_seconds".into(), json!(request));
         limits["execution"] = execution;
         limits["runner_slots"] = json!(2);
         assert_eq!(serde_json::to_value(policy).unwrap(), limits);

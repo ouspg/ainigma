@@ -1,7 +1,13 @@
 import createClient from "openapi-fetch";
-import policy from "./execution-policy.json" with { type: "json" };
+import { executionPolicy } from "./execution-policy.ts";
 import { checkRunnerLimits, checkSandboxLimits, validators } from "./validators.generated.js";
 import type { components, paths } from "./api.generated.ts";
+
+export {
+  executionPolicy,
+  resolveExecutionPolicy,
+  type ExecutionPolicyConfig,
+} from "./execution-policy.ts";
 
 export {
   chatGuide,
@@ -101,7 +107,7 @@ async function checkedBody(
 // lose the caller's cancellation when Node collects the source Request.
 class RangeRequest extends Request {
   constructor(input: RequestInfo | URL, init?: RequestInit) {
-    const deadline = AbortSignal.timeout(policy.range_request_seconds * 1_000);
+    const deadline = AbortSignal.timeout(executionPolicy.range_request_seconds * 1_000);
     const parent = init?.signal ?? (input instanceof Request ? input.signal : undefined);
     super(input, {
       ...init,

@@ -22,6 +22,18 @@ async fn assert_public_failure(failure: ProviderFailure, expected: Value) {
     assert!(serde_json::from_slice::<Value>(&body).ok() == Some(expected));
 }
 
+async fn operator_failure_body(failure: ProviderFailure) -> Value {
+    let response = crate::error::operator_reply::<()>(Err(Error::Provider(failure)))
+        .ok()
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(!response.headers().contains_key(header::RETRY_AFTER));
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
 async fn discover_failure(fixture: &Fixture, body: &str, content_type: &str) -> ProviderFailure {
     let response = format!(
         "HTTP/1.1 418 Rejected\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n{body}"
@@ -31,6 +43,85 @@ async fn discover_failure(fixture: &Fixture, body: &str, content_type: &str) -> 
             .reply(None, &response, fixture.provider.discover())
             .await,
     )
+}
+
+async fn assert_stalled_discovery(
+    status: Option<u16>,
+    expected_status: Option<u16>,
+    expected_phase: Option<&str>,
+) {
+    let log = TestLog::start();
+    let key = Uuid::new_v4().to_string();
+    let header_secret = Uuid::new_v4().to_string();
+    let body_marker = "private partial body marker";
+    let mut fixture = Fixture::configured(
+        Some(key.clone()),
+        ConnectionSettings::default(),
+        BTreeMap::from([("x-test-key".into(), header_secret.clone())]),
+    )
+    .await;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_millis(500))
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .build()
+        .unwrap();
+    fixture.provider.client =
+        fixture
+            .provider
+            .client
+            .with_http_service(tower::service_fn(move |request| {
+                transport(http.clone(), request)
+            }));
+
+    let response = status.map_or_else(String::new, |status| {
+        let body = format!(r#"{{"error":{{"message":"{key} {header_secret} {body_marker}""#);
+        format!(
+            "HTTP/1.1 {status} Stalled\r\nContent-Type: application/json\r\nContent-Length: {}\r\nRetry-After: 7\r\n\r\n{body}",
+            body.len() + 2
+        )
+    });
+    let (result, _connection) = timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            fixture.provider.discover(),
+            fixture.respond(None, &response)
+        )
+    })
+    .await
+    .unwrap();
+    let failure = provider_failure(result);
+    let records = log.take();
+    let expected_public = json!({"error":"request_timeout","provider_status":expected_status});
+    let operator = operator_failure_body(failure.clone()).await;
+    let mut expected_operator = expected_public.clone();
+    if let Some(phase) = expected_phase {
+        let message = operator["diagnostic"]["message"].as_str().unwrap();
+        assert!(message.contains(phase));
+        expected_operator["diagnostic"] = json!({"message":message});
+        assert!(!records.contains(message));
+    }
+    let operator_body = operator.to_string();
+    for private in [key.as_str(), header_secret.as_str(), body_marker] {
+        assert!(!operator_body.contains(private));
+        assert!(!records.contains(private));
+    }
+    assert!(operator == expected_operator);
+    assert_public_failure(failure, expected_public).await;
+}
+
+#[tokio::test]
+async fn client_timeout_before_response_headers_is_operator_only() {
+    assert_stalled_discovery(None, None, Some("response headers")).await;
+}
+
+#[tokio::test]
+async fn client_timeout_reading_successful_response_body_is_operator_only() {
+    assert_stalled_discovery(Some(200), None, Some("response body")).await;
+}
+
+#[tokio::test]
+async fn stalled_error_body_preserves_upstream_http_timeout_status() {
+    assert_stalled_discovery(Some(408), Some(408), None).await;
 }
 
 #[tokio::test]
@@ -51,15 +142,8 @@ async fn upstream_http_failure_keeps_generic_details_out_of_public_responses_and
     reply["error"]["other"] = json!("unsupported provider field marker");
     let failure = discover_failure(&fixture, &reply.to_string(), "application/json").await;
     assert!(diagnostic(&failure) == details);
-    let response = crate::error::operator_reply::<()>(Err(Error::Provider(failure.clone())))
-        .ok()
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    let bytes = axum::body::to_bytes(response.into_body(), 4096)
-        .await
-        .unwrap();
     assert!(
-        serde_json::from_slice::<Value>(&bytes).unwrap()
+        operator_failure_body(failure.clone()).await
             == json!({
                 "error":"request_rejected", "provider_status":418, "diagnostic":details
             })

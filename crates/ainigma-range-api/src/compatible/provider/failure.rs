@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_openai::error::OpenAIError;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -255,9 +255,12 @@ impl ProviderFailure {
         }
     }
 
-    pub(super) fn transport(error: &reqwest::Error) -> Self {
+    pub(super) fn transport(error: &reqwest::Error, elapsed: Duration) -> Self {
         if error.is_timeout() {
-            Self::new(ProviderError::RequestTimeout)
+            Self {
+                diagnostic: Some(ProviderDiagnostic::timeout(error, elapsed)),
+                ..Self::new(ProviderError::RequestTimeout)
+            }
         } else if error.is_connect() {
             Self::new(ProviderError::ConnectionFailed)
         } else {

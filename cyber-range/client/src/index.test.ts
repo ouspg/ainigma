@@ -1,13 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vite-plus/test";
 
-import policy from "./execution-policy.json" with { type: "json" };
+import rawPolicy from "./execution-policy.json" with { type: "json" };
 import {
   createRangeClient,
   effectiveRunnerLimits,
   effectiveSandboxLimits,
+  executionPolicy,
   providerDiagnosticText,
   providerErrorMessage,
+  resolveExecutionPolicy,
 } from "./index.ts";
 
 const origin = "http://localhost:55400";
@@ -15,9 +17,57 @@ const runId = "515f7fe2-6752-4dcc-a749-facb4b1f7123";
 const path = { run_id: runId };
 const agent = { agent_id: runId, name: "Example", enabled: true };
 
+it("derives strictly nested HTTP deadlines from overheads and rejects invalid limits", () => {
+  expect(executionPolicy.compatible_request_seconds).toBe(300);
+  expect(executionPolicy.range_provider_handler_seconds).toBe(306);
+  expect(executionPolicy.range_request_seconds).toBe(308);
+  expect(executionPolicy.provider_connect_seconds).toBeLessThan(
+    executionPolicy.compatible_request_seconds,
+  );
+  expect(executionPolicy.compatible_request_seconds).toBeLessThan(
+    executionPolicy.range_provider_handler_seconds,
+  );
+  expect(executionPolicy.range_provider_handler_seconds).toBeLessThan(
+    executionPolicy.range_request_seconds,
+  );
+  expect(executionPolicy.range_handler_seconds).toBeLessThan(executionPolicy.range_request_seconds);
+
+  const shorterInference = resolveExecutionPolicy({
+    ...rawPolicy,
+    provider_connect_seconds: 2,
+    compatible_request_seconds: 5,
+    range_handler_seconds: 12,
+    range_provider_handler_overhead_seconds: 4,
+    range_request_overhead_seconds: 2,
+  });
+  expect(shorterInference.range_provider_handler_seconds).toBe(9);
+  expect(shorterInference.range_request_seconds).toBe(14);
+
+  for (const invalid of [
+    { ...rawPolicy, provider_connect_seconds: rawPolicy.compatible_request_seconds },
+    { ...rawPolicy, provider_connect_seconds: rawPolicy.chatgpt_models_seconds },
+    { ...rawPolicy, provider_connect_seconds: rawPolicy.chatgpt_turn_seconds },
+    { ...rawPolicy, range_provider_handler_overhead_seconds: 0 },
+    { ...rawPolicy, range_request_overhead_seconds: 0 },
+    { ...rawPolicy, range_request_overhead_seconds: 1.5 },
+    {
+      ...rawPolicy,
+      compatible_request_seconds: 0xffff_ffff,
+      range_provider_handler_overhead_seconds: 1,
+    },
+    {
+      ...rawPolicy,
+      range_handler_seconds: 0xffff_ffff,
+      range_request_overhead_seconds: 1,
+    },
+  ]) {
+    expect(() => resolveExecutionPolicy(invalid)).toThrow(RangeError);
+  }
+});
+
 it("applies independent per-field ceilings and rejects malformed task limits", () => {
   const site = {
-    ...policy,
+    ...executionPolicy,
     container_cpus: 1,
     container_memory_mib: 512,
     container_pids: 128,
@@ -45,13 +95,6 @@ it("applies independent per-field ceilings and rejects malformed task limits", (
     expect(() => effectiveRunnerLimits(site, invalid)).toThrow();
     expect(() => effectiveSandboxLimits(site, invalid)).toThrow();
   }
-});
-
-it("leaves time for authorization and response delivery around a compatible inference", () => {
-  expect(policy.provider_connect_seconds).toBeLessThan(policy.compatible_request_seconds);
-  expect(policy.compatible_request_seconds).toBeLessThan(policy.range_provider_handler_seconds);
-  expect(policy.range_provider_handler_seconds).toBeLessThan(policy.range_request_seconds);
-  expect(policy.range_handler_seconds).toBeLessThan(policy.range_request_seconds);
 });
 
 it("preserves cancellation of an in-flight renewal across garbage collection", () => {
@@ -172,6 +215,29 @@ it("omits empty and repeated provider diagnostic fields", () => {
       field: "settings.mode",
     }),
   ).toBe("Code · invalid_value\nParameter · settings.mode");
+});
+
+it.each([
+  [
+    { error: "request_timeout", provider_status: 408 },
+    "Model provider (HTTP 408): The provider reported that the request timed out.",
+  ],
+  [
+    { error: "server_error", provider_status: 504 },
+    "Model provider (HTTP 504): The gateway timed out waiting for an upstream response.",
+  ],
+  [
+    { error: "request_timeout", provider_status: null },
+    "Model provider: The request timed out without a usable result.",
+  ],
+] as const)("explains provider timeouts for completion and discovery (%j)", (failure, message) => {
+  expect(providerErrorMessage(failure)).toBe(
+    `${message} Completion and billing are unknown. Check provider usage before repeating the request.`,
+  );
+  expect(providerErrorMessage(failure, "discovery")).toBe(message);
+  expect(providerErrorMessage({ ...failure, retry_after_seconds: 1 })).toBe(
+    providerErrorMessage(failure),
+  );
 });
 
 it.each([

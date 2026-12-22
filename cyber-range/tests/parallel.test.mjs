@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { executionPolicy } from "../client/src/execution-policy.ts";
 import {
   agentApi,
   apiWith,
@@ -40,12 +40,7 @@ await test(
       await operator("logout", {});
     });
     const policy = await operator("evaluations/policy");
-    assert.deepEqual(
-      policy.execution,
-      JSON.parse(
-        readFileSync(new URL("../client/src/execution-policy.json", import.meta.url), "utf8"),
-      ),
-    );
+    assert.deepEqual(policy.execution, executionPolicy);
     assert.equal(policy.max_active_runs, 4);
     assert.equal(policy.runner_slots, Number(process.env.RANGE_RUNNER_CONCURRENCY));
     const task_ids = ["fixture-answer", "staged-fixture", "workflow-first"].map((key) =>

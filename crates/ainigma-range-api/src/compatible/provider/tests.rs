@@ -56,6 +56,62 @@ impl Fixture {
         }
     }
 
+    // Leave the connection open so tests can also exercise partial responses.
+    async fn respond(
+        &self,
+        expected: Option<Value>,
+        response: &str,
+    ) -> BufReader<tokio::net::TcpStream> {
+        let (socket, _) = self.listener.accept().await.unwrap();
+        let mut socket = BufReader::new(socket);
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        assert_eq!(
+            line,
+            if expected.is_some() {
+                "POST /v1/chat/completions HTTP/1.1\r\n"
+            } else {
+                "GET /v1/models HTTP/1.1\r\n"
+            }
+        );
+        let mut authenticated = false;
+        let mut expected_headers = self.headers.clone();
+        let mut length = 0;
+        loop {
+            line.clear();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            let (name, value) = line.trim_end().split_once(": ").unwrap();
+            match name.to_ascii_lowercase().as_str() {
+                "authorization" => {
+                    assert!(!authenticated);
+                    assert!(
+                        self.key
+                            .as_ref()
+                            .is_some_and(|key| value == format!("Bearer {key}"))
+                    );
+                    authenticated = true;
+                }
+                "content-length" => length = value.parse().unwrap(),
+                key if self.headers.contains_key(key) => {
+                    assert!(expected_headers.remove(key).as_deref() == Some(value));
+                }
+                "openai-organization" | "openai-project" => panic!("ambient tenant header"),
+                _ => (),
+            }
+        }
+        assert_eq!(authenticated, self.key.is_some());
+        assert!(expected_headers.is_empty());
+        let mut body = vec![0; length];
+        socket.read_exact(&mut body).await.unwrap();
+        let body = (!body.is_empty()).then(|| serde_json::from_slice::<Value>(&body).unwrap());
+        assert_eq!(body, expected);
+        socket.write_all(response.as_bytes()).await.unwrap();
+        socket
+    }
+
     // One exchange through the SDK. Neither credentials nor request headers
     // are included in assertion output.
     async fn reply<T>(
@@ -65,54 +121,11 @@ impl Fixture {
         pending: impl Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
         let server = async {
-            let (socket, _) = self.listener.accept().await.unwrap();
-            let mut socket = BufReader::new(socket);
-            let mut line = String::new();
-            socket.read_line(&mut line).await.unwrap();
-            assert_eq!(
-                line,
-                if expected.is_some() {
-                    "POST /v1/chat/completions HTTP/1.1\r\n"
-                } else {
-                    "GET /v1/models HTTP/1.1\r\n"
-                }
-            );
-            let mut authenticated = false;
-            let mut expected_headers = self.headers.clone();
-            let mut length = 0;
-            loop {
-                line.clear();
-                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-                if line == "\r\n" {
-                    break;
-                }
-                let (name, value) = line.trim_end().split_once(": ").unwrap();
-                match name.to_ascii_lowercase().as_str() {
-                    "authorization" => {
-                        assert!(!authenticated);
-                        assert!(
-                            self.key
-                                .as_ref()
-                                .is_some_and(|key| value == format!("Bearer {key}"))
-                        );
-                        authenticated = true;
-                    }
-                    "content-length" => length = value.parse().unwrap(),
-                    key if self.headers.contains_key(key) => {
-                        assert!(expected_headers.remove(key).as_deref() == Some(value));
-                    }
-                    "openai-organization" | "openai-project" => panic!("ambient tenant header"),
-                    _ => (),
-                }
-            }
-            assert_eq!(authenticated, self.key.is_some());
-            assert!(expected_headers.is_empty());
-            let mut body = vec![0; length];
-            socket.read_exact(&mut body).await.unwrap();
-            let body = (!body.is_empty()).then(|| serde_json::from_slice::<Value>(&body).unwrap());
-            assert_eq!(body, expected);
-            socket.write_all(response.as_bytes()).await.unwrap();
-            socket.shutdown().await.unwrap();
+            self.respond(expected, response)
+                .await
+                .shutdown()
+                .await
+                .unwrap();
         };
         timeout(Duration::from_secs(3), async {
             tokio::join!(pending, server)

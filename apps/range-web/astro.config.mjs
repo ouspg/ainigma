@@ -1,5 +1,5 @@
 import { defineConfig } from "astro/config";
-import executionPolicy from "../../cyber-range/client/src/execution-policy.json" with { type: "json" };
+import { executionPolicy } from "../../cyber-range/client/src/execution-policy.ts";
 
 const api = "http://127.0.0.1:55400";
 

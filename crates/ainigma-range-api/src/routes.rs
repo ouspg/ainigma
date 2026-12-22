@@ -259,21 +259,29 @@ async fn dispatch(app: &App, request: Request, next: Next) -> Result<Response, E
     }
     // Leave room for session revalidation around a bounded provider call.
     let policy = &crate::evaluation::EXECUTION;
-    let limit = if request.method() == Method::POST
+    let provider_route = request.method() == Method::POST
         && matches!(
             request.uri().path(),
             "/v1/catalog/connection"
                 | "/v1/catalog/chat"
                 | "/v1/catalog/compatible"
                 | "/v1/evaluations/inference"
-        ) {
+        );
+    let limit = if provider_route {
         policy.range_provider_handler_seconds
     } else {
         policy.range_handler_seconds
     };
     timeout(limit.seconds(), next.run(request))
         .await
-        .map_err(|_| Error::Unavailable)
+        .map_err(|_| {
+            tracing::warn!(
+                provider_route,
+                limit_seconds = limit.seconds().as_secs(),
+                "Range API handler timed out"
+            );
+            Error::Unavailable
+        })
 }
 
 struct Input<T>(T);

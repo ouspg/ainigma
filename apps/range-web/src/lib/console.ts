@@ -7,6 +7,7 @@ import { setupEvidence, setupHistory } from "./history.ts";
 import { controls, element, form, input, markCurrentRoute, message, required } from "./dom.ts";
 import { parseRoute, uuid, type View } from "./format.ts";
 import { apiError, type Binding, type Mutation, type Reply, type Request } from "./operations.ts";
+import { watchRangeVersion, type RangeVersion } from "./range-version.ts";
 import { setupReleaseBuilder } from "./release-builder.ts";
 import { followingMessage, followRun, retryingMessage } from "./run-follow.ts";
 import { setupTraceReader } from "./trace-reader.ts";
@@ -20,6 +21,8 @@ const api = createRangeClient(window.location.origin);
 const signin = element("signin");
 const workspace = element("workspace");
 const topbar = element("topbar");
+const versionCommit = element("range-version-commit");
+const versionStatus = element("range-version-status");
 const login = form("login");
 const loginControls = controls("login");
 const views = document.querySelectorAll<HTMLElement>("[data-view]");
@@ -159,6 +162,20 @@ function scheduleExpiry(current: ActiveSession) {
     );
 }
 
+function showRangeVersion({ commit, status }: RangeVersion) {
+  const shortCommit = commit?.slice(0, 7) ?? "";
+  if (versionCommit.textContent !== shortCommit) versionCommit.textContent = shortCommit;
+  versionCommit.title = commit ?? "";
+  versionCommit.hidden = !commit;
+  const label = {
+    current: "Current",
+    outdated: "Outdated",
+    unknown: "Update status unavailable",
+  }[status];
+  if (versionStatus.textContent !== label) versionStatus.textContent = label;
+  versionStatus.dataset["state"] = status;
+}
+
 function unlock(identity: Session) {
   const current = { identity, controller: new AbortController() };
   session = current;
@@ -167,6 +184,7 @@ function unlock(identity: Session) {
   signin.hidden = true;
   workspace.hidden = false;
   topbar.hidden = false;
+  watchRangeVersion(current.controller.signal, showRangeVersion);
   navigate(true);
 }
 

@@ -313,8 +313,20 @@ in
     '';
     extraConfig = ''
       {$RANGE_ORIGIN} {
-        respond /v1/runner/* 404
-        reverse_proxy ${apiListen}
+        @version path_regexp ^/range-version[.]json$
+        handle @version {
+          header Cache-Control no-store
+          @unsupported not method GET HEAD
+          header @unsupported Allow "GET, HEAD"
+          respond @unsupported 405
+          file_server {
+            root {$RANGE_VERSION_DIR}
+          }
+        }
+        handle {
+          respond /v1/runner/* 404
+          reverse_proxy ${apiListen}
+        }
       }
     '';
   };

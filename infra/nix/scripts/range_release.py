@@ -265,6 +265,39 @@ def fetch(sha):
     fetch_ref(SOURCE, PLATFORM_BRANCH, f"refs/heads/{PLATFORM_BRANCH}", sha)
 
 
+def recent_history(tip):
+    # Bound both the Git walk and the Actions search. Only follow the protected
+    # branch's mainline, never commits introduced through a merge's other parent.
+    return git(SOURCE, "rev-list", "--first-parent", "--max-count=100", tip).splitlines()
+
+
+def on_branch(sha, tip):
+    if git(SOURCE, "rev-parse", "--verify", f"refs/heads/{PLATFORM_BRANCH}") != tip:
+        fetch(tip)
+    return sha in recent_history(tip)
+
+
+def ancestor_candidates(tip, floor):
+    history = recent_history(tip)
+    if floor not in history:
+        return []
+    ancestors = history[1 : history.index(floor)]
+    if not ancestors:
+        return [floor]
+    # Discovery only. Git order wins over run timestamps, and the caller must
+    # still authorize the exact latest attempt and jobs before using its code.
+    runs = github(
+        f"/actions/workflows/rust.yml/runs?event=push&branch={PLATFORM_BRANCH}&per_page=100"
+    )["workflow_runs"]
+    latest = {}
+    for item in runs:
+        latest.setdefault(item["head_sha"], item)
+    # A green workflow may have skipped promotion. Limit exact approval
+    # lookups per poll. The floor is only eligible for a build retry.
+    green = [sha for sha in ancestors if sha in latest and succeeded(latest[sha])]
+    return (green + [floor])[:3]
+
+
 def derivations(document):
     result = {}
     for name, drv in document.get("derivations", document).items():

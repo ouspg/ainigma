@@ -13,6 +13,8 @@ import range_deploy as deploy
 import range_migrate
 
 SHA = "a" * 40
+TIP = "b" * 40
+PREVIOUS_SHA = "c" * 40
 EARLIER, INITIAL, ADDITION, LATER = (
     f"200001{day:02}000000_migration.sql" for day in range(1, 5)
 )
@@ -97,7 +99,9 @@ class DeploymentTests(unittest.TestCase):
         self.release = self.stub("release", return_value=SHA)
         self.approved = self.stub("approved", return_value=True)
         self.fetch = self.stub("fetch")
-        self.stub(
+        self.ancestor_candidates = self.stub("ancestor_candidates", return_value=[])
+        self.on_branch = self.stub("on_branch", return_value=False)
+        self.evaluate = self.stub(
             "evaluate",
             return_value={
                 "system": ("system.drv", str(self.new)),
@@ -111,6 +115,7 @@ class DeploymentTests(unittest.TestCase):
         self.stub("run")  # Recovery can stop the systemd build unit.
         self.build = self.stub("build")
         self.switch = self.stub("switch", side_effect=self.switch_to)
+        self.publish = self.enterContext(patch.object(deploy.range_version, "publish"))
 
     def stub(self, name, **options):
         return self.enterContext(patch.object(deploy, name, **options))
@@ -134,14 +139,29 @@ class DeploymentTests(unittest.TestCase):
     def write_bootstrap_password(self):
         range_migrate.BOOTSTRAP.write_text(f"POSTGRES_PASSWORD={'x' * 24}\n")
 
-    def assert_open(self, system, outcome=None):
+    def assert_open(self, system, outcome=None, *, sha=SHA):
         self.assertEqual(deploy.current(), str(system))
         self.assertFalse(deploy.MARKER.exists())
         if outcome is None:
             self.assertFalse(deploy.RECORD.exists())
         else:
             record = json.loads(deploy.RECORD.read_text())
-            self.assertEqual((record["sha"], record["outcome"]), (SHA, outcome))
+            self.assertEqual((record["sha"], record["outcome"]), (sha, outcome))
+
+    def record_current(self, sha):
+        record = {
+            "sha": sha,
+            "previous": str(self.old),
+            "system": str(self.old),
+            "outcome": "deployed",
+        }
+        deploy.write(deploy.RECORD, json.dumps(record))
+
+    def set_pending_tip(self, candidate):
+        self.release.return_value = TIP
+        self.approved.side_effect = lambda sha, **_: sha == SHA
+        self.ancestor_candidates.return_value = [candidate] if candidate else []
+        self.on_branch.return_value = True
 
     def test_bad_cache_does_not_close_admission_or_trigger_recompilation(self):
         with (
@@ -166,6 +186,7 @@ class DeploymentTests(unittest.TestCase):
         self.build.side_effect = lambda _: self.assertTrue(deploy.MARKER.is_file())
         deploy.main()
         self.build.assert_called_once()
+        self.ancestor_candidates.assert_not_called()
         self.assert_open(self.new, "deployed")
         self.assertEqual((deploy.ROOTS / "ainigma-range-previous").resolve(), self.old)
         self.assertEqual((deploy.ROOTS / "ainigma-range-inputs").resolve(), self.inputs)
@@ -195,7 +216,65 @@ class DeploymentTests(unittest.TestCase):
             deploy.main()
         self.assert_open(self.old)
         self.fetch.assert_not_called()
+        self.ancestor_candidates.assert_not_called()
         self.build.assert_not_called()
+
+    def test_unapproved_tip_deploys_newest_approved_ancestor_after_recorded_commit(self):
+        self.record_current(PREVIOUS_SHA)
+        self.set_pending_tip(SHA)
+
+        def find_candidate(tip, previous):
+            self.fetch.assert_called_once_with(tip)
+            self.assertEqual((tip, previous), (TIP, PREVIOUS_SHA))
+            return ["d" * 40, SHA]
+
+        self.ancestor_candidates.side_effect = find_candidate
+        deploy.main()
+
+        self.evaluate.assert_called_once_with(SHA)
+        self.approved.assert_any_call("d" * 40)
+        self.assertEqual(self.publish.call_args_list[0].args[:2], (PREVIOUS_SHA, TIP))
+        self.assertEqual(self.publish.call_args.args[:2], (SHA, TIP))
+        self.on_branch.assert_called_once_with(SHA, TIP)
+        self.approved.assert_any_call(SHA, required=deploy.PLATFORM_JOBS)
+        self.assert_open(self.new, "deployed")
+
+    def test_unapproved_tip_without_eligible_ancestor_keeps_current_generation(self):
+        self.record_current(SHA)
+        self.set_pending_tip(None)
+
+        deploy.main()
+
+        self.ancestor_candidates.assert_called_once_with(TIP, SHA)
+        self.evaluate.assert_not_called()
+        self.build.assert_not_called()
+        self.assert_open(self.old, "deployed")
+
+    def test_unapproved_tip_skips_already_deployed_ancestor(self):
+        self.record_current(SHA)
+        self.set_pending_tip(SHA)
+
+        deploy.main()
+
+        self.ancestor_candidates.assert_called_once_with(TIP, SHA)
+        self.evaluate.assert_not_called()
+        self.build.assert_not_called()
+        self.assert_open(self.old, "deployed")
+
+    def test_ancestor_that_loses_approval_is_never_activated(self):
+        self.record_current(PREVIOUS_SHA)
+        self.set_pending_tip(SHA)
+        self.approved.side_effect = lambda sha, **_: sha == SHA and not self.build.called
+
+        with self.assertRaises(RuntimeError):
+            deploy.main()
+
+        self.evaluate.assert_called_once_with(SHA)
+        self.approved.assert_has_calls(
+            [call(TIP), call(SHA), call(SHA, required=deploy.PLATFORM_JOBS)]
+        )
+        self.switch.assert_not_called()
+        self.assert_open(self.old, "deployed", sha=PREVIOUS_SHA)
 
     def test_work_starting_during_preparation_defers_without_building(self):
         self.idle.side_effect = lambda _: not deploy.MARKER.exists()
@@ -204,18 +283,48 @@ class DeploymentTests(unittest.TestCase):
         self.assert_open(self.old)
         self.build.assert_not_called()
 
-    def test_superseded_release_is_never_activated(self):
-        self.release.side_effect = lambda: "b" * 40 if self.build.called else SHA
+    def test_branch_advancing_during_build_allows_activation(self):
+        self.release.side_effect = lambda: TIP if self.build.called else SHA
+        self.on_branch.return_value = True
+
+        deploy.main()
+
+        self.on_branch.assert_called_once_with(SHA, TIP)
+        self.approved.assert_any_call(SHA, required=deploy.PLATFORM_JOBS)
+        self.assert_open(self.new, "deployed")
+
+    def test_branch_diverging_during_build_prevents_activation(self):
+        self.release.side_effect = lambda: TIP if self.build.called else SHA
         with self.assertRaises(RuntimeError):
             deploy.main()
+        self.on_branch.assert_called_once_with(SHA, TIP)
+        self.switch.assert_not_called()
         self.assert_open(self.old)
 
+    def test_identical_outputs_require_fresh_approval_before_claiming_new_version(self):
+        self.record_current(PREVIOUS_SHA)
+        self.evaluate.return_value["system"] = ("old.drv", str(self.old))
+        deploy.pin("range-inputs", str(self.inputs))
+        self.approved.side_effect = [True, False]
+        with self.assertRaises(RuntimeError):
+            deploy.main()
+        self.assert_open(self.old, "deployed", sha=PREVIOUS_SHA)
+        self.assertEqual(self.publish.call_args.args[:2], (PREVIOUS_SHA, SHA))
+
     def test_build_failure_allows_retry_only_after_cooldown(self):
+        self.record_current(PREVIOUS_SHA)
         self.build.side_effect = subprocess.SubprocessError()
         with self.assertRaises(subprocess.SubprocessError):
             deploy.main()
         self.assert_open(self.old, "build-failed")
         self.assert_no_retry()
+
+        self.set_pending_tip(SHA)
+        deploy.main()
+        self.ancestor_candidates.assert_called_once_with(TIP, SHA)
+        self.assertEqual(self.publish.call_args.args[:2], (PREVIOUS_SHA, TIP))
+        self.build.assert_not_called()
+        self.assert_open(self.old, "build-failed")
 
         self.build.side_effect = None
         failed_at = json.loads(deploy.RECORD.read_text())["time"]

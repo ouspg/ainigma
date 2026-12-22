@@ -249,6 +249,31 @@ class FetchTests(unittest.TestCase):
     def fetched_tip(self):
         return git(self.source, "rev-parse", "refs/heads/range")
 
+    def test_selects_by_first_parent_not_completion_order_or_merged_history(self):
+        old = commit(self.remote, "Old")
+        floor = commit(self.remote, "Deployed")
+        git(self.remote, "switch", "-c", "side")
+        side = commit(self.remote, "Side", path="side.txt")
+        git(self.remote, "switch", "range")
+        first = commit(self.remote, "First")
+        second = commit(self.remote, "Second")
+        git(self.remote, "merge", "--no-edit", "side")
+        tip = commit(self.remote, "Pending")
+        range_release.fetch(tip)
+        runs = [
+            {"head_sha": sha, "status": "completed", "conclusion": "success"}
+            for sha in (side, old, first, second)
+        ]
+        with patch.object(range_release, "github", return_value={"workflow_runs": runs}):
+            self.assertEqual(range_release.ancestor_candidates(tip, floor), [second, first, floor])
+            runs.insert(0, {"head_sha": second, "status": "queued"})
+            self.assertEqual(range_release.ancestor_candidates(tip, floor), [first, floor])
+            self.assertEqual(range_release.ancestor_candidates(tip, second), [second])
+            self.assertEqual(range_release.ancestor_candidates(tip, side), [])
+        newer = commit(self.remote, "Next push")
+        self.assertTrue(range_release.on_branch(second, newer))
+        self.assertFalse(range_release.on_branch(side, newer))
+
     def test_release_resolves_the_real_host_and_build_inputs(self):
         # Give detached or shallow CI checkouts a local range tip with the same tree.
         checkout = Path(__file__).resolve().parents[3]

@@ -83,6 +83,16 @@ const sections = [
               </a>
             ))}
           </nav>
+          <div class="range-version">
+            <p class="range-version-summary" role="status">
+              <span>Range version</span>
+              <code id="range-version-commit" hidden></code>
+              <span class="range-version-status" id="range-version-status">
+                Update status unavailable
+              </span>
+            </p>
+            <p>Range updates require CI approval and wait for active evaluations to finish.</p>
+          </div>
           <div class="content">
             <section id="view-scoreboard" data-view="scoreboard" aria-labelledby="heading-scoreboard">
               <div class="overview-banner">

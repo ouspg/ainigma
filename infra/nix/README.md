@@ -342,14 +342,29 @@ sudo cat /var/lib/ainigma-deployment/deployment.json
 ```
 
 Every four minutes the [controller](modules/range-deployment.nix) checks
-the protected `range` tip. It requires the latest push attempt for the exact
-SHA to pass `build` and `promote-signed`. Promotion also requires the parallel
+the protected `range` tip. If it has no approval yet, an idle host with a
+known deployed revision can advance to an approved first-parent ancestor.
+The controller looks back at most 100 commits and 100 push runs, checks up
+to three fallback candidates in Git order, and never goes behind the last
+recorded deployment attempt. A failed build still observes its retry delay.
+The first deployment requires an approved tip.
+
+The latest push attempt for the selected SHA must pass `build` and
+`promote-signed`. A push during a build can advance the branch without
+invalidating the selected release. The controller rechecks branch membership
+and exact approval before activation. Promotion also requires the parallel
 `range-db` job to pass on a disposable Supabase project. Source-only deployments from the public repository use anonymous
 HTTPS. A custom source-only repository requires a read-only host credential
 named `github` at `/etc/credstore.encrypted/ainigma-range-github`.
 
-The VPS waits for idle workers, builds with pinned dependencies, rechecks
-approval and tests the generation before making it bootable. If health
+The signed-in console compares the deployed SHA with the latest branch tip,
+including pushes still in CI. Caddy serves only these two revisions and the
+poll timestamp at `/range-version.json`. This public snapshot is informational
+and never authorizes a deployment. The console marks the status unavailable
+after 15 minutes without a fresh check.
+
+The VPS waits for idle workers, builds with pinned dependencies and tests
+the generation before making it bootable. If health
 checks fail, it restores the prior generation. To disable platform updates, stop
 the timer, wait for the service to finish and remove only the opt-in file.
 

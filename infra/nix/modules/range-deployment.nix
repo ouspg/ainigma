@@ -11,6 +11,7 @@ let
   source = config.ainigma.artifactBuilder.source;
   inherit (config.ainigma.rangeDatabase) remote authOrigin;
   state = "/var/lib/ainigma-deployment";
+  public = "${state}/public";
   builder = "ainigma-range-build";
   deploy = "ainigma-range-deploy";
   challenges = "ainigma-challenges-deploy";
@@ -47,6 +48,7 @@ let
     mkdir "$out"
     cp ${../scripts/range_cache.py} "$out/range_cache.py"
     cp ${../scripts/range_release.py} "$out/range_release.py"
+    cp ${../scripts/range_version.py} "$out/range_version.py"
     cp ${../scripts/range_deploy.py} "$out/range_deploy.py"
     cp ${../scripts/range_migrate.py} "$out/range_migrate.py"
     cp ${../scripts/range_challenges.py} "$out/range_challenges.py"
@@ -151,7 +153,11 @@ in
     environment.etc."ainigma/range-vault.sql" = lib.mkIf (remote == null) {
       source = ../../../supabase/vault_access.sql;
     };
-    systemd.tmpfiles.rules = [ "d ${state} 0755 root root -" ];
+    systemd.tmpfiles.rules = [
+      "d ${state} 0755 root root -"
+      "d ${public} 0755 root root -"
+    ];
+    systemd.services.caddy.environment.RANGE_VERSION_DIR = public;
     systemd.services.ainigma-range-api.environment.RANGE_MAINTENANCE_FILE = "${state}/maintenance";
 
     nix.settings = {
@@ -192,7 +198,7 @@ in
         UMask = "0077";
       };
     };
-    # Allow for two API calls per poll while CI is pending, plus activation rechecks.
+    # A pending tip normally costs two API calls, plus one for ancestor discovery.
     systemd.timers.${deploy} = timer "4min";
     systemd.timers.${challenges} = timer "2min";
     systemd.services.${deploy} = deployment {

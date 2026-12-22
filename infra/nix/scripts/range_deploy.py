@@ -11,14 +11,17 @@ from pathlib import Path
 
 import range_cache
 import range_migrate
+import range_version
 from range_release import (
     PLATFORM_JOBS,
     STATE,
     STORE,
+    ancestor_candidates,
     approved,
     cache_enabled,
     evaluate,
     fetch,
+    on_branch,
     release,
     run,
 )
@@ -248,9 +251,11 @@ def build(drvs):
 
 
 def verify_release(plan, jobs):
+    tip = release()
+    plan.update(tip=tip, checked_at=int(time.time()))
     if (
         current() != plan["previous"]
-        or release() != plan["sha"]
+        or (tip != plan["sha"] and not on_branch(plan["sha"], tip))
         or not approved(plan["sha"], required=jobs)
         or not probe("idle")
     ):
@@ -285,13 +290,11 @@ def activate(plan):
     pin("range-inputs", plan["inputs"])
     record(plan, "deployed")
     reopen()
+    range_version.publish(plan["sha"], plan["tip"], plan["checked_at"])
 
 
-def already_handled(sha, previous):
-    if not RECORD.exists():
-        return False
-    last = json.loads(RECORD.read_text())
-    if last["sha"] != sha:
+def already_handled(last, sha, previous):
+    if last is None or last["sha"] != sha:
         return False
     outcome = last["outcome"]
     if outcome == "deployed":
@@ -310,12 +313,22 @@ def already_handled(sha, previous):
 def main():
     if MARKER.exists():
         return recover()
-    sha = release()
+    tip = release()
+    checked_at = int(time.time())
     previous = current()
-    if already_handled(sha, previous):
+    last = json.loads(RECORD.read_text()) if RECORD.exists() else None
+    deployed = None
+    if last:
+        if last["outcome"] == "deployed" and last["system"] == previous:
+            deployed = last["sha"]
+        elif last["outcome"] != "deployed" and last["previous"] == previous:
+            deployed = last.get("previous_sha")
+    range_version.publish(deployed, tip, checked_at)
+    if already_handled(last, tip, previous):
         return
-    if not approved(sha):
-        print(f"Waiting for successful promotion of {sha}")
+    tip_approved = approved(tip)
+    if not tip_approved and deployed is None:
+        print(f"Waiting for successful promotion of {tip}")
         return
     minimum = int(os.environ["RANGE_MIN_FREE_GIB"])
     if minimum <= 0 or shutil.disk_usage("/nix/store").free < minimum * 1024**3:
@@ -325,11 +338,23 @@ def main():
     if not probe("idle"):
         print("Range busy, deferring update without interrupting admission")
         return
-    print(f"Preparing {sha}")
-    fetch(sha)
+    fetch(tip)
+    sha = tip
+    if not tip_approved:
+        # Never go behind a deployed, quarantined or cooling-down release.
+        for sha in ancestor_candidates(tip, last["sha"]):
+            if not already_handled(last, sha, previous) and approved(sha):
+                break
+        else:
+            print(f"Waiting for a newer successful promotion through {tip}")
+            return
+    print(f"Preparing {sha} (branch tip {tip})")
     drvs = evaluate(sha)
     plan = {
         "sha": sha,
+        "tip": tip,
+        "checked_at": checked_at,
+        "previous_sha": deployed,
         "previous": previous,
         "system": drvs["system"][1],
         "inputs": drvs["inputs"][1],
@@ -340,7 +365,9 @@ def main():
     if previous == plan["system"] and (
         ROOTS / "ainigma-range-inputs"
     ).resolve() == Path(plan["inputs"]):
+        verify_release(plan, PLATFORM_JOBS)
         record(plan, "deployed")
+        range_version.publish(sha, plan["tip"], plan["checked_at"])
         return
 
     if cache_enabled():

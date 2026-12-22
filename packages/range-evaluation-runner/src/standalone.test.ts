@@ -436,7 +436,38 @@ if (args[0] === "inspect") {
     15_000,
   );
 
-  it("sends one compatible request per harness attempt even when every reply is lost", async () => {
+  it.each([
+    [{ error: "invalid_api_key", provider_status: 401 }, "API key as invalid"],
+    [{ error: "insufficient_quota", provider_status: 429 }, "Insufficient quota"],
+    [{ error: "model_not_found", provider_status: 404 }, "cannot access it"],
+    [{ error: "server_is_overloaded", provider_status: 503 }, "temporarily overloaded"],
+    [{ error: "request_timeout", provider_status: null }, "timed out"],
+    [
+      { error: "rate_limit_exceeded", provider_status: 429, retry_after_seconds: 3600 },
+      "Wait at least 3600 seconds",
+    ],
+  ] as const)(
+    "does not replay a terminal failure or wait past the deadline: %j",
+    async (body, detail) => {
+      const infer = vi.fn(() => Response.json(body, { status: 502 }));
+      const api = mockRangeApi({ infer });
+      api.trial.configuration.provider = "compatible-lab";
+      await expect(
+        runAssignedTrial(
+          { key: api.key, ca: Buffer.from("gateway-ca"), proxy: false },
+          api.trial,
+          AbortSignal.timeout(10_000),
+        ),
+      ).rejects.toThrow(detail);
+      expect(infer).toHaveBeenCalledTimes(1);
+      expect(api.closes).toMatchObject([
+        { outcome: "cancelled", reason: expect.stringContaining(detail) },
+      ]);
+    },
+    15_000,
+  );
+
+  it("does not repeat a paid compatible request when its reply is lost", async () => {
     const infer = vi.fn(() => {
       throw new TypeError("Lost paid response");
     });
@@ -448,10 +479,8 @@ if (args[0] === "inspect") {
         api.trial,
         AbortSignal.timeout(15_000),
       ),
-    ).rejects.toThrow(
-      `Range API outcome unknown (after ${executionPolicy.max_inference_attempts} attempts)`,
-    );
-    expect(infer).toHaveBeenCalledTimes(executionPolicy.max_inference_attempts);
+    ).rejects.toThrow("Range API outcome unknown");
+    expect(infer).toHaveBeenCalledTimes(1);
     expect(api.submissions).toEqual([]);
     expect(api.closes).toMatchObject([{ outcome: "cancelled" }]);
   }, 20_000);

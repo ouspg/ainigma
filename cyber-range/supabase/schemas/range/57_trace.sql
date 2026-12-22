@@ -198,8 +198,7 @@ begin atomic
       when 'inference' then
         p_value ? 'provider'
         and p_value->>'provider' ~ '^[a-z0-9][a-z0-9._/-]{0,127}$'
-        and p_value ? 'model'
-        and p_value->>'model' ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
+        and private.range_model_token(p_value->>'model')
         and not (p_value ?| array['tool_code','method','destination_class','status','request_bytes','response_bytes'])
         and case p_value->>'phase'
           when 'start' then not (p_value ?| array['outcome','duration_ms','input_tokens','output_tokens','cache_read_tokens','cache_write_tokens','reasoning_tokens','tool_calls'])

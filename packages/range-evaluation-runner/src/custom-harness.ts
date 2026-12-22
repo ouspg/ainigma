@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { z } from "zod";
 import { serveAcp, type ServeContext } from "./acp.ts";
-import { executionPolicy } from "./execution-policy.ts";
+import { executionPolicy, maxTimerMs } from "./execution-policy.ts";
 import { frames, readFrame, sendFrame } from "./frames.ts";
 import {
   chatRequestSchema,
@@ -40,7 +40,17 @@ export function inferenceRetryDelayMs(failures: number) {
   return Math.min(maxRetryDelayMs, failures * retryDelayStepMs);
 }
 
+class ProviderRejection extends Error {
+  readonly retryAfterSeconds: number | null;
+
+  constructor(message: string, retryAfterSeconds: number | null) {
+    super(message);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export function retryableInferenceFailure(error: unknown) {
+  if (error instanceof ProviderRejection) return error.retryAfterSeconds !== null;
   const message = error instanceof Error ? error.message.trim() : "";
   if (message === "Model unavailable" || message.startsWith("Model unavailable:")) return true;
   if (message === "Model response invalid" || message.startsWith("Model request ")) return false;
@@ -50,7 +60,6 @@ export function retryableInferenceFailure(error: unknown) {
       detail.includes("unavailable") ||
       detail.includes("throttl") ||
       detail.includes("inference failed") ||
-      detail.includes("outcome unknown") ||
       detail.includes("timeout") ||
       detail.includes("timed out")
     );
@@ -478,7 +487,12 @@ export async function runCustomHarness() {
     }
     const reply = z.union([modelFailureSchema, chatResponseSchema]).safeParse(raw);
     if (!reply.success) throw new Error("Model response invalid");
-    if ("error" in reply.data) throw new Error(reply.data.error);
+    if ("error" in reply.data) {
+      const { error, retry_after_seconds } = reply.data;
+      if (retry_after_seconds !== undefined)
+        throw new ProviderRejection(error, retry_after_seconds);
+      throw new Error(error);
+    }
     return reply.data;
   };
 
@@ -848,7 +862,16 @@ export async function runCustomHarness() {
                 const reason = message.startsWith("Model ") ? message : "Model unavailable";
                 throw new Error(retryable ? `${reason} (after ${attempt} attempts)` : reason);
               }
-              await sleep(inferenceRetryDelayMs(attempt), undefined, { signal });
+              const delay =
+                error instanceof ProviderRejection && error.retryAfterSeconds !== null
+                  ? error.retryAfterSeconds * 1_000
+                  : inferenceRetryDelayMs(attempt);
+              if (
+                error instanceof ProviderRejection &&
+                (delay > maxTimerMs || Date.now() + delay >= assignment.deadline_ms)
+              )
+                throw error;
+              await sleep(delay, undefined, { signal });
             }
           }
           if (response.thinking) await streamThought(context, iteration, response.thinking, signal);

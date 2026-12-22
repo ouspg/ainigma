@@ -1340,6 +1340,26 @@
               }
             }
           },
+          "502": {
+            "description": "Model provider failure",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Minimum wait in seconds"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderFailure"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Service Unavailable",
             "headers": {
@@ -1508,6 +1528,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Model provider failure",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Minimum wait in seconds"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderFailure"
                 }
               }
             }
@@ -3054,6 +3094,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Model provider failure",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Minimum wait in seconds"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderFailure"
                 }
               }
             }
@@ -8915,7 +8975,8 @@
           },
           "id": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
+            "maxLength": 128,
+            "pattern": "^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$"
           },
           "is_default": {
             "type": "boolean"
@@ -8936,7 +8997,7 @@
       },
       "CatalogName": {
         "type": "string",
-        "pattern": "^[a-zA-Z0-9+._()/-](?:[a-zA-Z0-9 +._()/-]{0,126}[a-zA-Z0-9+._()/-])?$"
+        "pattern": "^[a-zA-Z0-9+._()/~-](?:[a-zA-Z0-9 +._()/:~-]{0,126}[a-zA-Z0-9+._()/-])?$"
       },
       "CatalogProvider": {
         "type": "object",
@@ -8951,7 +9012,7 @@
               "$ref": "#/components/schemas/CatalogModel"
             },
             "description": "Only a discovered provider can list models.",
-            "maxItems": 256
+            "maxItems": 2048
           },
           "name": {
             "$ref": "#/components/schemas/CatalogName"
@@ -8997,7 +9058,8 @@
           },
           "model": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
+            "maxLength": 128,
+            "pattern": "^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$"
           },
           "provider": {
             "$ref": "#/components/schemas/CatalogId"
@@ -9371,7 +9433,9 @@
                 "description": "Revision seen when the editor opened. Stale edits return a conflict."
               },
               "model": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128,
+                "pattern": "^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$"
               },
               "profile": {
                 "type": "string"
@@ -9406,7 +9470,7 @@
             "items": {
               "$ref": "#/components/schemas/CompatibleModel"
             },
-            "maxItems": 256
+            "maxItems": 2048
           },
           "name": {
             "type": "string",
@@ -9435,11 +9499,13 @@
           },
           "id": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
+            "maxLength": 128,
+            "pattern": "^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$"
           },
           "name": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
+            "maxLength": 128,
+            "pattern": "^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$"
           }
         },
         "additionalProperties": false
@@ -9618,19 +9684,59 @@
         "additionalProperties": false
       },
       "Error": {
-        "type": "string",
-        "enum": [
-          "invalid_input",
-          "unauthorized",
-          "forbidden",
-          "not_found",
-          "conflict",
-          "closed",
-          "too_large",
-          "throttled",
-          "unavailable",
-          "storage_full",
-          "internal"
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": ["invalid_input"]
+          },
+          {
+            "type": "string",
+            "enum": ["invalid_provider_url"]
+          },
+          {
+            "type": "string",
+            "enum": ["invalid_provider_key"]
+          },
+          {
+            "type": "string",
+            "enum": ["unauthorized"]
+          },
+          {
+            "type": "string",
+            "enum": ["forbidden"]
+          },
+          {
+            "type": "string",
+            "enum": ["not_found"]
+          },
+          {
+            "type": "string",
+            "enum": ["conflict"]
+          },
+          {
+            "type": "string",
+            "enum": ["closed"]
+          },
+          {
+            "type": "string",
+            "enum": ["too_large"]
+          },
+          {
+            "type": "string",
+            "enum": ["throttled"]
+          },
+          {
+            "type": "string",
+            "enum": ["unavailable"]
+          },
+          {
+            "type": "string",
+            "enum": ["storage_full"]
+          },
+          {
+            "type": "string",
+            "enum": ["internal"]
+          }
         ]
       },
       "EvaluationAssignment": {
@@ -10856,6 +10962,65 @@
       "PriceCoverage": {
         "type": "string",
         "enum": ["final_direct", "incomplete"]
+      },
+      "ProviderError": {
+        "type": "string",
+        "enum": [
+          "connection_failed",
+          "connection_lost",
+          "request_timeout",
+          "invalid_response",
+          "catalog_too_large",
+          "response_too_large",
+          "too_many_models",
+          "redirect",
+          "bad_request",
+          "invalid_service_tier",
+          "authentication_rejected",
+          "invalid_api_key",
+          "access_denied",
+          "policy_violation",
+          "resource_not_found",
+          "model_not_found",
+          "unprocessable_request",
+          "limit_reached",
+          "rate_limit_exceeded",
+          "slow_down",
+          "insufficient_quota",
+          "credit_balance_exhausted",
+          "organization_spend_limit_exceeded",
+          "project_spend_limit_exceeded",
+          "api_key_spend_limit_exceeded",
+          "organization_usage_limit_exceeded",
+          "server_is_overloaded",
+          "server_error",
+          "request_rejected"
+        ]
+      },
+      "ProviderFailure": {
+        "type": "object",
+        "description": "A sanitized upstream failure, never an operator or agent authentication error.",
+        "required": ["error", "provider_status"],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ProviderError"
+          },
+          "provider_status": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "Null when no upstream HTTP error status was received.",
+            "maximum": 999,
+            "minimum": 300
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minimum wait for a confirmed temporary rejection. Absent means do not replay.",
+            "maximum": 4294967295,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
       },
       "Provisioned": {
         "type": "object",

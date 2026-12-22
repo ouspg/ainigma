@@ -1165,13 +1165,10 @@ impl ActivityEvent {
                         b.is_ascii_lowercase() || b.is_ascii_digit() || b"._/-".contains(&b)
                     })
             })
-            || self.model.as_deref().is_some_and(|v| {
-                !(1..=128).contains(&v.len())
-                    || !v.as_bytes()[0].is_ascii_alphanumeric()
-                    || !v
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
-            })
+            || self
+                .model
+                .as_deref()
+                .is_some_and(|v| !crate::catalog::valid_model_id(v))
         {
             return Err(Error::InvalidInput);
         }

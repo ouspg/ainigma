@@ -4,6 +4,7 @@ use std::{
     collections::HashSet,
     hash::Hash,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,7 @@ impl TryFrom<String> for CatalogId {
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
-#[schema(pattern = "^[a-zA-Z0-9+._()/-](?:[a-zA-Z0-9 +._()/-]{0,126}[a-zA-Z0-9+._()/-])?$")]
+#[schema(pattern = "^[a-zA-Z0-9+._()/~-](?:[a-zA-Z0-9 +._()/:~-]{0,126}[a-zA-Z0-9+._()/-])?$")]
 struct CatalogName(String);
 
 #[derive(Clone, Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
@@ -83,7 +84,7 @@ struct CatalogProvider {
     #[serde(deserialize_with = "crate::model::string_enum")]
     status: CatalogStatus,
     /// Only a discovered provider can list models.
-    #[schema(max_items = 256)]
+    #[schema(max_items = 2048)]
     #[serde(deserialize_with = "crate::model::objects")]
     models: Vec<CatalogModel>,
 }
@@ -91,7 +92,7 @@ struct CatalogProvider {
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CatalogModel {
-    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")]
+    #[schema(schema_with = model_id_schema)]
     id: String,
     name: CatalogName,
     is_default: bool,
@@ -159,12 +160,23 @@ pub(crate) fn token(value: &str, max: usize, punctuation: &[u8]) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || punctuation.contains(&b))
 }
 
+// A rolling alias (~) or a variant (:free, :batch, ...) is part of the
+// exact model identity. Never strip it or resolve it to another model.
+const MODEL_ID: &str = "^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$";
+const MODEL_ID_LIMIT: usize = 128;
+
+pub(crate) fn model_id_schema() -> utoipa::openapi::schema::Object {
+    use utoipa::openapi::schema::{ObjectBuilder, Type};
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .pattern(Some(MODEL_ID))
+        .max_length(Some(MODEL_ID_LIMIT))
+        .build()
+}
+
 pub(crate) fn valid_model_id(id: &str) -> bool {
-    (1..=128).contains(&id.len())
-        && id.as_bytes()[0].is_ascii_alphanumeric()
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+    static PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(MODEL_ID).unwrap());
+    id.len() <= MODEL_ID_LIMIT && PATTERN.is_match(id)
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {

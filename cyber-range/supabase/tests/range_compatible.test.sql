@@ -6,7 +6,7 @@ select t.executable_only_by('{ainigma_range_api}', 'only the range API manages c
   'private.range_compatible_list(uuid)', 'private.range_compatible_save(uuid,jsonb,text,uuid)',
   'private.range_compatible_remove(uuid,text,uuid)');
 select t.executable_only_by('{}', 'the endpoint validators are internal',
-  'private.range_compatible_tokens(jsonb,integer,text)',
+  'private.range_model_token(text)', 'private.range_compatible_tokens(jsonb,integer,text)',
   'private.range_compatible_check_binding(private.range_compatible_endpoints)');
 select t.tables_sealed('endpoint metadata has no direct client access', 'private.range_compatible_endpoints');
 
@@ -96,14 +96,20 @@ select t.is('ainigma_range_api', $$select private.range_compatible_remove(
 select t.is('ainigma_range_api', t.ref('read'), t.ref('secret'), 'the winning credential survives');
 select t.remember('rotate', (select revision::text from private.range_compatible_endpoints
   where user_id = t.user_id('staff') and profile = 'lab'));
+select t.remember('models', (select jsonb_agg('org/model-' || i order by i)::text
+  from generate_series(1, 256) i));
+select t.remember('catalog', (t.ref('body')::jsonb || jsonb_build_object(
+  'models', t.ref('models')::jsonb || '["~org/latest","org/model:free"]'::jsonb,
+  'efforts', '{"~org/latest":["low"]}'::jsonb,
+  'model_defaults', '{"org/model:free":{"temperature":0.4}}'::jsonb))::text);
 select t.remember('refresh', $$select private.range_compatible_save(t.user_id('staff'),
-  t.ref('body')::jsonb || '{"models":["other-model"]}', null, t.id('rotate'))$$);
-select t.is('ainigma_range_api', t.ref('refresh'), true, 'refresh commits newly discovered models');
+  t.ref('catalog')::jsonb, null, t.id('rotate'))$$);
+select t.is('ainigma_range_api', t.ref('refresh'), true, 'refresh accepts a large catalog with aliases and variants');
 select t.is('ainigma_range_api', t.ref('read'), t.ref('secret'), 'refresh leaves the credential intact');
 select t.remember('fresh', (select revision::text from private.range_compatible_endpoints
   where user_id = t.user_id('staff') and profile = 'lab'));
 select t.is('ainigma_range_api', t.ref('list'),
-  jsonb_build_array(t.ref('body')::jsonb || jsonb_build_object('revision', t.id('fresh'), 'models', array['other-model'])),
+  jsonb_build_array(t.ref('catalog')::jsonb || jsonb_build_object('revision', t.id('fresh'))),
   'a keyed listing exposes no credential');
 select t.remember('remove', $$select private.range_compatible_remove(t.user_id('staff'), 'lab', t.id('fresh'))$$);
 select t.is('ainigma_range_api', t.ref('remove'), true, 'the current revision can be removed');

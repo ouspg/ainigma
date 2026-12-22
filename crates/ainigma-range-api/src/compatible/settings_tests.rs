@@ -398,7 +398,7 @@ fn temporary_discovery_gaps_preserve_settings_until_an_active_model_needs_space(
     entry.models.push("active".into());
     let defaults: ModelDefaults =
         serde_json::from_value(json!({"reasoning_effort":"low"})).unwrap();
-    for index in 0..MAX_MODELS - 1 {
+    for index in 0..MAX_CONFIGURED_MODELS - 1 {
         let model = format!("absent-{index}");
         entry.efforts.insert(model.clone(), vec!["low".into()]);
         entry.model_defaults.insert(model, defaults.clone());
@@ -407,8 +407,8 @@ fn temporary_discovery_gaps_preserve_settings_until_an_active_model_needs_space(
         .configure_model("active".into(), vec!["low".into()], Some(defaults.clone()))
         .ok()
         .unwrap();
-    assert_eq!(entry.model_defaults.len(), MAX_MODELS);
-    assert_eq!(entry.efforts.len(), MAX_MODELS);
+    assert_eq!(entry.model_defaults.len(), MAX_CONFIGURED_MODELS);
+    assert_eq!(entry.efforts.len(), MAX_CONFIGURED_MODELS);
     entry
         .configure_model("model".into(), vec!["low".into()], Some(defaults))
         .ok()

@@ -1194,8 +1194,7 @@ export interface components {
         Disabled: {
             disabled: boolean;
         };
-        /** @enum {string} */
-        Error: "invalid_input" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "closed" | "too_large" | "throttled" | "unavailable" | "storage_full" | "internal";
+        Error: "invalid_input" | "invalid_provider_url" | "invalid_provider_key" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "closed" | "too_large" | "throttled" | "unavailable" | "storage_full" | "internal";
         EvaluationAssignment: {
             trial: components["schemas"]["AssignedTrial"] | null;
         };
@@ -1594,6 +1593,22 @@ export interface components {
         PolicyLimit: number;
         /** @enum {string} */
         PriceCoverage: "final_direct" | "incomplete";
+        /** @enum {string} */
+        ProviderError: "connection_failed" | "connection_lost" | "request_timeout" | "invalid_response" | "catalog_too_large" | "response_too_large" | "too_many_models" | "redirect" | "bad_request" | "invalid_service_tier" | "authentication_rejected" | "invalid_api_key" | "access_denied" | "policy_violation" | "resource_not_found" | "model_not_found" | "unprocessable_request" | "limit_reached" | "rate_limit_exceeded" | "slow_down" | "insufficient_quota" | "credit_balance_exhausted" | "organization_spend_limit_exceeded" | "project_spend_limit_exceeded" | "api_key_spend_limit_exceeded" | "organization_usage_limit_exceeded" | "server_is_overloaded" | "server_error" | "request_rejected";
+        /** @description A sanitized upstream failure, never an operator or agent authentication error. */
+        ProviderFailure: {
+            error: components["schemas"]["ProviderError"];
+            /**
+             * Format: int32
+             * @description Null when no upstream HTTP error status was received.
+             */
+            provider_status: number | null;
+            /**
+             * Format: int32
+             * @description Minimum wait for a confirmed temporary rejection. Absent means do not replay.
+             */
+            retry_after_seconds?: number;
+        };
         Provisioned: {
             /** Format: uuid */
             generation_id: string;
@@ -3273,6 +3288,17 @@ export interface operations {
                     "application/json": components["schemas"]["Failure"];
                 };
             };
+            /** @description Model provider failure */
+            502: {
+                headers: {
+                    /** @description Minimum wait in seconds */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderFailure"];
+                };
+            };
             /** @description Service Unavailable */
             503: {
                 headers: {
@@ -3409,6 +3435,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Model provider failure */
+            502: {
+                headers: {
+                    /** @description Minimum wait in seconds */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderFailure"];
                 };
             };
             /** @description Service Unavailable */
@@ -4648,6 +4685,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Model provider failure */
+            502: {
+                headers: {
+                    /** @description Minimum wait in seconds */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderFailure"];
                 };
             };
             /** @description Service Unavailable */

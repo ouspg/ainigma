@@ -385,7 +385,13 @@ export function setupChat(
       const result = await ask(command, controller.signal);
       if (!current()) return;
       if (!result?.data) {
-        retry = exchange;
+        const failure = result?.error;
+        if (
+          !failure ||
+          !("provider_status" in failure) ||
+          failure.retry_after_seconds !== undefined
+        )
+          retry = exchange;
         message("chat-feedback", result ? chatError(result) : "No reply received.", "error");
         return;
       }

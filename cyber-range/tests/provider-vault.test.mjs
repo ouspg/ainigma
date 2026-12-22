@@ -299,7 +299,11 @@ async function compatibleEndpoints(call, headers) {
       [...headerNames].some((name) => request.headers[name] !== providerHeaders[name])
     ) {
       response.writeHead(401);
-      response.end();
+      response.end(
+        request.headers.authorization !== `Bearer ${key}`
+          ? JSON.stringify({ error: { code: "invalid_api_key", message: "Key rejected" } })
+          : undefined,
+      );
       return;
     }
     response.setHeader("content-type", "application/json");
@@ -415,7 +419,9 @@ async function compatibleEndpoints(call, headers) {
     await call(route, { ...edit, headers: { authorization: "fixture" } }, 400);
     await call(route, { ...edit, base_url: base_url + "/other" }, 400);
     assert.equal(discoveries, 1, "invalid edits fail before contacting the provider");
-    await rejectApi(call, route, edit, 503, "unavailable");
+    const rejectedEdit = await call(route, edit, 502);
+    assertRedacted(rejectedEdit);
+    assert.deepEqual(rejectedEdit, { error: "authentication_rejected", provider_status: 401 });
     const refreshed = await call(route, { action: "refresh", profile });
     assertSameSettings(refreshed, connected);
     await call(route, { ...edit, expected_revision: connected.profiles[0].revision }, 409);
@@ -473,13 +479,13 @@ async function compatibleEndpoints(call, headers) {
     assertSameSettings(await call(route, configureModel), configured);
     assert.equal(discoveries, 4, "editing model defaults does not rediscover models");
 
-    await rejectApi(
-      call,
+    const rejectedRotation = await call(
       route,
       { action: "rotate", profile, api_key: replacement },
-      503,
-      "unavailable",
+      502,
     );
+    assertRedacted(rejectedRotation);
+    assert.deepEqual(rejectedRotation, { error: "invalid_api_key", provider_status: 401 });
     assertSameSettings(await call(route, { action: "refresh", profile }), configured);
     key = replacement;
     assertSameSettings(

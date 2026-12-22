@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createRangeClient, type components } from "@ainigma/range-client";
+import { createRangeClient, providerErrorMessage, type components } from "@ainigma/range-client";
 import { z } from "zod";
 import { maxTimerMs } from "./execution-policy.ts";
 
@@ -98,6 +98,14 @@ export class RequestRejected extends EvaluationError {
     super(`Range API rejected request (${code})`);
   }
 }
+export class ProviderRequestError extends EvaluationError {
+  readonly retryAfterSeconds: number | null;
+
+  constructor(failure: Api["ProviderFailure"]) {
+    super(providerErrorMessage(failure));
+    this.retryAfterSeconds = failure.retry_after_seconds ?? null;
+  }
+}
 export class TransientRequestError extends EvaluationError {
   readonly code: "unavailable" | "storage_full" | undefined;
 
@@ -137,7 +145,9 @@ export function until(signal: AbortSignal, expires: number) {
   return AbortSignal.any([signal, AbortSignal.timeout(remainingMs(expires))]);
 }
 
-export type ResponseBody<T> = { data: T; error?: never } | { data?: never; error: Api["Failure"] };
+export type ResponseBody<T> =
+  | { data: T; error?: never }
+  | { data?: never; error: Api["Failure"] | Api["ProviderFailure"] };
 
 // The caller constructs the request once. A lost reply can include a truncated
 // response body, so replay through the validating client with the same identity.
@@ -151,7 +161,9 @@ export async function request<T>(
     const reply = await send().catch(() => undefined);
     if (reply && !reply.error) return reply.data;
     checkActive(signal);
-    const code = reply?.error.error;
+    const failure = reply?.error;
+    if (failure && "provider_status" in failure) throw new ProviderRequestError(failure);
+    const code = failure?.error;
     const delay =
       typeof retryDelaysMs === "function"
         ? retryDelaysMs(attempt)

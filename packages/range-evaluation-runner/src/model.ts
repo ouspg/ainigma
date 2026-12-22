@@ -105,6 +105,8 @@ export const chatResponseSchema = z
   );
 
 export const modelFailureSchema = z.strictObject({
+  // Null prohibits replay. Other model backends omit provider retry guidance.
+  retry_after_seconds: z.uint32().positive().nullable().optional(),
   error: z
     .string()
     .trim()

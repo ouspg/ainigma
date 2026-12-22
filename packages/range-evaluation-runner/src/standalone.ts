@@ -629,8 +629,8 @@ function compatibleProvider(
   runId: string,
   provider: string,
 ): ModelProvider {
-  // Inference is not idempotent. Only the harness owns the attempt budget,
-  // including when a paid request may have succeeded but its reply was lost.
+  // Inference is not idempotent. Only the harness owns the attempt budget;
+  // an unknown outcome is not permission to repeat a paid request.
   const inferOnce = (body: Api["EvaluationInference"], signal: AbortSignal) =>
     request(
       signal,

@@ -97,6 +97,13 @@ begin
 end
 $function$;
 
+-- Model IDs are opaque storage keys. The connector owns provider-specific syntax.
+create function private.range_model_token(p_value text)
+returns boolean language sql immutable set search_path = ''
+begin atomic
+  select p_value is not null and p_value collate "C" ~ '^[!-~]{1,128}$';
+end;
+
 -- The same settings can be saved before a release is chosen. At launch the
 -- actual release duration replaces the general timeout ceiling.
 create function private.range_valid_configuration(p_config jsonb, p_max_timeout integer)
@@ -112,7 +119,7 @@ begin
   then return false; end if;
   return p_config->>'provider' ~ '^[a-z0-9][a-z0-9._-]{0,63}$'
     and p_config->>'harness' ~ '^[a-z0-9][a-z0-9._-]{0,63}$'
-    and p_config->>'model' ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
+    and private.range_model_token(p_config->>'model')
     and (not p_config ? 'effort' or p_config->>'effort' ~ '^[a-z0-9][a-z0-9_-]{0,31}$')
     and (not p_config ? 'tool_calling' or p_config->>'tool_calling' = 'openai_chat')
     and (not p_config ? 'tools' or (

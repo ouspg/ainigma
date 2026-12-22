@@ -4,6 +4,7 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { HarnessAdapter } from "../adapter.ts";
 import { runAcp } from "../acp.ts";
 import { frames, sendFrame } from "../frames.ts";
+import { ProviderRequestError, TransientRequestError } from "../lifecycle.ts";
 import { chatRequestSchema, chatResponseSchema, type ChatRequest } from "../model.ts";
 import { spawnHarness } from "../podman.ts";
 import { probeHarness, type ProbeLauncher } from "../probe.ts";
@@ -438,10 +439,17 @@ export function createCustomHarnessAdapter(
                 });
                 if (sessionSignal.aborted) throw error;
                 inferenceFailure = inferenceFailureMessage(error);
+                // Lost paid replies and terminal provider rejections must not be replayed.
+                const retry =
+                  error instanceof ProviderRequestError
+                    ? error.retryAfterSeconds
+                    : error instanceof TransientRequestError && error.code === undefined
+                      ? null
+                      : undefined;
                 try {
                   await sendFrame(
                     inferenceSocket,
-                    { error: inferenceFailure },
+                    { error: inferenceFailure, retry_after_seconds: retry },
                     sessionSignal,
                     maxInferenceFrame,
                   );

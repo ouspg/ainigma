@@ -1,4 +1,5 @@
 mod endpoint;
+mod failure;
 #[cfg(test)]
 mod tests;
 
@@ -10,7 +11,9 @@ use async_openai::{
     error::OpenAIError,
     middleware::HttpRequestFactory,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode, header::AUTHORIZATION};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Response, header::AUTHORIZATION};
+use failure::ProviderError;
+pub use failure::ProviderFailure;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -122,25 +125,47 @@ async fn transport(
     http: reqwest::Client,
     factory: HttpRequestFactory,
 ) -> Result<reqwest::Response, OpenAIError> {
-    const MAX_BYTES: usize = 512 * 1024;
     let request = factory.build().await?;
-    let mut reply = http.execute(request).await?.error_for_status()?;
-    if !reply.status().is_success() || reply.content_length().is_some_and(|n| n > MAX_BYTES as u64)
-    {
-        return Err(OpenAIError::InvalidArgument(
-            "invalid provider reply".into(),
-        ));
+    let discovery = request.method() == Method::GET && request.url().path().ends_with("/models");
+    let mut reply = http.execute(request).await?;
+    let status = reply.status();
+    // Catalogs include verbose pricing and capability metadata. Keep the
+    // smaller bound for all errors and all completion responses.
+    let (limit, oversize) = if discovery && status.is_success() {
+        (4 * 1024 * 1024, ProviderError::CatalogTooLarge)
+    } else {
+        (512 * 1024, ProviderError::ResponseTooLarge)
+    };
+    let body = bounded_body(&mut reply, limit, oversize).await;
+    if !status.is_success() {
+        // A missing, oversized or interrupted error body must not erase a
+        // known HTTP rejection or expose SDK parsing diagnostics.
+        return Err(ProviderFailure::http(
+            status,
+            reply.headers(),
+            body.as_deref().unwrap_or_default(),
+        )
+        .sdk_error());
+    }
+    Ok(Response::new(body?).into())
+}
+
+async fn bounded_body(
+    reply: &mut reqwest::Response,
+    limit: usize,
+    oversize: ProviderError,
+) -> Result<Vec<u8>, OpenAIError> {
+    if reply.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(ProviderFailure::new(oversize).sdk_error());
     }
     let mut body = Vec::new();
     while let Some(chunk) = reply.chunk().await? {
-        if chunk.len() > MAX_BYTES - body.len() {
-            return Err(OpenAIError::InvalidArgument(
-                "oversize provider reply".into(),
-            ));
+        if chunk.len() > limit - body.len() {
+            return Err(ProviderFailure::new(oversize).sdk_error());
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(Response::new(body).into())
+    Ok(body)
 }
 
 async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result<T, Error> {
@@ -148,10 +173,14 @@ async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result
     // Suppress its spans for this future, and map errors without formatting them.
     match future.with_subscriber(tracing::Dispatch::none()).await {
         Ok(result) => Ok(result),
-        Err(OpenAIError::Reqwest(e)) if e.status() == Some(StatusCode::TOO_MANY_REQUESTS) => {
-            Err(Error::Throttled)
+        Err(OpenAIError::Boxed(error)) => match error.downcast::<ProviderFailure>() {
+            Ok(failure) => Err(Error::Provider(*failure)),
+            Err(_) => Err(Error::Internal),
+        },
+        Err(OpenAIError::Reqwest(error)) => {
+            Err(Error::Provider(ProviderFailure::transport(&error)))
         }
-        Err(_) => Err(Error::Unavailable),
+        Err(_) => Err(ProviderFailure::invalid_response()),
     }
 }
 
@@ -228,12 +257,12 @@ fn completion(
     response
         .valid_usage()
         .then_some(response)
-        .ok_or(Error::Unavailable)
+        .ok_or_else(ProviderFailure::invalid_response)
 }
 
 pub(super) fn validate_key(key: &str) -> Result<(), Error> {
     if !(1..=4096).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(Error::InvalidInput);
+        return Err(Error::InvalidProviderKey);
     }
     Ok(())
 }
@@ -334,8 +363,13 @@ impl Authorized {
     pub async fn discover(&self) -> Result<Vec<String>, Error> {
         let JsonObject(list): JsonObject<Models> = call(self.client.models().list_byot()).await?;
         let mut ids: Vec<_> = list.data.into_iter().map(|m| m.0.id).collect();
+        if ids.len() > MAX_MODELS {
+            return Err(Error::Provider(ProviderFailure::new(
+                ProviderError::TooManyModels,
+            )));
+        }
         if !valid_models(&ids) || ids.iter().any(|id| self.echoes_credential(id)) {
-            return Err(Error::Unavailable);
+            return Err(ProviderFailure::invalid_response());
         }
         ids.sort_unstable();
         Ok(ids)
@@ -372,7 +406,7 @@ impl Authorized {
             || content.trim().is_empty()
             || self.echoes_completion_credential(&content)
         {
-            return Err(Error::Unavailable);
+            return Err(ProviderFailure::invalid_response());
         }
         completion(content, None, None, usage)
     }
@@ -402,16 +436,18 @@ impl Authorized {
             None | Some(Value::Null) => None,
             Some(value) => Some(
                 serde_json::from_value::<JsonObject<Usage>>(value.clone())
-                    .map_err(|_| Error::Unavailable)?,
+                    .map_err(|_| ProviderFailure::invalid_response())?,
             ),
         };
         let allowed: BTreeSet<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
-        let decoded = selected.decode_response(
-            &reply,
-            &allowed,
-            &|value| self.echoes_completion_credential(value),
-            &|value| self.echoes_credential(value),
-        )?;
+        let decoded = selected
+            .decode_response(
+                &reply,
+                &allowed,
+                &|value| self.echoes_completion_credential(value),
+                &|value| self.echoes_credential(value),
+            )
+            .map_err(|_| ProviderFailure::invalid_response())?;
         completion(decoded.text, decoded.thinking, decoded.tool_calls, usage)
     }
 }

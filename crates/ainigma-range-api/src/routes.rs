@@ -40,7 +40,7 @@ use crate::{
     benchmark::{Benchmark, Selection},
     catalog::Catalog,
     chat::{ChatCommand, ChatResult},
-    compatible::{CompatibleCatalog, CompatibleCommand, Completion},
+    compatible::{CompatibleCatalog, CompatibleCommand, Completion, ProviderFailure},
     connection::{ConnectionCommand, ConnectionResult},
     error::{Error, Failure},
     evaluation::*,
@@ -466,7 +466,11 @@ async fn catalog(
 }
 
 /// Discover models and manage an OpenAI-compatible connection as its owner.
-#[utoipa::path(post, path = "/v1/catalog/compatible", request_body = CompatibleCommand, responses((status = 200, description = "Success", body = CompatibleCatalog), Error))]
+#[utoipa::path(post, path = "/v1/catalog/compatible", request_body = CompatibleCommand, responses(
+    (status = 200, description = "Success", body = CompatibleCatalog),
+    (status = 502, description = "Model provider failure", body = ProviderFailure, headers(("Retry-After" = u32, description = "Minimum wait in seconds"))),
+    Error
+))]
 async fn compatible_endpoint(
     State(app): State<App>,
     Operator(token): Operator,
@@ -494,7 +498,11 @@ async fn catalog_connection(
 }
 
 /// Chat with a configured model. Send a message with optional history or one console intent.
-#[utoipa::path(post, path = "/v1/catalog/chat", request_body = ChatCommand, responses((status = 200, description = "Success", body = ChatResult), Error))]
+#[utoipa::path(post, path = "/v1/catalog/chat", request_body = ChatCommand, responses(
+    (status = 200, description = "Success", body = ChatResult),
+    (status = 502, description = "Model provider failure", body = ProviderFailure, headers(("Retry-After" = u32, description = "Minimum wait in seconds"))),
+    Error
+))]
 async fn catalog_chat(
     State(app): State<App>,
     Operator(token): Operator,
@@ -899,7 +907,11 @@ async fn claim_evaluation(
 
 /// One bounded provider call for a live assigned trial. The agent cannot select the
 /// account, address, model or effort. A failed upstream call is never retried here.
-#[utoipa::path(post, path = "/v1/evaluations/inference", request_body = EvaluationInference, responses((status = 200, description = "Success", body = Completion), Error))]
+#[utoipa::path(post, path = "/v1/evaluations/inference", request_body = EvaluationInference, responses(
+    (status = 200, description = "Success", body = Completion),
+    (status = 502, description = "Model provider failure", body = ProviderFailure, headers(("Retry-After" = u32, description = "Minimum wait in seconds"))),
+    Error
+))]
 async fn evaluation_inference(
     State(app): State<App>,
     Agent(token): Agent,

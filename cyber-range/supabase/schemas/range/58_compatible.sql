@@ -86,7 +86,7 @@ declare
   v_connection jsonb := coalesce(p_body->'connection', '{}');
   v_header_names jsonb := coalesce(p_body->'header_names', '[]');
   v_model_defaults jsonb := coalesce(p_body->'model_defaults', '{}');
-  v_model_pattern constant text := '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$';
+
   v_header_pattern constant text := '^[a-z0-9][a-z0-9-]{0,63}$';
   v_entry private.range_compatible_endpoints;
   v_previous text;
@@ -110,16 +110,20 @@ begin
     or (p_body->>'name') collate "C" !~ '^[A-Za-z0-9+._()-]([A-Za-z0-9 +._()-]{0,126}[A-Za-z0-9+._()-])?$'
   then raise invalid_parameter_value using message = 'invalid_range_endpoint'; end if;
 
-  if not private.range_compatible_tokens(p_body->'models', 256, v_model_pattern)
+  -- The endpoint byte budget bounds storage. Discovery count belongs to the
+  -- connector; only individually configured settings have separate quotas.
+  if (select count(distinct value) from jsonb_array_elements(p_body->'models')
+      where jsonb_typeof(value) = 'string' and private.range_model_token(value#>>'{}'))
+      <> jsonb_array_length(p_body->'models')
     or (select count(*) from jsonb_object_keys(v_efforts)) > 256
     or (select count(*) from jsonb_object_keys(v_model_defaults)) > 256
     or exists (
-      select from jsonb_each(v_efforts) where key collate "C" !~ v_model_pattern
+      select from jsonb_each(v_efforts) where not private.range_model_token(key)
         or not private.range_compatible_tokens(value, 16, '^[a-z0-9][a-z0-9_-]{0,31}$')
     )
     or exists (
       select from jsonb_each(v_model_defaults)
-      where key collate "C" !~ v_model_pattern or jsonb_typeof(value) <> 'object'
+      where not private.range_model_token(key) or jsonb_typeof(value) <> 'object'
     )
   then raise invalid_parameter_value using message = 'invalid_range_endpoint'; end if;
 

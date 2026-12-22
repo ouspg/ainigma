@@ -159,6 +159,7 @@ alter function private.range_evidence(text, jsonb) owner to ainigma_function_own
 alter function private.range_evaluation_fingerprint(jsonb) owner to ainigma_function_owner;
 alter function private.range_find_evaluation(private.range_operators, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_replay(text, jsonb) owner to ainigma_function_owner;
+alter function private.range_model_token(text) owner to ainigma_function_owner;
 alter function private.range_valid_configuration(jsonb, integer) owner to ainigma_function_owner;
 alter function private.range_valid_parallelism(jsonb, jsonb) owner to ainigma_function_owner;
 alter function private.range_evaluation_create(text, jsonb) owner to ainigma_function_owner;
@@ -297,6 +298,7 @@ revoke all on function
   private.range_evaluation_fingerprint(jsonb),
   private.range_find_evaluation(private.range_operators, jsonb),
   private.range_evaluation_replay(text, jsonb),
+  private.range_model_token(text),
   private.range_valid_configuration(jsonb, integer),
   private.range_valid_parallelism(jsonb, jsonb),
   private.range_evaluation_create(text, jsonb),

@@ -9,6 +9,10 @@ use tokio::{
 use uuid::Uuid;
 
 use super::*;
+use axum::{
+    http::{StatusCode, header},
+    response::IntoResponse,
+};
 
 struct Fixture {
     listener: TcpListener,
@@ -138,7 +142,7 @@ fn ok(body: Value) -> String {
 #[test]
 fn provided_keys_must_be_nonempty_bounded_and_header_safe() {
     for key in ["", " leading", "line\nbreak", "非", &"a".repeat(4097)] {
-        assert!(matches!(validate_key(key), Err(Error::InvalidInput)));
+        assert!(matches!(validate_key(key), Err(Error::InvalidProviderKey)));
     }
     assert!(validate_key(&"a".repeat(4096)).is_ok());
 }
@@ -194,31 +198,272 @@ async fn discovery_rejects_hostile_responses_and_does_not_follow_redirects() {
         ok(json!({"data":[{"id":"duplicate"},{"id":"duplicate"}]})),
         ok(json!({"data":[{"id":"bad id"}]})),
         ok(json!({"data":[["model"]]})),
-        ok(json!({"data": (0..257).map(|i|json!({"id":i.to_string()})).collect::<Vec<_>>()})),
-        format!(
-            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{}/private\r\nContent-Length: 0\r\n\r\n",
-            fixture.listener.local_addr().unwrap()
-        ),
-        "HTTP/1.1 200 OK\r\nContent-Length: 1000000000\r\n\r\n".into(),
-        format!(
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n80001\r\n{}\r\n0\r\n\r\n",
-            " ".repeat(512 * 1024 + 1)
-        ),
+        ok(json!({"data":[{"id":"~"}]})),
+        ok(json!({"data":[{"id":"model:"}]})),
+        ok(json!({"data":[{"id":"model::free"}]})),
+        ok(json!({"data":[{"id":"x".repeat(129)}]})),
+        ok(json!({"error":{"code":"invalid_api_key"}})),
+        "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>not an API</html>".into(),
     ] {
         assert!(matches!(
             fixture
                 .reply(None, &response, fixture.provider.discover())
                 .await,
-            Err(Error::Unavailable)
+            Err(Error::Provider(ProviderFailure {
+                error: ProviderError::InvalidResponse,
+                ..
+            }))
         ));
     }
-    let throttled = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n";
+    let redirect = format!(
+        "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{}/private\r\nContent-Length: 0\r\n\r\n",
+        fixture.listener.local_addr().unwrap()
+    );
     assert!(matches!(
         fixture
-            .reply(None, throttled, fixture.provider.discover())
+            .reply(None, &redirect, fixture.provider.discover())
             .await,
-        Err(Error::Throttled)
+        Err(Error::Provider(ProviderFailure {
+            error: ProviderError::Redirect,
+            ..
+        }))
     ));
+}
+
+#[tokio::test]
+async fn discovery_preserves_large_catalogs_aliases_and_variants_without_raising_completion_limits()
+{
+    let fixture = Fixture::new(None).await;
+    let mut models = vec![
+        json!({"id":"~org/model-latest"}),
+        json!({"id":"org/model:free"}),
+        json!({"id":"~org/model-latest:batch"}),
+    ];
+    models.extend(
+        (models.len()..MAX_MODELS)
+            .map(|i| json!({"id":format!("org/m-{i}"),"description":"x".repeat(512)})),
+    );
+    let response = ok(json!({"data":models}));
+    assert!(response.len() > 1024 * 1024);
+    let ids = fixture
+        .reply(None, &response, fixture.provider.discover())
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(ids.len(), MAX_MODELS);
+    for id in [
+        "~org/model-latest",
+        "org/model:free",
+        "~org/model-latest:batch",
+    ] {
+        assert!(ids.iter().any(|value| value == id));
+    }
+    let reply = json!({"choices":[{"message":{"content":"ok"}}],"metadata":"x".repeat(512 * 1024)});
+    assert!(matches!(
+        fixture.complete(reply).await,
+        Err(Error::Provider(ProviderFailure {
+            error: ProviderError::ResponseTooLarge,
+            ..
+        }))
+    ));
+}
+
+#[tokio::test]
+async fn discovery_reports_size_and_count_limits_without_returning_a_partial_catalog() {
+    let fixture = Fixture::new(None).await;
+    let models = (0..=MAX_MODELS)
+        .map(|i| json!({"id":i.to_string()}))
+        .collect::<Vec<_>>();
+    for (response, expected) in [
+        (ok(json!({"data":models})), ProviderError::TooManyModels),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 4194305\r\n\r\n".into(),
+            ProviderError::CatalogTooLarge,
+        ),
+        (
+            format!(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n400001\r\n{}\r\n0\r\n\r\n",
+                " ".repeat(4 * 1024 * 1024 + 1)
+            ),
+            ProviderError::CatalogTooLarge,
+        ),
+    ] {
+        let result = fixture
+            .reply(None, &response, fixture.provider.discover())
+            .await;
+        assert!(
+            matches!(result, Err(Error::Provider(f)) if f.error == expected && f.retry_after_seconds.is_none())
+        );
+    }
+}
+
+#[tokio::test]
+async fn disallowed_url_and_failed_connection_are_not_http_authentication_errors() {
+    assert!(matches!(
+        endpoint::client("http://provider.example/v1", false),
+        Err(Error::InvalidProviderUrl)
+    ));
+    let fixture = Fixture::new(None).await;
+    drop(fixture.listener);
+    assert!(matches!(
+        fixture.provider.discover().await,
+        Err(Error::Provider(ProviderFailure {
+            error: ProviderError::ConnectionFailed,
+            provider_status: None,
+            retry_after_seconds: None
+        }))
+    ));
+}
+
+#[test]
+fn retry_dates_are_rounded_up_and_billing_overrides_retry_advice() {
+    let mut headers = HeaderMap::new();
+    let future = std::time::SystemTime::now() + Duration::from_secs(60);
+    headers.insert(
+        header::RETRY_AFTER,
+        httpdate::fmt_http_date(future).parse().unwrap(),
+    );
+    let failure =
+        |body: &[u8]| ProviderFailure::http(StatusCode::TOO_MANY_REQUESTS, &headers, body);
+    let rate = failure(br#"{"error":{"code":"rate_limit_exceeded"}}"#);
+    assert!(matches!(rate.retry_after_seconds, Some(59..=60)));
+    let quota = failure(br#"{"error":{"type":"insufficient_quota","code":null}}"#);
+    assert_eq!(quota.error, ProviderError::InsufficientQuota);
+    assert_eq!(quota.retry_after_seconds, None);
+}
+
+#[tokio::test]
+async fn discovery_keeps_the_status_but_never_reflects_provider_text_or_secrets() {
+    let log = crate::tests::TestLog::start();
+    let key = Uuid::new_v4().to_string();
+    let secret = Uuid::new_v4().to_string();
+    let fixture = Fixture::configured(
+        Some(key.clone()),
+        ConnectionSettings::default(),
+        BTreeMap::from([("x-key".into(), secret.clone())]),
+    )
+    .await;
+    for (status, body, expected) in [
+        (401, json!({"error":{"code":"invalid_api_key", "message":key, "param":secret, "type":"invalid_request_error"}}).to_string(), "invalid_api_key"),
+        (401, String::new(), "authentication_rejected"),
+        (401, format!("<html>{secret}</html>"), "authentication_rejected"),
+        (403, json!({"error":{"code":"invalid_api_key"}}).to_string(), "access_denied"),
+        (404, format!("{{\"error\":{key}"), "resource_not_found"),
+        (429, String::new(), "limit_reached"),
+        (500, json!({"error":{"message":secret, "code":key}}).to_string(), "server_error"),
+    ] {
+        let response = format!("HTTP/1.1 {status} Error\r\nConnection: close\r\nRetry-After: 7\r\n\r\n{body}");
+        let error = fixture.reply(None, &response, fixture.provider.discover()).await.err().unwrap();
+        let public = error.into_response();
+        assert_eq!(public.status(), StatusCode::BAD_GATEWAY);
+        assert!(!public.headers().contains_key(header::RETRY_AFTER));
+        let bytes = axum::body::to_bytes(public.into_body(), 1024).await.unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(value == json!({"error":expected, "provider_status": status}));
+    }
+    let records = log.take();
+    assert!(!records.contains(&key) && !records.contains(&secret));
+}
+
+#[tokio::test]
+async fn completion_reports_model_access_and_only_retries_confirmed_temporary_rejections() {
+    let fixture = Fixture::new(None).await;
+    for (status, code, headers, expected, wait) in [
+        (
+            404,
+            "model_not_found",
+            "",
+            ProviderError::ModelNotFound,
+            None,
+        ),
+        (
+            429,
+            "insufficient_quota",
+            "Retry-After: 3\r\n",
+            ProviderError::InsufficientQuota,
+            None,
+        ),
+        (
+            429,
+            "rate_limit_exceeded",
+            "Retry-After: 7\r\n",
+            ProviderError::RateLimitExceeded,
+            Some(7),
+        ),
+        (
+            429,
+            "slow_down",
+            "Retry-After-Ms: 2100\r\nRetry-After: 8\r\n",
+            ProviderError::SlowDown,
+            Some(3),
+        ),
+        (
+            503,
+            "server_is_overloaded",
+            "x-should-retry: false\r\nRetry-After: 7\r\n",
+            ProviderError::ServerIsOverloaded,
+            None,
+        ),
+        (
+            503,
+            "server_is_overloaded",
+            "Retry-After-Ms: bad\r\nRetry-After: 4\r\n",
+            ProviderError::ServerIsOverloaded,
+            Some(4),
+        ),
+    ] {
+        let response = format!(
+            "HTTP/1.1 {status} Error\r\nConnection: close\r\n{headers}\r\n{}",
+            json!({"error":{"code":code,"param":null}})
+        );
+        let request = json!({"model":"org/Model-V1","messages":[{"role":"user","content":"Hi"}],"stream":false,"max_completion_tokens":2048});
+        let failure = fixture
+            .reply(
+                Some(request),
+                &response,
+                fixture
+                    .provider
+                    .complete("org/Model-V1", "Hi", &ModelDefaults::default(), None),
+            )
+            .await;
+        let Err(Error::Provider(failure)) = failure else {
+            panic!("expected a provider rejection")
+        };
+        assert_eq!(failure.error, expected);
+        assert_eq!(failure.retry_after_seconds, wait);
+        let public = Error::Provider(failure).into_response();
+        assert_eq!(
+            public.headers().get(header::RETRY_AFTER).map(|h| h
+                .to_str()
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()),
+            wait
+        );
+    }
+}
+
+#[test]
+fn billing_codes_take_precedence_over_the_broader_quota_type() {
+    for code in [
+        "credit_balance_exhausted",
+        "organization_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+        "insufficient_quota",
+    ] {
+        let body = json!({"error":{"type":"insufficient_quota", "code":code}}).to_string();
+        let failure = ProviderFailure::http(
+            StatusCode::TOO_MANY_REQUESTS,
+            &HeaderMap::new(),
+            body.as_bytes(),
+        );
+        assert_eq!(
+            serde_json::to_value(failure).unwrap(),
+            json!({"error":code, "provider_status":429})
+        );
+    }
 }
 
 #[tokio::test]
@@ -253,7 +498,10 @@ async fn inference_rejects_bad_results_and_escaped_key_echoes_without_inventing_
     ] {
         assert!(matches!(
             fixture.complete(reply).await,
-            Err(Error::Unavailable)
+            Err(Error::Provider(ProviderFailure {
+                error: ProviderError::InvalidResponse,
+                ..
+            }))
         ));
     }
 }
@@ -295,7 +543,10 @@ async fn scoped_sdk_headers_apply_to_discovery_and_inference_and_echoes_fail_clo
                 fixture.provider.discover()
             )
             .await,
-        Err(Error::Unavailable)
+        Err(Error::Provider(ProviderFailure {
+            error: ProviderError::InvalidResponse,
+            ..
+        }))
     ));
     for content in [
         format!("echo {secret}"),
@@ -305,7 +556,10 @@ async fn scoped_sdk_headers_apply_to_discovery_and_inference_and_echoes_fail_clo
             fixture
                 .complete(json!({"choices":[{"message":{"content":content}}]}))
                 .await,
-            Err(Error::Unavailable)
+            Err(Error::Provider(ProviderFailure {
+                error: ProviderError::InvalidResponse,
+                ..
+            }))
         ));
     }
 }
@@ -370,7 +624,10 @@ async fn short_metadata_only_blocks_standalone_echoes_and_keys_always_block_subs
                     fixture.provider.discover()
                 )
                 .await,
-            Err(Error::Unavailable)
+            Err(Error::Provider(ProviderFailure {
+                error: ProviderError::InvalidResponse,
+                ..
+            }))
         ));
     }
     for content in ["1", "version: 1", "prefixxysuffix"] {
@@ -378,7 +635,10 @@ async fn short_metadata_only_blocks_standalone_echoes_and_keys_always_block_subs
             fixture
                 .complete(json!({"choices":[{"message":{"content":content}}]}))
                 .await,
-            Err(Error::Unavailable)
+            Err(Error::Provider(ProviderFailure {
+                error: ProviderError::InvalidResponse,
+                ..
+            }))
         ));
     }
 }
@@ -508,7 +768,10 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
                     ),
                 )
                 .await,
-            Err(Error::Unavailable)
+            Err(Error::Provider(ProviderFailure {
+                error: ProviderError::InvalidResponse,
+                ..
+            }))
         ));
     }
 }

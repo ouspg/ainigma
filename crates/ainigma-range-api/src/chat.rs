@@ -108,7 +108,7 @@ pub struct ChatCommand {
     #[schema(pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
     request_id: Uuid,
     provider: CatalogId,
-    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")]
+    #[schema(schema_with = crate::catalog::model_id_schema)]
     model: String,
     #[schema(nullable = false)]
     #[serde(

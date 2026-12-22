@@ -15,6 +15,8 @@ use utoipa::{
 #[serde(rename_all = "snake_case")]
 pub enum Error {
     InvalidInput,
+    InvalidProviderUrl,
+    InvalidProviderKey,
     Unauthorized,
     Forbidden,
     NotFound,
@@ -25,6 +27,9 @@ pub enum Error {
     Unavailable,
     StorageFull,
     Internal,
+    // Only the three provider routes expose this separate 502 envelope.
+    #[serde(skip)]
+    Provider(crate::compatible::ProviderFailure),
 }
 
 #[derive(Serialize, ToSchema)]
@@ -36,7 +41,10 @@ pub struct Failure {
 impl Error {
     pub(crate) fn status(self) -> StatusCode {
         match self {
-            Self::InvalidInput => StatusCode::BAD_REQUEST,
+            Self::InvalidInput | Self::InvalidProviderUrl | Self::InvalidProviderKey => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::Provider(_) => StatusCode::BAD_GATEWAY,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
@@ -62,6 +70,15 @@ impl Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        if let Self::Provider(failure) = self {
+            let mut response = (self.status(), Json(failure)).into_response();
+            if let Some(seconds) = failure.retry_after_seconds {
+                response
+                    .headers_mut()
+                    .insert(header::RETRY_AFTER, seconds.into());
+            }
+            return response;
+        }
         let mut response = (self.status(), Json(Failure { error: self })).into_response();
         if let Some(seconds) = self.retry_after() {
             response

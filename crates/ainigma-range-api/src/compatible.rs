@@ -24,10 +24,12 @@ use crate::{
     vault::private_connection,
 };
 use provider::Authorized;
-pub use provider::Completion;
+pub use provider::{Completion, ProviderFailure};
 pub use settings::{ConnectionSettings, ModelDefaults};
 
-const MAX_MODELS: usize = 256;
+const MAX_MODELS: usize = 2048;
+// Settings consume the endpoint's separate 512 KiB persistence budget.
+const MAX_CONFIGURED_MODELS: usize = 256;
 
 fn default_base() -> String {
     async_openai::config::OPENAI_API_BASE.to_owned()
@@ -83,6 +85,7 @@ pub enum CompatibleCommand {
         #[serde(default, deserialize_with = "present")]
         #[schema(nullable = false)]
         expected_revision: Option<Uuid>,
+        #[schema(schema_with = crate::catalog::model_id_schema)]
         model: String,
         #[schema(max_items = 16)]
         efforts: Vec<String>,
@@ -129,16 +132,16 @@ pub struct CompatibleEndpoint {
     pub name: String,
     #[schema(pattern = "^[a-z0-9][a-z0-9._-]{0,31}$")]
     pub profile: String,
-    #[schema(max_items = 256)]
+    #[schema(max_items = 2048)]
     pub models: Vec<CompatibleModel>,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompatibleModel {
-    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")]
+    #[schema(schema_with = crate::catalog::model_id_schema)]
     pub id: String,
-    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")]
+    #[schema(schema_with = crate::catalog::model_id_schema)]
     pub name: String,
     #[schema(max_items = 16)]
     pub efforts: Vec<String>,
@@ -206,14 +209,14 @@ impl Entry {
                 .iter()
                 .all(|name| settings::valid_header_name(name))
             && provider::valid_models(&self.models)
-            && self.efforts.len() <= MAX_MODELS
+            && self.efforts.len() <= MAX_CONFIGURED_MODELS
             && self.efforts.iter().all(|(id, values)| {
                 let mut seen = BTreeSet::new();
                 valid_model_id(id)
                     && values.len() <= 16
                     && values.iter().all(|v| token(v, 32, b"_-") && seen.insert(v))
             })
-            && self.model_defaults.len() <= MAX_MODELS
+            && self.model_defaults.len() <= MAX_CONFIGURED_MODELS
             && self
                 .model_defaults
                 .iter()
@@ -243,7 +246,9 @@ impl Entry {
         }
         // Keep settings across temporary discovery gaps. Only reclaim space
         // for an active model when a settings map would exceed its quota.
-        if self.efforts.len() > MAX_MODELS || self.model_defaults.len() > MAX_MODELS {
+        if self.efforts.len() > MAX_CONFIGURED_MODELS
+            || self.model_defaults.len() > MAX_CONFIGURED_MODELS
+        {
             let active: BTreeSet<_> = self.models.iter().collect();
             self.efforts.retain(|id, _| active.contains(id));
             self.model_defaults.retain(|id, _| active.contains(id));

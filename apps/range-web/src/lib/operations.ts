@@ -1,10 +1,10 @@
-import type { components } from "@ainigma/range-client";
+import { providerErrorMessage, type components } from "@ainigma/range-client";
 
-export type Failure = components["schemas"]["Error"];
+type Api = components["schemas"];
 export type Binding = { signal: AbortSignal; headers: { "x-csrf-token": string } };
 export type Reply<T> = {
   data?: T | undefined;
-  error?: { error: Failure } | undefined;
+  error?: Api["Failure"] | Api["ProviderFailure"] | undefined;
   response: Response;
 };
 
@@ -36,8 +36,18 @@ export type Mutate = <T>(
   failed?: (result: Reply<T> | undefined, stillOnView: boolean) => void,
 ) => Promise<void>;
 
-export function apiError<T>(result: Reply<T>, missing: string) {
+export function apiError<T>(
+  result: Reply<T>,
+  missing: string,
+  operation?: "discovery" | "completion",
+) {
+  if (result.error && "provider_status" in result.error)
+    return providerErrorMessage(result.error, operation);
   switch (result.error?.error) {
+    case "invalid_provider_url":
+      return "Invalid or disallowed API base URL. Use a public HTTPS URL with the required API prefix and no credentials, query or fragment.";
+    case "invalid_provider_key":
+      return "The API key must be 1–4096 printable ASCII characters without spaces. Omit it for a keyless endpoint.";
     case "unauthorized":
       return "Your session could not be verified.";
     case "forbidden":

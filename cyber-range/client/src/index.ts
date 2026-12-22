@@ -13,6 +13,7 @@ export {
   type ChatView,
 } from "./chat.ts";
 export type { paths, components, operations } from "./api.generated.ts";
+export { providerErrorMessage } from "./provider-failure.ts";
 
 type Deployment = components["schemas"]["ExecutionPolicy"];
 type RunnerLimits = components["schemas"]["RunnerLimits"];
@@ -138,10 +139,10 @@ export function createRangeClient(origin: string) {
         schemaPath === "/v1/runs/{run_id}/evidence" ||
         schemaPath === "/v1/runs/{run_id}/stream" ||
         schemaPath === "/v1/runs/{run_id}/telemetry";
-      // Eight compatible profiles can each hold 512 KiB of settings. Allow
-      // space for the projected model names and the host catalog as well.
+      // Eight 512 KiB profiles can each project 2,048 additional 128-byte
+      // model names, default settings and tool capabilities into the catalog.
       const catalog = schemaPath === "/v1/catalog" || schemaPath === "/v1/catalog/compatible";
-      const limit = catalog ? 6 * 1024 * 1024 : large ? 2 * 1024 * 1024 : 256 * 1024;
+      const limit = catalog ? 10 * 1024 * 1024 : large ? 2 * 1024 * 1024 : 256 * 1024;
       return checkedBody(response, validate, limit);
     },
   });

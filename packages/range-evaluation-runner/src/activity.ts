@@ -36,7 +36,10 @@ export const destinationClass = z.enum(["target", "provider", "external", "unkno
 
 export const traceToken = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 export const providerId = z.string().regex(/^[a-z0-9][a-z0-9._/-]{0,127}$/);
-export const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/);
+export const modelId = z
+  .string()
+  .max(128)
+  .regex(/^~?[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*$/);
 export const count = z.int().nonnegative().max(maxTraceSequence);
 
 export const activityKind = z.enum(["tool", "http", "inference"]);

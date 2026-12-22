@@ -506,10 +506,11 @@ async fn expect(
         ["schema"];
     assert_eq!(schema["$ref"], "#/components/schemas/Failure");
     assert!(
-        spec["components"]["schemas"]["Error"]["enum"]
+        spec["components"]["schemas"]["Error"]["oneOf"]
             .as_array()
             .unwrap()
-            .contains(&value["error"])
+            .iter()
+            .any(|variant| variant["enum"][0] == value["error"])
     );
 }
 

@@ -12,7 +12,7 @@ use crate::{error::Error, evaluation::EXECUTION};
 
 pub(super) fn client(base: &str, allow_dev_endpoints: bool) -> Result<Client, Error> {
     if !valid_base(base, allow_dev_endpoints) {
-        return Err(Error::InvalidInput);
+        return Err(Error::InvalidProviderUrl);
     }
     Client::builder()
         .connect_timeout(EXECUTION.provider_connect_seconds.seconds())

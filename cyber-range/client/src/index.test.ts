@@ -74,6 +74,60 @@ it("preserves cancellation of an in-flight renewal across garbage collection", (
   });
 });
 
+it("validates provider failures separately and rejects untrusted extra fields", async () => {
+  const client = createRangeClient(origin);
+  const request = (failure: unknown) =>
+    client.POST("/v1/catalog/compatible", {
+      body: { action: "refresh", profile: "test" },
+      fetch: async () => Response.json(failure, { status: 502 }),
+    });
+  const failure = { error: "invalid_api_key", provider_status: 401 };
+  expect((await request(failure)).error).toEqual(failure);
+  for (const invalid of [
+    { ...failure, message: "secret" },
+    { ...failure, error: "unauthorized" },
+    { ...failure, provider_status: 200 },
+    { ...failure, retry_after_seconds: -1 },
+    { error: "invalid_api_key" },
+  ])
+    await expect(request(invalid)).rejects.toThrow("Invalid range response");
+  await expect(
+    client.GET("/v1/session", {
+      fetch: async () => Response.json(failure, { status: 502 }),
+    }),
+  ).rejects.toThrow("Unexpected range response");
+});
+
+it("accepts OpenRouter-style catalogs and preserves aliases and variants on both catalog routes", async () => {
+  const client = createRangeClient(origin);
+  const ids = Array.from({ length: 2048 }, (_, i) =>
+    i % 2 ? `~org/model-${i}:free` : `org/model-${i}:batch`,
+  );
+  const models = ids.map((id) => ({ id, name: id, efforts: [] }));
+  const provider = { id: "compatible-router", name: "Router" };
+  const result = await client.POST("/v1/catalog/compatible", {
+    body: { action: "refresh", profile: "router" },
+    fetch: async () =>
+      Response.json({ profiles: [], endpoints: [{ ...provider, profile: "router", models }] }),
+  });
+  expect(result.data?.endpoints[0]?.models.map((model) => model.id)).toEqual(ids);
+  const catalog = await client.GET("/v1/catalog", {
+    fetch: async () =>
+      Response.json({
+        observed_at: null,
+        harnesses: [],
+        providers: [
+          {
+            ...provider,
+            status: "discovered",
+            models: models.map((model) => ({ ...model, is_default: false, default_effort: null })),
+          },
+        ],
+      }),
+  });
+  expect(catalog.data?.providers[0]?.models.map((model) => model.id)).toEqual(ids);
+});
+
 it("accepts saved defaults for eight large compatible catalogs", async () => {
   const client = createRangeClient(origin);
   const defaults = {

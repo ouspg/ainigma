@@ -549,7 +549,7 @@ export function setupCatalog(
         message(
           feedback,
           result
-            ? apiError(result, "Endpoint not found.")
+            ? apiError(result, "Endpoint not found.", "discovery")
             : "Could not confirm the change. Check the catalog before trying again.",
           "error",
         );

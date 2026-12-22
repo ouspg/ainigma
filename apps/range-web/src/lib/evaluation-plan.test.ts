@@ -187,11 +187,12 @@ describe("evaluation policy", () => {
       runner_slots: 2,
       runner_lease_seconds: 240,
       provisioning_timeout_seconds: 600,
-      execution: { ...policy.execution, compatible_request_seconds: 24 },
+      execution: { ...policy.execution, compatible_request_seconds: 24, max_inference_attempts: 1 },
     };
     const displayed = (value?: EvaluationPolicy) =>
       Object.fromEntries(evaluationPolicyScopes(value).flatMap((scope) => scope.limits));
     expect(displayed(policy)["OpenAI-compatible per request"]).toBe("13 s");
+    expect(displayed(policy)["Retries per inference"]).toBe("5");
     expect(displayed(updated)).toMatchObject({
       "Max simultaneous trials in the builder": "2",
       "Renewable runner lease": "4 min",
@@ -200,6 +201,7 @@ describe("evaluation policy", () => {
       "Other sandbox worker commands": "31 s",
       "ChatGPT per turn": "1m 15s",
       "OpenAI-compatible per request": "24 s",
+      "Retries per inference": "0",
       "Per target request via local forwarder": "5 s",
       "Per HTTP request": "4 s",
     });

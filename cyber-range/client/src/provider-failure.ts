@@ -28,6 +28,12 @@ const explanations = {
   too_many_models: "The provider listed more than 2,048 models. Use a smaller catalog.",
   redirect: "Range does not follow redirects. Enter the final API base URL directly.",
   bad_request: "The provider rejected the request. Check the request and model settings.",
+  context_length_exceeded:
+    "The request exceeds the model’s context limit. Shorten the input or reduce the requested output.",
+  unsupported_parameter: "The model or endpoint does not support a request parameter.",
+  unsupported_value: "The model or endpoint does not support a supplied parameter value.",
+  invalid_value: "The provider rejected a parameter value. Check the request and model settings.",
+  missing_required_parameter: "The provider requires a parameter that was not supplied.",
   invalid_service_tier: "Check which service tiers the project allows in the provider settings.",
   authentication_rejected:
     "Authentication failed. Check the API key, required headers, organization, project and IP restrictions.",
@@ -40,6 +46,7 @@ const explanations = {
     "Resource not found. Check the API base URL, required path prefix and model ID.",
   model_not_found:
     "The model does not exist or this account cannot access it. Check the model ID and permissions.",
+  request_conflict: "The request conflicts with the provider’s current state.",
   unprocessable_request:
     "The provider could not process the request. Check the input and model settings.",
   limit_reached: "A limit was reached. Check the provider’s rate limits, quota and billing.",
@@ -77,4 +84,22 @@ export function providerErrorMessage(
       ? ""
       : ` Wait at least ${wait} ${wait === 1 ? "second" : "seconds"} before retrying.`;
   return `${source}: ${detail}${retry}`;
+}
+
+/** Untrusted plain text for the operator who made the request. */
+export function providerDiagnosticText(diagnostic: Api["ProviderDiagnostic"] | null | undefined) {
+  if (!diagnostic) return "";
+  const { message, code, type, param, field, expected, received } = diagnostic;
+  const lines = [
+    ["Message", message],
+    ["Code", code],
+    ["Type", type === code ? undefined : type],
+    ["Parameter", param],
+    ["Field", field === param ? undefined : field],
+    ["Expected", expected],
+    ["Received", received],
+  ] as const;
+  return lines
+    .flatMap(([label, value]) => (value?.trim() ? [`${label} · ${value}`] : []))
+    .join("\n");
 }

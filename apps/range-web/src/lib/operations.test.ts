@@ -58,6 +58,29 @@ it("does not suggest short retries for billing issues or ambiguous 429 responses
   ).toContain("Wait at least 5 seconds");
 });
 
+it("adds plain-text provider details only for operator discovery and chat feedback", () => {
+  const response = new Response(null, { status: 502 });
+  const result = {
+    error: {
+      error: "bad_request",
+      provider_status: 400,
+      diagnostic: { message: "<strong>Changing this setting is required</strong>" },
+    },
+    response,
+  } as const;
+  const summary = apiError(result, "");
+  expect(summary).not.toContain("Changing this setting");
+  for (const operation of ["discovery", "completion"] as const) {
+    expect(apiError(result, "", operation)).toBe(
+      summary +
+        "\nProvider diagnostic\nMessage · <strong>Changing this setting is required</strong>",
+    );
+    expect(apiError({ ...result, error: { ...result.error, diagnostic: {} } }, "", operation)).toBe(
+      summary,
+    );
+  }
+});
+
 it("explains how to recover from a database storage failure", () => {
   expect(
     apiError(

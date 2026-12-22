@@ -32,7 +32,7 @@
   "http_tool_seconds": 8,
   "forwarder_http_seconds": 6,
   "shell_tool_seconds": 10,
-  "max_inference_attempts": 10,
+  "max_inference_attempts": 6,
   "telemetry_batch_seconds": 10,
   "telemetry_recovery_seconds": 90,
   "max_pending_trace_bytes": 8388608,

@@ -318,6 +318,7 @@ export function setupCatalog(
     endpointKey.value = "";
     createConnectionFields.clearValues();
     endpointNewKey.value = "";
+    for (const feedback of Object.values(endpointFeedback)) message(feedback, "");
     endpointKeyDialog.close();
     closeConnectionSettings();
     modelSettings.close();

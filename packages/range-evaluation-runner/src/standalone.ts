@@ -635,20 +635,34 @@ function compatibleProvider(
   session: ReturnType<typeof agentSession>,
   runId: string,
   provider: string,
+  notice: TrialOptions["onTelemetryNotice"],
 ): ModelProvider {
   // Inference is not idempotent. Only the harness owns the attempt budget;
   // an unknown outcome is not permission to repeat a paid request.
-  const inferOnce = (body: Api["EvaluationInference"], signal: AbortSignal) =>
-    request(
+  let requests = 0;
+  const inferOnce = async (body: Api["EvaluationInference"], signal: AbortSignal) => {
+    const sequence = ++requests;
+    return request(
       signal,
-      () =>
-        session.client.POST("/v1/evaluations/inference", {
+      async () => {
+        const reply = await session.client.POST("/v1/evaluations/inference", {
           headers: session.headers,
           signal,
           body,
-        }),
+        });
+        if (reply.error) {
+          // Only the validated category and status cross into the runner journal.
+          const status = "provider_status" in reply.error ? reply.error.provider_status : null;
+          const code = reply.response.status === 429 ? "throttled" : reply.error.error;
+          notice?.(
+            `Inference failed run_id=${runId} request=${sequence} error=${code} range_status=${reply.response.status} provider_status=${status ?? "unknown"}`,
+          );
+        }
+        return reply;
+      },
       false,
     );
+  };
   return {
     id: provider,
     async infer(brief, signal) {
@@ -720,7 +734,7 @@ function compatibleProvider(
 
 function createModelProvider(
   session: ReturnType<typeof agentSession>,
-  key: string,
+  options: Pick<TrialOptions, "key" | "onTelemetryNotice">,
   runId: string,
   configuration: Api["EvaluationConfiguration"],
 ): ModelProvider {
@@ -729,10 +743,10 @@ function createModelProvider(
     ...(configuration.effort === undefined ? {} : { effort: configuration.effort }),
   };
   if (configuration.provider === "chatgpt") {
-    return chatgpt(selection, { kind: "trial", key, run_id: runId });
+    return chatgpt(selection, { kind: "trial", key: options.key, run_id: runId });
   }
   if (/^compatible-[a-z0-9][a-z0-9._-]{0,31}$/.test(configuration.provider))
-    return compatibleProvider(session, runId, configuration.provider);
+    return compatibleProvider(session, runId, configuration.provider, options.onTelemetryNotice);
   throw new Error("Unsupported evaluation configuration");
 }
 
@@ -1140,8 +1154,7 @@ async function executeTrial(
             : {}),
           ...(podmanContext ? { podman: podmanContext } : {}),
           telemetry,
-          createModelProvider: () =>
-            createModelProvider(session, options.key, run_id, configuration),
+          createModelProvider: () => createModelProvider(session, options, run_id, configuration),
           signal: harnessSignal,
         };
         try {

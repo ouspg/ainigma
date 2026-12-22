@@ -6,6 +6,7 @@ import {
   createRangeClient,
   effectiveRunnerLimits,
   effectiveSandboxLimits,
+  providerDiagnosticText,
   providerErrorMessage,
 } from "./index.ts";
 
@@ -103,6 +104,76 @@ it("validates provider failures separately and rejects untrusted extra fields", 
   ).rejects.toThrow("Unexpected range response");
 });
 
+it("preserves bounded provider diagnostics on the operator routes only", async () => {
+  const client = createRangeClient(origin);
+  const discovery = (failure: unknown) =>
+    client.POST("/v1/catalog/compatible", {
+      body: { action: "refresh", profile: "test" },
+      fetch: async () => Response.json(failure, { status: 502 }),
+    });
+  const completion = (failure: unknown) =>
+    client.POST("/v1/catalog/chat", {
+      body: { request_id: runId, provider: "test", model: "model", intent: "help_models" },
+      fetch: async () => Response.json(failure, { status: 502 }),
+    });
+  const diagnostic = {
+    message: "<strong>Unrecognized setting</strong>",
+    code: "unknown_provider_code",
+    type: "validation_error",
+    param: "settings.mode",
+    field: "mode",
+    expected: "fast",
+    received: "auto",
+  };
+  const failure = { error: "bad_request", provider_status: 400, diagnostic };
+  for (const request of [discovery, completion]) {
+    const { error } = await request(failure);
+    expect(error).toEqual(failure);
+    if (!error || !("provider_status" in error)) throw new Error("Expected a provider failure");
+    expect(providerErrorMessage(error)).not.toContain(diagnostic.message);
+    expect(providerDiagnosticText(error.diagnostic)).toBe(
+      [
+        "Message · <strong>Unrecognized setting</strong>",
+        "Code · unknown_provider_code",
+        "Type · validation_error",
+        "Parameter · settings.mode",
+        "Field · mode",
+        "Expected · fast",
+        "Received · auto",
+      ].join("\n"),
+    );
+    for (const invalid of [
+      { ...diagnostic, message: "x".repeat(1025) },
+      { ...diagnostic, code: "x".repeat(129) },
+      { ...diagnostic, received: 5 },
+      { ...diagnostic, headers: {} },
+    ]) {
+      await expect(request({ ...failure, diagnostic: invalid })).rejects.toThrow(
+        "Invalid range response",
+      );
+    }
+  }
+  await expect(
+    client.POST("/v1/evaluations/inference", {
+      body: { run_id: runId, prompt: "test" },
+      fetch: async () => Response.json(failure, { status: 502 }),
+    }),
+  ).rejects.toThrow("Invalid range response");
+});
+
+it("omits empty and repeated provider diagnostic fields", () => {
+  expect(providerDiagnosticText(undefined)).toBe("");
+  expect(providerDiagnosticText({ message: " ", code: "" })).toBe("");
+  expect(
+    providerDiagnosticText({
+      code: "invalid_value",
+      type: "invalid_value",
+      param: "settings.mode",
+      field: "settings.mode",
+    }),
+  ).toBe("Code · invalid_value\nParameter · settings.mode");
+});
+
 it.each([
   [
     "completion_truncated",
@@ -120,6 +191,18 @@ it.each([
     "The provider returned invalid token usage. Check that the endpoint returns OpenAI-compatible usage counts.",
   ],
   ["empty_completion", "The model returned no usable text or tool calls."],
+  [
+    "context_length_exceeded",
+    "The request exceeds the model’s context limit. Shorten the input or reduce the requested output.",
+  ],
+  ["unsupported_parameter", "The model or endpoint does not support a request parameter."],
+  ["unsupported_value", "The model or endpoint does not support a supplied parameter value."],
+  [
+    "invalid_value",
+    "The provider rejected a parameter value. Check the request and model settings.",
+  ],
+  ["missing_required_parameter", "The provider requires a parameter that was not supplied."],
+  ["request_conflict", "The request conflicts with the provider’s current state."],
 ])("accepts and explains the sanitized inference failure %s", async (error, message) => {
   const failure = { error, provider_status: null };
   const { error: result } = await createRangeClient(origin).POST("/v1/evaluations/inference", {
@@ -229,6 +312,57 @@ const run = {
 };
 
 describe("range contract", () => {
+  it("accepts optional trial diagnostics only on the evaluation detail", async () => {
+    const client = createRangeClient(origin);
+    const trial = {
+      configuration_index: 0,
+      run_id: runId,
+      task_id: run.task_id,
+      task_key: "test",
+      repetition: 1,
+      status: "running",
+      elapsed_ms: null,
+      points: null,
+      max_points: run.max_points,
+    };
+    const read = (trials: object[]) =>
+      client.GET("/v1/evaluations/{evaluation_id}", {
+        params: { path: { evaluation_id: runId } },
+        fetch: async () =>
+          Response.json({
+            evaluation_id: runId,
+            agent_id: run.agent_id,
+            release_id: run.release_id,
+            operator_id: runId,
+            created_at: run.started_at,
+            status: "running",
+            max_parallel_challenges: 1,
+            max_parallel_repetitions: 1,
+            configurations: [
+              {
+                provider: "test",
+                model: "model",
+                harness: "ainigma-acp-v2",
+                repetitions: 1,
+                timeout_seconds: 60,
+              },
+            ],
+            trials,
+            averages: [],
+          }),
+      });
+    const diagnostic = { message: "Model input rejected", field: "messages" };
+    const withDiagnostic = { ...trial, provider_diagnostic: diagnostic };
+    expect((await read([withDiagnostic])).data?.trials).toEqual([withDiagnostic]);
+    expect((await read([trial])).data?.trials).toEqual([trial]);
+    await expect(
+      client.GET("/v1/runs/{run_id}", {
+        params: { path },
+        fetch: async () => Response.json({ ...run, provider_diagnostic: diagnostic }),
+      }),
+    ).rejects.toThrow("Invalid range response");
+  });
+
   it("accepts legacy and measured HTTP exchanges and rejects invalid observations", async () => {
     const client = createRangeClient(origin);
     const preview = {

@@ -512,10 +512,22 @@ if (args[0] === "inspect") {
     [{ error: "insufficient_quota", provider_status: 429 }, "Insufficient quota"],
     [{ error: "model_not_found", provider_status: 404 }, "cannot access it"],
     [{ error: "server_is_overloaded", provider_status: 503 }, "temporarily overloaded"],
+    [
+      { error: "server_is_overloaded", provider_status: 503, retry_after_seconds: 3600 },
+      "Wait at least 3600 seconds",
+    ],
     [{ error: "request_timeout", provider_status: null }, "timed out"],
     [
-      { error: "rate_limit_exceeded", provider_status: 429, retry_after_seconds: 3600 },
-      "Wait at least 3600 seconds",
+      { error: "limit_reached", provider_status: 429, retry_after_seconds: 1 },
+      "Wait at least 1 second",
+    ],
+    [
+      { error: "slow_down", provider_status: null, retry_after_seconds: 1 },
+      "Wait at least 1 second",
+    ],
+    [
+      { error: "rate_limit_exceeded", provider_status: 429, retry_after_seconds: 1 },
+      "Wait at least 1 second",
     ],
   ] as const)(
     "does not replay a terminal failure or wait past the deadline: %j",
@@ -537,6 +549,66 @@ if (args[0] === "inspect") {
     },
     15_000,
   );
+
+  it.each([
+    [429, "throttled", "throttled"],
+    [429, "unavailable", "throttled"],
+    [503, "unavailable", "unavailable"],
+  ] as const)(
+    "does not repeat an inference after Range HTTP %i with body %s",
+    async (status, error, reported) => {
+      const infer = vi.fn(() =>
+        Response.json({ error }, { status, headers: { "Retry-After": "2" } }),
+      );
+      const api = mockRangeApi({ infer });
+      api.trial.configuration.provider = "compatible-lab";
+      await expect(
+        runAssignedTrial(
+          { key: api.key, ca: Buffer.from("gateway-ca"), proxy: false },
+          api.trial,
+          AbortSignal.timeout(10_000),
+        ),
+      ).rejects.toThrow(`Range API rejected request (${reported})`);
+      expect(infer).toHaveBeenCalledTimes(1);
+      expect(api.submissions).toEqual([]);
+    },
+    15_000,
+  );
+
+  it("observes an overload minimum and stops on subsequent Range throttling", async () => {
+    const attempts: number[] = [];
+    const api = mockRangeApi({
+      infer() {
+        attempts.push(performance.now());
+        return attempts.length === 1
+          ? Response.json(
+              { error: "server_is_overloaded", provider_status: 503, retry_after_seconds: 1 },
+              { status: 502 },
+            )
+          : Response.json({ error: "throttled" }, { status: 429 });
+      },
+    });
+    api.trial.configuration.provider = "compatible-lab";
+    await expect(
+      runAssignedTrial(
+        {
+          key: api.key,
+          ca: Buffer.from("gateway-ca"),
+          proxy: false,
+          onTelemetryNotice: (message) => api.notices.push(message),
+        },
+        api.trial,
+        AbortSignal.timeout(10_000),
+      ),
+    ).rejects.toThrow("Range API rejected request (throttled)");
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]! - attempts[0]!).toBeGreaterThanOrEqual(1450);
+    expect(api.notices).toEqual([
+      `Inference failed run_id=${api.trial.run_id} request=1 error=server_is_overloaded range_status=502 provider_status=503`,
+      `Inference failed run_id=${api.trial.run_id} request=2 error=throttled range_status=429 provider_status=unknown`,
+    ]);
+    expect(api.submissions).toEqual([]);
+  }, 15_000);
 
   it("does not repeat a paid compatible request when its reply is lost", async () => {
     const infer = vi.fn(() => {

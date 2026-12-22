@@ -250,7 +250,9 @@ impl ToolCallingCodec for OpenAiChatCodec {
             return Err(ProviderError::embedded(&reply["error"]).at("error", "absent or null"));
         }
         let Some([choice]) = reply["choices"].as_array().map(Vec::as_slice) else {
-            return Err(InvalidResponse.at("choices", "exactly one choice"));
+            return Err(InvalidResponse
+                .at("choices", "exactly one choice")
+                .received(&reply["choices"]));
         };
         if !choice["error"].is_null() {
             return Err(
@@ -261,7 +263,7 @@ impl ToolCallingCodec for OpenAiChatCodec {
         let reason = match &choice["finish_reason"] {
             Value::Null => None,
             Value::String(value) => Some(value.as_str()),
-            _ => return Err(InvalidResponse.at(FINISH, "string or null")),
+            value => return Err(InvalidResponse.at(FINISH, "string or null").received(value)),
         };
         let message = &choice["message"];
         match reason {
@@ -279,9 +281,9 @@ impl ToolCallingCodec for OpenAiChatCodec {
         let text_field = |name: &'static str| match &message[name] {
             Value::Null => Ok(""),
             Value::String(value) => Ok(value.as_str()),
-            _ => Err(InvalidResponse.at(name, "string or null")),
+            value => Err(InvalidResponse.at(name, "string or null").received(value)),
         };
-        // OpenRouter can pair content_filter with an explicit model refusal.
+        // A provider can pair content_filter with an explicit model refusal.
         if !text_field("refusal")?.is_empty() {
             return Err(ModelRefusal.at("message.refusal", "absent, empty or null"));
         }
@@ -289,7 +291,9 @@ impl ToolCallingCodec for OpenAiChatCodec {
             return Err(ContentFiltered.at(FINISH, "unfiltered output"));
         }
         if !message.is_object() {
-            return Err(InvalidResponse.at("choices[0].message", "assistant message object"));
+            return Err(InvalidResponse
+                .at("choices[0].message", "assistant message object")
+                .received(message));
         }
         if !message["role"].is_null() && message["role"] != "assistant" {
             return Err(InvalidResponse.at("message.role", "assistant"));
@@ -317,7 +321,11 @@ impl ToolCallingCodec for OpenAiChatCodec {
         let raw_calls = match &message["tool_calls"] {
             Value::Null => &[][..],
             Value::Array(calls) if calls.len() <= 8 => calls.as_slice(),
-            _ => return Err(InvalidToolCall.at("message.tool_calls", "array of at most 8 calls")),
+            value => {
+                return Err(InvalidToolCall
+                    .at("message.tool_calls", "array of at most 8 calls")
+                    .received(value));
+            }
         };
         let tool_calls = if raw_calls.is_empty() {
             if reason == Some("tool_calls") {
@@ -377,7 +385,7 @@ fn decode_calls(
         let invalid_arguments = || InvalidToolCall.at(ARGS, "JSON object encoded as a string");
         let raw = function["arguments"]
             .as_str()
-            .ok_or_else(invalid_arguments)?
+            .ok_or_else(|| invalid_arguments().received(&function["arguments"]))?
             .trim();
         total += raw.len();
         if raw.len() > 16384 || total > 64 * 1024 || token_echo(raw) {
@@ -388,7 +396,7 @@ fn decode_calls(
         }
         let arguments: Value = serde_json::from_str(raw).map_err(|_| invalid_arguments())?;
         if !arguments.is_object() {
-            return Err(invalid_arguments());
+            return Err(invalid_arguments().received(&arguments));
         }
         // JSON escapes can hide a credential until the arguments are decoded.
         if raw.contains('\\') && echoes_in_json(&arguments, token_echo) {

@@ -1363,6 +1363,8 @@ export interface components {
             /** Format: double */
             points: number | null;
             pricing?: components["schemas"]["RecordedPricing"] | null;
+            /** @description Recent, private provider failure details for the evaluation owner only. */
+            readonly provider_diagnostic?: components["schemas"]["ProviderDiagnostic"];
             reason?: string | null;
             /** Format: int32 */
             repetition: number;
@@ -1593,14 +1595,33 @@ export interface components {
             received_at: string;
             snapshot: components["schemas"]["Snapshot"];
         };
+        /** @description Only the authenticated operator's catalog and chat routes opt into this envelope. */
+        OperatorProviderFailure: {
+            diagnostic?: components["schemas"]["ProviderDiagnostic"];
+            error: components["schemas"]["ProviderError"];
+            /** Format: int32 */
+            provider_status: number | null;
+            /** Format: int32 */
+            retry_after_seconds?: number;
+        };
         /** @enum {string} */
         Outcome: "completed" | "cancelled";
         /** Format: int64 */
         PolicyLimit: number;
         /** @enum {string} */
         PriceCoverage: "final_direct" | "incomplete";
+        /** @description Untrusted, bounded provider text and Range's own validation labels. */
+        ProviderDiagnostic: {
+            code?: string;
+            expected?: string;
+            field?: string;
+            message?: string;
+            param?: string;
+            received?: string;
+            type?: string;
+        };
         /** @enum {string} */
-        ProviderError: "connection_failed" | "connection_lost" | "request_timeout" | "invalid_response" | "completion_truncated" | "content_filtered" | "model_refusal" | "completion_error" | "invalid_tool_call" | "invalid_usage" | "empty_completion" | "catalog_too_large" | "response_too_large" | "too_many_models" | "redirect" | "bad_request" | "invalid_service_tier" | "authentication_rejected" | "invalid_api_key" | "access_denied" | "policy_violation" | "resource_not_found" | "model_not_found" | "unprocessable_request" | "limit_reached" | "rate_limit_exceeded" | "slow_down" | "insufficient_quota" | "credit_balance_exhausted" | "organization_spend_limit_exceeded" | "project_spend_limit_exceeded" | "api_key_spend_limit_exceeded" | "organization_usage_limit_exceeded" | "server_is_overloaded" | "server_error" | "request_rejected";
+        ProviderError: "connection_failed" | "connection_lost" | "request_timeout" | "invalid_response" | "completion_truncated" | "content_filtered" | "model_refusal" | "completion_error" | "invalid_tool_call" | "invalid_usage" | "empty_completion" | "catalog_too_large" | "response_too_large" | "too_many_models" | "redirect" | "bad_request" | "context_length_exceeded" | "unsupported_parameter" | "unsupported_value" | "invalid_value" | "missing_required_parameter" | "invalid_service_tier" | "authentication_rejected" | "invalid_api_key" | "access_denied" | "policy_violation" | "resource_not_found" | "model_not_found" | "request_conflict" | "unprocessable_request" | "limit_reached" | "rate_limit_exceeded" | "slow_down" | "insufficient_quota" | "credit_balance_exhausted" | "organization_spend_limit_exceeded" | "project_spend_limit_exceeded" | "api_key_spend_limit_exceeded" | "organization_usage_limit_exceeded" | "server_is_overloaded" | "server_error" | "request_rejected";
         /** @description A sanitized upstream failure, never an operator or agent authentication error. */
         ProviderFailure: {
             error: components["schemas"]["ProviderError"];
@@ -3304,7 +3325,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProviderFailure"];
+                    "application/json": components["schemas"]["OperatorProviderFailure"];
                 };
             };
             /** @description Service Unavailable */
@@ -3453,7 +3474,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProviderFailure"];
+                    "application/json": components["schemas"]["OperatorProviderFailure"];
                 };
             };
             /** @description Service Unavailable */

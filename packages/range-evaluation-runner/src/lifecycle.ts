@@ -99,11 +99,16 @@ export class RequestRejected extends EvaluationError {
   }
 }
 export class ProviderRequestError extends EvaluationError {
-  readonly retryAfterSeconds: number | null;
+  readonly automaticRetryAfterSeconds: number | null;
 
   constructor(failure: Api["ProviderFailure"]) {
     super(providerErrorMessage(failure));
-    this.retryAfterSeconds = failure.retry_after_seconds ?? null;
+    // Only a confirmed temporary overload authorizes replay. Rate-limit
+    // wait times remain visible in the diagnostic for the operator.
+    this.automaticRetryAfterSeconds =
+      failure.provider_status === 503 && failure.error === "server_is_overloaded"
+        ? (failure.retry_after_seconds ?? null)
+        : null;
   }
 }
 export class TransientRequestError extends EvaluationError {
@@ -147,7 +152,7 @@ export function until(signal: AbortSignal, expires: number) {
 
 export type ResponseBody<T> =
   | { data: T; error?: never }
-  | { data?: never; error: Api["Failure"] | Api["ProviderFailure"] };
+  | { data?: never; error: Api["Failure"] | Api["ProviderFailure"]; response?: Response };
 
 // The caller constructs the request once. A lost reply can include a truncated
 // response body, so replay through the validating client with the same identity.
@@ -161,6 +166,7 @@ export async function request<T>(
     const reply = await send().catch(() => undefined);
     if (reply && !reply.error) return reply.data;
     checkActive(signal);
+    if (reply?.response?.status === 429) throw new RequestRejected("throttled");
     const failure = reply?.error;
     if (failure && "provider_status" in failure) throw new ProviderRequestError(failure);
     const code = failure?.error;

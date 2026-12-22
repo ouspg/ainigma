@@ -1,3 +1,5 @@
+mod diagnostics;
+
 use std::{collections::BTreeMap, time::Duration};
 
 use serde_json::Value;
@@ -236,7 +238,6 @@ async fn discovery_rejects_hostile_responses_and_does_not_follow_redirects() {
         ok(json!({"data":[{"id":"model:"}]})),
         ok(json!({"data":[{"id":"model::free"}]})),
         ok(json!({"data":[{"id":"x".repeat(129)}]})),
-        ok(json!({"error":{"code":"invalid_api_key"}})),
         "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>not an API</html>".into(),
     ] {
         assert!(matches!(
@@ -344,7 +345,8 @@ async fn disallowed_url_and_failed_connection_are_not_http_authentication_errors
         Err(Error::Provider(ProviderFailure {
             error: ProviderError::ConnectionFailed,
             provider_status: None,
-            retry_after_seconds: None
+            retry_after_seconds: None,
+            diagnostic: None,
         }))
     ));
 }
@@ -361,6 +363,9 @@ fn retry_dates_are_rounded_up_and_billing_overrides_retry_advice() {
         |body: &[u8]| ProviderFailure::http(StatusCode::TOO_MANY_REQUESTS, &headers, body);
     let rate = failure(br#"{"error":{"code":"rate_limit_exceeded"}}"#);
     assert!(matches!(rate.retry_after_seconds, Some(59..=60)));
+    let typed = failure(br#"{"error":{"type":"rate_limit_error","code":null}}"#);
+    assert_eq!(typed.error, ProviderError::RateLimitExceeded);
+    assert!(matches!(typed.retry_after_seconds, Some(59..=60)));
     let quota = failure(br#"{"error":{"type":"insufficient_quota","code":null}}"#);
     assert_eq!(quota.error, ProviderError::InsufficientQuota);
     assert_eq!(quota.retry_after_seconds, None);
@@ -650,12 +655,22 @@ async fn inference_classifies_unsuccessful_completion_outcomes() {
 async fn inference_classifies_error_envelopes_before_accepting_text() {
     let fixture = Fixture::new(None).await;
     for (code, expected) in [
-        (json!(429), ProviderError::LimitReached),
         (json!(402), ProviderError::InsufficientQuota),
+        (json!(408), ProviderError::RequestTimeout),
+        (json!(409), ProviderError::RequestConflict),
+        (json!(429), ProviderError::LimitReached),
         (json!("invalid_api_key"), ProviderError::InvalidApiKey),
         (
             json!("rate_limit_exceeded"),
             ProviderError::RateLimitExceeded,
+        ),
+        (
+            json!("server_is_overloaded"),
+            ProviderError::ServerIsOverloaded,
+        ),
+        (
+            json!("context_length_exceeded"),
+            ProviderError::ContextLengthExceeded,
         ),
         (json!("unknown"), ProviderError::CompletionError),
     ] {
@@ -671,46 +686,113 @@ async fn inference_classifies_error_envelopes_before_accepting_text() {
             .assert_completion_failure(choice_level, expected)
             .await;
     }
-    fixture
-        .assert_completion_failure(json!({"error":{"code":429}}), ProviderError::LimitReached)
-        .await;
-    for (code, category, expected) in [
-        (429, "rate_limit_exceeded", ProviderError::RateLimitExceeded),
-        (
-            503,
-            "provider_overloaded",
-            ProviderError::ServerIsOverloaded,
-        ),
+}
+
+#[test]
+fn standard_codes_survive_malformed_optional_fields_in_http_and_embedded_errors() {
+    use ProviderError::*;
+    for (status, code, expected) in [
+        (400, "context_length_exceeded", ContextLengthExceeded),
+        (400, "unsupported_parameter", UnsupportedParameter),
+        (400, "unsupported_value", UnsupportedValue),
+        (400, "invalid_value", InvalidValue),
+        (400, "missing_required_parameter", MissingRequiredParameter),
+        (400, "content_policy_violation", PolicyViolation),
+        (401, "invalid_api_key", InvalidApiKey),
+        (403, "misalignment_policy_violation", PolicyViolation),
+        (404, "model_not_found", ModelNotFound),
+        (429, "credit_balance_exhausted", CreditBalanceExhausted),
+        (503, "server_is_overloaded", ServerIsOverloaded),
     ] {
-        fixture
-            .assert_completion_failure(
-                json!({
-                    "error":{"code":code,"metadata":{"error_type":category}}
-                }),
-                expected,
-            )
-            .await;
+        let detail = json!({"code":code, "type":false, "param":["x"], "metadata":42});
+        let failure = ProviderFailure::http(
+            StatusCode::from_u16(status).unwrap(),
+            &HeaderMap::new(),
+            json!({"error":detail}).to_string().as_bytes(),
+        );
+        assert_eq!(failure.error, expected);
+        assert_eq!(failure.retry_after_seconds, None);
+        assert_eq!(ProviderError::embedded(&detail), expected);
+    }
+}
+
+#[test]
+fn only_compatible_statuses_and_recognized_fields_refine_http_failures() {
+    use ProviderError::*;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::RETRY_AFTER, "2".parse().unwrap());
+    for (status, detail, expected) in [
+        (
+            400,
+            json!({"type":"invalid_request_error","param":"service_tier"}),
+            InvalidServiceTier,
+        ),
+        (400, json!({"code":"invalid_prompt"}), BadRequest),
+        (408, json!({"code":"server_is_overloaded"}), RequestTimeout),
+        (409, json!({"code":"rate_limit_exceeded"}), RequestConflict),
+        (422, json!({}), UnprocessableRequest),
+        (
+            429,
+            json!({"type":"rate_limit_error","code":{"unexpected":1}}),
+            LimitReached,
+        ),
+        (429, json!({"code":"server_is_overloaded"}), LimitReached),
+        (503, json!({"code":"rate_limit_exceeded"}), ServerError),
+    ] {
+        let failure = ProviderFailure::http(
+            StatusCode::from_u16(status).unwrap(),
+            &headers,
+            json!({"error":detail}).to_string().as_bytes(),
+        );
+        assert_eq!(failure.error, expected);
+        assert_eq!(failure.retry_after_seconds, None);
+    }
+}
+
+#[test]
+fn ambiguous_http_errors_never_authorize_replay() {
+    for kind in [
+        "rate_limit_error",
+        "rate_limit_exceeded",
+        "insufficient_quota",
+        "invalid_request_error",
+    ] {
+        let body = json!({"error":{"type":kind, "code":"server_is_overloaded"}});
+        let failure = ProviderFailure::http(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &HeaderMap::new(),
+            body.to_string().as_bytes(),
+        );
+        assert_eq!(failure.retry_after_seconds, None);
+    }
+    for body in [
+        r#"{"error":{},"error":{"code":"server_is_overloaded"}}"#,
+        r#"{"error":{"code":"unknown","code":"server_is_overloaded"}}"#,
+        r#"{"error":{"code":"server_is_overloaded","type":"unknown","type":null}}"#,
+        r#"{"error":["server_is_overloaded"]}"#,
+        r#"[{"code":"server_is_overloaded"}]"#,
+    ] {
+        let failure = ProviderFailure::http(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &HeaderMap::new(),
+            body.as_bytes(),
+        );
+        assert_eq!(failure.error, ProviderError::ServerError);
+        assert_eq!(failure.retry_after_seconds, None);
     }
 }
 
 #[tokio::test]
-async fn gateway_errors_use_only_recognized_metadata_and_never_replay_completed_requests() {
+async fn messages_and_extension_metadata_never_determine_categories_or_retries() {
     let fixture = Fixture::new(None).await;
-    for (code, category, expected) in [
-        (
-            400,
-            "max_tokens_exceeded",
-            ProviderError::CompletionTruncated,
-        ),
-        (403, "refusal", ProviderError::ModelRefusal),
-        (
-            403,
-            "content_policy_violation",
-            ProviderError::ContentFiltered,
-        ),
-        (403, "unknown", ProviderError::AccessDenied),
+    for (code, hint, expected) in [
+        (400, "max_tokens_exceeded", ProviderError::BadRequest),
+        (403, "refusal", ProviderError::AccessDenied),
+        (403, "content_policy_violation", ProviderError::AccessDenied),
+        (429, "rate_limit_exceeded", ProviderError::LimitReached),
+        (503, "provider_overloaded", ProviderError::ServerError),
     ] {
-        let error = json!({"code":code,"metadata":{"error_type":category}});
+        let error = json!({"code":code, "message":hint, "metadata":{"error_type":hint}});
         let top = json!({"error":error});
         let http = ProviderFailure::http(
             StatusCode::from_u16(code).unwrap(),

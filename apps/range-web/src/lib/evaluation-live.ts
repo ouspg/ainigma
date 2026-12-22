@@ -1,4 +1,9 @@
-import { isRefusedTrial, refusalStatement, type components } from "@ainigma/range-client";
+import {
+  isRefusedTrial,
+  providerDiagnosticText,
+  refusalStatement,
+  type components,
+} from "@ainigma/range-client";
 
 import { count, duration } from "./format.ts";
 import { followRun, followingMessage, retryingMessage } from "./run-follow.ts";
@@ -12,6 +17,24 @@ import {
 
 type EvaluationTrial = components["schemas"]["EvaluationTrial"];
 export type Evaluation = components["schemas"]["EvaluationDetail"];
+
+export function evaluationOwnedBy(
+  evaluation: Evaluation | undefined,
+  operatorId: string | undefined,
+) {
+  return !!evaluation?.operator_id && evaluation.operator_id === operatorId;
+}
+
+export function trialProviderDiagnostic(
+  evaluation: Evaluation | undefined,
+  operatorId: string | undefined,
+  runId: string,
+) {
+  if (!evaluation || !evaluationOwnedBy(evaluation, operatorId)) return "";
+  const trial = evaluation.trials.find((trial) => trial.run_id === runId);
+  return providerDiagnosticText(trial?.provider_diagnostic);
+}
+
 export type EvaluationUsage = Readonly<{
   input_tokens: number | null;
   uncached_input_tokens: number | null;

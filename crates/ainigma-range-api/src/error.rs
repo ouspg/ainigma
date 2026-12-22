@@ -11,7 +11,7 @@ use utoipa::{
     openapi::{Content, Ref, RefOr, header::HeaderBuilder, response},
 };
 
-#[derive(Clone, Copy, Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Error {
     InvalidInput,
@@ -39,7 +39,7 @@ pub struct Failure {
 }
 
 impl Error {
-    pub(crate) fn status(self) -> StatusCode {
+    pub(crate) fn status(&self) -> StatusCode {
         match self {
             Self::InvalidInput | Self::InvalidProviderUrl | Self::InvalidProviderKey => {
                 StatusCode::BAD_REQUEST
@@ -58,7 +58,7 @@ impl Error {
         }
     }
 
-    fn retry_after(self) -> Option<&'static str> {
+    fn retry_after(&self) -> Option<&'static str> {
         match self {
             Self::Throttled => Some("60"),
             Self::Unavailable => Some("2"),
@@ -68,19 +68,38 @@ impl Error {
     }
 }
 
+fn provider_response(body: impl Serialize, wait: Option<u32>) -> Response {
+    let mut response = (StatusCode::BAD_GATEWAY, Json(body)).into_response();
+    if let Some(seconds) = wait {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, seconds.into());
+    }
+    response
+}
+
+// Only called after the operator's session and ownership have been rechecked.
+pub(crate) fn operator_reply<T: Serialize>(result: Result<T, Error>) -> Result<Response, Error> {
+    match result {
+        Err(Error::Provider(failure)) => {
+            let wait = failure.retry_after_seconds;
+            Ok(provider_response(
+                crate::compatible::OperatorProviderFailure::from(failure),
+                wait,
+            ))
+        }
+        other => other.map(|value| Json(value).into_response()),
+    }
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         if let Self::Provider(failure) = self {
-            let mut response = (self.status(), Json(failure)).into_response();
-            if let Some(seconds) = failure.retry_after_seconds {
-                response
-                    .headers_mut()
-                    .insert(header::RETRY_AFTER, seconds.into());
-            }
-            return response;
+            return provider_response(&failure, failure.retry_after_seconds);
         }
+        let retry = self.retry_after();
         let mut response = (self.status(), Json(Failure { error: self })).into_response();
-        if let Some(seconds) = self.retry_after() {
+        if let Some(seconds) = retry {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static(seconds));

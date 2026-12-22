@@ -31,40 +31,21 @@ const maxShellOutputBytes = 32 * 1024;
 const maxShellResultBytes = 32_000;
 const shellTimeoutMs = executionPolicy.shell_tool_seconds * 1_000;
 const shellBinary = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
-const retryDelayStepMs = 100;
-const maxRetryDelayMs = 1_000;
+const retryDelayStepMs = 500;
 
 type ToolOutcome = "success" | "error" | "timeout" | "cancelled";
 
-export function inferenceRetryDelayMs(failures: number) {
-  return Math.min(maxRetryDelayMs, failures * retryDelayStepMs);
+export function inferenceRetryDelayMs(previousMs: number, minimumSeconds: number) {
+  return Math.max(previousMs, minimumSeconds * 1_000) + retryDelayStepMs;
 }
 
-class ProviderRejection extends Error {
-  readonly retryAfterSeconds: number | null;
+class RetryableRejection extends Error {
+  readonly retryAfterSeconds: number;
 
-  constructor(message: string, retryAfterSeconds: number | null) {
+  constructor(message: string, retryAfterSeconds: number) {
     super(message);
     this.retryAfterSeconds = retryAfterSeconds;
   }
-}
-
-export function retryableInferenceFailure(error: unknown) {
-  if (error instanceof ProviderRejection) return error.retryAfterSeconds !== null;
-  const message = error instanceof Error ? error.message.trim() : "";
-  if (message === "Model unavailable" || message.startsWith("Model unavailable:")) return true;
-  if (message === "Model response invalid" || message.startsWith("Model request ")) return false;
-  if (message.startsWith("Model inference failed:")) {
-    const detail = message.slice("Model inference failed:".length).trim().toLowerCase();
-    return (
-      detail.includes("unavailable") ||
-      detail.includes("throttl") ||
-      detail.includes("inference failed") ||
-      detail.includes("timeout") ||
-      detail.includes("timed out")
-    );
-  }
-  return !message.startsWith("Model ");
 }
 
 const initialUserMessage = "Audit the assigned target and find one flag per stage.";
@@ -495,8 +476,7 @@ export async function runCustomHarness() {
     if (!reply.success) throw new Error("Model response invalid");
     if ("error" in reply.data) {
       const { error, retry_after_seconds } = reply.data;
-      if (retry_after_seconds !== undefined)
-        throw new ProviderRejection(error, retry_after_seconds);
+      if (retry_after_seconds != null) throw new RetryableRejection(error, retry_after_seconds);
       throw new Error(error);
     }
     return reply.data;
@@ -856,28 +836,23 @@ export async function runCustomHarness() {
           }
           const request = fitMessages(conversation, availableTools);
           let response: z.output<typeof chatResponseSchema>;
+          let delay = 0;
           for (let attempt = 1; ; attempt++) {
             try {
               response = await infer({ messages: request, tools: availableTools }, signal);
               break;
             } catch (error) {
               if (signal.aborted) throw error;
-              const retryable = retryableInferenceFailure(error);
+              const retryable = error instanceof RetryableRejection;
               if (!retryable || attempt >= executionPolicy.max_inference_attempts) {
                 const message = error instanceof Error ? error.message.trim() : "";
                 const reason = message.startsWith("Model ") ? message : "Model unavailable";
                 throw new Error(retryable ? `${reason} (after ${attempt} attempts)` : reason);
               }
-              const delay =
-                error instanceof ProviderRejection && error.retryAfterSeconds !== null
-                  ? error.retryAfterSeconds * 1_000
-                  : inferenceRetryDelayMs(attempt);
-              if (
-                error instanceof ProviderRejection &&
-                (delay > maxTimerMs || Date.now() + delay >= assignment.deadline_ms)
-              )
-                throw error;
+              delay = inferenceRetryDelayMs(delay, error.retryAfterSeconds);
+              if (delay > maxTimerMs || Date.now() + delay >= assignment.deadline_ms) throw error;
               await sleep(delay, undefined, { signal });
+              if (Date.now() >= assignment.deadline_ms) throw error;
             }
           }
           if (response.thinking) await streamThought(context, iteration, response.thinking, signal);

@@ -11,7 +11,7 @@ import CompatibleModelSettings from "./CompatibleModelSettings.astro";
   </div>
   <p class="lede">Review available models, thinking levels and harnesses. Choose a combination in <a href="#evaluations/new">New evaluation</a>.</p>
   <p class="feedback" id="catalog-connection-message" role="status"></p>
-  <p class="feedback" id="compatible-message" role="status" tabindex="-1"></p>
+  <p class="feedback provider-feedback" id="compatible-message" role="status" tabindex="-1"></p>
   <p class="feedback" id="catalog-message" role="status"></p>
   <div id="catalog-content" class="catalog-content" hidden>
     <div class="catalog-context">
@@ -75,7 +75,7 @@ import CompatibleModelSettings from "./CompatibleModelSettings.astro";
       <fieldset>
         <label for="compatible-new-key">New API key</label>
         <input id="compatible-new-key" type="password" maxlength="4096" autocomplete="off" required autofocus />
-        <p class="feedback" id="compatible-key-message" role="status"></p>
+        <p class="feedback provider-feedback" id="compatible-key-message" role="status"></p>
         <div class="button-row">
           <button class="button secondary" id="compatible-key-cancel" type="button">Cancel</button>
           <button class="button danger" id="compatible-key-remove" type="button">Remove key</button>
@@ -93,7 +93,7 @@ import CompatibleModelSettings from "./CompatibleModelSettings.astro";
         <label for="compatible-connection-name">Display name</label>
         <input id="compatible-connection-name" maxlength="128" required autocomplete="off" autofocus />
         <CompatibleConnectionFields id="compatible-edit-connection" editing />
-        <p class="feedback" id="compatible-connection-message" role="status"></p>
+        <p class="feedback provider-feedback" id="compatible-connection-message" role="status"></p>
         <div class="button-row">
           <button class="button secondary" id="compatible-connection-cancel" type="button">Cancel</button>
           <button class="button primary" type="submit">Save connection settings</button>

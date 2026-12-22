@@ -3,8 +3,9 @@ import { fileURLToPath } from "node:url";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { HarnessAdapter } from "../adapter.ts";
 import { runAcp } from "../acp.ts";
+import { PlanUnavailable } from "../chatgpt.ts";
 import { frames, sendFrame } from "../frames.ts";
-import { ProviderRequestError, TransientRequestError } from "../lifecycle.ts";
+import { ProviderRequestError } from "../lifecycle.ts";
 import { chatRequestSchema, chatResponseSchema, type ChatRequest } from "../model.ts";
 import { spawnHarness } from "../podman.ts";
 import { probeHarness, type ProbeLauncher } from "../probe.ts";
@@ -60,6 +61,14 @@ function inferenceFailureMessage(error: unknown) {
   )
     return truncateText(detail || "Model inference failed", 2000);
   return truncateText(`Model inference failed: ${detail}`, 2000);
+}
+
+// Only typed rejections can authorize replay. Diagnostic text cannot.
+function inferenceRetryHint(error: unknown) {
+  if (error instanceof PlanUnavailable) return 0;
+  if (error instanceof ProviderRequestError) return error.automaticRetryAfterSeconds;
+  // Range also returns "unavailable" when the handler timed out after dispatch.
+  return null;
 }
 
 function toolText(value: unknown) {
@@ -439,17 +448,10 @@ export function createCustomHarnessAdapter(
                 });
                 if (sessionSignal.aborted) throw error;
                 inferenceFailure = inferenceFailureMessage(error);
-                // Lost paid replies and terminal provider rejections must not be replayed.
-                const retry =
-                  error instanceof ProviderRequestError
-                    ? error.retryAfterSeconds
-                    : error instanceof TransientRequestError && error.code === undefined
-                      ? null
-                      : undefined;
                 try {
                   await sendFrame(
                     inferenceSocket,
-                    { error: inferenceFailure, retry_after_seconds: retry },
+                    { error: inferenceFailure, retry_after_seconds: inferenceRetryHint(error) },
                     sessionSignal,
                     maxInferenceFrame,
                   );

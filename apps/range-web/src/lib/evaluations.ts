@@ -26,8 +26,10 @@ import {
   type EvaluationSummary,
 } from "./evaluation-history.ts";
 import {
+  evaluationOwnedBy,
   liveEvaluationView,
   startEvaluationLive,
+  trialProviderDiagnostic,
   type Evaluation,
   type TrialSummary,
 } from "./evaluation-live.ts";
@@ -79,6 +81,8 @@ export function setupEvaluations(
   const traceWorkspace = element("evaluation-trace-workspace");
   const traceTrial = required("evaluation-trace-trial", HTMLSelectElement);
   const traceHost = element("evaluation-trace-inspector");
+  const providerDiagnostic = required("evaluation-provider-diagnostic", HTMLDetailsElement);
+  const diagnosticText = element("evaluation-provider-diagnostic-text");
   const trialSummary = element("evaluation-trial-summary");
   const trialCost = element("evaluation-trial-cost");
   const trialRun = required("evaluation-trial-run", HTMLAnchorElement);
@@ -118,7 +122,7 @@ export function setupEvaluations(
   let busy = false;
 
   function ownsEvaluation(data: Evaluation | undefined) {
-    return !!data?.operator_id && data.operator_id === operatorId();
+    return evaluationOwnedBy(data, operatorId());
   }
 
   function sync() {
@@ -199,10 +203,19 @@ export function setupEvaluations(
     }
   }
 
+  function setProviderDiagnostic(text: string) {
+    if (diagnosticText.textContent !== text) {
+      providerDiagnostic.open = false;
+      diagnosticText.textContent = text;
+    }
+    providerDiagnostic.hidden = !text;
+  }
+
   function showInspection() {
     const entry = inspectableTrials.get(traceTrial.value);
     trialSummary.hidden = !entry;
     if (!entry) {
+      setProviderDiagnostic("");
       inspector.clear();
       return;
     }
@@ -216,6 +229,9 @@ export function setupEvaluations(
       ["Status", trialStatusLabel(trial)],
     ]);
     showReportPrice(trialCost, trial);
+    setProviderDiagnostic(
+      trialProviderDiagnostic(detailVerified ? detailData : undefined, operatorId(), trial.run_id),
+    );
     inspector.show(trial, harness);
   }
 
@@ -228,6 +244,7 @@ export function setupEvaluations(
     element("evaluation-trial-metrics").replaceChildren();
     trialCost.replaceChildren();
     trialRun.href = "#run";
+    setProviderDiagnostic("");
     inspector.clear();
     storageAlert.textContent = "";
   }
@@ -548,6 +565,7 @@ export function setupEvaluations(
     if (loading) return;
     stopLive();
     detailVerified = false;
+    setProviderDiagnostic("");
     const controller = new AbortController();
     loading = controller;
     sync();

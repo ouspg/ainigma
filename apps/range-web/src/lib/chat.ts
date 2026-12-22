@@ -37,7 +37,8 @@ function chatView(view: View): ChatView {
 }
 
 function chatError(result: Reply<Api["ChatResult"]>) {
-  if (result.response.status !== 503) return apiError(result, "This chat model is unavailable.");
+  if (result.response.status !== 503)
+    return apiError(result, "This chat model is unavailable.", "completion");
   const reference = result.response.headers.get("X-Request-ID");
   return reference && reference === reference.toLowerCase() && uuid.test(reference)
     ? `Chat couldn’t get a reply (503). Reference ${reference}.`

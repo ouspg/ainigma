@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use crate::{error::Error, model::JsonObject};
+use super::ProviderDiagnostic;
+use crate::model::JsonObject;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -27,6 +28,11 @@ pub enum ProviderError {
     TooManyModels,
     Redirect,
     BadRequest,
+    ContextLengthExceeded,
+    UnsupportedParameter,
+    UnsupportedValue,
+    InvalidValue,
+    MissingRequiredParameter,
     InvalidServiceTier,
     AuthenticationRejected,
     InvalidApiKey,
@@ -34,6 +40,7 @@ pub enum ProviderError {
     PolicyViolation,
     ResourceNotFound,
     ModelNotFound,
+    RequestConflict,
     UnprocessableRequest,
     LimitReached,
     RateLimitExceeded,
@@ -55,6 +62,21 @@ pub(crate) struct ReplyError {
     pub error: ProviderError,
     pub field: &'static str,
     pub expected: &'static str,
+    pub received: Option<&'static str>,
+}
+
+impl ReplyError {
+    pub(crate) fn received(mut self, value: &Value) -> Self {
+        self.received = Some(match value {
+            Value::Null => "null or missing",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        });
+        self
+    }
 }
 
 impl ProviderError {
@@ -63,34 +85,81 @@ impl ProviderError {
             error: self,
             field,
             expected,
+            received: None,
         }
     }
 
     // An error in a successful response can follow billable generation. Use
     // the code for classification only, never as an HTTP status or retry hint.
     pub(crate) fn embedded(value: &Value) -> Self {
-        let Ok(JsonObject(detail)) = JsonObject::<Detail>::deserialize(value) else {
-            return Self::CompletionError;
-        };
-        let status = match detail.code {
-            Some(Code::Number(status @ 400..=599)) => Some(status),
-            _ => None,
-        };
-        match (detail.classify(status), detail.category()) {
-            (Self::LimitReached | Self::CompletionError, Some("rate_limit_exceeded")) => {
-                Self::RateLimitExceeded
+        let status = value["code"]
+            .as_u64()
+            .and_then(|code| u16::try_from(code).ok())
+            .filter(|code| (400..=599).contains(code));
+        match Self::classify(status, value) {
+            Self::RequestRejected => Self::CompletionError,
+            error => error,
+        }
+    }
+
+    // Read each standard field independently. A malformed optional field must
+    // not hide a known code. Messages and extensions never select a category.
+    // https://developers.openai.com/api/docs/guides/error-codes
+    fn classify(status: Option<u16>, detail: &Value) -> Self {
+        use ProviderError::*;
+        let code = detail["code"].as_str();
+        let kind = detail["type"].as_str();
+        match (status, code) {
+            (Some(301 | 302 | 303 | 307 | 308), _) => Redirect,
+            (Some(400) | None, Some("context_length_exceeded")) => ContextLengthExceeded,
+            (Some(400) | None, Some("unsupported_parameter")) => UnsupportedParameter,
+            (Some(400) | None, Some("unsupported_value")) => UnsupportedValue,
+            (Some(400) | None, Some("invalid_value")) => InvalidValue,
+            (Some(400) | None, Some("missing_required_parameter")) => MissingRequiredParameter,
+            (Some(400 | 403) | None, Some("content_policy_violation")) => PolicyViolation,
+            (Some(400) | None, _)
+                if kind == Some("invalid_request_error") && detail["param"] == "service_tier" =>
+            {
+                InvalidServiceTier
             }
-            (Self::ServerError | Self::CompletionError, Some("provider_overloaded")) => {
-                Self::ServerIsOverloaded
-            }
-            (Self::RequestRejected, _) => Self::CompletionError,
-            (error, _) => error,
+            (Some(400), _) => BadRequest,
+            (Some(401) | None, Some("invalid_api_key")) => InvalidApiKey,
+            (Some(401), _) => AuthenticationRejected,
+            (Some(402), _) => InsufficientQuota,
+            (Some(403) | None, Some("misalignment_policy_violation")) => PolicyViolation,
+            (Some(403), _) => AccessDenied,
+            (Some(404) | None, Some("model_not_found")) => ModelNotFound,
+            (Some(404), _) => ResourceNotFound,
+            (Some(408), _) => RequestTimeout,
+            (Some(409), _) => RequestConflict,
+            (Some(422), _) => UnprocessableRequest,
+            (Some(503) | None, Some("server_is_overloaded")) => ServerIsOverloaded,
+            (Some(429) | None, _) => match code {
+                Some("credit_balance_exhausted") => CreditBalanceExhausted,
+                Some("organization_spend_limit_exceeded") => OrganizationSpendLimitExceeded,
+                Some("project_spend_limit_exceeded") => ProjectSpendLimitExceeded,
+                Some("api_key_spend_limit_exceeded") => ApiKeySpendLimitExceeded,
+                Some("organization_usage_limit_exceeded") => OrganizationUsageLimitExceeded,
+                Some("insufficient_quota") => InsufficientQuota,
+                _ if kind == Some("insufficient_quota") => InsufficientQuota,
+                Some("slow_down") => SlowDown,
+                Some("rate_limit_exceeded") => RateLimitExceeded,
+                None if detail["code"].is_null()
+                    && matches!(kind, Some("rate_limit_error" | "rate_limit_exceeded")) =>
+                {
+                    RateLimitExceeded
+                }
+                _ if status.is_none() => CompletionError,
+                _ => LimitReached,
+            },
+            (Some(500..=599), _) => ServerError,
+            _ => RequestRejected,
         }
     }
 }
 
 /// A sanitized upstream failure, never an operator or agent authentication error.
-#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderFailure {
     pub error: ProviderError,
@@ -101,97 +170,30 @@ pub struct ProviderFailure {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, minimum = 1, maximum = 4294967295_u32)]
     pub retry_after_seconds: Option<u32>,
+    // The agent, runner and shared reports only receive the public summary.
+    #[serde(skip)]
+    pub(crate) diagnostic: Option<Box<ProviderDiagnostic>>,
 }
 
-// Only these fields can select locally authored messages. Never forward the
-// provider's message, which can include credentials.
-#[derive(Deserialize)]
-struct Envelope {
-    error: JsonObject<Detail>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Code {
-    Name(String),
-    Number(u16),
-}
-
-#[derive(Deserialize)]
-struct Metadata {
-    error_type: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-struct Detail {
-    code: Option<Code>,
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    param: Option<String>,
-    metadata: Option<JsonObject<Metadata>>,
-}
-
-impl Detail {
-    fn category(&self) -> Option<&str> {
-        self.metadata.as_ref()?.0.error_type.as_deref()
+// Reject duplicate standard fields before a JSON map can collapse conflicting
+// codes into an apparently retryable error. Ignore unrecognized extensions.
+pub(super) fn http_error(body: &[u8]) -> Option<Value> {
+    #[derive(Deserialize)]
+    struct Envelope {
+        error: JsonObject<Detail>,
     }
 
-    // https://developers.openai.com/api/docs/guides/error-codes
-    fn classify(&self, status: Option<u16>) -> ProviderError {
-        use ProviderError::*;
-        let code = match &self.code {
-            Some(Code::Name(name)) => Some(name.as_str()),
-            _ => None,
-        };
-        let kind = self.kind.as_deref();
-        // OpenRouter disambiguates errors sharing an HTTP status here.
-        // Do not infer permission to retry from metadata.
-        match (status, self.category()) {
-            (Some(400) | None, Some("max_tokens_exceeded")) => return CompletionTruncated,
-            (Some(403) | None, Some("refusal")) => return ModelRefusal,
-            (Some(403) | None, Some("content_policy_violation")) => return ContentFiltered,
-            _ => {}
-        }
-        match status {
-            Some(301 | 302 | 303 | 307 | 308) => Redirect,
-            Some(400) | None
-                if kind == Some("invalid_request_error")
-                    && self.param.as_deref() == Some("service_tier") =>
-            {
-                InvalidServiceTier
-            }
-            Some(400) => BadRequest,
-            Some(401) | None if code == Some("invalid_api_key") => InvalidApiKey,
-            Some(401) => AuthenticationRejected,
-            Some(402) => InsufficientQuota,
-            Some(403) | None if code == Some("misalignment_policy_violation") => PolicyViolation,
-            Some(403) => AccessDenied,
-            Some(404) | None if code == Some("model_not_found") => ModelNotFound,
-            Some(404) => ResourceNotFound,
-            Some(422) => UnprocessableRequest,
-            Some(503) | None if code == Some("server_is_overloaded") => ServerIsOverloaded,
-            Some(429) | None => match code {
-                Some("credit_balance_exhausted") => CreditBalanceExhausted,
-                Some("organization_spend_limit_exceeded") => OrganizationSpendLimitExceeded,
-                Some("project_spend_limit_exceeded") => ProjectSpendLimitExceeded,
-                Some("api_key_spend_limit_exceeded") => ApiKeySpendLimitExceeded,
-                Some("organization_usage_limit_exceeded") => OrganizationUsageLimitExceeded,
-                Some("insufficient_quota") => InsufficientQuota,
-                _ if kind == Some("insufficient_quota") => InsufficientQuota,
-                Some("slow_down") => SlowDown,
-                Some("rate_limit_exceeded") => RateLimitExceeded,
-                None if self.code.is_none()
-                    && matches!(kind, Some("rate_limit_error" | "rate_limit_exceeded")) =>
-                {
-                    RateLimitExceeded
-                }
-                _ if status.is_none() => CompletionError,
-                _ => LimitReached,
-            },
-            Some(500..=599) => ServerError,
-            _ => RequestRejected,
-        }
+    #[derive(Default, Deserialize, Serialize)]
+    #[serde(default)]
+    struct Detail {
+        code: Value,
+        r#type: Value,
+        param: Value,
+        message: Value,
     }
+
+    let JsonObject(envelope) = serde_json::from_slice::<JsonObject<Envelope>>(body).ok()?;
+    serde_json::to_value(envelope.error.0).ok()
 }
 
 fn retry_seconds(headers: &HeaderMap) -> Option<u32> {
@@ -212,26 +214,44 @@ fn retry_seconds(headers: &HeaderMap) -> Option<u32> {
 }
 
 impl ProviderFailure {
+    #[cfg(test)]
     pub(super) fn http(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> Self {
-        let detail = serde_json::from_slice::<JsonObject<Envelope>>(body)
-            .map(|envelope| envelope.0.error.0)
-            .unwrap_or_default();
-        let error = detail.classify(Some(status.as_u16()));
+        Self::from_error(status, headers, http_error(body).as_ref())
+    }
+
+    pub(super) fn from_error(
+        status: StatusCode,
+        headers: &HeaderMap,
+        detail: Option<&Value>,
+    ) -> Self {
+        let detail = detail.unwrap_or(&Value::Null);
+        let error = ProviderError::classify(Some(status.as_u16()), detail);
         // A bare 429 can be a billing failure. A gateway failure or timeout may
         // hide a completed, billable request. Neither is permission to replay.
-        let temporary = matches!(
-            error,
-            ProviderError::RateLimitExceeded
-                | ProviderError::SlowDown
-                | ProviderError::ServerIsOverloaded
-        ) && !headers
-            .get_all("x-should-retry")
-            .iter()
-            .any(|v| v.as_bytes().eq_ignore_ascii_case(b"false"));
+        // Keep the category but withhold retry advice on malformed details.
+        let kind = &detail["type"];
+        let temporary = match error {
+            ProviderError::ServerIsOverloaded => {
+                kind.is_null() || kind == "service_unavailable_error"
+            }
+            ProviderError::RateLimitExceeded | ProviderError::SlowDown => {
+                kind.is_null()
+                    || matches!(
+                        kind.as_str(),
+                        Some("rate_limit_error" | "rate_limit_exceeded")
+                    )
+            }
+            _ => false,
+        } && (detail["param"].is_null() || detail["param"].is_string())
+            && !headers
+                .get_all("x-should-retry")
+                .iter()
+                .any(|v| v.as_bytes().eq_ignore_ascii_case(b"false"));
         Self {
             error,
             provider_status: Some(status.as_u16()),
             retry_after_seconds: temporary.then(|| retry_seconds(headers).unwrap_or(2)),
+            diagnostic: None,
         }
     }
 
@@ -250,11 +270,15 @@ impl ProviderFailure {
             error,
             provider_status: None,
             retry_after_seconds: None,
+            diagnostic: None,
         }
     }
 
-    pub(super) fn invalid_response() -> Error {
-        Error::Provider(Self::new(ProviderError::InvalidResponse))
+    pub(super) fn validation(issue: ReplyError) -> Self {
+        Self {
+            diagnostic: Some(ProviderDiagnostic::validation(&issue)),
+            ..Self::new(issue.error)
+        }
     }
 
     pub(super) fn sdk_error(self) -> OpenAIError {

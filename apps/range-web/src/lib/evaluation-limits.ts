@@ -99,7 +99,7 @@ export function evaluationPolicyScopes(policy?: EvaluationPolicy): PolicyScope[]
         ["Connection timeout for either provider", limitTime(execution.provider_connect_seconds)],
       ],
       consequence:
-        "A timeout ends the individual call. The harness may retry within the trial deadline.",
+        "A timeout ends the individual call. Rate limits stop automatic inference retries.",
     },
     {
       title: "Custom harness",
@@ -107,10 +107,10 @@ export function evaluationPolicyScopes(policy?: EvaluationPolicy): PolicyScope[]
       limits: [
         ["Per HTTP tool call", limitTime(execution.http_tool_seconds)],
         ["Per shell tool call", limitTime(execution.shell_tool_seconds)],
-        ["Attempts per inference", count(execution.max_inference_attempts)],
+        ["Retries per inference", count(execution.max_inference_attempts - 1)],
       ],
       consequence:
-        "A tool timeout ends that call. The trial stops if the harness exhausts inference attempts.",
+        "Retries follow the initial request and use increasing waits within the trial deadline. A tool timeout ends that call.",
     },
     {
       title: "Harness and proxy runtime",

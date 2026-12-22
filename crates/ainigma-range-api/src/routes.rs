@@ -40,9 +40,11 @@ use crate::{
     benchmark::{Benchmark, Selection},
     catalog::Catalog,
     chat::{ChatCommand, ChatResult},
-    compatible::{CompatibleCatalog, CompatibleCommand, Completion, ProviderFailure},
+    compatible::{
+        CompatibleCatalog, CompatibleCommand, Completion, OperatorProviderFailure, ProviderFailure,
+    },
     connection::{ConnectionCommand, ConnectionResult},
-    error::{Error, Failure},
+    error::{Error, Failure, operator_reply},
     evaluation::*,
     model::*,
 };
@@ -468,18 +470,18 @@ async fn catalog(
 /// Discover models and manage an OpenAI-compatible connection as its owner.
 #[utoipa::path(post, path = "/v1/catalog/compatible", request_body = CompatibleCommand, responses(
     (status = 200, description = "Success", body = CompatibleCatalog),
-    (status = 502, description = "Model provider failure", body = ProviderFailure, headers(("Retry-After" = u32, description = "Minimum wait in seconds"))),
+    (status = 502, description = "Model provider failure", body = OperatorProviderFailure, headers(("Retry-After" = u32, description = "Minimum wait in seconds"))),
     Error
 ))]
 async fn compatible_endpoint(
     State(app): State<App>,
     Operator(token): Operator,
     Input(JsonObject(command)): Input<JsonObject<CompatibleCommand>>,
-) -> Result<Json<CompatibleCatalog>, Error> {
+) -> Result<Response, Error> {
     let owner = live_operator(&app.db, &token).await?.user_id;
     let result = app.compatible.apply(owner, &token, command).await;
     revalidate(&app.db, &token, owner).await?;
-    result.map(Json)
+    operator_reply(result)
 }
 
 /// Manage the signed-in operator's ChatGPT connection.
@@ -500,14 +502,14 @@ async fn catalog_connection(
 /// Chat with a configured model. Send a message with optional history or one console intent.
 #[utoipa::path(post, path = "/v1/catalog/chat", request_body = ChatCommand, responses(
     (status = 200, description = "Success", body = ChatResult),
-    (status = 502, description = "Model provider failure", body = ProviderFailure, headers(("Retry-After" = u32, description = "Minimum wait in seconds"))),
+    (status = 502, description = "Model provider failure", body = OperatorProviderFailure, headers(("Retry-After" = u32, description = "Minimum wait in seconds"))),
     Error
 ))]
 async fn catalog_chat(
     State(app): State<App>,
     Operator(token): Operator,
     Input(JsonObject(command)): Input<JsonObject<ChatCommand>>,
-) -> Result<Json<ChatResult>, Error> {
+) -> Result<Response, Error> {
     let compatible = command.compatible_model()?;
     let owner = live_operator(&app.db, &token)
         .await
@@ -539,7 +541,7 @@ async fn catalog_chat(
                 tracing::warn!(stage = "revalidation", "chat session check unavailable");
             }
         })?;
-    result.map(Json)
+    operator_reply(result)
 }
 
 #[utoipa::path(post, path = "/v1/logout", request_body = Logout, responses((status = 200, description = "Success", body = LoggedOut), Error))]
@@ -844,6 +846,7 @@ async fn list_evaluations(
 async fn evaluation_detail(
     State(app): State<App>,
     Operator(token): Operator,
+    axum::Extension(session): axum::Extension<auth::Verified>,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Result<Json<EvaluationDetail>, Error> {
     let Path(evaluation_id) = path.map_err(|_| Error::InvalidInput)?;
@@ -855,7 +858,10 @@ async fn evaluation_detail(
     )
     .await?;
     detail.summarize()?;
-    app.telemetry_warnings.annotate(&mut detail, Instant::now());
+    let now = Instant::now();
+    app.telemetry_warnings.annotate(&mut detail, now);
+    app.provider_diagnostics
+        .annotate(&mut detail, session.user_id, now);
     Ok(Json(detail))
 }
 
@@ -939,7 +945,8 @@ async fn evaluation_inference(
         .try_into()
         .map_err(|_| Error::Closed)?;
     let config = trial.configuration;
-    timeout(remaining, async {
+    app.provider_diagnostics.clear(input.run_id);
+    let mut result = timeout(remaining, async {
         match (&input.prompt, &input.messages) {
             (Some(prompt), None) => {
                 app.compatible
@@ -970,8 +977,17 @@ async fn evaluation_inference(
     })
     .instrument(tracing::info_span!("evaluation_inference", run_id = %input.run_id))
     .await
-    .map_err(|_| Error::Closed)?
-    .map(Json)
+    .unwrap_or(Err(Error::Closed));
+    if let Err(Error::Provider(failure)) = &mut result
+        && let Some(diagnostic) = failure.diagnostic.take()
+    {
+        app.provider_diagnostics
+            .record(input.run_id, owner, diagnostic);
+    } else {
+        // A concurrent request may have failed since this call began.
+        app.provider_diagnostics.clear(input.run_id);
+    }
+    result.map(Json)
 }
 
 /// Claim a trial atomically. Reuse the same request UUID after a lost response.

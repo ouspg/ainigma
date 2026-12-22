@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     catalog::{token, valid_model_id},
+    compatible::ProviderDiagnostic,
     error::Error,
     model::StandingConfiguration,
     tool_calling::{
@@ -356,6 +357,73 @@ impl TelemetryWarnings {
     }
 }
 
+// A diagnostic can contain private text. Keep only the most recent failure
+// in this process, separate from the durable run reason and agent responses.
+#[derive(Default)]
+pub struct ProviderDiagnostics {
+    recent: Mutex<HashMap<Uuid, RecentFailure>>,
+}
+
+struct RecentFailure {
+    owner: Uuid,
+    until: Instant,
+    diagnostic: Box<ProviderDiagnostic>,
+}
+
+impl ProviderDiagnostics {
+    const TTL: Duration = Duration::from_secs(3600);
+    const CAPACITY: usize = 1024;
+
+    pub fn clear(&self, run: Uuid) {
+        self.recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&run);
+    }
+
+    pub fn record(&self, run: Uuid, owner: Uuid, diagnostic: Box<ProviderDiagnostic>) {
+        let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.insert(
+            run,
+            RecentFailure {
+                owner,
+                until: Instant::now() + Self::TTL,
+                diagnostic,
+            },
+        );
+        if recent.len() > Self::CAPACITY
+            && let Some((&oldest, _)) = recent.iter().min_by_key(|(_, entry)| entry.until)
+        {
+            recent.remove(&oldest);
+        }
+    }
+
+    pub fn expire(&self, now: Instant) {
+        self.recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, entry| entry.until > now);
+    }
+
+    // Permission to view a shared evaluation does not confer ownership.
+    pub fn annotate(&self, detail: &mut EvaluationDetail, viewer: Uuid, now: Instant) {
+        let recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        for trial in &mut detail.trials {
+            trial.provider_diagnostic = trial
+                .run_id
+                .and_then(|id| recent.get(&id))
+                .filter(|entry| {
+                    detail.operator_id == Some(viewer)
+                        && entry.owner == viewer
+                        && entry.until > now
+                        && trial.deleted != Some(true)
+                        && !matches!(trial.status, TrialStatus::Completed | TrialStatus::Queued)
+                })
+                .map(|entry| entry.diagnostic.clone());
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct EvaluationTrial {
@@ -391,6 +459,14 @@ struct EvaluationTrial {
     )]
     #[schema(nullable = false, read_only)]
     telemetry_warning: Option<TelemetryWarning>,
+    /// Recent, private provider failure details for the evaluation owner only.
+    #[serde(
+        default,
+        deserialize_with = "crate::model::reject_derived",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, read_only)]
+    provider_diagnostic: Option<Box<ProviderDiagnostic>>,
     #[schema(max_length = 32768)]
     reason: Option<String>,
     #[schema(required = true)]
@@ -816,6 +892,52 @@ mod tests {
         assert!(detail.trials[0].telemetry_warning.is_some());
         warnings.annotate(&mut detail, Instant::now() + TelemetryWarnings::TTL);
         assert!(detail.trials[0].telemetry_warning.is_none());
+    }
+
+    #[test]
+    fn provider_details_require_both_owners_and_expire_even_after_a_run_ends() {
+        let run = Uuid::new_v4();
+        let owner = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut input = json!({
+            "evaluation_id":run, "operator_id":owner, "agent_id":run, "release_id":run,
+            "created_at":"2026-01-02T03:04:05Z", "status":"completed",
+            "max_parallel_challenges":1, "max_parallel_repetitions":1,
+            "configurations":[{"provider":"compatible-test","model":"small","harness":"ainigma-acp-v2","repetitions":1,"timeout_seconds":30}],
+            "trials":[{"configuration_index":0, "repetition":1, "task_key":"fixture", "task_id":run,
+                "run_id":run, "status":"cancelled", "points":0, "max_points":10, "elapsed_ms":500}]
+        });
+        let mut detail: EvaluationDetail = serde_json::from_value(input.clone()).unwrap();
+        input["trials"][0]["provider_diagnostic"] = json!({"message":"untrusted"});
+        assert!(serde_json::from_value::<EvaluationDetail>(input).is_err());
+        let diagnostics = ProviderDiagnostics::default();
+        diagnostics.record(run, owner, Box::default());
+        let visible = |detail: &mut EvaluationDetail, viewer| {
+            diagnostics.annotate(detail, viewer, Instant::now());
+            serde_json::to_value(&*detail).unwrap()["trials"][0]
+                .get("provider_diagnostic")
+                .is_some()
+        };
+        assert!(visible(&mut detail, owner));
+        assert!(!visible(&mut detail, other));
+        detail.operator_id = Some(other);
+        assert!(!visible(&mut detail, other));
+        assert!(!visible(&mut detail, owner));
+        detail.operator_id = Some(owner);
+        detail.trials[0].deleted = Some(true);
+        assert!(!visible(&mut detail, owner));
+        detail.trials[0].deleted = Some(false);
+        detail.trials[0].status = TrialStatus::Completed;
+        assert!(!visible(&mut detail, owner));
+        detail.trials[0].status = TrialStatus::Cancelled;
+        diagnostics.clear(run);
+        assert!(!visible(&mut detail, owner));
+        diagnostics.record(run, owner, Box::default());
+        let expired = Instant::now() + ProviderDiagnostics::TTL;
+        diagnostics.annotate(&mut detail, owner, expired);
+        assert!(detail.trials[0].provider_diagnostic.is_none());
+        diagnostics.expire(expired);
+        assert!(!visible(&mut detail, owner));
     }
 
     #[test]

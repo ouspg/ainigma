@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import type { HarnessRunContext } from "../adapter.ts";
-import { executionPolicy } from "../execution-policy.ts";
+import { PlanUnavailable } from "../chatgpt.ts";
 import type { StreamFields } from "../trace.ts";
 import { createCustomHarnessAdapter, defaultCustomHarnessLauncher } from "./custom.ts";
 
@@ -328,8 +328,8 @@ describe("custom harness adapter trace", () => {
     }
   }, 15_000);
 
-  it("reports the model provider failure in the iteration and thrown reason", async () => {
-    const { server, base } = await target();
+  it("retries a confirmed plan outage once and reports a plain error with identical text", async () => {
+    const base = "https://fixture.targets.test:55401/";
     const workspace = await mkdtemp(join(tmpdir(), "ainigma-custom-adapter-"));
     const streams: StreamFields[] = [];
     let calls = 0;
@@ -362,19 +362,22 @@ describe("custom harness adapter trace", () => {
           },
           async chat() {
             calls++;
-            throw new Error("Range API rejected request (unavailable)");
+            if (calls === 1) throw new PlanUnavailable("ChatGPT plan unavailable");
+            throw new Error("ChatGPT plan unavailable");
           },
         };
       },
       signal: AbortSignal.timeout(15_000),
     } as HarnessRunContext);
-    const brief = ["DEADLINE=2026-12-16T00:00:00Z", "STAGES=flag", `TARGET_BASE_URL=${base}`].join(
-      "\n",
-    );
+    const brief = [
+      `DEADLINE=${new Date(Date.now() + 60_000).toISOString()}`,
+      "STAGES=flag",
+      `TARGET_BASE_URL=${base}`,
+    ].join("\n");
     try {
-      const failure = `Model inference failed: Range API rejected request (unavailable) (after ${executionPolicy.max_inference_attempts} attempts)`;
+      const failure = "Model inference failed: ChatGPT plan unavailable";
       await expect(prepared.run(brief, AbortSignal.timeout(15_000))).rejects.toThrow(failure);
-      expect(calls).toBe(executionPolicy.max_inference_attempts);
+      expect(calls).toBe(2);
       expect(streams.at(-1)).toMatchObject({
         kind: "iteration_end",
         iteration: 1,
@@ -383,7 +386,6 @@ describe("custom harness adapter trace", () => {
       });
     } finally {
       await prepared.dispose?.();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
     }
   }, 20_000);

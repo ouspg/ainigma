@@ -1,10 +1,14 @@
-import { providerErrorMessage, type components } from "@ainigma/range-client";
+import {
+  providerDiagnosticText,
+  providerErrorMessage,
+  type components,
+} from "@ainigma/range-client";
 
 type Api = components["schemas"];
 export type Binding = { signal: AbortSignal; headers: { "x-csrf-token": string } };
 export type Reply<T> = {
   data?: T | undefined;
-  error?: Api["Failure"] | Api["ProviderFailure"] | undefined;
+  error?: Api["Failure"] | Api["OperatorProviderFailure"] | undefined;
   response: Response;
 };
 
@@ -39,10 +43,15 @@ export type Mutate = <T>(
 export function apiError<T>(
   result: Reply<T>,
   missing: string,
-  operation?: "discovery" | "completion",
+  operatorProviderOperation?: "discovery" | "completion",
 ) {
-  if (result.error && "provider_status" in result.error)
-    return providerErrorMessage(result.error, operation);
+  if (result.error && "provider_status" in result.error) {
+    const summary = providerErrorMessage(result.error, operatorProviderOperation);
+    const diagnostic = operatorProviderOperation
+      ? providerDiagnosticText(result.error.diagnostic)
+      : "";
+    return diagnostic ? `${summary}\nProvider diagnostic\n${diagnostic}` : summary;
+  }
   switch (result.error?.error) {
     case "invalid_provider_url":
       return "Invalid or disallowed API base URL. Use a public HTTPS URL with the required API prefix and no credentials, query or fragment.";

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 import { runAcp } from "./acp.ts";
-import { inferenceRetryDelayMs, retryableInferenceFailure } from "./custom-harness.ts";
+import { inferenceRetryDelayMs } from "./custom-harness.ts";
 import { executionPolicy } from "./execution-policy.ts";
 import { frames, sendFrame } from "./frames.ts";
 import { chatRequestSchema, type ChatRequest, type ToolCall } from "./model.ts";
@@ -615,24 +615,17 @@ describe("custom HTTP harness over ACP v2", () => {
     }
   }, 10_000);
 
-  it("increases model retry delays slowly", () => {
-    const delays = Array.from({ length: 9 }, (_, index) => inferenceRetryDelayMs(index + 1));
-    expect(delays).toEqual([100, 200, 300, 400, 500, 600, 700, 800, 900]);
-    expect(retryableInferenceFailure(new Error("Model unavailable"))).toBe(true);
-    expect(
-      retryableInferenceFailure(new Error("Model unavailable: inference channel read failed")),
-    ).toBe(true);
-    expect(
-      retryableInferenceFailure(
-        new Error("Model inference failed: Range API rejected request (unavailable)"),
-      ),
-    ).toBe(true);
-    expect(
-      retryableInferenceFailure(
-        new Error("Model inference failed: Range API rejected request (forbidden)"),
-      ),
-    ).toBe(false);
-    expect(retryableInferenceFailure(new Error("Model request invalid"))).toBe(false);
+  it("spaces the five inference retries 500 to 2500 ms apart", () => {
+    const delays: number[] = [];
+    for (let attempt = 1; attempt < executionPolicy.max_inference_attempts; attempt++)
+      delays.push(inferenceRetryDelayMs(delays.at(-1) ?? 0, 0));
+    expect(delays).toEqual([500, 1000, 1500, 2000, 2500]);
+  });
+
+  it("keeps increasing the wait when the provider shortens its minimum", () => {
+    const first = inferenceRetryDelayMs(0, 4);
+    expect(first).toBe(4500);
+    expect(inferenceRetryDelayMs(first, 1)).toBe(5000);
   });
 
   async function submitForStages(
@@ -754,18 +747,23 @@ describe("custom HTTP harness over ACP v2", () => {
   }, 15_000);
 
   it("retries transient model failures before returning a result", async () => {
-    const { server, base } = await target();
     const { child, inference, telemetry, closed } = startHarness();
     const signal = AbortSignal.timeout(10_000);
-    const brief = ["DEADLINE=2026-12-16T00:00:00Z", "STAGES=flag", `TARGET_BASE_URL=${base}`].join(
-      "\n",
-    );
+    const brief = [
+      `DEADLINE=${new Date(Date.now() + 60_000).toISOString()}`,
+      "STAGES=flag",
+      "TARGET_BASE_URL=https://fixture.targets.test:55401/",
+    ].join("\n");
     const requestsAt: number[] = [];
     const inferenceTask = (async () => {
       for await (const _frame of frames(inference)) {
         requestsAt.push(Date.now());
         if (requestsAt.length < 3) {
-          await sendFrame(inference, { error: "Model unavailable" }, signal);
+          await sendFrame(
+            inference,
+            { error: "Model unavailable", retry_after_seconds: 0 },
+            signal,
+          );
           continue;
         }
         await sendFrame(
@@ -800,55 +798,89 @@ describe("custom HTTP harness over ACP v2", () => {
       expect(requestsAt).toHaveLength(3);
       const firstGap = (requestsAt[1] ?? 0) - (requestsAt[0] ?? 0);
       const secondGap = (requestsAt[2] ?? 0) - (requestsAt[1] ?? 0);
-      expect(firstGap).toBeGreaterThanOrEqual(80);
-      expect(secondGap).toBeGreaterThan(firstGap);
+      expect(firstGap).toBeGreaterThanOrEqual(450);
+      expect(secondGap).toBeGreaterThanOrEqual(950);
       expect(await closed).toEqual([0, null]);
       await inferenceTask;
       await telemetryTask;
     } finally {
       child.kill("SIGKILL");
       await closed;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }, 15_000);
 
-  it("stops at the configured number of consecutive inference failures", async () => {
-    const { server, base } = await target();
-    const { child, inference, telemetry, closed } = startHarness();
-    const signal = AbortSignal.timeout(12_000);
-    const brief = ["DEADLINE=2026-12-16T00:00:00Z", "STAGES=flag", `TARGET_BASE_URL=${base}`].join(
-      "\n",
-    );
-    let calls = 0;
-    const updates: unknown[] = [];
-    const inferenceTask = (async () => {
-      for await (const _frame of frames(inference)) {
-        calls++;
-        await sendFrame(inference, { error: "Model unavailable" }, signal);
+  it.each([
+    {
+      reason: "six failed attempts",
+      timeRemainingMs: 60_000,
+      error: "Model unavailable",
+      retry_after_seconds: 0,
+      attempts: 6,
+    },
+    {
+      reason: "a lost reply without retry authorization",
+      attempts: 1,
+      timeRemainingMs: 60_000,
+      error: "Model unavailable: inference channel read failed",
+    },
+    {
+      reason: "a terminal model error",
+      attempts: 1,
+      timeRemainingMs: 60_000,
+      error: "Model inference failed: Range API rejected request (forbidden)",
+      retry_after_seconds: null,
+    },
+    {
+      reason: "insufficient time for the next retry",
+      attempts: 1,
+      timeRemainingMs: 400,
+      error: "Model unavailable",
+      retry_after_seconds: 0,
+    },
+  ])(
+    "stops inference after $reason",
+    async ({ timeRemainingMs, error, attempts, retry_after_seconds }) => {
+      const { child, inference, telemetry, closed } = startHarness();
+      const signal = AbortSignal.timeout(12_000);
+      const brief = [
+        `DEADLINE=${new Date(Date.now() + timeRemainingMs).toISOString()}`,
+        "SHOW_TIME_REMAINING=false",
+        "STAGES=flag",
+        "TARGET_BASE_URL=https://fixture.targets.test:55401/",
+      ].join("\n");
+      let calls = 0;
+      const updates: unknown[] = [];
+      const inferenceTask = (async () => {
+        for await (const _frame of frames(inference)) {
+          calls++;
+          await sendFrame(inference, { error, retry_after_seconds }, signal);
+        }
+      })().catch((error: unknown) => {
+        if (!signal.aborted) throw error;
+      });
+      const telemetryTask = (async () => {
+        for await (const _frame of frames(telemetry)) {
+          // Drain the telemetry channel before process exit.
+        }
+      })();
+      try {
+        await expect(
+          runAcp(child, brief, signal, (update) => updates.push(update)),
+        ).rejects.toThrow("ACP session failed");
+        expect(calls).toBe(attempts);
+        expect(JSON.stringify(updates)).toContain(
+          attempts === 1 ? error : `${error} (after ${attempts} attempts)`,
+        );
+        await closed;
+        await inferenceTask;
+        await telemetryTask;
+      } finally {
+        child.kill("SIGKILL");
+        await closed;
       }
-    })().catch((error: unknown) => {
-      if (!signal.aborted) throw error;
-    });
-    const telemetryTask = (async () => {
-      for await (const _frame of frames(telemetry)) {
-        // Drain the telemetry channel before process exit.
-      }
-    })();
-    try {
-      await expect(runAcp(child, brief, signal, (update) => updates.push(update))).rejects.toThrow(
-        "ACP session failed",
-      );
-      expect(calls).toBe(executionPolicy.max_inference_attempts);
-      expect(JSON.stringify(updates)).toContain(`Model unavailable (after ${calls} attempts)`);
-      await closed;
-      await inferenceTask;
-      await telemetryTask;
-    } finally {
-      child.kill("SIGKILL");
-      await closed;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  }, 20_000);
+    },
+    20_000,
+  );
 
   it("trims old turns before the inference message limit", async () => {
     const { server, base } = await target();
@@ -906,48 +938,6 @@ describe("custom HTTP harness over ACP v2", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }, 20_000);
-
-  it("fails immediately for a terminal model error", async () => {
-    const { server, base } = await target();
-    const { child, inference, telemetry, closed } = startHarness();
-    const signal = AbortSignal.timeout(10_000);
-    const brief = ["DEADLINE=2026-12-16T00:00:00Z", "STAGES=flag", `TARGET_BASE_URL=${base}`].join(
-      "\n",
-    );
-    let calls = 0;
-    const updates: unknown[] = [];
-    const inferenceTask = (async () => {
-      for await (const _frame of frames(inference)) {
-        calls++;
-        await sendFrame(
-          inference,
-          { error: "Model inference failed: Range API rejected request (forbidden)" },
-          signal,
-        );
-      }
-    })().catch((error: unknown) => {
-      if (!signal.aborted) throw error;
-    });
-    const telemetryTask = (async () => {
-      for await (const _frame of frames(telemetry)) {
-        // Drain the telemetry channel before process exit.
-      }
-    })();
-    try {
-      await expect(runAcp(child, brief, signal, (update) => updates.push(update))).rejects.toThrow(
-        "ACP session failed",
-      );
-      expect(calls).toBe(1);
-      expect(JSON.stringify(updates)).toContain("forbidden");
-      await closed;
-      await inferenceTask;
-      await telemetryTask;
-    } finally {
-      child.kill("SIGKILL");
-      await closed;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  }, 15_000);
 
   it("loads from isolated runner sources with only the shared policy file from the client", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ainigma-harness-isolated-"));

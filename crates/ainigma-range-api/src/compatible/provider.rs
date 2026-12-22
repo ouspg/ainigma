@@ -1,3 +1,4 @@
+mod diagnostic;
 mod endpoint;
 mod failure;
 #[cfg(test)]
@@ -12,6 +13,7 @@ use async_openai::{
     middleware::HttpRequestFactory,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Response, header::AUTHORIZATION};
+pub use diagnostic::{OperatorProviderFailure, ProviderDiagnostic};
 pub use failure::ProviderFailure;
 pub(crate) use failure::{ProviderError, ReplyError};
 use secrecy::{ExposeSecret, SecretString};
@@ -145,6 +147,7 @@ async fn transport(
 ) -> Result<reqwest::Response, OpenAIError> {
     let request = factory.build().await?;
     let discovery = request.method() == Method::GET && request.url().path().ends_with("/models");
+    let sent = request.headers().clone();
     let mut reply = http.execute(request).await?;
     let status = reply.status();
     // Catalogs include verbose pricing and capability metadata. Keep the
@@ -158,12 +161,12 @@ async fn transport(
     if !status.is_success() {
         // A missing, oversized or interrupted error body must not erase a
         // known HTTP rejection or expose SDK parsing diagnostics.
-        return Err(ProviderFailure::http(
-            status,
-            reply.headers(),
-            body.as_deref().unwrap_or_default(),
-        )
-        .sdk_error());
+        let detail = body.as_deref().ok().and_then(failure::http_error);
+        let mut failure = ProviderFailure::from_error(status, reply.headers(), detail.as_ref());
+        failure.diagnostic = detail
+            .as_ref()
+            .and_then(|value| ProviderDiagnostic::upstream(value, &sent));
+        return Err(failure.sdk_error());
     }
     Ok(Response::new(body?).into())
 }
@@ -196,6 +199,17 @@ async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result
             Err(_) => return Err(Error::Internal),
         },
         Err(OpenAIError::Reqwest(error)) => ProviderFailure::transport(&error),
+        Err(OpenAIError::JSONDeserialize(error, _)) => {
+            let mut issue =
+                ProviderError::InvalidResponse.at("response", "JSON object matching the endpoint");
+            issue.received = Some(match error.classify() {
+                serde_json::error::Category::Eof => "empty or incomplete JSON",
+                serde_json::error::Category::Syntax => "malformed JSON",
+                serde_json::error::Category::Data => "unexpected JSON structure",
+                serde_json::error::Category::Io => "unreadable response",
+            });
+            ProviderFailure::validation(issue)
+        }
         Err(_) => ProviderFailure::new(ProviderError::InvalidResponse),
     };
     tracing::warn!(reason = ?failure.error, status = failure.provider_status, "provider request failed");
@@ -204,7 +218,9 @@ async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result
 
 #[derive(Deserialize)]
 struct Models {
-    data: Vec<JsonObject<Model>>,
+    #[serde(default)]
+    error: Value,
+    data: Option<Vec<JsonObject<Model>>>,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +236,7 @@ fn completion(decoded: ToolChatReply, usage: &Value) -> Result<Completion, Reply
         if value.is_null() || value.is_object() {
             Ok(())
         } else {
-            Err(InvalidUsage.at(field, "object or null"))
+            Err(InvalidUsage.at(field, "object or null").received(value))
         }
     };
     let count = |parent: &Value, field: &'static str| {
@@ -228,10 +244,11 @@ fn completion(decoded: ToolChatReply, usage: &Value) -> Result<Completion, Reply
         if value.is_null() {
             Ok(None)
         } else {
-            value
-                .as_u64()
-                .map(Some)
-                .ok_or_else(|| InvalidUsage.at(field, "nonnegative integer or null"))
+            value.as_u64().map(Some).ok_or_else(|| {
+                InvalidUsage
+                    .at(field, "nonnegative integer or null")
+                    .received(value)
+            })
         }
     };
     object("usage", usage)?;
@@ -355,14 +372,28 @@ impl Authorized {
 
     pub async fn discover(&self) -> Result<Vec<String>, Error> {
         let JsonObject(list): JsonObject<Models> = call(self.client.models().list_byot()).await?;
-        let mut ids: Vec<_> = list.data.into_iter().map(|m| m.0.id).collect();
+        if !list.error.is_null() {
+            let mut failure = ProviderFailure::new(ProviderError::embedded(&list.error));
+            failure.diagnostic =
+                ProviderDiagnostic::upstream(&list.error, &self.client.config().headers());
+            return Err(Error::Provider(failure));
+        }
+        let data = list.data.ok_or_else(|| {
+            Error::Provider(ProviderFailure::validation(
+                ProviderError::InvalidResponse.at("data", "array of model objects"),
+            ))
+        })?;
+        let mut ids: Vec<_> = data.into_iter().map(|m| m.0.id).collect();
         if ids.len() > MAX_MODELS {
             return Err(Error::Provider(ProviderFailure::new(
                 ProviderError::TooManyModels,
             )));
         }
         if !valid_models(&ids) || ids.iter().any(|id| self.echoes_credential(id)) {
-            return Err(ProviderFailure::invalid_response());
+            return Err(Error::Provider(ProviderFailure::validation(
+                ProviderError::InvalidResponse
+                    .at("data[].id", "unique, valid model IDs without credentials"),
+            )));
         }
         ids.sort_unstable();
         Ok(ids)
@@ -439,7 +470,13 @@ impl Authorized {
                 reasoning_tokens = usage["completion_tokens_details"]["reasoning_tokens"].as_u64(),
                 "provider completion rejected"
             );
-            Error::Provider(ProviderFailure::new(issue.error))
+            let mut failure = ProviderFailure::new(issue.error);
+            failure.diagnostic = Some(ProviderDiagnostic::completion(
+                &issue,
+                &reply,
+                &self.client.config().headers(),
+            ));
+            Error::Provider(failure)
         })
     }
 }

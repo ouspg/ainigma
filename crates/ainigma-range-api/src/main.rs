@@ -40,6 +40,7 @@ struct App {
     runner_token: Option<String>,
     runner_slots: evaluation::PolicyLimit,
     telemetry_warnings: Arc<evaluation::TelemetryWarnings>,
+    provider_diagnostics: Arc<evaluation::ProviderDiagnostics>,
     maintenance_file: Option<PathBuf>,
     requests: Arc<Semaphore>,
 }
@@ -74,17 +75,17 @@ fn origin(name: &str, default: &str) -> Result<String, &'static str> {
 }
 
 // One bounded batch at a time. Rechecking deadlines on every mutation makes
-// this loop responsible only for eventual closure, cleanup of idle runs and
-// revocation of expired runner leases.
-async fn expiry(db: &PgPool) {
+// this loop responsible only for eventual cleanup.
+async fn expiry(app: &App) {
     let mut timer = tokio::time::interval(Duration::from_secs(2));
     timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         timer.tick().await;
+        app.provider_diagnostics.expire(std::time::Instant::now());
         let batch = sqlx::query_scalar::<_, i32>(
             "select private.range_expire() + private.range_runner_cleanup()",
         )
-        .fetch_one(db);
+        .fetch_one(&app.db);
         if !matches!(timeout(Duration::from_secs(5), batch).await, Ok(Ok(_))) {
             tracing::warn!("range cleanup batch failed, retrying on next tick");
         }
@@ -150,6 +151,7 @@ async fn main() -> Result<(), &'static str> {
         runner_token,
         runner_slots,
         telemetry_warnings: Arc::default(),
+        provider_diagnostics: Arc::default(),
         maintenance_file: maintenance_file()?,
         requests: Arc::new(Semaphore::new(32)),
     };
@@ -166,7 +168,7 @@ async fn main() -> Result<(), &'static str> {
     let router = routes::router(app.clone(), ui);
     let result = tokio::select! {
         result = serve(listener, evaluation::EXECUTION.range_request_seconds.seconds(), |stream| http(stream, router.clone())) => result,
-        _ = expiry(&app.db) => Err("expiry loop ended"),
+        _ = expiry(&app) => Err("expiry loop ended"),
     };
     app.catalog_access.drain().await?;
     result

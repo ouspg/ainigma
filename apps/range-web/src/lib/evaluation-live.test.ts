@@ -7,6 +7,7 @@ import {
   trialReason,
   liveEvaluationView,
   startEvaluationLive,
+  trialProviderDiagnostic,
   type Evaluation,
 } from "./evaluation-live.ts";
 import { priceLabel, reportPrice, totalTrialCost } from "./pricing/report.ts";
@@ -99,6 +100,25 @@ function evaluation(overrides: Partial<Evaluation> = {}): Evaluation {
 afterEach(() => vi.useRealTimers());
 
 describe("live evaluation view", () => {
+  it("shows a provider diagnostic only to the owner for the selected trial", () => {
+    const diagnostic = { message: "Unexpected <value>", field: "effort" };
+    const first = trial(0, id(200), "report", 1, id(1), "running");
+    const ordinary = trial(0, id(201), "ordinary", 1, id(2), "running");
+    const data = evaluation({
+      operator_id: id(300),
+      trials: [{ ...first, provider_diagnostic: diagnostic }, ordinary],
+    });
+    expect(trialProviderDiagnostic(data, id(300), id(1))).toBe(
+      "Message · Unexpected <value>\nField · effort",
+    );
+    expect(trialProviderDiagnostic(data, id(301), id(1))).toBe("");
+    expect(trialProviderDiagnostic(data, undefined, id(1))).toBe("");
+    expect(trialProviderDiagnostic(data, id(300), id(2))).toBe("");
+    const refreshed = { ...data, trials: [first, ordinary] };
+    expect(trialProviderDiagnostic(refreshed, id(300), id(1))).toBe("");
+    expect(liveEvaluationView(data)).toEqual(liveEvaluationView(refreshed));
+  });
+
   it("updates the challenge, inspector and plan costs while a second challenge is still running", () => {
     const model = "deepseek-flash";
     const source = {

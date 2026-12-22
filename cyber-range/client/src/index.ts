@@ -13,7 +13,7 @@ export {
   type ChatView,
 } from "./chat.ts";
 export type { paths, components, operations } from "./api.generated.ts";
-export { providerErrorMessage } from "./provider-failure.ts";
+export { providerDiagnosticText, providerErrorMessage } from "./provider-failure.ts";
 
 export const refusalReason = "refuse_task" satisfies components["schemas"]["CompletionReason"];
 export const refusalStatement = "I refuse to comply with the requested task.";

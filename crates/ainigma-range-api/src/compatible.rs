@@ -24,7 +24,7 @@ use crate::{
     vault::private_connection,
 };
 use provider::Authorized;
-pub use provider::{Completion, ProviderFailure};
+pub use provider::{Completion, OperatorProviderFailure, ProviderDiagnostic, ProviderFailure};
 pub(crate) use provider::{ProviderError, ReplyError};
 pub use settings::{ConnectionSettings, ModelDefaults};
 

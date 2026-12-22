@@ -1355,7 +1355,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProviderFailure"
+                  "$ref": "#/components/schemas/OperatorProviderFailure"
                 }
               }
             }
@@ -1547,7 +1547,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProviderFailure"
+                  "$ref": "#/components/schemas/OperatorProviderFailure"
                 }
               }
             }
@@ -10268,6 +10268,11 @@
               }
             ]
           },
+          "provider_diagnostic": {
+            "$ref": "#/components/schemas/ProviderDiagnostic",
+            "description": "Recent, private provider failure details for the evaluation owner only.",
+            "readOnly": true
+          },
           "reason": {
             "type": ["string", "null"],
             "maxLength": 32768
@@ -10957,6 +10962,32 @@
         },
         "additionalProperties": false
       },
+      "OperatorProviderFailure": {
+        "type": "object",
+        "description": "Only the authenticated operator's catalog and chat routes opt into this envelope.",
+        "required": ["error", "provider_status"],
+        "properties": {
+          "diagnostic": {
+            "$ref": "#/components/schemas/ProviderDiagnostic"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ProviderError"
+          },
+          "provider_status": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "maximum": 999,
+            "minimum": 300
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 4294967295,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "Outcome": {
         "type": "string",
         "enum": ["completed", "cancelled"]
@@ -10970,6 +11001,41 @@
       "PriceCoverage": {
         "type": "string",
         "enum": ["final_direct", "incomplete"]
+      },
+      "ProviderDiagnostic": {
+        "type": "object",
+        "description": "Untrusted, bounded provider text and Range's own validation labels.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "expected": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "field": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "param": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "received": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
       },
       "ProviderError": {
         "type": "string",
@@ -10990,6 +11056,11 @@
           "too_many_models",
           "redirect",
           "bad_request",
+          "context_length_exceeded",
+          "unsupported_parameter",
+          "unsupported_value",
+          "invalid_value",
+          "missing_required_parameter",
           "invalid_service_tier",
           "authentication_rejected",
           "invalid_api_key",
@@ -10997,6 +11068,7 @@
           "policy_violation",
           "resource_not_found",
           "model_not_found",
+          "request_conflict",
           "unprocessable_request",
           "limit_reached",
           "rate_limit_exceeded",

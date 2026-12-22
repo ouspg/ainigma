@@ -47,13 +47,6 @@ it("applies independent per-field ceilings and rejects malformed task limits", (
   }
 });
 
-it("leaves time for authorization and response delivery around a compatible inference", () => {
-  expect(policy.provider_connect_seconds).toBeLessThan(policy.compatible_request_seconds);
-  expect(policy.compatible_request_seconds).toBeLessThan(policy.range_provider_handler_seconds);
-  expect(policy.range_provider_handler_seconds).toBeLessThan(policy.range_request_seconds);
-  expect(policy.range_handler_seconds).toBeLessThan(policy.range_request_seconds);
-});
-
 it("preserves cancellation of an in-flight renewal across garbage collection", () => {
   // Keep --expose-gc confined to the child exercising Node's real Request implementation.
   const script = `
@@ -172,6 +165,29 @@ it("omits empty and repeated provider diagnostic fields", () => {
       field: "settings.mode",
     }),
   ).toBe("Code · invalid_value\nParameter · settings.mode");
+});
+
+it.each([
+  [
+    { error: "request_timeout", provider_status: 408 },
+    "Model provider (HTTP 408): The provider reported that the request timed out.",
+  ],
+  [
+    { error: "server_error", provider_status: 504 },
+    "Model provider (HTTP 504): The gateway timed out waiting for an upstream response.",
+  ],
+  [
+    { error: "request_timeout", provider_status: null },
+    "Model provider: The request timed out without a usable result.",
+  ],
+] as const)("explains provider timeouts for completion and discovery (%j)", (failure, message) => {
+  expect(providerErrorMessage(failure)).toBe(
+    `${message} Completion and billing are unknown. Check provider usage before repeating the request.`,
+  );
+  expect(providerErrorMessage(failure, "discovery")).toBe(message);
+  expect(providerErrorMessage({ ...failure, retry_after_seconds: 1 })).toBe(
+    providerErrorMessage(failure),
+  );
 });
 
 it.each([

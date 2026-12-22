@@ -4,7 +4,7 @@ mod failure;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 
 use async_openai::{
     Client,
@@ -190,6 +190,7 @@ async fn bounded_body(
 }
 
 async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result<T, Error> {
+    let started = Instant::now();
     // The SDK includes raw response bodies in deserialization diagnostics.
     // Suppress its spans for this future, and map errors without formatting them.
     let failure = match future.with_subscriber(tracing::Dispatch::none()).await {
@@ -198,7 +199,7 @@ async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result
             Ok(failure) => *failure,
             Err(_) => return Err(Error::Internal),
         },
-        Err(OpenAIError::Reqwest(error)) => ProviderFailure::transport(&error),
+        Err(OpenAIError::Reqwest(error)) => ProviderFailure::transport(&error, started.elapsed()),
         Err(OpenAIError::JSONDeserialize(error, _)) => {
             let mut issue =
                 ProviderError::InvalidResponse.at("response", "JSON object matching the endpoint");
@@ -212,7 +213,12 @@ async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result
         }
         Err(_) => ProviderFailure::new(ProviderError::InvalidResponse),
     };
-    tracing::warn!(reason = ?failure.error, status = failure.provider_status, "provider request failed");
+    tracing::warn!(
+        reason = ?failure.error,
+        status = failure.provider_status,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "provider request failed"
+    );
     Err(Error::Provider(failure))
 }
 

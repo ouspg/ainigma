@@ -65,9 +65,55 @@ pub struct ExecutionPolicy {
     pub forwarder_http_seconds: PolicyLimit,
 }
 
+impl ExecutionPolicy {
+    // Equal limits race the outer cancellation against delivery of the inner error.
+    fn nested_http_deadlines(&self) -> bool {
+        self.provider_connect_seconds.seconds() < self.compatible_request_seconds.seconds()
+            && self.compatible_request_seconds.seconds()
+                < self.range_provider_handler_seconds.seconds()
+            && self.range_provider_handler_seconds.seconds() < self.range_request_seconds.seconds()
+            && self.range_handler_seconds.seconds() < self.range_request_seconds.seconds()
+    }
+}
+
 pub static EXECUTION: LazyLock<ExecutionPolicy> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
+    let policy: ExecutionPolicy = serde_json::from_str(include_str!(
         "../../../cyber-range/client/src/execution-policy.json"
     ))
-    .expect("valid Range execution policy")
+    .expect("valid Range execution policy");
+    assert!(
+        policy.nested_http_deadlines(),
+        "Range HTTP deadlines must be strictly nested"
+    );
+    policy
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_colliding_or_inverted_http_deadlines() {
+        let policy = *EXECUTION;
+        for invalid in [
+            ExecutionPolicy {
+                provider_connect_seconds: policy.compatible_request_seconds,
+                ..policy
+            },
+            ExecutionPolicy {
+                range_provider_handler_seconds: policy.provider_connect_seconds,
+                ..policy
+            },
+            ExecutionPolicy {
+                range_request_seconds: policy.range_provider_handler_seconds,
+                ..policy
+            },
+            ExecutionPolicy {
+                range_handler_seconds: policy.range_request_seconds,
+                ..policy
+            },
+        ] {
+            assert!(!invalid.nested_http_deadlines());
+        }
+    }
+}

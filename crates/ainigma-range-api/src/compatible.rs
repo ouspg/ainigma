@@ -25,6 +25,7 @@ use crate::{
 };
 use provider::Authorized;
 pub use provider::{Completion, ProviderFailure};
+pub(crate) use provider::{ProviderError, ReplyError};
 pub use settings::{ConnectionSettings, ModelDefaults};
 
 const MAX_MODELS: usize = 2048;

@@ -528,9 +528,12 @@ async function compatibleEndpoints(call, headers) {
     );
 
     await checkCompletion(defaults);
+    const completionLimit = { max_completion_tokens: 384 };
+    await call(route, { ...configureModel, defaults: completionLimit });
+    await checkCompletion(completionLimit);
     const cleared = await call(route, { ...configureModel, defaults: {} });
     assert.deepEqual(cleared.endpoints[0].models[0].defaults, {});
-    await checkCompletion({ max_completion_tokens: 2048 });
+    await checkCompletion({});
 
     key = undefined;
     await call(route, { action: "rotate", profile });

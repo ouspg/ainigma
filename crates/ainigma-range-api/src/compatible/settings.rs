@@ -227,9 +227,6 @@ impl ModelDefaults {
 
     pub(super) fn request(&self, effort: Option<&str>) -> Self {
         let mut options = self.clone();
-        if options.max_tokens.is_none() && options.max_completion_tokens.is_none() {
-            options.max_completion_tokens = Some(2048);
-        }
         if let Some(level) = effort {
             options.reasoning_effort = Some(level.to_owned());
         }

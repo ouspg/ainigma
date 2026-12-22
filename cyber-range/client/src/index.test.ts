@@ -2,7 +2,12 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vite-plus/test";
 
 import policy from "./execution-policy.json" with { type: "json" };
-import { createRangeClient, effectiveRunnerLimits, effectiveSandboxLimits } from "./index.ts";
+import {
+  createRangeClient,
+  effectiveRunnerLimits,
+  effectiveSandboxLimits,
+  providerErrorMessage,
+} from "./index.ts";
 
 const origin = "http://localhost:55400";
 const runId = "515f7fe2-6752-4dcc-a749-facb4b1f7123";
@@ -96,6 +101,34 @@ it("validates provider failures separately and rejects untrusted extra fields", 
       fetch: async () => Response.json(failure, { status: 502 }),
     }),
   ).rejects.toThrow("Unexpected range response");
+});
+
+it.each([
+  [
+    "completion_truncated",
+    "The reply reached the completion token limit. Reasoning and output share this budget. Increase the completion token limit or reduce reasoning effort.",
+  ],
+  ["content_filtered", "The provider’s content filter blocked the reply."],
+  ["model_refusal", "The model refused to complete the request."],
+  ["completion_error", "The provider reported an error while generating the reply."],
+  [
+    "invalid_tool_call",
+    "The provider returned an invalid or unsupported tool call. Check the model’s tool support and the tool definitions.",
+  ],
+  [
+    "invalid_usage",
+    "The provider returned invalid token usage. Check that the endpoint returns OpenAI-compatible usage counts.",
+  ],
+  ["empty_completion", "The model returned no usable text or tool calls."],
+])("accepts and explains the sanitized inference failure %s", async (error, message) => {
+  const failure = { error, provider_status: null };
+  const { error: result } = await createRangeClient(origin).POST("/v1/evaluations/inference", {
+    body: { run_id: runId, prompt: "test" },
+    fetch: async () => Response.json(failure, { status: 502 }),
+  });
+  expect(result).toEqual(failure);
+  if (!result || !("provider_status" in result)) throw new Error("Expected a provider failure");
+  expect(providerErrorMessage(result)).toBe(`Model provider: ${message}`);
 });
 
 it("accepts OpenRouter-style catalogs and preserves aliases and variants on both catalog routes", async () => {

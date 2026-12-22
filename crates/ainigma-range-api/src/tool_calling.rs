@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::{error::Error, model::JsonObject};
+use crate::{
+    compatible::{ProviderError, ReplyError},
+    error::Error,
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema, Eq, PartialEq, Hash)]
 pub enum ToolCallingMode {
@@ -108,6 +111,11 @@ pub(crate) fn valid_tool_call_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
+pub(crate) enum ReplyMode<'a> {
+    Plain,
+    Chat(&'a [InferenceTool]),
+}
+
 pub(crate) struct ToolChatReply {
     pub text: String,
     pub thinking: Option<String>,
@@ -125,10 +133,10 @@ pub(crate) trait ToolCallingCodec: Sync {
     fn decode_response(
         &self,
         reply: &Value,
-        allowed_tools: &BTreeSet<&str>,
+        mode: ReplyMode<'_>,
         content_echo: &dyn Fn(&str) -> bool,
         token_echo: &dyn Fn(&str) -> bool,
-    ) -> Result<ToolChatReply, Error>;
+    ) -> Result<ToolChatReply, ReplyError>;
 }
 
 static OPENAI_CHAT: OpenAiChatCodec = OpenAiChatCodec;
@@ -140,42 +148,6 @@ pub(crate) fn codec(mode: ToolCallingMode) -> Result<&'static dyn ToolCallingCod
 }
 
 struct OpenAiChatCodec;
-
-#[derive(Deserialize)]
-struct OpenAiReply {
-    choices: [JsonObject<OpenAiChoice>; 1],
-}
-
-#[derive(Deserialize)]
-struct OpenAiChoice {
-    message: JsonObject<OpenAiMessage>,
-    finish_reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct OpenAiMessage {
-    role: Option<String>,
-    #[serde(default)]
-    content: Option<String>,
-    #[serde(default)]
-    reasoning_content: Option<String>,
-    #[serde(default)]
-    tool_calls: Option<Vec<JsonObject<OpenAiToolCall>>>,
-}
-
-#[derive(Deserialize)]
-struct OpenAiToolCall {
-    id: String,
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    function: JsonObject<OpenAiFunction>,
-}
-
-#[derive(Deserialize)]
-struct OpenAiFunction {
-    name: String,
-    arguments: String,
-}
 
 fn openai_message(message: &InferenceMessage) -> Result<Value, Error> {
     match message.role {
@@ -267,95 +239,178 @@ impl ToolCallingCodec for OpenAiChatCodec {
     fn decode_response(
         &self,
         reply: &Value,
-        allowed_tools: &BTreeSet<&str>,
+        mode: ReplyMode<'_>,
         content_echo: &dyn Fn(&str) -> bool,
         token_echo: &dyn Fn(&str) -> bool,
-    ) -> Result<ToolChatReply, Error> {
-        let reply: OpenAiReply =
-            serde_json::from_value(reply.clone()).map_err(|_| Error::Unavailable)?;
-        let [JsonObject(choice)] = reply.choices;
-        let JsonObject(message) = choice.message;
-        if message
-            .role
-            .as_deref()
-            .is_some_and(|role| role != "assistant")
-        {
-            return Err(Error::Unavailable);
+    ) -> Result<ToolChatReply, ReplyError> {
+        use ProviderError::*;
+        // Check terminal outcomes before looking at potentially partial content,
+        // arguments or usage. Some gateways report errors with HTTP 200.
+        if !reply["error"].is_null() {
+            return Err(ProviderError::embedded(&reply["error"]).at("error", "absent or null"));
         }
-        let content = message.content.unwrap_or_default();
-        if content.len() > 16384 || content_echo(&content) {
-            return Err(Error::Unavailable);
+        let Some([choice]) = reply["choices"].as_array().map(Vec::as_slice) else {
+            return Err(InvalidResponse.at("choices", "exactly one choice"));
+        };
+        if !choice["error"].is_null() {
+            return Err(
+                ProviderError::embedded(&choice["error"]).at("choices[0].error", "absent or null")
+            );
         }
-        let thinking = message
-            .reasoning_content
-            .filter(|value| !value.trim().is_empty());
-        if thinking
-            .as_ref()
-            .is_some_and(|value| value.len() > 32768 || content_echo(value) || token_echo(value))
-        {
-            return Err(Error::Unavailable);
-        }
-        let raw_calls = message.tool_calls.unwrap_or_default();
-        let (text, tool_calls) = if raw_calls.is_empty() {
-            if choice
-                .finish_reason
-                .as_deref()
-                .is_some_and(|reason| reason != "stop")
-                || content.trim().is_empty()
-            {
-                return Err(Error::Unavailable);
+        const FINISH: &str = "choices[0].finish_reason";
+        let reason = match &choice["finish_reason"] {
+            Value::Null => None,
+            Value::String(value) => Some(value.as_str()),
+            _ => return Err(InvalidResponse.at(FINISH, "string or null")),
+        };
+        let message = &choice["message"];
+        match reason {
+            Some("length") => return Err(CompletionTruncated.at(FINISH, "complete output")),
+            Some("error") => return Err(CompletionError.at(FINISH, "successful completion")),
+            Some("function_call") => {
+                return Err(
+                    InvalidToolCall.at(FINISH, "tool_calls instead of legacy function_call")
+                );
             }
-            (content, None)
+            Some("stop" | "tool_calls" | "content_filter") | None => {}
+            _ => return Err(InvalidResponse.at(FINISH, "stop or tool_calls")),
+        }
+
+        let text_field = |name: &'static str| match &message[name] {
+            Value::Null => Ok(""),
+            Value::String(value) => Ok(value.as_str()),
+            _ => Err(InvalidResponse.at(name, "string or null")),
+        };
+        // OpenRouter can pair content_filter with an explicit model refusal.
+        if !text_field("refusal")?.is_empty() {
+            return Err(ModelRefusal.at("message.refusal", "absent, empty or null"));
+        }
+        if reason == Some("content_filter") {
+            return Err(ContentFiltered.at(FINISH, "unfiltered output"));
+        }
+        if !message.is_object() {
+            return Err(InvalidResponse.at("choices[0].message", "assistant message object"));
+        }
+        if !message["role"].is_null() && message["role"] != "assistant" {
+            return Err(InvalidResponse.at("message.role", "assistant"));
+        }
+        if !message["function_call"].is_null() {
+            return Err(InvalidToolCall.at("message.function_call", "modern tool_calls"));
+        }
+        let content = text_field("content")?;
+        if content.len() > 16384 || content_echo(content) {
+            return Err(
+                InvalidResponse.at("message.content", "at most 16384 bytes without credentials")
+            );
+        }
+        // Plain chat has never requested or exposed provider reasoning.
+        let (thinking, tools) = match mode {
+            ReplyMode::Plain => ("", &[][..]),
+            ReplyMode::Chat(tools) => (text_field("reasoning_content")?, tools),
+        };
+        if thinking.len() > 32768 || content_echo(thinking) {
+            return Err(InvalidResponse.at(
+                "message.reasoning_content",
+                "at most 32768 bytes without credentials",
+            ));
+        }
+        let raw_calls = match &message["tool_calls"] {
+            Value::Null => &[][..],
+            Value::Array(calls) if calls.len() <= 8 => calls.as_slice(),
+            _ => return Err(InvalidToolCall.at("message.tool_calls", "array of at most 8 calls")),
+        };
+        let tool_calls = if raw_calls.is_empty() {
+            if reason == Some("tool_calls") {
+                return Err(
+                    InvalidToolCall.at("message.tool_calls", "nonempty array for tool_calls")
+                );
+            }
+            if content.trim().is_empty() {
+                return Err(
+                    EmptyCompletion.at("message.content", "nonempty text when no tools are called")
+                );
+            }
+            None
         } else {
-            if !matches!(choice.finish_reason.as_deref(), None | Some("tool_calls"))
-                || raw_calls.len() > 8
-            {
-                return Err(Error::Unavailable);
+            if reason == Some("stop") {
+                return Err(InvalidToolCall.at(FINISH, "tool_calls for a function call"));
             }
-            let mut seen = BTreeSet::new();
-            let mut calls = Vec::with_capacity(raw_calls.len());
-            let mut total = 0usize;
-            for JsonObject(call) in raw_calls {
-                if call.kind.as_deref().is_some_and(|kind| kind != "function")
-                    || !valid_tool_call_id(&call.id)
-                    || !seen.insert(call.id.clone())
-                    || token_echo(&call.id)
-                {
-                    return Err(Error::Unavailable);
-                }
-                let JsonObject(function) = call.function;
-                if !valid_tool_name(&function.name)
-                    || !allowed_tools.contains(function.name.as_str())
-                    || token_echo(&function.name)
-                {
-                    return Err(Error::Unavailable);
-                }
-                let raw = function.arguments.trim();
-                let raw = if raw.is_empty() { "{}" } else { raw };
-                if raw.len() > 16384 || token_echo(raw) {
-                    return Err(Error::Unavailable);
-                }
-                let arguments: Value = serde_json::from_str(raw).map_err(|_| Error::Unavailable)?;
-                if !arguments.is_object() {
-                    return Err(Error::Unavailable);
-                }
-                total += raw.len();
-                if total > 64 * 1024 {
-                    return Err(Error::Unavailable);
-                }
-                calls.push(InferenceToolCall {
-                    id: call.id,
-                    name: function.name,
-                    arguments,
-                });
-            }
-            (content, Some(calls))
+            Some(decode_calls(raw_calls, tools, token_echo)?)
         };
         Ok(ToolChatReply {
-            text,
-            thinking,
+            text: content.to_owned(),
+            thinking: (!thinking.trim().is_empty()).then(|| thinking.to_owned()),
             tool_calls,
         })
+    }
+}
+
+fn decode_calls(
+    raw_calls: &[Value],
+    tools: &[InferenceTool],
+    token_echo: &dyn Fn(&str) -> bool,
+) -> Result<Vec<InferenceToolCall>, ReplyError> {
+    use ProviderError::InvalidToolCall;
+    let mut seen = BTreeSet::new();
+    let mut calls = Vec::with_capacity(raw_calls.len());
+    let mut total = 0usize;
+    for call in raw_calls {
+        if !call["type"].is_null() && call["type"] != "function" {
+            return Err(InvalidToolCall.at("tool_calls[].type", "function"));
+        }
+        let id = call["id"].as_str().unwrap_or_default();
+        if !valid_tool_call_id(id) || !seen.insert(id) || token_echo(id) {
+            return Err(InvalidToolCall.at(
+                "tool_calls[].id",
+                "unique valid call ID without credentials",
+            ));
+        }
+        let function = &call["function"];
+        let name = function["name"].as_str().unwrap_or_default();
+        if !valid_tool_name(name) || !tools.iter().any(|tool| tool.name == name) || token_echo(name)
+        {
+            return Err(
+                InvalidToolCall.at("tool_calls[].function.name", "a requested function name")
+            );
+        }
+        const ARGS: &str = "tool_calls[].function.arguments";
+        let invalid_arguments = || InvalidToolCall.at(ARGS, "JSON object encoded as a string");
+        let raw = function["arguments"]
+            .as_str()
+            .ok_or_else(invalid_arguments)?
+            .trim();
+        total += raw.len();
+        if raw.len() > 16384 || total > 64 * 1024 || token_echo(raw) {
+            return Err(InvalidToolCall.at(
+                ARGS,
+                "at most 16 KiB per call and 64 KiB total without credentials",
+            ));
+        }
+        let arguments: Value = serde_json::from_str(raw).map_err(|_| invalid_arguments())?;
+        if !arguments.is_object() {
+            return Err(invalid_arguments());
+        }
+        // JSON escapes can hide a credential until the arguments are decoded.
+        if raw.contains('\\') && echoes_in_json(&arguments, token_echo) {
+            return Err(InvalidToolCall.at(ARGS, "arguments without credentials"));
+        }
+        calls.push(InferenceToolCall {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            arguments,
+        });
+    }
+    Ok(calls)
+}
+
+fn echoes_in_json(value: &Value, echoes: &dyn Fn(&str) -> bool) -> bool {
+    match value {
+        Value::String(s) => echoes(s),
+        Value::Array(items) => items.iter().any(|item| echoes_in_json(item, echoes)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, value)| echoes(name) || echoes_in_json(value, echoes)),
+        _ => false,
     }
 }
 
@@ -417,9 +472,8 @@ mod tests {
                 "finish_reason":"tool_calls"
             }]
         });
-        let allowed: BTreeSet<&str> = ["http"].into_iter().collect();
         let decoded = codec
-            .decode_response(&reply, &allowed, &|_| false, &|_| false)
+            .decode_response(&reply, ReplyMode::Chat(&tools), &|_| false, &|_| false)
             .ok()
             .unwrap();
         assert_eq!(decoded.text, "checking");
@@ -438,8 +492,12 @@ mod tests {
             }]
         });
         assert!(matches!(
-            codec.decode_response(&unknown, &allowed, &|_| false, &|_| false),
-            Err(Error::Unavailable)
+            codec.decode_response(&unknown, ReplyMode::Chat(&tools), &|_| false, &|_| false),
+            Err(ReplyError {
+                error: ProviderError::InvalidToolCall,
+                field: "tool_calls[].function.name",
+                ..
+            })
         ));
     }
 }

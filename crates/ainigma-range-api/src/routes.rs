@@ -968,6 +968,7 @@ async fn evaluation_inference(
             _ => Err(Error::InvalidInput),
         }
     })
+    .instrument(tracing::info_span!("evaluation_inference", run_id = %input.run_id))
     .await
     .map_err(|_| Error::Closed)?
     .map(Json)

@@ -12,6 +12,16 @@ const explanations = {
     "The request timed out. The provider may still be processing it. Check before repeating it.",
   invalid_response:
     "Range could not use the reply. Check the API base URL and OpenAI compatibility.",
+  completion_truncated:
+    "The reply reached the completion token limit. Reasoning and output share this budget. Increase the completion token limit or reduce reasoning effort.",
+  content_filtered: "The provider’s content filter blocked the reply.",
+  model_refusal: "The model refused to complete the request.",
+  completion_error: "The provider reported an error while generating the reply.",
+  invalid_tool_call:
+    "The provider returned an invalid or unsupported tool call. Check the model’s tool support and the tool definitions.",
+  invalid_usage:
+    "The provider returned invalid token usage. Check that the endpoint returns OpenAI-compatible usage counts.",
+  empty_completion: "The model returned no usable text or tool calls.",
   catalog_too_large: "The model list exceeds Range’s 4 MiB discovery limit.",
   response_too_large:
     "The model reply exceeds Range’s 512 KiB limit. Reduce the output token limit.",

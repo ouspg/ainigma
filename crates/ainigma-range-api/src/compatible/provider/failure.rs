@@ -3,6 +3,7 @@ use std::time::SystemTime;
 use async_openai::error::OpenAIError;
 use axum::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use utoipa::ToSchema;
 
 use crate::{error::Error, model::JsonObject};
@@ -14,6 +15,13 @@ pub enum ProviderError {
     ConnectionLost,
     RequestTimeout,
     InvalidResponse,
+    CompletionTruncated,
+    ContentFiltered,
+    ModelRefusal,
+    CompletionError,
+    InvalidToolCall,
+    InvalidUsage,
+    EmptyCompletion,
     CatalogTooLarge,
     ResponseTooLarge,
     TooManyModels,
@@ -41,6 +49,46 @@ pub enum ProviderError {
     RequestRejected,
 }
 
+/// Local diagnostics never contain provider-supplied strings or field names.
+#[derive(Debug)]
+pub(crate) struct ReplyError {
+    pub error: ProviderError,
+    pub field: &'static str,
+    pub expected: &'static str,
+}
+
+impl ProviderError {
+    pub(crate) fn at(self, field: &'static str, expected: &'static str) -> ReplyError {
+        ReplyError {
+            error: self,
+            field,
+            expected,
+        }
+    }
+
+    // An error in a successful response can follow billable generation. Use
+    // the code for classification only, never as an HTTP status or retry hint.
+    pub(crate) fn embedded(value: &Value) -> Self {
+        let Ok(JsonObject(detail)) = JsonObject::<Detail>::deserialize(value) else {
+            return Self::CompletionError;
+        };
+        let status = match detail.code {
+            Some(Code::Number(status @ 400..=599)) => Some(status),
+            _ => None,
+        };
+        match (detail.classify(status), detail.category()) {
+            (Self::LimitReached | Self::CompletionError, Some("rate_limit_exceeded")) => {
+                Self::RateLimitExceeded
+            }
+            (Self::ServerError | Self::CompletionError, Some("provider_overloaded")) => {
+                Self::ServerIsOverloaded
+            }
+            (Self::RequestRejected, _) => Self::CompletionError,
+            (error, _) => error,
+        }
+    }
+}
+
 /// A sanitized upstream failure, never an operator or agent authentication error.
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -55,43 +103,74 @@ pub struct ProviderFailure {
     pub retry_after_seconds: Option<u32>,
 }
 
-// Only these fields can select locally authored messages. In particular, never
-// deserialize or forward the provider's message, which can include credentials.
+// Only these fields can select locally authored messages. Never forward the
+// provider's message, which can include credentials.
 #[derive(Deserialize)]
 struct Envelope {
     error: JsonObject<Detail>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Code {
+    Name(String),
+    Number(u16),
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    error_type: Option<String>,
+}
+
 #[derive(Default, Deserialize)]
 struct Detail {
-    code: Option<String>,
+    code: Option<Code>,
     #[serde(rename = "type")]
     kind: Option<String>,
     param: Option<String>,
+    metadata: Option<JsonObject<Metadata>>,
 }
 
 impl Detail {
+    fn category(&self) -> Option<&str> {
+        self.metadata.as_ref()?.0.error_type.as_deref()
+    }
+
     // https://developers.openai.com/api/docs/guides/error-codes
-    fn classify(&self, status: StatusCode) -> ProviderError {
+    fn classify(&self, status: Option<u16>) -> ProviderError {
         use ProviderError::*;
-        let code = self.code.as_deref();
+        let code = match &self.code {
+            Some(Code::Name(name)) => Some(name.as_str()),
+            _ => None,
+        };
         let kind = self.kind.as_deref();
-        match status.as_u16() {
-            301 | 302 | 303 | 307 | 308 => Redirect,
-            400 if kind == Some("invalid_request_error")
-                && self.param.as_deref() == Some("service_tier") =>
+        // OpenRouter disambiguates errors sharing an HTTP status here.
+        // Do not infer permission to retry from metadata.
+        match (status, self.category()) {
+            (Some(400) | None, Some("max_tokens_exceeded")) => return CompletionTruncated,
+            (Some(403) | None, Some("refusal")) => return ModelRefusal,
+            (Some(403) | None, Some("content_policy_violation")) => return ContentFiltered,
+            _ => {}
+        }
+        match status {
+            Some(301 | 302 | 303 | 307 | 308) => Redirect,
+            Some(400) | None
+                if kind == Some("invalid_request_error")
+                    && self.param.as_deref() == Some("service_tier") =>
             {
                 InvalidServiceTier
             }
-            400 => BadRequest,
-            401 if code == Some("invalid_api_key") => InvalidApiKey,
-            401 => AuthenticationRejected,
-            403 if code == Some("misalignment_policy_violation") => PolicyViolation,
-            403 => AccessDenied,
-            404 if code == Some("model_not_found") => ModelNotFound,
-            404 => ResourceNotFound,
-            422 => UnprocessableRequest,
-            429 => match code {
+            Some(400) => BadRequest,
+            Some(401) | None if code == Some("invalid_api_key") => InvalidApiKey,
+            Some(401) => AuthenticationRejected,
+            Some(402) => InsufficientQuota,
+            Some(403) | None if code == Some("misalignment_policy_violation") => PolicyViolation,
+            Some(403) => AccessDenied,
+            Some(404) | None if code == Some("model_not_found") => ModelNotFound,
+            Some(404) => ResourceNotFound,
+            Some(422) => UnprocessableRequest,
+            Some(503) | None if code == Some("server_is_overloaded") => ServerIsOverloaded,
+            Some(429) | None => match code {
                 Some("credit_balance_exhausted") => CreditBalanceExhausted,
                 Some("organization_spend_limit_exceeded") => OrganizationSpendLimitExceeded,
                 Some("project_spend_limit_exceeded") => ProjectSpendLimitExceeded,
@@ -101,13 +180,15 @@ impl Detail {
                 _ if kind == Some("insufficient_quota") => InsufficientQuota,
                 Some("slow_down") => SlowDown,
                 Some("rate_limit_exceeded") => RateLimitExceeded,
-                None if matches!(kind, Some("rate_limit_error" | "rate_limit_exceeded")) => {
+                None if self.code.is_none()
+                    && matches!(kind, Some("rate_limit_error" | "rate_limit_exceeded")) =>
+                {
                     RateLimitExceeded
                 }
+                _ if status.is_none() => CompletionError,
                 _ => LimitReached,
             },
-            503 if code == Some("server_is_overloaded") => ServerIsOverloaded,
-            500..=599 => ServerError,
+            Some(500..=599) => ServerError,
             _ => RequestRejected,
         }
     }
@@ -135,7 +216,7 @@ impl ProviderFailure {
         let detail = serde_json::from_slice::<JsonObject<Envelope>>(body)
             .map(|envelope| envelope.0.error.0)
             .unwrap_or_default();
-        let error = detail.classify(status);
+        let error = detail.classify(Some(status.as_u16()));
         // A bare 429 can be a billing failure. A gateway failure or timeout may
         // hide a completed, billable request. Neither is permission to replay.
         let temporary = matches!(

@@ -12,8 +12,8 @@ use async_openai::{
     middleware::HttpRequestFactory,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Response, header::AUTHORIZATION};
-use failure::ProviderError;
 pub use failure::ProviderFailure;
+pub(crate) use failure::{ProviderError, ReplyError};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,7 +25,10 @@ use crate::{
     catalog::valid_model_id,
     error::Error,
     model::{JsonObject, MAX_SAFE_INTEGER},
-    tool_calling::{InferenceMessage, InferenceTool, InferenceToolCall, ToolCallingMode, codec},
+    tool_calling::{
+        InferenceMessage, InferenceTool, InferenceToolCall, ReplyMode, ToolCallingCodec,
+        ToolCallingMode, ToolChatReply, codec,
+    },
 };
 
 // Constructed for one request using only the selected endpoint's configuration.
@@ -99,23 +102,38 @@ pub struct Completion {
 
 impl Completion {
     pub fn valid_usage(&self) -> bool {
-        [
-            self.input_tokens,
-            self.output_tokens,
-            self.cache_read_tokens,
-            self.cache_write_tokens,
-            self.reasoning_tokens,
-        ]
-        .into_iter()
-        .flatten()
-        .all(|n| n <= MAX_SAFE_INTEGER)
-            && self.input_tokens.is_none_or(|total| {
-                self.cache_read_tokens.unwrap_or(0) + self.cache_write_tokens.unwrap_or(0) <= total
-            })
-            && self
-                .reasoning_tokens
-                .zip(self.output_tokens)
-                .is_none_or(|(reasoning, total)| reasoning <= total)
+        self.validate_usage().is_ok()
+    }
+
+    fn validate_usage(&self) -> Result<(), ReplyError> {
+        use ProviderError::InvalidUsage;
+        for (field, value) in [
+            ("prompt_tokens", self.input_tokens),
+            ("completion_tokens", self.output_tokens),
+            ("cached_tokens", self.cache_read_tokens),
+            ("cache_write_tokens", self.cache_write_tokens),
+            ("reasoning_tokens", self.reasoning_tokens),
+        ] {
+            if value.is_some_and(|n| n > MAX_SAFE_INTEGER) {
+                return Err(InvalidUsage.at(field, "safe integer"));
+            }
+        }
+        if self.input_tokens.is_some_and(|total| {
+            self.cache_read_tokens.unwrap_or(0) + self.cache_write_tokens.unwrap_or(0) > total
+        }) {
+            return Err(InvalidUsage.at(
+                "prompt_tokens_details",
+                "cache reads and writes within prompt_tokens",
+            ));
+        }
+        if self
+            .reasoning_tokens
+            .zip(self.output_tokens)
+            .is_some_and(|(reasoning, total)| reasoning > total)
+        {
+            return Err(InvalidUsage.at("reasoning_tokens", "at most completion_tokens"));
+        }
+        Ok(())
     }
 }
 
@@ -171,17 +189,17 @@ async fn bounded_body(
 async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result<T, Error> {
     // The SDK includes raw response bodies in deserialization diagnostics.
     // Suppress its spans for this future, and map errors without formatting them.
-    match future.with_subscriber(tracing::Dispatch::none()).await {
-        Ok(result) => Ok(result),
+    let failure = match future.with_subscriber(tracing::Dispatch::none()).await {
+        Ok(result) => return Ok(result),
         Err(OpenAIError::Boxed(error)) => match error.downcast::<ProviderFailure>() {
-            Ok(failure) => Err(Error::Provider(*failure)),
-            Err(_) => Err(Error::Internal),
+            Ok(failure) => *failure,
+            Err(_) => return Err(Error::Internal),
         },
-        Err(OpenAIError::Reqwest(error)) => {
-            Err(Error::Provider(ProviderFailure::transport(&error)))
-        }
-        Err(_) => Err(ProviderFailure::invalid_response()),
-    }
+        Err(OpenAIError::Reqwest(error)) => ProviderFailure::transport(&error),
+        Err(_) => ProviderFailure::new(ProviderError::InvalidResponse),
+    };
+    tracing::warn!(reason = ?failure.error, status = failure.provider_status, "provider request failed");
+    Err(Error::Provider(failure))
 }
 
 #[derive(Deserialize)]
@@ -194,70 +212,45 @@ struct Model {
     id: String,
 }
 
-#[derive(Deserialize)]
-struct Reply {
-    choices: [JsonObject<Choice>; 1],
-    usage: Option<JsonObject<Usage>>,
-}
-
-#[derive(Deserialize)]
-struct Choice {
-    message: JsonObject<Message>,
-    finish_reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    role: Option<String>,
-    #[serde(default)]
-    content: Option<String>,
-    #[serde(default)]
-    tool_calls: Option<Vec<JsonObject<Value>>>,
-}
-
-#[derive(Default, Deserialize)]
-struct Usage {
-    prompt_tokens: Option<u64>,
-    completion_tokens: Option<u64>,
-    prompt_tokens_details: Option<JsonObject<PromptDetails>>,
-    completion_tokens_details: Option<JsonObject<CompletionDetails>>,
-}
-
-#[derive(Default, Deserialize)]
-struct PromptDetails {
-    cached_tokens: Option<u64>,
-    cache_write_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct CompletionDetails {
-    reasoning_tokens: Option<u64>,
-}
-
-fn completion(
-    text: String,
-    thinking: Option<String>,
-    tool_calls: Option<Vec<InferenceToolCall>>,
-    usage: Option<JsonObject<Usage>>,
-) -> Result<Completion, Error> {
-    let usage = usage.map(|u| u.0).unwrap_or_default();
-    let prompt = usage.prompt_tokens_details.map(|d| d.0).unwrap_or_default();
-    let response = Completion {
-        text,
-        thinking,
-        tool_calls,
-        input_tokens: usage.prompt_tokens,
-        output_tokens: usage.completion_tokens,
-        cache_read_tokens: prompt.cached_tokens,
-        cache_write_tokens: prompt.cache_write_tokens,
-        reasoning_tokens: usage
-            .completion_tokens_details
-            .and_then(|d| d.0.reasoning_tokens),
+fn completion(decoded: ToolChatReply, usage: &Value) -> Result<Completion, ReplyError> {
+    use ProviderError::InvalidUsage;
+    // Missing and null counts remain unknown. Reject wrong types even when
+    // their parent object contains no other recognized fields.
+    let object = |field, value: &Value| {
+        if value.is_null() || value.is_object() {
+            Ok(())
+        } else {
+            Err(InvalidUsage.at(field, "object or null"))
+        }
     };
-    response
-        .valid_usage()
-        .then_some(response)
-        .ok_or_else(ProviderFailure::invalid_response)
+    let count = |parent: &Value, field: &'static str| {
+        let value = &parent[field];
+        if value.is_null() {
+            Ok(None)
+        } else {
+            value
+                .as_u64()
+                .map(Some)
+                .ok_or_else(|| InvalidUsage.at(field, "nonnegative integer or null"))
+        }
+    };
+    object("usage", usage)?;
+    let prompt = &usage["prompt_tokens_details"];
+    let output = &usage["completion_tokens_details"];
+    object("prompt_tokens_details", prompt)?;
+    object("completion_tokens_details", output)?;
+    let response = Completion {
+        text: decoded.text,
+        thinking: decoded.thinking,
+        tool_calls: decoded.tool_calls,
+        input_tokens: count(usage, "prompt_tokens")?,
+        output_tokens: count(usage, "completion_tokens")?,
+        cache_read_tokens: count(prompt, "cached_tokens")?,
+        cache_write_tokens: count(prompt, "cache_write_tokens")?,
+        reasoning_tokens: count(output, "reasoning_tokens")?,
+    };
+    response.validate_usage()?;
+    Ok(response)
 }
 
 pub(super) fn validate_key(key: &str) -> Result<(), Error> {
@@ -387,28 +380,12 @@ impl Authorized {
         request["model"] = model.into();
         request["messages"] = json!([{ "role": "user", "content": prompt }]);
         request["stream"] = false.into();
-        let JsonObject(reply): JsonObject<Reply> =
-            call(self.client.chat().create_byot(request)).await?;
-        let usage = reply.usage;
-        let [JsonObject(choice)] = reply.choices;
-        let JsonObject(message) = choice.message;
-        let content = message.content.unwrap_or_default();
-        if message
-            .role
-            .as_deref()
-            .is_some_and(|role| role != "assistant")
-            || message.tool_calls.is_some_and(|calls| !calls.is_empty())
-            || choice
-                .finish_reason
-                .as_deref()
-                .is_some_and(|reason| reason != "stop")
-            || content.len() > 16384
-            || content.trim().is_empty()
-            || self.echoes_completion_credential(&content)
-        {
-            return Err(ProviderFailure::invalid_response());
-        }
-        completion(content, None, None, usage)
+        self.send_completion(
+            request,
+            codec(ToolCallingMode::OpenAiChat)?,
+            ReplyMode::Plain,
+        )
+        .await
     }
 
     /// Tool-capable completion using standard structured tool calls. The
@@ -430,24 +407,39 @@ impl Authorized {
         request["model"] = model.into();
         request["stream"] = false.into();
         selected.encode_request(&mut request, messages, tools)?;
+        self.send_completion(request, selected, ReplyMode::Chat(tools))
+            .await
+    }
+
+    async fn send_completion(
+        &self,
+        request: Value,
+        selected: &dyn ToolCallingCodec,
+        mode: ReplyMode<'_>,
+    ) -> Result<Completion, Error> {
         let JsonObject(reply): JsonObject<Value> =
             call(self.client.chat().create_byot(request)).await?;
-        let usage = match reply.get("usage") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(
-                serde_json::from_value::<JsonObject<Usage>>(value.clone())
-                    .map_err(|_| ProviderFailure::invalid_response())?,
-            ),
-        };
-        let allowed: BTreeSet<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
-        let decoded = selected
-            .decode_response(
-                &reply,
-                &allowed,
-                &|value| self.echoes_completion_credential(value),
-                &|value| self.echoes_credential(value),
-            )
-            .map_err(|_| ProviderFailure::invalid_response())?;
-        completion(decoded.text, decoded.thinking, decoded.tool_calls, usage)
+        let usage = &reply["usage"];
+        selected.decode_response(
+            &reply,
+            mode,
+            &|value| self.echoes_completion_credential(value),
+            &|value| self.echoes_credential(value),
+        )
+        .and_then(|decoded| completion(decoded, usage))
+        .map_err(|issue| {
+            // Record only local labels and numeric counters. The SDK error,
+            // message, tool arguments and provider metadata are untrusted.
+            tracing::warn!(
+                reason = ?issue.error,
+                field = issue.field,
+                expected = issue.expected,
+                prompt_tokens = usage["prompt_tokens"].as_u64(),
+                completion_tokens = usage["completion_tokens"].as_u64(),
+                reasoning_tokens = usage["completion_tokens_details"]["reasoning_tokens"].as_u64(),
+                "provider completion rejected"
+            );
+            Error::Provider(ProviderFailure::new(issue.error))
+        })
     }
 }

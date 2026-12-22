@@ -121,18 +121,54 @@ impl Fixture {
     }
 
     async fn complete(&self, reply: Value) -> Result<Completion, Error> {
-        let request = json!({
-            "model":"org/Model-V1","messages":[{"role":"user","content":"Hi"}],
-            "stream":false,"max_completion_tokens":2048
-        });
         self.reply(
-            Some(request),
+            Some(simple_completion_request()),
             &ok(reply),
             self.provider
                 .complete("org/Model-V1", "Hi", &ModelDefaults::default(), None),
         )
         .await
     }
+
+    async fn complete_chat(&self, reply: Value) -> Result<Completion, Error> {
+        let request = simple_completion_request();
+        let messages: Vec<InferenceMessage> =
+            serde_json::from_value(request["messages"].clone()).unwrap();
+        self.reply(
+            Some(request),
+            &ok(reply),
+            self.provider.complete_chat(
+                ToolCallingMode::OpenAiChat,
+                "org/Model-V1",
+                &messages,
+                &[],
+                &ModelDefaults::default(),
+                None,
+            ),
+        )
+        .await
+    }
+
+    async fn assert_completion_failure(&self, reply: Value, expected: ProviderError) {
+        assert_provider_failure(self.complete(reply.clone()).await, expected);
+        assert_provider_failure(self.complete_chat(reply).await, expected);
+    }
+}
+
+fn simple_completion_request() -> Value {
+    json!({
+        "model":"org/Model-V1","messages":[{"role":"user","content":"Hi"}],
+        "stream":false
+    })
+}
+
+fn assert_provider_failure(result: Result<Completion, Error>, expected: ProviderError) {
+    let Err(Error::Provider(failure)) = result else {
+        panic!("expected provider failure {expected:?}");
+    };
+    assert_eq!(failure.error, expected);
+    assert_eq!(failure.provider_status, None);
+    assert_eq!(failure.retry_after_seconds, None);
 }
 
 fn ok(body: Value) -> String {
@@ -160,9 +196,10 @@ async fn keyless_discovery_and_inference_omit_authorization_and_keep_usage() {
         .ok()
         .unwrap();
     assert_eq!(models, ["org/Model-V1", "second"]);
+    let defaults = serde_json::from_value(json!({"max_completion_tokens":384})).unwrap();
     let request = json!({
         "model":"org/Model-V1","messages":[{"role":"user","content":"Hello"}],
-        "stream":false,"max_completion_tokens":2048,"reasoning_effort":"low"
+        "stream":false,"max_completion_tokens":384,"reasoning_effort":"low"
     });
     let answer = ok(json!({
         "choices":[{"message":{"role":"assistant","content":"Hi"},"finish_reason":"stop"}],
@@ -173,12 +210,9 @@ async fn keyless_discovery_and_inference_omit_authorization_and_keep_usage() {
         .reply(
             Some(request),
             &answer,
-            fixture.provider.complete(
-                "org/Model-V1",
-                "Hello",
-                &ModelDefaults::default(),
-                Some("low"),
-            ),
+            fixture
+                .provider
+                .complete("org/Model-V1", "Hello", &defaults, Some("low")),
         )
         .await
         .ok()
@@ -416,10 +450,9 @@ async fn completion_reports_model_access_and_only_retries_confirmed_temporary_re
             "HTTP/1.1 {status} Error\r\nConnection: close\r\n{headers}\r\n{}",
             json!({"error":{"code":code,"param":null}})
         );
-        let request = json!({"model":"org/Model-V1","messages":[{"role":"user","content":"Hi"}],"stream":false,"max_completion_tokens":2048});
         let failure = fixture
             .reply(
-                Some(request),
+                Some(simple_completion_request()),
                 &response,
                 fixture
                     .provider
@@ -467,42 +500,255 @@ fn billing_codes_take_precedence_over_the_broader_quota_type() {
 }
 
 #[tokio::test]
-async fn inference_rejects_bad_results_and_escaped_key_echoes_without_inventing_usage() {
+async fn inference_accepts_missing_and_null_optional_fields_without_inventing_usage() {
+    let fixture = Fixture::new(None).await;
+    for reply in [
+        json!({"choices":[{"message":{"content":"Hello"}}]}),
+        json!({
+            "error":null,
+            "choices":[{
+                "error":null,
+                "message":{"content":"Hello","tool_calls":null,"refusal":null},
+                "finish_reason":null
+            }],
+            "usage":null
+        }),
+    ] {
+        for result in [
+            fixture.complete(reply.clone()).await,
+            fixture.complete_chat(reply).await,
+        ] {
+            let completion = result.ok().unwrap();
+            assert_eq!(completion.text, "Hello");
+            assert_eq!(completion.input_tokens, None);
+            assert_eq!(completion.output_tokens, None);
+            assert_eq!(completion.cache_read_tokens, None);
+            assert_eq!(completion.cache_write_tokens, None);
+            assert_eq!(completion.reasoning_tokens, None);
+            assert!(completion.tool_calls.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn plain_answers_ignore_unused_reasoning_while_chat_bounds_it() {
+    let fixture = Fixture::new(None).await;
+    let reply = json!({"choices":[{"finish_reason":"stop",
+        "message":{"content":"Hello", "reasoning_content":"a".repeat(32769)}}]});
+    let result = fixture.complete(reply.clone()).await.ok().unwrap();
+    assert_eq!(result.text, "Hello");
+    assert!(result.thinking.is_none());
+    assert_provider_failure(
+        fixture.complete_chat(reply).await,
+        ProviderError::InvalidResponse,
+    );
+}
+
+#[tokio::test]
+async fn completion_diagnostics_keep_counts_and_local_fields_without_provider_text() {
+    let output = crate::tests::TestLog::start();
+    let key = Uuid::new_v4().to_string();
+    let marker = Uuid::new_v4().to_string();
+    let fixture = Fixture::new(Some(key.clone())).await;
+    assert!(fixture.complete(json!({})).await.is_err());
+    output.reset();
+    let reply = json!({
+        "choices":[{"finish_reason":"length","message":{
+            "content":null, "reasoning":marker, "tool_calls":[{"function":{"arguments":key}}]
+        }}],
+        "usage":{"prompt_tokens":12,"completion_tokens":2048,
+            "completion_tokens_details":{"reasoning_tokens":2048}}
+    });
+    assert_provider_failure(
+        fixture.complete_chat(reply).await,
+        ProviderError::CompletionTruncated,
+    );
+    let error = json!({"choices":[{"message":{"content":marker},"error":{
+        "message":key, "code":marker, "metadata":{"raw":marker}
+    }}]});
+    assert_provider_failure(
+        fixture.complete(error).await,
+        ProviderError::CompletionError,
+    );
+    let records = output.take();
+    for label in [
+        "CompletionTruncated",
+        "choices[0].finish_reason",
+        "expected=",
+        "completion_tokens=2048",
+        "reasoning_tokens=2048",
+        "choices[0].error",
+    ] {
+        assert!(records.contains(label), "missing diagnostic {label}");
+    }
+    assert!(!records.contains(&key) && !records.contains(&marker));
+}
+
+#[tokio::test]
+async fn inference_rejects_bad_shapes_and_credential_echoes() {
     let key = Uuid::new_v4().to_string();
     let escaped = format!(
         r#"{{"text":"echo {}","action":"none"}}"#,
         key.replace('-', r"\u002d")
     );
     let fixture = Fixture::new(Some(key)).await;
-    let choices = json!([{"message":{"content":"Hello"}}]);
-    let valid = fixture
-        .complete(json!({"choices":choices}))
-        .await
-        .ok()
-        .unwrap();
-    assert_eq!(valid.input_tokens, None);
-    assert_eq!(valid.output_tokens, None);
-    assert_eq!(valid.cache_read_tokens, None);
-    assert_eq!(valid.reasoning_tokens, None);
     for reply in [
         json!({"choices":[]}),
-        json!({"choices":[{"message":{"content":" "}}]}),
+        json!({"choices":[{"message":{"content":[]}}]}),
         json!({"choices":[{"message":{"content":fixture.key}}]}),
         json!({"choices":[{"message":{"content":escaped}}]}),
         json!({"choices":[{"message":{"content":"a".repeat(16385)}}]}),
-        json!({"choices":[{"message":{"content":"unfinished"},"finish_reason":"length"}]}),
-        json!({"choices":choices,"usage":{"prompt_tokens":9007199254740992_u64}}),
-        json!({"choices":choices,"usage":{"prompt_tokens":1,"prompt_tokens_details":{"cached_tokens":2}}}),
-        json!({"choices":choices,"usage":{"prompt_tokens":2,"prompt_tokens_details":{"cached_tokens":1,"cache_write_tokens":2}}}),
-        json!({"choices":choices,"usage":{"completion_tokens":2,"completion_tokens_details":{"reasoning_tokens":3}}}),
     ] {
-        assert!(matches!(
-            fixture.complete(reply).await,
-            Err(Error::Provider(ProviderFailure {
-                error: ProviderError::InvalidResponse,
-                ..
-            }))
-        ));
+        fixture
+            .assert_completion_failure(reply, ProviderError::InvalidResponse)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn inference_classifies_unsuccessful_completion_outcomes() {
+    let fixture = Fixture::new(None).await;
+    let message = json!({"role":"assistant","content":"Partial answer"});
+    let mut refusal = message.clone();
+    refusal["refusal"] = json!("Unable to answer");
+    for (finish_reason, message, expected) in [
+        (
+            "length",
+            message.clone(),
+            ProviderError::CompletionTruncated,
+        ),
+        (
+            "length",
+            json!({"tool_calls":[{"id":"call_2","function":{"arguments":"{"}}]}),
+            ProviderError::CompletionTruncated,
+        ),
+        (
+            "content_filter",
+            json!({"content":null}),
+            ProviderError::ContentFiltered,
+        ),
+        ("error", message.clone(), ProviderError::CompletionError),
+        ("unknown", message, ProviderError::InvalidResponse),
+        ("stop", refusal.clone(), ProviderError::ModelRefusal),
+        ("content_filter", refusal, ProviderError::ModelRefusal),
+        (
+            "stop",
+            json!({"content":" \t\n"}),
+            ProviderError::EmptyCompletion,
+        ),
+    ] {
+        fixture
+            .assert_completion_failure(
+                json!({"choices":[{"message":message,"finish_reason":finish_reason}]}),
+                expected,
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn inference_classifies_error_envelopes_before_accepting_text() {
+    let fixture = Fixture::new(None).await;
+    for (code, expected) in [
+        (json!(429), ProviderError::LimitReached),
+        (json!(402), ProviderError::InsufficientQuota),
+        (json!("invalid_api_key"), ProviderError::InvalidApiKey),
+        (
+            json!("rate_limit_exceeded"),
+            ProviderError::RateLimitExceeded,
+        ),
+        (json!("unknown"), ProviderError::CompletionError),
+    ] {
+        let reply =
+            json!({"choices":[{"message":{"content":"Looks valid"},"finish_reason":"stop"}]});
+        let error = json!({"code":code,"message":"Provider diagnostic"});
+        let mut top_level = reply.clone();
+        top_level["error"] = error.clone();
+        let mut choice_level = reply;
+        choice_level["choices"][0]["error"] = error;
+        fixture.assert_completion_failure(top_level, expected).await;
+        fixture
+            .assert_completion_failure(choice_level, expected)
+            .await;
+    }
+    fixture
+        .assert_completion_failure(json!({"error":{"code":429}}), ProviderError::LimitReached)
+        .await;
+    for (code, category, expected) in [
+        (429, "rate_limit_exceeded", ProviderError::RateLimitExceeded),
+        (
+            503,
+            "provider_overloaded",
+            ProviderError::ServerIsOverloaded,
+        ),
+    ] {
+        fixture
+            .assert_completion_failure(
+                json!({
+                    "error":{"code":code,"metadata":{"error_type":category}}
+                }),
+                expected,
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn gateway_errors_use_only_recognized_metadata_and_never_replay_completed_requests() {
+    let fixture = Fixture::new(None).await;
+    for (code, category, expected) in [
+        (
+            400,
+            "max_tokens_exceeded",
+            ProviderError::CompletionTruncated,
+        ),
+        (403, "refusal", ProviderError::ModelRefusal),
+        (
+            403,
+            "content_policy_violation",
+            ProviderError::ContentFiltered,
+        ),
+        (403, "unknown", ProviderError::AccessDenied),
+    ] {
+        let error = json!({"code":code,"metadata":{"error_type":category}});
+        let top = json!({"error":error});
+        let http = ProviderFailure::http(
+            StatusCode::from_u16(code).unwrap(),
+            &HeaderMap::new(),
+            top.to_string().as_bytes(),
+        );
+        assert_eq!(http.error, expected);
+        assert_eq!(http.provider_status, Some(code));
+        assert_eq!(http.retry_after_seconds, None);
+        fixture.assert_completion_failure(top, expected).await;
+        fixture
+            .assert_completion_failure(
+                json!({"choices":[{
+                    "message":{"content":"partial"},"finish_reason":"error","error":error
+                }]}),
+                expected,
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn inference_rejects_malformed_and_inconsistent_usage() {
+    let fixture = Fixture::new(None).await;
+    for usage in [
+        json!([]),
+        json!({"prompt_tokens":-1}),
+        json!({"prompt_tokens":9007199254740992_u64}),
+        json!({"prompt_tokens":1,"prompt_tokens_details":{"cached_tokens":2}}),
+        json!({"prompt_tokens":2,"prompt_tokens_details":{"cached_tokens":1,"cache_write_tokens":2}}),
+        json!({"completion_tokens":2,"completion_tokens_details":{"reasoning_tokens":3}}),
+    ] {
+        fixture
+            .assert_completion_failure(
+                json!({"choices":[{"message":{"content":"Hello"}}],"usage":usage}),
+                ProviderError::InvalidUsage,
+            )
+            .await;
     }
 }
 
@@ -645,7 +891,7 @@ async fn short_metadata_only_blocks_standalone_echoes_and_keys_always_block_subs
 
 #[tokio::test]
 async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
-    let fixture = Fixture::new(None).await;
+    let fixture = Fixture::new(Some(Uuid::new_v4().to_string())).await;
     let messages: Vec<InferenceMessage> = [
         json!({"role":"system","content":"instructions"}),
         json!({"role":"user","content":"Hi"}),
@@ -684,7 +930,6 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
             {"role":"tool","tool_call_id":"call_1","content":"HTTP 200\nok"}
         ],
         "stream":false,
-        "max_completion_tokens":2048,
         "tools":[{
             "type":"function",
             "function":{
@@ -694,84 +939,102 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
             }
         }]
     });
-    let reply = json!({
+    let complete_chat = async |reply: Value| {
+        fixture
+            .reply(
+                Some(expected.clone()),
+                &ok(reply),
+                fixture.provider.complete_chat(
+                    ToolCallingMode::OpenAiChat,
+                    "org/Model-V1",
+                    &messages,
+                    &tools,
+                    &ModelDefaults::default(),
+                    None,
+                ),
+            )
+            .await
+    };
+    let call = json!({
+        "id":"call_2",
+        "type":"function",
+        "function":{"name":"http","arguments":"{\"method\":\"GET\",\"path\":\"/next\"}"}
+    });
+    let mut reply = json!({
         "choices":[{
             "message":{
                 "role":"assistant",
-                "content":"Checking next path.",
+                "content":null,
+                "refusal":null,
                 "reasoning_content":"Considering the next path.",
-                "tool_calls":[{
-                    "id":"call_2",
-                    "type":"function",
-                    "function":{"name":"http","arguments":"{\"method\":\"GET\",\"path\":\"/next\"}"}
-                }]
+                "tool_calls":[call]
             },
             "finish_reason":"tool_calls"
         }],
         "usage":{"prompt_tokens":5,"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2},
             "prompt_tokens_details":{"cached_tokens":2,"cache_write_tokens":3}}
     });
-    let completion = fixture
-        .reply(
-            Some(expected.clone()),
-            &ok(reply),
-            fixture.provider.complete_chat(
-                ToolCallingMode::OpenAiChat,
-                "org/Model-V1",
-                &messages,
-                &tools,
-                &ModelDefaults::default(),
-                None,
-            ),
-        )
-        .await
-        .ok()
-        .unwrap();
-    assert_eq!(completion.text, "Checking next path.");
-    assert_eq!(
-        completion.thinking.as_deref(),
-        Some("Considering the next path.")
+    assert_provider_failure(
+        fixture.complete(reply.clone()).await,
+        ProviderError::InvalidToolCall,
     );
-    assert_eq!(completion.input_tokens, Some(5));
-    assert_eq!(completion.cache_read_tokens, Some(2));
-    assert_eq!(completion.cache_write_tokens, Some(3));
-    assert_eq!(completion.output_tokens, Some(3));
-    assert_eq!(completion.reasoning_tokens, Some(2));
-    let calls = completion.tool_calls.unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].id, "call_2");
-    assert_eq!(calls[0].name, "http");
-    assert_eq!(calls[0].arguments["path"], json!("/next"));
+    let explicit_finish = reply.clone();
+    reply["choices"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("finish_reason");
+    for reply in [explicit_finish, reply] {
+        let completion = complete_chat(reply).await.ok().unwrap();
+        assert_eq!(completion.text, "");
+        assert_eq!(
+            completion.thinking.as_deref(),
+            Some("Considering the next path.")
+        );
+        assert_eq!(completion.input_tokens, Some(5));
+        assert_eq!(completion.cache_read_tokens, Some(2));
+        assert_eq!(completion.cache_write_tokens, Some(3));
+        assert_eq!(completion.output_tokens, Some(3));
+        assert_eq!(completion.reasoning_tokens, Some(2));
+        let calls = completion.tool_calls.unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_2");
+        assert_eq!(calls[0].name, "http");
+        assert_eq!(calls[0].arguments["path"], json!("/next"));
+    }
 
-    for invalid in [
-        json!({"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_2","type":"function","function":{"name":"other","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}),
-        json!({"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_2","type":"function","function":{"name":"http","arguments":"[]"}}]},"finish_reason":"tool_calls"}]}),
-        json!({"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_2","type":"function","function":{"name":"http","arguments":"{}"}}]},"finish_reason":"length"}]}),
-        json!({"choices":[{"message":{"content":null,"tool_calls":[{"id":"bad id","type":"function","function":{"name":"http","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}),
-        json!({"choices":[{"message":{"content":null,"tool_calls":[
-            {"id":"call_2","type":"function","function":{"name":"http","arguments":"{}"}},
-            {"id":"call_2","type":"function","function":{"name":"http","arguments":"{}"}}
-        ]},"finish_reason":"tool_calls"}]}),
+    let mut unknown_tool = call.clone();
+    unknown_tool["function"]["name"] = json!("other");
+    let mut array_arguments = call.clone();
+    array_arguments["function"]["arguments"] = json!("[]");
+    let mut blank_arguments = call.clone();
+    blank_arguments["function"]["arguments"] = json!(" ");
+    let mut escaped_arguments = call.clone();
+    let nested = json!({"values":[fixture.key]})
+        .to_string()
+        .replace('-', r"\u002d");
+    escaped_arguments["function"]["arguments"] = json!(nested);
+    let mut invalid_id = call.clone();
+    invalid_id["id"] = json!("bad id");
+    let mut secret_id = call.clone();
+    secret_id["id"] = json!(fixture.key);
+    let mut unsupported_type = call.clone();
+    unsupported_type["type"] = json!("custom");
+    let partial = json!({"id":"call_2","type":"function","function":{"arguments":"{"}});
+    for calls in [
+        json!([partial]),
+        json!([unknown_tool]),
+        json!([array_arguments]),
+        json!([blank_arguments]),
+        json!([escaped_arguments]),
+        json!([invalid_id]),
+        json!([unsupported_type]),
+        json!([call, call]),
+        json!([secret_id]),
     ] {
-        assert!(matches!(
-            fixture
-                .reply(
-                    Some(expected.clone()),
-                    &ok(invalid),
-                    fixture.provider.complete_chat(
-                        ToolCallingMode::OpenAiChat,
-                        "org/Model-V1",
-                        &messages,
-                        &tools,
-                        &ModelDefaults::default(),
-                        None,
-                    ),
-                )
-                .await,
-            Err(Error::Provider(ProviderFailure {
-                error: ProviderError::InvalidResponse,
-                ..
-            }))
-        ));
+        let invalid = json!({"choices":[{
+            "message":{"content":null,"tool_calls":calls},
+            "finish_reason":"tool_calls"
+        }]});
+        assert_provider_failure(complete_chat(invalid).await, ProviderError::InvalidToolCall);
     }
 }

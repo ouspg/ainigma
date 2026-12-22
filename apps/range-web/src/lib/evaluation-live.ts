@@ -1,4 +1,4 @@
-import type { components } from "@ainigma/range-client";
+import { isRefusedTrial, refusalStatement, type components } from "@ainigma/range-client";
 
 import { count, duration } from "./format.ts";
 import { followRun, followingMessage, retryingMessage } from "./run-follow.ts";
@@ -55,7 +55,7 @@ export type TrialSummary = {
   readonly pricing?: EvaluationTrial["pricing"];
 };
 
-export type TraceSubject = Pick<TrialSummary, "run_id" | "status" | "reason">;
+export type TraceSubject = Pick<TrialSummary, "run_id" | "status" | "points" | "reason">;
 export type LiveTrialView = TraceSubject & {
   readonly stream: LiveStreamView;
   readonly telemetry: LiveTelemetryView;
@@ -90,9 +90,11 @@ function latestSession(stream: readonly StreamEvent[]) {
 }
 
 export function recordedTrialStatus(
-  status: TraceSubject["status"],
+  trial: Pick<TraceSubject, "status" | "points" | "reason">,
   stream: readonly StreamEvent[],
 ) {
+  if (isRefusedTrial(trial)) return "Refused";
+  const { status } = trial;
   const { end, events } = latestSession(stream);
   if (status === "expired") return "Expired";
   if (status === "cancelled") {
@@ -118,6 +120,7 @@ export function trialReason(
   stream: readonly StreamEvent[],
   telemetry: readonly ActivityEvent[],
 ): string | null {
+  if (isRefusedTrial(trial)) return refusalStatement;
   const { end, id, events } = latestSession(stream);
   const lastIteration = events.findLast((event) => event.kind === "iteration_end");
   const iterationText = lastIteration?.text;

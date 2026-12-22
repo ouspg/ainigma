@@ -324,7 +324,7 @@ export function setupEvaluations(
     declaredLimits.hidden = !declarations.length;
     refreshSection(declaredTasks, details(declarations));
     refreshSection(progress, evaluationProgress(data));
-    refreshSection(results, evaluationResults(data));
+    refreshSection(results, evaluationResults(data, ownsEvaluation(data)));
     result.hidden = false;
     renderLive();
     sync();

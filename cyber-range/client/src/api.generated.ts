@@ -1038,6 +1038,7 @@ export interface components {
         Close: {
             /** @enum {string} */
             outcome: "completed";
+            reason?: components["schemas"]["CompletionReason"];
             /** Format: uuid */
             request_id: string;
             /** Format: uuid */
@@ -1167,6 +1168,11 @@ export interface components {
             /** @description Tool calls requested by the model. MCP-style name and object arguments. */
             tool_calls?: components["schemas"]["InferenceToolCall"][];
         };
+        /**
+         * @description An explicit terminal decision, stored alongside the final usage snapshot.
+         * @enum {string}
+         */
+        CompletionReason: "refuse_task";
         ConnectionCommand: {
             /** @enum {string} */
             action: "connect";

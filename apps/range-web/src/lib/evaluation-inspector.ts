@@ -12,6 +12,7 @@ import {
   httpCaptureState,
   isRedactedHttpUrl,
   streamOutcomeLabel,
+  streamToolLabel,
   outcomeLabels,
   toolCodeLabel,
   type ActivityRowView,
@@ -110,7 +111,7 @@ function searchable(...fields: readonly (string | null)[]) {
 
 function streamEntry(row: StreamEventView): Entry {
   const category = streamCategories[row.kind];
-  const tool = category === "Tool" ? (row.tool_name ?? toolCodeLabel(row.tool_code)) : null;
+  const tool = category === "Tool" ? streamToolLabel(row) : null;
   const text = compactText(row.text);
   return {
     key: String(row.sequence),
@@ -125,7 +126,14 @@ function streamEntry(row: StreamEventView): Entry {
         ? null
         : badgeFor(row.outcome, streamOutcomeLabel(row) ?? undefined),
     source: row,
-    search: searchable(row.heading, row.meta, row.text, String(row.sequence), category),
+    search: searchable(
+      row.heading,
+      row.meta,
+      row.tool_name,
+      row.text,
+      String(row.sequence),
+      category,
+    ),
   };
 }
 

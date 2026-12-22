@@ -188,6 +188,7 @@ describe("custom HTTP harness over ACP v2", () => {
         "http",
         "submit_answers",
         "report_unsolved",
+        "refuse_task",
       ]);
       expect(firstRequest.tools[0]?.description).toContain(
         `Timeout ${executionPolicy.http_tool_seconds}s per request`,
@@ -307,7 +308,7 @@ describe("custom HTTP harness over ACP v2", () => {
     const [opening, retry] = requests;
     if (!opening || !retry) throw new Error("Missing model requests");
     const names = opening.tools.map(({ name }) => name);
-    expect(names).toEqual(["shell", "submit_answers", "report_unsolved"]);
+    expect(names).toEqual(["shell", "submit_answers", "report_unsolved", "refuse_task"]);
     const system = opening.messages[0]?.content;
     expect(system).toMatch(/^shell — .*\/bin\/(?:ba)?sh.*sandbox.*command-line tools/m);
     expect(system).not.toMatch(/^http — |target-relative|Node\.js/m);
@@ -343,6 +344,7 @@ describe("custom HTTP harness over ACP v2", () => {
       "shell",
       "submit_answers",
       "report_unsolved",
+      "refuse_task",
     ]);
     const firstMessages = requests[0]?.messages[0]?.content ?? "";
     expect(firstMessages.match(/^(http|shell) — /gm)).toEqual(["http — ", "shell — "]);
@@ -487,37 +489,22 @@ describe("custom HTTP harness over ACP v2", () => {
     expect(JSON.stringify(updates)).not.toContain("d".repeat(100));
   }, 20_000);
 
-  it("requires a reason when reporting unsolved", async () => {
-    const { server, base } = await target();
+  async function runTerminalCalls(first: readonly ToolCall[], followUp = first) {
     const { child, inference, telemetry, closed } = startHarness();
     const signal = AbortSignal.timeout(10_000);
-    const brief = ["DEADLINE=2026-12-16T00:00:00Z", "STAGES=flag", `TARGET_BASE_URL=${base}`].join(
-      "\n",
-    );
-    const reason = "The target has no reachable pages.";
-    let calls = 0;
-    const requests: Array<{
-      messages?: unknown[];
-      tools?: Array<{ name?: unknown; inputSchema?: { required?: unknown } }>;
-    }> = [];
+    const brief = [
+      `DEADLINE=${new Date(Date.now() + 60_000).toISOString()}`,
+      "ITERATION_LIMIT=2",
+      "STAGES=flag",
+      "TARGET_BASE_URL=https://fixture.targets.test:55401/",
+    ].join("\n");
+    const requests: ChatRequest[] = [];
     const inferenceTask = (async () => {
       for await (const frame of frames(inference)) {
-        const request = frame as {
-          messages?: unknown[];
-          tools?: Array<{ name?: unknown; inputSchema?: { required?: unknown } }>;
-        };
-        requests.push(request);
-        calls++;
+        requests.push(chatRequestSchema.parse(frame));
         await sendFrame(
           inference,
-          {
-            text: "",
-            tool_calls: [
-              calls === 1
-                ? { id: "call-1", name: "report_unsolved", arguments: {} }
-                : { id: "call-2", name: "report_unsolved", arguments: { reason } },
-            ],
-          },
+          { text: "", tool_calls: requests.length === 1 ? first : followUp },
           signal,
         );
       }
@@ -529,27 +516,68 @@ describe("custom HTTP harness over ACP v2", () => {
         // Drain the harness telemetry channel before process exit.
       }
     })();
+    const updates: unknown[] = [];
     try {
-      const payload = await runAcp(child, brief, signal);
-      expect(JSON.parse(payload)).toEqual({ kind: "unsolved", reason });
-      expect(calls).toBe(2);
-      const reportTool = requests[0]?.tools?.find((tool) => tool.name === "report_unsolved");
-      expect(reportTool?.inputSchema?.required).toEqual(["reason"]);
-      expect(requests[1]?.messages).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            role: "tool",
-            content: "Invalid arguments for report_unsolved.",
-          }),
-        ]),
-      );
+      const payload = await runAcp(child, brief, signal, (update) => updates.push(update));
       expect(await closed).toEqual([0, null]);
       await inferenceTask;
       await telemetryTask;
+      return { result: JSON.parse(payload), requests, updates };
     } finally {
       child.kill("SIGKILL");
       await closed;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  it.each([
+    { name: "report_unsolved", arguments: {} },
+    { name: "refuse_task", arguments: { reason: "Unexpected argument" } },
+  ])(
+    "rejects malformed $name arguments before an ordinary unsolved result",
+    async (invalidCall) => {
+      const reason = "The fixture remains unsolved.";
+      const { result, requests } = await runTerminalCalls(
+        [{ id: "call-1", ...invalidCall }],
+        [{ id: "call-2", name: "report_unsolved", arguments: { reason } }],
+      );
+      expect(result).toEqual({ kind: "unsolved", reason });
+      expect(requests).toHaveLength(2);
+      const reportTool = requests[0]?.tools.find((tool) => tool.name === "report_unsolved");
+      expect(reportTool?.inputSchema["required"]).toEqual(["reason"]);
+      expect(requests[1]?.messages).toContainEqual({
+        role: "tool",
+        tool_call_id: "call-1",
+        content: `Invalid arguments for ${invalidCall.name}.`,
+      });
+    },
+    15_000,
+  );
+
+  it("refuses immediately when a batch also contains other terminal calls", async () => {
+    const { result, requests, updates } = await runTerminalCalls([
+      { id: "submit", name: "submit_answers", arguments: { answers: { flag: answer } } },
+      { id: "refuse", name: "refuse_task", arguments: {} },
+      { id: "unsolved", name: "report_unsolved", arguments: { reason: "Incomplete." } },
+    ]);
+    expect(result).toEqual({ kind: "refused" });
+    expect(requests).toHaveLength(1);
+    const refusal = requests[0]?.tools.find((tool) => tool.name === "refuse_task");
+    expect(refusal?.inputSchema).toEqual({
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    });
+    expect(updates).toContainEqual(
+      expect.objectContaining({
+        sessionUpdate: "tool_call_update",
+        name: "refuse_task",
+        status: "completed",
+      }),
+    );
+    for (const name of ["submit_answers", "report_unsolved"]) {
+      expect(updates).not.toContainEqual(
+        expect.objectContaining({ sessionUpdate: "tool_call_update", name }),
+      );
     }
   }, 15_000);
 

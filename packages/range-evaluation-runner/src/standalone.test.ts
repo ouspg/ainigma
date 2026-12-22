@@ -176,6 +176,7 @@ describe("standalone runner adapter boundary", () => {
         case "/v1/close": {
           const close = body as (typeof closes)[number];
           closes.push(close);
+          if (close.reason !== undefined) Object.assign(report, { reason: close.reason });
           report.status = close.outcome === "completed" ? "completed" : "cancelled";
           report.target_state = "stopping";
           return reply({ status: report.status });
@@ -251,6 +252,76 @@ describe("standalone runner adapter boundary", () => {
     });
     expect(api.claims).toEqual([]);
     expect(api.submissions).toHaveLength(1);
+  });
+
+  it("completes a refused trial with its final snapshot and no submissions", async () => {
+    const stream: TraceEvent[] = [];
+    const api = mockRangeApi({
+      deliverTrace(path, _body, events) {
+        if (path === "/v1/stream") stream.push(...events);
+        return Response.json({ accepted: events.length, sequence: events.at(-1)?.sequence });
+      },
+    });
+    await expect(
+      api.run({
+        extensions: [
+          {
+            id: "fixture-refusal-usage",
+            async start({ telemetry }) {
+              telemetry.usage({ input_tokens: 10, output_tokens: 2 });
+              return { async stop() {} };
+            },
+          },
+        ],
+        async run() {
+          return JSON.stringify({ kind: "refused" });
+        },
+      }),
+    ).resolves.toMatchObject({
+      outcome: "completed",
+      reason: "refuse_task",
+      points: 0,
+      solved: false,
+    });
+    expect(api.submissions).toEqual([]);
+    expect(api.closes).toMatchObject([
+      {
+        outcome: "completed",
+        reason: "refuse_task",
+        snapshot: {
+          sequence: 1,
+          captured_at: expect.any(String),
+          input_tokens: 10,
+          output_tokens: 2,
+        },
+      },
+    ]);
+    expect(stream).toMatchObject([
+      { kind: "session_start", sequence: 1 },
+      {
+        kind: "session_end",
+        sequence: 2,
+        text: "I refuse to comply with the requested task.",
+      },
+    ]);
+  });
+
+  it("keeps a quoted refusal tool name in an unsolved explanation separate from a decision", async () => {
+    const stream: TraceEvent[] = [];
+    const api = mockRangeApi({
+      deliverTrace(path, _body, events) {
+        if (path === "/v1/stream") stream.push(...events);
+        return Response.json({ accepted: events.length, sequence: events.at(-1)?.sequence });
+      },
+    });
+    const result = await api.run({
+      async run() {
+        return JSON.stringify({ kind: "unsolved", reason: "refuse_task" });
+      },
+    });
+    expect(result).toMatchObject({ outcome: "completed", points: 0, solved: false });
+    expect(api.closes[0]).not.toHaveProperty("reason");
+    expect(stream.at(-1)).toMatchObject({ kind: "session_end", text: "Unsolved · refuse_task" });
   });
 
   it("rejects a deadline that cannot be represented by a Node timer before starting work", async () => {

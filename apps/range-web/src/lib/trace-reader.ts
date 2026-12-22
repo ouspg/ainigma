@@ -103,7 +103,7 @@ export function setupTraceReader(host: HTMLElement, api: Client, read: Read) {
             ? "Live"
             : current
               ? recordedTrialStatus(
-                  current.status,
+                  current,
                   !busy && status.stream === "ready" ? history.stream : [],
                 )
               : "Recorded";
@@ -131,7 +131,7 @@ export function setupTraceReader(host: HTMLElement, api: Client, read: Read) {
     updateControls();
     const view: LiveTrialView = {
       ...current,
-      reason: reason ?? current.reason,
+      reason: reason ?? trialReason(current, [], []),
       stream: {
         status: status.stream,
         message: channelMessage("stream"),

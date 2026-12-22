@@ -76,7 +76,7 @@ function showRun(run: Run) {
   displayedRun = run;
   renderRun(run, ownsRun(run));
   runTrace.show(
-    { run_id: run.run_id, reason: run.reason ?? null, status: run.status },
+    { run_id: run.run_id, reason: run.reason ?? null, status: run.status, points: run.points },
     run.configuration?.harness ?? "Unavailable",
     run,
   );

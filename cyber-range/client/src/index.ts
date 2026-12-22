@@ -15,6 +15,15 @@ export {
 export type { paths, components, operations } from "./api.generated.ts";
 export { providerErrorMessage } from "./provider-failure.ts";
 
+export const refusalReason = "refuse_task" satisfies components["schemas"]["CompletionReason"];
+export const refusalStatement = "I refuse to comply with the requested task.";
+
+export function isRefusedTrial(
+  trial: Pick<components["schemas"]["EvaluationTrial"], "status" | "points" | "reason">,
+) {
+  return trial.status === "completed" && trial.points === 0 && trial.reason === refusalReason;
+}
+
 type Deployment = components["schemas"]["ExecutionPolicy"];
 type RunnerLimits = components["schemas"]["RunnerLimits"];
 type SandboxLimits = components["schemas"]["SandboxLimits"];

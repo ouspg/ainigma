@@ -1,4 +1,4 @@
-import type { components } from "@ainigma/range-client";
+import { refusalReason, type components } from "@ainigma/range-client";
 
 import { count, duration, providerLabel, timestamp } from "./format.ts";
 
@@ -58,17 +58,25 @@ export function toolCodeLabel(value: ToolCode | null | undefined) {
   return value ? toolCodeLabels[value] : "Unknown";
 }
 
+export function streamToolLabel(event: Pick<StreamEvent, "tool_name" | "tool_code">) {
+  return event.tool_name === refusalReason
+    ? "Refuse task"
+    : (event.tool_name ?? toolCodeLabel(event.tool_code));
+}
+
 function toolOutcomeLabel(code: ToolCode | null | undefined, outcome: TraceOutcome) {
   if (code === "shell" && outcome === "success") return "Shell completed";
   if (code === "shell" && outcome === "error") return "Shell error";
   return outcomeLabels[outcome];
 }
 
-export function streamOutcomeLabel({
-  kind,
-  tool_code,
-  outcome,
-}: Pick<StreamEvent, "kind" | "tool_code" | "outcome">) {
+export function streamOutcomeLabel(
+  event: Pick<StreamEvent, "kind" | "tool_name" | "tool_code" | "outcome">,
+) {
+  const { kind, tool_code, outcome } = event;
+  if (kind === "tool_result" && event.tool_name === refusalReason && outcome === "success") {
+    return "Refused";
+  }
   if (kind === "tool_result") return toolOutcomeLabel(tool_code, outcome ?? "unknown");
   return outcome == null ? null : outcomeLabels[outcome];
 }
@@ -121,10 +129,10 @@ export function streamEventView(event: StreamEvent): StreamEventView {
   ) {
     if (event.iteration != null) meta.push(`Iteration ${count(event.iteration)}`);
   } else if (event.kind === "tool_call") {
-    heading = `Tool call · ${event.tool_name ?? toolCodeLabel(event.tool_code)}`;
+    heading = `Tool call · ${streamToolLabel(event)}`;
     if (event.tool_name) meta.push(`Code ${toolCodeLabel(event.tool_code)}`);
   } else if (event.kind === "tool_result") {
-    heading = `Tool result · ${event.tool_name ?? toolCodeLabel(event.tool_code)} · ${outcome ?? outcomeLabels.unknown}`;
+    heading = `Tool result · ${streamToolLabel(event)} · ${outcome ?? outcomeLabels.unknown}`;
     if (event.tool_name) meta.push(`Code ${toolCodeLabel(event.tool_code)}`);
   }
   if (event.tool_call_id) meta.push(`Call ${event.tool_call_id}`);

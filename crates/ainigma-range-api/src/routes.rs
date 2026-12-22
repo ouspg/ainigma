@@ -295,8 +295,8 @@ impl<T: DeserializeOwned> FromRequest<App> for Input<T> {
 
 // One scoped function call owns reauthorization and replay. Only static
 // statements reach this boundary.
-async fn call<T: DeserializeOwned + Send + Unpin + 'static>(
-    db: &PgPool,
+async fn call<'e, T: DeserializeOwned + Send + Unpin + 'static>(
+    db: impl sqlx::Executor<'e, Database = Postgres>,
     sql: &'static str,
     token: &str,
     body: impl Serialize + Send + Sync,
@@ -1364,7 +1364,35 @@ async fn close(
         } => snapshot.validate()?,
         Close::Cancelled { snapshot: None, .. } => (),
     }
-    call(&app.db, "select private.range_close($1,$2)", &token, body).await
+    const CLOSE: &str = "select private.range_close($1,$2)";
+    let Close::Completed {
+        run_id,
+        reason: Some(CompletionReason::RefuseTask),
+        ..
+    } = &body
+    else {
+        return call(&app.db, CLOSE, &token, body).await;
+    };
+    // range_close locks the run against submissions. Verify the decision in
+    // that same transaction so an attempted trial cannot be relabeled refused.
+    timeout(Duration::from_secs(5), async {
+        let mut tx = app.db.begin().await?;
+        let closed = call(&mut *tx, CLOSE, &token, &body).await?;
+        let Json(report): Json<Run> = call(
+            &mut *tx,
+            "select private.range_run($1,$2)",
+            &token,
+            RunId { run_id: *run_id },
+        )
+        .await?;
+        if report.attempts != 0 || report.points != 0.0 || report.solved_at.is_some() {
+            return Err(Error::Conflict);
+        }
+        tx.commit().await?;
+        Ok(closed)
+    })
+    .await
+    .map_err(|_| Error::Unavailable)?
 }
 
 #[utoipa::path(get, path = "/v1/runs/{run_id}", params(("run_id" = Uuid, Path)), responses((status = 200, description = "Success", body = Run), Error))]

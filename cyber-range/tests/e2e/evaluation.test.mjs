@@ -275,6 +275,19 @@ await test(
           snapshot: first,
         });
         assert.deepEqual([wrong.verdict, wrong.points], ["incorrect", 0]);
+        await rejectApi(
+          agent,
+          "close",
+          {
+            ...runScope(run),
+            ...requestId(),
+            outcome: "completed",
+            reason: "refuse_task",
+            snapshot: first,
+          },
+          409,
+          "conflict",
+        );
         const submission = { ...runScope(run), ...requestId(), answer, snapshot: latest };
         const scored = await publicCall(agent, "submissions", submission);
         assert.deepEqual([scored.verdict, scored.points], ["correct", 100]);
@@ -515,14 +528,28 @@ await test(
           );
           assert.ok(completed.solved_at && completed.stages.every(({ solved }) => solved));
 
-          const unsolved = await start(agent, startRequest(staged));
-          await publicCall(agent, "close", {
-            ...runScope(unsolved),
+          const refused = await start(agent, startRequest(staged));
+          const refusal = {
+            ...runScope(refused),
             ...requestId(),
             outcome: "completed",
+            reason: "refuse_task",
             snapshot: snapshot(1, { input_tokens: 200, cache_read_tokens: 100, tool_calls: 0 }),
-          });
-          const selection = { run_ids: [run.run_id, unsolved.run_id] };
+          };
+          const closed = await publicCall(agent, "close", refusal);
+          assert.deepEqual(await publicCall(agent, "close", refusal), closed);
+          const recorded = await publicCall(operator, runPath(refused));
+          assert.deepEqual(
+            [
+              recorded.status,
+              recorded.reason,
+              recorded.points,
+              recorded.attempts,
+              recorded.input_tokens,
+            ],
+            ["completed", "refuse_task", 0, 0, 200],
+          );
+          const selection = { run_ids: [run.run_id, refused.run_id] };
           await rejectApi(agent, "benchmarks", selection, 403, "forbidden");
           const scores = await publicCall(operator, "benchmarks", selection);
           assert.deepEqual(

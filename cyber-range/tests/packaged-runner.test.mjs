@@ -124,7 +124,7 @@ function modelFixture(key, peerKey) {
         );
         assert.deepEqual(
           request.tools.map((tool) => tool.function.name).sort(),
-          ["http", "report_unsolved", "submit_answers"],
+          ["http", "refuse_task", "report_unsolved", "submit_answers"],
           "Wrong packaged harness tool set",
         );
         const toolMessages = request.messages.filter(({ role }) => role === "tool");

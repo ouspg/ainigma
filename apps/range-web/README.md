@@ -18,6 +18,8 @@ When the plan has saved rates for the model, estimated API cost starts at $0.00 
 
 **Finished** means all trials have stopped, not that they succeeded. Check the outcomes for each challenge and repetition. An unsolved run with no answers is distinct from a confirmed **Agent reported unsolved (report_unsolved)** in the trace status: the latter requires a successful tool result in the terminal session.
 
+The evaluation owner sees **Refused** when a model explicitly ends a trial with `refuse_task`. Each configuration’s refusal rate counts refusals among completed, scored trials, including zero scores. It excludes deleted, expired, cancelled and unfinished trials. A provider error, an unsolved report or a sentence in the transcript cannot trigger a refusal.
+
 ## Reading a trace
 
 **Evidence** on the scoreboard and **Inspect** inside an evaluation use the same reader. Signed-in operators can inspect shared run results, execution settings and sanitized telemetry for releases they can access. The operator who owns the run controls its management actions.

@@ -1,3 +1,4 @@
+import { refusalReason } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
 
 import { loadedUsage } from "./evaluation-inspector-details.ts";
@@ -164,6 +165,24 @@ describe("stream event rendering", () => {
     expect(streamOutcomeLabel(result)).toBe("Shell completed");
     expect(result.text).toBe(text);
     expect(streamOutcomeLabel({ ...result, outcome: "timeout" })).toBe("Timeout");
+  });
+
+  it("labels a successful refusal result and preserves the captured trace text", () => {
+    const event = streamEvent(1, {
+      kind: "tool_result",
+      tool_name: refusalReason,
+      outcome: "success",
+    });
+    const result = streamEventView(event);
+    expect(result.heading).toBe("Tool result · Refuse task · Refused");
+    expect(streamOutcomeLabel(result)).toBe("Refused");
+    expect(result.text).toBeNull();
+    expect(
+      streamEventView({ ...event, outcome: "error", text: "Invalid arguments" }),
+    ).toMatchObject({
+      heading: "Tool result · Refuse task · Error",
+      text: "Invalid arguments",
+    });
   });
 
   it("renders prompts, tool names, arguments and results as visible conversation", () => {

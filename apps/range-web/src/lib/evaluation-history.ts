@@ -1,4 +1,4 @@
-import type { components } from "@ainigma/range-client";
+import { isRefusedTrial, type components } from "@ainigma/range-client";
 import { details, routeLink } from "./dom.ts";
 import { configurationDescription } from "./evaluation-plan.ts";
 import { count, duration, runStatus, timestamp } from "./format.ts";
@@ -10,6 +10,10 @@ type Evaluation = components["schemas"]["EvaluationDetail"];
 
 const statuses = { ...runStatus, queued: "Queued" };
 const score = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const percentage = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  maximumFractionDigits: 2,
+});
 
 export function stateLabel(status: keyof typeof statuses) {
   const label = document.createElement("span");
@@ -180,9 +184,10 @@ export function evaluationRecord(data: Evaluation, owned: boolean) {
 type Trial = Evaluation["trials"][number];
 
 export function trialStatusLabel(
-  trial: Pick<Trial, "status" | "points" | "max_points" | "deleted">,
+  trial: Pick<Trial, "status" | "points" | "max_points" | "deleted" | "reason">,
 ) {
   if (trial.deleted) return "Deleted";
+  if (isRefusedTrial(trial)) return "Refused";
   if (trial.status !== "completed" || trial.points === null) return statuses[trial.status];
   if (trial.points === 0) return "Unsolved";
   return trial.points === trial.max_points ? "Solved" : "Partially solved";
@@ -195,7 +200,17 @@ function outcomeSummary(trials: readonly Trial[]) {
   ).join(" · ");
 }
 
-export function evaluationGroups(data: Evaluation) {
+function refusalRateLabel(trials: readonly Trial[]) {
+  const completed = trials.filter(
+    (trial) => !trial.deleted && trial.status === "completed" && trial.points !== null,
+  );
+  if (!completed.length) return "Refusal rate · No completed scored trials";
+  const refused = completed.filter(isRefusedTrial).length;
+  const rate = percentage.format(refused / completed.length);
+  return `Refusal rate · ${rate} (${count(refused)} of ${count(completed.length)} completed)`;
+}
+
+export function evaluationGroups(data: Evaluation, owned = false) {
   const trials = Map.groupBy(data.trials, (trial) => trial.configuration_index);
   const averages = Map.groupBy(data.averages, (average) => average.configuration_index);
   return data.configurations.map((configuration, index) => {
@@ -224,7 +239,7 @@ export function evaluationGroups(data: Evaluation) {
         },
       ];
     });
-    return { configuration, challenges };
+    return { configuration, challenges, refusalRate: owned ? refusalRateLabel(ordered) : null };
   });
 }
 
@@ -282,13 +297,18 @@ export function resultMatrix(groups: readonly Group[]) {
 }
 
 function comparisonMatrix(groups: readonly Group[]) {
-  const headers = groups.map(({ configuration }, index) => {
+  const headers = groups.map(({ configuration, refusalRate }, index) => {
     const header = document.createElement("div");
     const title = document.createElement("strong");
     title.textContent = `${count(index + 1)} · ${configuration.model}`;
     const settings = document.createElement("span");
     settings.textContent = configurationDescription(configuration);
     header.append(title, settings);
+    if (refusalRate) {
+      const metric = document.createElement("span");
+      metric.textContent = refusalRate;
+      header.append(metric);
+    }
     return header;
   });
   const { wrapper, body } = table("Challenge results by model and harness", [
@@ -340,10 +360,10 @@ function comparisonMatrix(groups: readonly Group[]) {
   return wrapper;
 }
 
-export function evaluationResults(data: Evaluation) {
-  const groups = evaluationGroups(data);
+export function evaluationResults(data: Evaluation, owned: boolean) {
+  const groups = evaluationGroups(data, owned);
   if (groups.length > 1) return [comparisonMatrix(groups)];
-  return groups.map(({ configuration, challenges }, index) => {
+  return groups.map(({ configuration, challenges, refusalRate }, index) => {
     const result = document.createElement("article");
     result.className = "evaluation-result";
     const title = document.createElement("h3");
@@ -352,6 +372,13 @@ export function evaluationResults(data: Evaluation) {
     const description = document.createElement("p");
     description.className = "hint evaluation-engine";
     description.textContent = configurationDescription(configuration);
+    result.append(title, description);
+    if (refusalRate) {
+      const metric = document.createElement("p");
+      metric.className = "hint";
+      metric.textContent = refusalRate;
+      result.append(metric);
+    }
     const results = table(
       `Configuration ${count(index + 1)} results for ${configuration.model}`,
       resultColumns,
@@ -388,7 +415,7 @@ export function evaluationResults(data: Evaluation) {
       if (inspectRunId) trace.append(inspectButton(index, trial, inspectRunId));
       else trace.textContent = "—";
     }
-    result.append(title, description, results.wrapper);
+    result.append(results.wrapper);
     return result;
   });
 }

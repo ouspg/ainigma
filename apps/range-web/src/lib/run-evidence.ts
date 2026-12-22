@@ -1,4 +1,4 @@
-import type { components } from "@ainigma/range-client";
+import { isRefusedTrial, type components } from "@ainigma/range-client";
 
 import { count, duration, hitRate, runStatus } from "./format.ts";
 
@@ -6,6 +6,9 @@ type Run = components["schemas"]["Standing"];
 type EvidenceField<T = Run> = readonly [label: string, value: (run: T) => string];
 type TaskTiming = Pick<
   Run,
+  | "status"
+  | "points"
+  | "reason"
   | "requested_at"
   | "ready_at"
   | "solved_at"
@@ -36,8 +39,9 @@ export function configurationField(run: Run, key: "model" | "harness"): string {
 }
 
 export function runStatusLabel(
-  run: Pick<Run, "status" | "target_state" | "solved_at" | "points" | "attempts">,
+  run: Pick<Run, "status" | "target_state" | "solved_at" | "points" | "attempts" | "reason">,
 ) {
+  if (isRefusedTrial(run)) return "Refused";
   if (run.target_state === "failed") {
     return run.status === "completed"
       ? "Target failed"
@@ -78,6 +82,7 @@ export const runTiming = [
   [
     "Task outcome",
     (run) => {
+      if (isRefusedTrial(run)) return "Refused";
       if (run.solved_at) return "Solved";
       if (run.ready_at) return "Ready, unsolved";
       if (run.requested_at) return "Requested, no readiness recorded";

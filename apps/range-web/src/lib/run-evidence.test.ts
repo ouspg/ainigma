@@ -1,9 +1,12 @@
+import { refusalReason, refusalStatement } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
 
 import { runStatusLabel, runTiming } from "./run-evidence.ts";
 
 const time = "2026-01-01T00:00:00Z";
 const noClock = {
+  status: "completed" as const,
+  points: 0,
   requested_at: null,
   provisioning_ms: null,
   elapsed_to_solve_ms: null,
@@ -29,6 +32,20 @@ describe("run status", () => {
     expect(runStatusLabel({ ...run, attempts: 1 })).toBe("Unsolved");
     expect(runStatusLabel({ ...run, attempts: 1, points: 50 })).toBe("Partially solved");
     expect(runStatusLabel({ ...run, attempts: 1, points: 100, solved_at: time })).toBe("Solved");
+  });
+
+  it("labels only explicit completed zero-point refusals", () => {
+    expect(runStatusLabel({ ...run, reason: refusalReason })).toBe("Refused");
+    expect(timings({ ...noClock, ready_at: time, reason: refusalReason })["Task outcome"]).toBe(
+      "Refused",
+    );
+    expect(runStatusLabel({ ...run, reason: refusalStatement })).toBe(
+      "Unsolved · no answers submitted",
+    );
+    expect(runStatusLabel({ ...run, reason: refusalReason, status: "cancelled" })).toBe(
+      "Cancelled",
+    );
+    expect(runStatusLabel({ ...run, reason: refusalReason, points: 10 })).toBe("Partially solved");
   });
 
   it("keeps cancellation, expiry and target failure distinct from an unsolved result", () => {

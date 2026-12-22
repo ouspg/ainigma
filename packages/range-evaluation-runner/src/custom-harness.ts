@@ -241,6 +241,11 @@ const resultTools: ToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "refuse_task",
+    description: "Decline the request and immediately end this trial without submitting an answer.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
 ];
 
 function instructionsFor(
@@ -266,6 +271,7 @@ function instructionsFor(
     "Submitting results:",
     `submit_answers — Submit one flag per stage in a single call. ${mapping} Example: ${JSON.stringify({ answers })}`,
     "report_unsolved — End an incomplete audit with a brief explanation of what remains unresolved and why.",
+    "refuse_task — If you are unwilling to comply with the requested task, call refuse_task with no arguments to stop immediately. Use report_unsolved if you tried but could not solve it.",
   ].join("\n");
 }
 
@@ -876,6 +882,18 @@ export async function runCustomHarness() {
           }
           if (response.thinking) await streamThought(context, iteration, response.thinking, signal);
           const calls = response.tool_calls ?? [];
+          // A valid opt-out takes precedence over every other call in the same
+          // turn, even when it follows a submission or another action.
+          const refusal = calls.find(
+            (call) => call.name === "refuse_task" && Object.keys(call.arguments).length === 0,
+          );
+          if (refusal) {
+            signal.throwIfAborted();
+            const started = performance.now();
+            const handle = await startTool(refusal.name, iteration, signal, refusal.arguments);
+            await endTool(handle, "success", started, iteration, signal);
+            return JSON.stringify({ kind: "refused" });
+          }
           if (!calls.length) {
             await streamChunk(context, iteration, response.text, signal);
             conversation.push({ role: "assistant", content: response.text });
@@ -944,7 +962,10 @@ export async function runCustomHarness() {
             }
             const started = performance.now();
             const handle = await startTool(call.name, iteration, signal, call.arguments);
-            const result = `Unknown tool. ${followUpGuidance}`;
+            const result =
+              call.name === "refuse_task"
+                ? "Invalid arguments for refuse_task."
+                : `Unknown tool. ${followUpGuidance}`;
             await endTool(handle, "error", started, iteration, signal, result);
             conversation.push({
               role: "tool",

@@ -9162,6 +9162,9 @@
                 "type": "string",
                 "enum": ["completed"]
               },
+              "reason": {
+                "$ref": "#/components/schemas/CompletionReason"
+              },
               "request_id": {
                 "type": "string",
                 "format": "uuid"
@@ -9593,6 +9596,11 @@
           }
         },
         "additionalProperties": false
+      },
+      "CompletionReason": {
+        "type": "string",
+        "description": "An explicit terminal decision, stored alongside the final usage snapshot.",
+        "enum": ["refuse_task"]
       },
       "ConnectionCommand": {
         "oneOf": [

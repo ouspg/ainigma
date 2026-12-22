@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { effectiveRunnerLimits, type components } from "@ainigma/range-client";
+import {
+  effectiveRunnerLimits,
+  isRefusedTrial,
+  refusalReason,
+  refusalStatement,
+  type components,
+} from "@ainigma/range-client";
 import { z } from "zod";
 import type {
   HarnessAdapter,
@@ -115,7 +121,8 @@ export const defaultAdapters: Readonly<Record<string, HarnessAdapter>> = {
   "ainigma-acp-v2": customHarnessAdapter,
 };
 
-const candidateResult = z.discriminatedUnion("kind", [
+const harnessResult = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("refused") }),
   z.strictObject({
     kind: z.literal("candidate"),
     candidates: z
@@ -842,6 +849,7 @@ export interface StandaloneResult {
   readonly evaluation_id: string;
   readonly run_id: string;
   readonly outcome: "completed" | "cancelled";
+  readonly reason?: typeof refusalReason;
   readonly points: number;
   readonly solved: boolean;
 }
@@ -1174,8 +1182,19 @@ async function executeTrial(
             stop.abort();
             await Promise.all([renewalTask, snapshotTask]);
           }
-          const result = candidateResult.parse(JSON.parse(payload));
-          await endSession(result.kind === "unsolved" ? { text: result.reason } : undefined);
+          const result = harnessResult.parse(JSON.parse(payload));
+          const decision = result.kind === "refused" ? ({ reason: refusalReason } as const) : {};
+          if (result.kind === "refused") {
+            await endSession({ text: refusalStatement });
+          } else if (result.kind === "unsolved") {
+            // Terminal text is the fallback diagnostic when there is no close
+            // reason. Keep a quoted tool name distinct from a typed decision.
+            const text =
+              result.reason === refusalReason ? `Unsolved · ${result.reason}` : result.reason;
+            await endSession({ text });
+          } else {
+            await endSession();
+          }
           await reporter.flush();
           const stages = report.stages.map((stage) => stage.stage_key);
           const snapshot = wireSnapshot(
@@ -1213,6 +1232,7 @@ async function executeTrial(
             run_id,
             request_id: randomUUID(),
             outcome: "completed",
+            ...decision,
             snapshot,
           };
           await request(active, () =>
@@ -1220,12 +1240,17 @@ async function executeTrial(
           );
           completed = true;
           const finalReport = await run.read(AbortSignal.timeout(5_000));
-          if (finalReport.status !== "completed")
+          if (
+            finalReport.status !== "completed" ||
+            isRefusedTrial(finalReport) !== (result.kind === "refused") ||
+            (result.kind === "refused" && (finalReport.attempts !== 0 || finalReport.solved_at))
+          )
             throw new Error("Inconsistent evaluation history");
           return {
             evaluation_id,
             run_id,
             outcome: "completed",
+            ...decision,
             points: finalReport.points,
             solved: Boolean(finalReport.solved_at),
           };

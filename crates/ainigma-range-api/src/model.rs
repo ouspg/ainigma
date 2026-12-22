@@ -708,6 +708,13 @@ pub enum Outcome {
     Cancelled,
 }
 
+/// An explicit terminal decision, stored alongside the final usage snapshot.
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionReason {
+    RefuseTask,
+}
+
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Close {
@@ -715,6 +722,13 @@ pub enum Close {
         run_id: Uuid,
         request_id: Uuid,
         snapshot: Snapshot,
+        #[serde(
+            default,
+            deserialize_with = "present_enum",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(nullable = false)]
+        reason: Option<CompletionReason>,
     },
     Cancelled {
         run_id: Uuid,
@@ -960,6 +974,13 @@ pub struct StreamEvent {
 
 impl StreamEvent {
     pub fn validate(&self) -> Result<(), Error> {
+        // Reports fall back to terminal stream text when no close reason exists.
+        // Only a typed completion can supply this reserved reason.
+        if matches!(self.kind, StreamKind::SessionEnd | StreamKind::IterationEnd)
+            && self.text.as_deref() == Some("refuse_task")
+        {
+            return Err(Error::InvalidInput);
+        }
         if self.schema_version != 1
             || !(1..=MAX_SAFE_INTEGER as i64).contains(&self.sequence)
             || !trace_session(&self.session_id)
@@ -1533,6 +1554,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn completed_trials_have_an_optional_typed_reason() {
+        let mut close = json!({
+            "outcome": "completed", "run_id": Uuid::new_v4(), "request_id": Uuid::new_v4(),
+            "snapshot": {"sequence": 1, "captured_at": "2026-01-01T00:00:00Z"}
+        });
+        for expected in [None, Some("refuse_task")] {
+            if let Some(reason) = expected {
+                close["reason"] = json!(reason);
+            }
+            let parsed = serde_json::from_value::<Close>(close.clone()).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), close);
+        }
+        for invalid in [json!("refused"), json!(null), json!({"refuse_task":null})] {
+            close["reason"] = invalid;
+            assert!(serde_json::from_value::<Close>(close.clone()).is_err());
+        }
+    }
+
+    #[test]
     fn stream_events_reject_contradictions() {
         let valid = json!({
             "schema_version": 1,
@@ -1560,6 +1600,8 @@ mod tests {
             );
         }
         for invalid in [
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_end", "text": "refuse_task"}),
+            json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "iteration_end", "iteration": 1, "text": "refuse_task"}),
             json!({"schema_version": 2, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_start"}),
             json!({"schema_version": 1, "sequence": 0, "captured_at": "2026-01-01T00:00:00Z", "session_id": "s1", "kind": "session_start"}),
             json!({"schema_version": 1, "sequence": 1, "captured_at": "2026-01-01T00:00:00Z", "session_id": "S1", "kind": "session_start"}),

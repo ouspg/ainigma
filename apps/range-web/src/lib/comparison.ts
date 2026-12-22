@@ -87,6 +87,11 @@ export function setupComparison() {
     rows.replaceChildren(
       row("Model", configurationField(left, "model"), configurationField(right, "model")),
       row("Harness", configurationField(left, "harness"), configurationField(right, "harness")),
+      row(
+        "Thinking level",
+        configurationField(left, "effort"),
+        configurationField(right, "effort"),
+      ),
       row("Operator", operatorLabel(left.operator_name), operatorLabel(right.operator_name)),
       row(
         "Run ID",
@@ -130,6 +135,7 @@ export function setupComparison() {
           `Rank ${count(run.rank)}`,
           configurationField(run, "model"),
           configurationField(run, "harness"),
+          ...(run.configuration ? [`Thinking level (${configurationField(run, "effort")})`] : []),
           operatorLabel(run.operator_name),
           run.run_id.slice(0, 8),
         ];

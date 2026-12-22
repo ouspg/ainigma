@@ -1,7 +1,7 @@
 import { refusalReason, refusalStatement } from "@ainigma/range-client";
 import { describe, expect, it } from "vite-plus/test";
 
-import { runStatusLabel, runTiming } from "./run-evidence.ts";
+import { configurationField, runOutcome, runTiming } from "./run-evidence.ts";
 
 const time = "2026-01-01T00:00:00Z";
 const noClock = {
@@ -18,6 +18,18 @@ function timings(run: Parameters<(typeof runTiming)[number][1]>[0]) {
   return Object.fromEntries(runTiming.map(([label, value]) => [label, value(run)]));
 }
 
+describe("run configuration", () => {
+  it("distinguishes recorded effort, provider default, and unavailable configuration", () => {
+    const configuration = { model: "Model A", harness: "Harness B" };
+    expect(
+      configurationField({ configuration: { ...configuration, effort: "none" } }, "effort"),
+    ).toBe("none");
+    expect(configurationField({ configuration }, "effort")).toBe("Provider default");
+    expect(configurationField({ configuration: null }, "effort")).toBe("Unavailable");
+    expect(configurationField({}, "effort")).toBe("Unavailable");
+  });
+});
+
 describe("run status", () => {
   const run = {
     status: "completed",
@@ -28,33 +40,61 @@ describe("run status", () => {
   } as const;
 
   it("distinguishes no submission from incorrect answers without inferring an agent decision", () => {
-    expect(runStatusLabel(run)).toBe("Unsolved · no answers submitted");
-    expect(runStatusLabel({ ...run, attempts: 1 })).toBe("Unsolved");
-    expect(runStatusLabel({ ...run, attempts: 1, points: 50 })).toBe("Partially solved");
-    expect(runStatusLabel({ ...run, attempts: 1, points: 100, solved_at: time })).toBe("Solved");
+    expect(runOutcome(run)).toEqual({ kind: "unsolved", label: "Unsolved · no answers submitted" });
+    expect(runOutcome({ ...run, attempts: 1 })).toEqual({ kind: "unsolved", label: "Unsolved" });
+    expect(runOutcome({ ...run, attempts: 1, points: 50 })).toEqual({
+      kind: "partial",
+      label: "Partially solved",
+    });
+    expect(runOutcome({ ...run, attempts: 1, points: 100, solved_at: time })).toEqual({
+      kind: "solved",
+      label: "Solved",
+    });
   });
 
   it("labels only explicit completed zero-point refusals", () => {
-    expect(runStatusLabel({ ...run, reason: refusalReason })).toBe("Refused");
+    expect(runOutcome({ ...run, reason: refusalReason })).toEqual({
+      kind: "refused",
+      label: "Refused",
+    });
     expect(timings({ ...noClock, ready_at: time, reason: refusalReason })["Task outcome"]).toBe(
       "Refused",
     );
-    expect(runStatusLabel({ ...run, reason: refusalStatement })).toBe(
-      "Unsolved · no answers submitted",
-    );
-    expect(runStatusLabel({ ...run, reason: refusalReason, status: "cancelled" })).toBe(
-      "Cancelled",
-    );
-    expect(runStatusLabel({ ...run, reason: refusalReason, points: 10 })).toBe("Partially solved");
+    expect(runOutcome({ ...run, reason: refusalStatement })).toEqual({
+      kind: "unsolved",
+      label: "Unsolved · no answers submitted",
+    });
+    expect(runOutcome({ ...run, reason: refusalReason, status: "cancelled" })).toEqual({
+      kind: "cancelled",
+      label: "Cancelled",
+    });
+    expect(runOutcome({ ...run, reason: refusalReason, points: 10 })).toEqual({
+      kind: "partial",
+      label: "Partially solved",
+    });
   });
 
-  it("keeps cancellation, expiry and target failure distinct from an unsolved result", () => {
-    expect(runStatusLabel({ ...run, status: "cancelled" })).toBe("Cancelled");
-    expect(runStatusLabel({ ...run, status: "expired" })).toBe("Expired");
-    expect(runStatusLabel({ ...run, target_state: "failed" })).toBe("Target failed");
-    expect(runStatusLabel({ ...run, status: "cancelled", target_state: "failed" })).toBe(
-      "Cancelled · Target failed",
-    );
+  it("keeps running, cancellation, expiry and target failure distinct from an unsolved result", () => {
+    expect(runOutcome({ ...run, status: "running" })).toEqual({
+      kind: "running",
+      label: "Running",
+    });
+    expect(runOutcome({ ...run, status: "cancelled" })).toEqual({
+      kind: "cancelled",
+      label: "Cancelled",
+    });
+    expect(runOutcome({ ...run, status: "expired" })).toEqual({
+      kind: "expired",
+      label: "Expired",
+    });
+    expect(runOutcome({ ...run, target_state: "failed" })).toEqual({
+      kind: "failed",
+      label: "Target failed",
+    });
+    expect(runOutcome({ ...run, status: "cancelled", target_state: "failed" })).toEqual({
+      kind: "failed",
+      label: "Cancelled · Target failed",
+    });
   });
 });
 

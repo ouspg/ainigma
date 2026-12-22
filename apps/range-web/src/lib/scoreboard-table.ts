@@ -2,7 +2,7 @@ import { routeLink } from "./dom.ts";
 import { count, duration, localDateTime } from "./format.ts";
 import { operatorLabel } from "./operator.ts";
 import { priceBreakdown, reportPrice } from "./pricing/report.ts";
-import { configurationField, runStatusLabel, score, stageProgress } from "./run-evidence.ts";
+import { configurationField, runOutcome, score, stageProgress } from "./run-evidence.ts";
 import {
   assignmentLabel,
   type ResultGroup,
@@ -72,7 +72,7 @@ export function scoreboardTable(
   headerRow.setAttribute("role", "row");
   for (const label of [
     ...(ranked ? ["Rank"] : []),
-    "Model / harness",
+    "Configuration and result",
     "Operator",
     "Points",
     "Stages solved",
@@ -105,13 +105,20 @@ export function scoreboardTable(
     configuration.scope = "row";
     configuration.setAttribute("role", "rowheader");
     if (run.configuration) {
+      const thinking = span("board-thinking", "");
+      thinking.append(span("board-muted", "Thinking level · "), configurationField(run, "effort"));
       configuration.append(
         span("board-model", configurationField(run, "model")),
         span("board-muted board-harness", configurationField(run, "harness")),
+        thinking,
       );
     } else {
       configuration.append(span("board-muted", "Configuration unavailable"));
     }
+    const outcome = runOutcome(run);
+    const status = span("board-run-status", outcome.label);
+    status.dataset["outcome"] = outcome.kind;
+    configuration.append(status);
     row.append(configuration);
     metric(row, "Operator", operatorLabel(run.operator_name));
     const points = span("board-points", score(run));
@@ -138,7 +145,7 @@ export function scoreboardTable(
     const link = routeLink(`#run/${run.run_id}`, "Evidence");
     link.setAttribute("aria-label", `Evidence for run ${run.run_id}`);
     link.className = "board-evidence-link";
-    evidence.append(span("board-run-status", runStatusLabel(run)), time, link);
+    evidence.append(time, link);
 
     const benchmark = row.insertCell();
     benchmark.className = "board-choice";

@@ -600,6 +600,7 @@ describe("range contract", () => {
     const client = createRangeClient(origin);
     const ranked = {
       ...run,
+      configuration: { model: "lab/model", harness: "fixture", effort: "high" },
       status: "completed",
       target_state: "stopped",
       rank: 1,
@@ -612,7 +613,11 @@ describe("range contract", () => {
       cache_read_tokens: 0,
       uncached_input_tokens: 0,
     };
-    const cancelled = { ...run, status: "cancelled" };
+    const cancelled = {
+      ...run,
+      status: "cancelled",
+      configuration: { model: "lab/model", harness: "fixture" },
+    };
     const standings = {
       runs: [ranked],
       provisional: [run],
@@ -630,6 +635,8 @@ describe("range contract", () => {
     for (const invalid of [
       { provisional: [{ ...run, endpoint: `https://${runId}.targets.test:55401/` }] },
       { runs: [{ ...ranked, elapsed_to_solve_ms: -1 }] },
+      { runs: [{ ...ranked, configuration: { ...ranked.configuration, effort: null } }] },
+      { runs: [{ ...ranked, configuration: { ...ranked.configuration, provider: "private" } }] },
       { cancelled: [{ ...cancelled, uncached_input_tokens: undefined }] },
       { runs: Array(101).fill(ranked) },
       { provisional: Array(26).fill(run) },

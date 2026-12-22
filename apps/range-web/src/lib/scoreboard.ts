@@ -1,5 +1,6 @@
 import type { components } from "@ainigma/range-client";
 import { uuid } from "./format.ts";
+import { configurationField } from "./run-evidence.ts";
 
 type Schema = components["schemas"];
 export type ScoreboardRelease = Schema["ReleaseRevision"];
@@ -120,9 +121,11 @@ const runOrders = {
 export function filterScoreboardRuns(rows: readonly ScoreboardRun[], query: string, order: string) {
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const filtered = terms.length
-    ? rows.filter(({ configuration }) => {
-        if (!configuration) return false;
-        const fields = [configuration.model.toLowerCase(), configuration.harness.toLowerCase()];
+    ? rows.filter((run) => {
+        if (!run.configuration) return false;
+        const fields = (["model", "harness", "effort"] as const).map((field) =>
+          configurationField(run, field).toLowerCase(),
+        );
         return terms.every((term) => fields.some((field) => field.includes(term)));
       })
     : rows;

@@ -12343,6 +12343,11 @@
         "type": "object",
         "required": ["model", "harness"],
         "properties": {
+          "effort": {
+            "type": "string",
+            "description": "Thinking level selected for the trial. Omitted for the provider default.",
+            "maxLength": 32
+          },
           "harness": {
             "type": "string"
           },

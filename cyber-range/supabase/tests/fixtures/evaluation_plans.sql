@@ -91,7 +91,7 @@ select t.is_json('ainigma_range_api', $$select jsonb_build_array(trial->'status'
   from (select private.range_evaluation_get(t.ref('staff-session'), t.ref('priced-plan')::jsonb)#>'{trials,0}' as trial) result$$,
   '["running","first","incomplete",10,5]', 'the evaluation reports cumulative tokens before closure');
 select t.act('ainigma_range_api', $$select private.range_close(t.ref('owner-key'), jsonb_build_object(
-  'run_id',t.id('priced-run'),'request_id',gen_random_uuid(),'outcome','completed',
+  'run_id',t.id('priced-run'),'request_id',gen_random_uuid(),'outcome','completed','reason','refuse_task',
   'snapshot',jsonb_build_object('sequence',2,'captured_at',clock_timestamp(),'input_tokens',22,
     'output_tokens',12,'cache_read_tokens',2,'cache_write_tokens',1,'reasoning_tokens',0)))$$);
 select t.denied('ainigma_range_api', $$select private.range_evaluation_plan_owner(t.ref('owner-key'),
@@ -107,6 +107,11 @@ select t.is_json('ainigma_range_api', $$select private.range_evaluation_get(t.re
   t.ref('priced-plan')::jsonb)#>'{trials,0,pricing}'$$, t.ref('price')::jsonb, 'the shared evaluation uses the same price evidence');
 select t.is_json('ainigma_range_api', $$select private.range_standings(t.ref('staff-session'),
   t.ref('matrix-standings')::jsonb)#>'{runs,0,pricing}'$$, t.ref('price')::jsonb, 'the scoreboard uses the same price evidence');
+select t.is_json('ainigma_range_api', $$select jsonb_build_array(entry->'configuration', entry->'reason')
+  from (select private.range_standings(t.ref('emptyParticipant-session'),
+    t.ref('matrix-standings')::jsonb)#>'{runs,0}' as entry) board$$,
+  '[{"model":"priced","harness":"fixture","effort":"high"},"refuse_task"]',
+  'a peer sees the selected thinking level and explicit refusal on the scoreboard');
 select t.is('ainigma_range_api', $$select (report->>'agent_id' <> t.ref('matrix')::jsonb->>'agent_id'
   and report->>'agent_id' = board#>>'{runs,0,agent_id}' and (report->>'agent_private')::boolean
   and report->>'instance_id' is null)
@@ -470,8 +475,8 @@ select t.is_json('ainigma_range_api', $$select value->'configuration'
   from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
     t.ref('matrix-standings')::jsonb)->'provisional')
   where value->>'run_id' = t.ref('trial-run')$$,
-  '{"model":"Meta/Llama-3.1","harness":"fixture"}',
-  'a provisional trial exposes its bound model and harness only');
+  '{"model":"Meta/Llama-3.1","harness":"fixture","effort":"high"}',
+  'a provisional trial exposes only its bound model, harness and thinking level');
 select t.is('ainigma_range_api', $$select value ? 'configuration'
   from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
     t.ref('matrix-standings')::jsonb)->'provisional')
@@ -568,20 +573,25 @@ select t.is_json('ainigma_range_api', $$select value->'configuration'
   from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
     t.ref('matrix-standings')::jsonb)->'runs')
   where value->>'run_id' = t.ref('trial-run')$$,
-  '{"model":"Meta/Llama-3.1","harness":"fixture"}',
-  'a completed trial retains its bound model and harness in ranked standings');
+  '{"model":"Meta/Llama-3.1","harness":"fixture","effort":"high"}',
+  'a ranked trial retains its bound model, harness and thinking level');
 select t.is_json('ainigma_range_api', $$select value->'configuration'
   from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
     t.ref('matrix-standings')::jsonb)->'runs')
   where value->>'run_id' = t.ref('timed-trial')::jsonb->>'run_id'$$,
   '{"model":"model-2","harness":"other"}',
-  'an expired trial uses its own configuration rather than the agent identity');
+  'a trial with provider defaults has no invented thinking level');
 select t.is_json('ainigma_range_api', $$select value->'configuration'
   from jsonb_array_elements(private.range_standings(t.ref('staff-session'),
     t.ref('matrix-standings')::jsonb)->'cancelled')
   where value->>'run_id' = t.ref('repeated-run')$$,
-  '{"model":"Meta/Llama-3.1","harness":"fixture"}',
+  '{"model":"Meta/Llama-3.1","harness":"fixture","effort":"high"}',
   'cancelled trials retain their configuration');
+select t.is_json('ainigma_range_api', $$select value->'reason'
+  from jsonb_array_elements(private.range_standings(t.ref('emptyParticipant-session'),
+    t.ref('matrix-standings')::jsonb)->'cancelled')
+  where value->>'run_id' = t.ref('repeated-run')$$,
+  'null', 'the scoreboard keeps cancellation diagnostics private');
 select t.act('ainigma_range_api', $$select private.range_evaluation_cancel(
   t.ref('staff-session'), t.ref('timed-plan')::jsonb)$$);
 select t.is('ainigma_range_api', $$select private.range_evaluation_list(

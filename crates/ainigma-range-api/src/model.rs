@@ -1514,6 +1514,22 @@ pub struct RecordedPricing {
 pub(crate) struct StandingConfiguration {
     model: String,
     harness: String,
+    /// Thinking level selected for the trial. Omitted for the provider default.
+    #[serde(
+        default,
+        deserialize_with = "recorded_effort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, max_length = 32)]
+    effort: Option<String>,
+}
+
+fn recorded_effort<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let level = String::deserialize(d)?;
+    if !crate::catalog::token(&level, 32, b"_-") {
+        return Err(serde::de::Error::custom("invalid recorded thinking level"));
+    }
+    Ok(Some(level))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1552,6 +1568,29 @@ pub struct Standings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn standing_configuration_distinguishes_selected_effort_from_provider_default() {
+        let mut settings = json!({"model":"fixture","harness":"fixture"});
+        for effort in [None, Some("none"), Some("high")] {
+            if let Some(level) = effort {
+                settings["effort"] = json!(level);
+            }
+            let parsed = serde_json::from_value::<StandingConfiguration>(settings.clone()).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), settings);
+        }
+        for invalid in [
+            json!(null),
+            json!(false),
+            json!(3),
+            json!(""),
+            json!("high level"),
+            json!("a".repeat(33)),
+        ] {
+            settings["effort"] = invalid;
+            assert!(serde_json::from_value::<StandingConfiguration>(settings.clone()).is_err());
+        }
+    }
 
     #[test]
     fn completed_trials_have_an_optional_typed_reason() {

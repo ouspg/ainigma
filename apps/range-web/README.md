@@ -2,7 +2,9 @@
 
 The operator console displays data returned by the authenticated range API. The Scoreboard loads published releases from `GET /v1/releases` and standings from `GET /v1/standings/{release_id}`. Each Evidence link opens the corresponding live run record. Empty, loading and error states are shown separately; the console does not substitute generated runs or scores.
 
-The **Scoreboard** shows runs from Range operators on the selected release, ranked within each assignment. View all results, your own results, or results from a selected operator. Filter by model or harness, compare two ranked runs on the same task, or benchmark a selection for one agent. Official ranks stay fixed as you filter. Runs show the operator, model and harness where recorded, and estimated API cost when usage and saved pricing support it.
+The **Scoreboard** shows runs from Range operators on the selected release, ranked within each assignment. Filter by model, harness or thinking level, compare two ranked runs on the same task, or benchmark a selection for one agent. Official ranks stay fixed as you filter. Runs show the operator and estimated API cost when usage and saved pricing support it.
+
+Each result has a color and a text label, including **Solved**, **Partially solved**, **Unsolved** and **Refused**. The thinking level shows the setting saved with the trial. **Provider default** means the operator left the level unspecified. Runs outside an evaluation show **Configuration unavailable**.
 
 ## Local catalog and API
 

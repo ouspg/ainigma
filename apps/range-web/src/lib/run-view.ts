@@ -86,6 +86,7 @@ export function renderRun(run: Run, owned: boolean) {
     ["Operator", operatorLabel(run.operator_name)],
     ["Model", configurationField(run, "model")],
     ["Harness", configurationField(run, "harness")],
+    ["Thinking level", configurationField(run, "effort")],
     ...(agentId
       ? ([
           ["Agent", run.agent_name],

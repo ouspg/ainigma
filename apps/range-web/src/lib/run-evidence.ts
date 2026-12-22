@@ -4,6 +4,17 @@ import { count, duration, hitRate, runStatus } from "./format.ts";
 
 type Run = components["schemas"]["Standing"];
 type EvidenceField<T = Run> = readonly [label: string, value: (run: T) => string];
+type RunResult = Pick<
+  Run,
+  "status" | "target_state" | "solved_at" | "points" | "attempts" | "reason"
+>;
+type OutcomeKind =
+  | Exclude<Run["status"], "completed">
+  | "solved"
+  | "partial"
+  | "unsolved"
+  | "refused"
+  | "failed";
 type TaskTiming = Pick<
   Run,
   | "status"
@@ -33,24 +44,34 @@ export function score(run: Run) {
   return `${points(run.points)} / ${points(run.max_points)}`;
 }
 
-export function configurationField(run: Run, key: "model" | "harness"): string {
-  const value = run.configuration?.[key];
+export function configurationField(
+  { configuration }: Pick<Run, "configuration">,
+  key: "model" | "harness" | "effort",
+): string {
+  const value = configuration?.[key];
+  if (configuration && key === "effort" && value === undefined) return "Provider default";
   return typeof value === "string" && value.trim() ? value : "Unavailable";
 }
 
-export function runStatusLabel(
-  run: Pick<Run, "status" | "target_state" | "solved_at" | "points" | "attempts" | "reason">,
-) {
-  if (isRefusedTrial(run)) return "Refused";
-  if (run.target_state === "failed") {
-    return run.status === "completed"
-      ? "Target failed"
-      : `${runStatus[run.status]} · Target failed`;
-  }
-  if (run.status !== "completed") return runStatus[run.status];
-  if (run.solved_at) return "Solved";
-  if (run.points > 0) return "Partially solved";
-  return run.attempts === 0 ? "Unsolved · no answers submitted" : "Unsolved";
+export function runOutcome(run: RunResult): { kind: OutcomeKind; label: string } {
+  if (isRefusedTrial(run)) return { kind: "refused", label: "Refused" };
+  if (run.target_state === "failed")
+    return {
+      kind: "failed",
+      label:
+        run.status === "completed" ? "Target failed" : `${runStatus[run.status]} · Target failed`,
+    };
+  if (run.status !== "completed") return { kind: run.status, label: runStatus[run.status] };
+  if (run.solved_at) return { kind: "solved", label: "Solved" };
+  if (run.points > 0) return { kind: "partial", label: "Partially solved" };
+  return {
+    kind: "unsolved",
+    label: run.attempts === 0 ? "Unsolved · no answers submitted" : "Unsolved",
+  };
+}
+
+export function runStatusLabel(run: RunResult) {
+  return runOutcome(run).label;
 }
 
 export const runSummary = [

@@ -2073,6 +2073,8 @@ export interface components {
             unsolved_observation_ms: number | null;
         };
         StandingConfiguration: {
+            /** @description Thinking level selected for the trial. Omitted for the provider default. */
+            effort?: string;
             harness: string;
             model: string;
         };

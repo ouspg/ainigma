@@ -437,8 +437,10 @@ await test(
         rank: row.querySelector(".board-rank")?.textContent,
         model: row.querySelector(".board-model")?.textContent,
         harness: row.querySelector(".board-harness")?.textContent,
+        thinking: row.querySelector(".board-thinking")?.textContent,
         points: row.querySelector(".board-points")?.textContent,
         status: row.querySelector(".board-run-status")?.textContent,
+        outcome: row.querySelector(".board-run-status")?.dataset.outcome,
         started: row.querySelector("time")?.textContent,
         evidence: row.querySelector('a[href^="#run/"]')?.getAttribute("href"),
         startedAt: row.querySelector(".board-evidence time")?.dateTime,
@@ -452,8 +454,10 @@ await test(
       assert.equal(row.rank, "#" + standing.rank);
       assert.equal(row.model, standing.configuration.model);
       assert.equal(row.harness, standing.configuration.harness);
+      assert.equal(row.thinking, "Thinking level · Provider default");
       assert.equal(row.points, "100 / 100");
       assert.equal(row.status, "Solved");
+      assert.equal(row.outcome, "solved");
       assert.equal(row.startedAt, new Date(standing.started_at).toISOString());
       assert.equal(row.started, `Started ${started[index]}`);
       assert.ok(!scoreboard.text.includes(standing.agent_name));
@@ -464,7 +468,10 @@ await test(
     const launcher = page.locator("#topbar #chat-open");
     assert.ok(await launcher.isVisible(), "Chat launcher must be in the console header");
     await page.setViewportSize({ width: 390, height: 700 });
-    const mobileTime = page.locator(`#board-results tr[data-run="${results[0].run_id}"] time`);
+    const mobileRow = page.locator(`#board-results tr[data-run="${results[0].run_id}"]`);
+    assert.ok(await mobileRow.locator(".board-thinking").isVisible());
+    assert.ok(await mobileRow.locator(".board-run-status").isVisible());
+    const mobileTime = mobileRow.locator("time");
     assert.ok(await mobileTime.isVisible());
     assert.ok(
       await mobileTime.evaluate((time) => time.getBoundingClientRect().right <= innerWidth),
@@ -526,6 +533,11 @@ await test(
       "Harness",
       "ainigma-acp-v2",
       "ainigma-acp-v2",
+    ]);
+    assert.deepEqual(await comparison.nth(2).locator("th, td").allTextContents(), [
+      "Thinking level",
+      "Provider default",
+      "Provider default",
     ]);
 
     await page.evaluate((hash) => {

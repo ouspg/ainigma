@@ -161,6 +161,7 @@
 }
 .board-filters {
   display: grid;
+  align-items: end;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.65rem 0.8rem;
 }
@@ -327,12 +328,57 @@
   overflow-wrap: anywhere;
 }
 .board-model,
-.board-harness {
+.board-harness,
+.board-thinking {
   display: block;
 }
-.board-harness {
+.board-harness,
+.board-thinking {
   margin-top: 0.18rem;
+}
+.board-harness,
+.board-thinking .board-muted {
   font-weight: 400;
+}
+.board-thinking {
+  font-weight: 600;
+}
+.board-run-status {
+  --outcome-color: var(--text);
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 0.4rem;
+  padding: 0.1rem 0.38rem;
+  border: 1px solid color-mix(in srgb, var(--outcome-color) 42%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--outcome-color) 12%, transparent);
+  color: var(--outcome-color);
+  font: 600 0.75rem/1.35 var(--sans);
+}
+.board-run-status[data-outcome="solved"] {
+  --outcome-color: #a6efb6;
+}
+.board-run-status[data-outcome="partial"] {
+  --outcome-color: var(--gold);
+}
+.board-run-status[data-outcome="unsolved"] {
+  --outcome-color: var(--danger);
+}
+.board-run-status[data-outcome="refused"] {
+  --outcome-color: #e7bdff;
+}
+.board-run-status[data-outcome="expired"] {
+  --outcome-color: var(--warning);
+}
+.board-run-status[data-outcome="failed"] {
+  --outcome-color: #ff8b9a;
+}
+.board-run-status[data-outcome="running"] {
+  --outcome-color: #aad8ff;
+}
+.board-run-status[data-outcome="cancelled"] {
+  --outcome-color: var(--muted);
 }
 .board-token-line {
   display: flex;
@@ -341,10 +387,6 @@
 }
 #board-results .board-evidence {
   white-space: normal;
-}
-.board-run-status {
-  display: block;
-  font-weight: 600;
 }
 .board-evidence time {
   display: block;
@@ -371,7 +413,7 @@
   display: none;
 }
 
-@media (max-width: 53rem) {
+@media (max-width: 56rem) {
   .board-table thead {
     position: absolute;
     width: 1px;

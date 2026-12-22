@@ -99,10 +99,20 @@ describe("live scoreboard data", () => {
   });
 
   it("matches visible configuration fields and leaves unavailable runs in unfiltered results", () => {
-    const [first, second] = standings().runs;
-    const visible = { ...first!, configuration: { model: "Model A", harness: "Harness B" } };
-    const rows = [visible, second!];
-    expect(filterScoreboardRuns(rows, "HArNeSS model A", "default")).toEqual([visible]);
+    const data = standings();
+    const [first, second] = data.runs;
+    const configuration = { model: "Model A", harness: "Harness B" };
+    const explicitEffort = { ...first!, configuration: { ...configuration, effort: "high" } };
+    const providerDefault = { ...second!, configuration };
+    const rows = [explicitEffort, providerDefault, ...data.provisional];
+    expect(filterScoreboardRuns(rows, "HArNeSS model A", "default")).toEqual([
+      explicitEffort,
+      providerDefault,
+    ]);
+    expect(filterScoreboardRuns(rows, "HArNeSS model A HiGh", "default")).toEqual([explicitEffort]);
+    expect(filterScoreboardRuns(rows, "model A provider default", "default")).toEqual([
+      providerDefault,
+    ]);
     expect(filterScoreboardRuns(rows, "unavailable", "default")).toEqual([]);
     expect(filterScoreboardRuns(rows, "  ", "default")).toEqual(rows);
   });

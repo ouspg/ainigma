@@ -25,10 +25,10 @@ filesystem with `ftype=1`. Check the Cinder volume separately with
 `findmnt --mountpoint /var/lib/ainigma`.
 
 Size the system disk for the store and retained intermediates, runner images,
-peak build scratch, two simultaneous remapped sandboxes and Nix upgrades.
+peak build scratch, eight simultaneous remapped sandboxes and Nix upgrades.
 The [host](hosts/ainigma-range.nix) keeps the existing 15 GiB deployment
 minimum in `ainigma.challengeWorkers.minFreeGiB`. Budget at least that much
-**plus** `totalSandboxStorageGiB` (8 GiB here) after the copy and allow extra
+**plus** `totalSandboxStorageGiB` (16 GiB here) after the copy and allow extra
 space for build peaks. Measure the old store with
 `sudo du -sx --block-size=1 /var/lib/ainigma/worker`. Check free inodes too.
 

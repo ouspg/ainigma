@@ -41,7 +41,7 @@ await test(
     });
     const policy = await operator("evaluations/policy");
     assert.deepEqual(policy.execution, executionPolicy);
-    assert.equal(policy.max_active_runs, 4);
+    assert.equal(policy.max_active_runs, 8);
     assert.equal(policy.runner_slots, Number(process.env.RANGE_RUNNER_CONCURRENCY));
     const task_ids = ["fixture-answer", "staged-fixture", "workflow-first"].map((key) =>
       taskId(release, key),
@@ -99,8 +99,20 @@ await test(
     assert.equal(remaining.max_parallel_repetitions, 1);
     await operator("evaluations/cancel", plans[1]);
 
-    // Three challenges and two repetitions allow six trials, sharing four slots.
-    const mixed = await queue({ max_parallel_challenges: 3, max_parallel_repetitions: 2 });
+    // Three challenges and three repetitions allow nine trials, sharing eight slots.
+    const mixed = await queue({
+      max_parallel_challenges: 3,
+      max_parallel_repetitions: 3,
+      configurations: [
+        {
+          provider: "chatgpt",
+          model: "test-model",
+          harness: "ainigma-acp-v2",
+          repetitions: 3,
+          timeout_seconds: 60,
+        },
+      ],
+    });
     const spread = new Set();
     for (const _task of task_ids) {
       const lease = await claim();
@@ -112,6 +124,11 @@ await test(
       spread.add(lease.trial.task_id);
     }
     assert.deepEqual(spread, new Set(task_ids));
+    for (let filled = task_ids.length; filled < policy.max_active_runs - 1; filled++) {
+      const lease = await claim();
+      assert.equal(lease.trial.evaluation_id, mixed);
+      assert.ok(spread.has(lease.trial.task_id));
+    }
     const lastSlot = (await Promise.all([claim(), claim()])).filter(Boolean);
     assert.equal(lastSlot.length, 1);
     assert.ok(spread.has(lastSlot[0].trial.task_id));
@@ -123,7 +140,7 @@ await test(
       assert.deepEqual(trial.sandbox_limits, limited ? { memory_mib: 256 } : undefined);
       assert.deepEqual(trial.runner_limits, limited ? { cpu_percent: 50 } : undefined);
     }
-    assert.equal(active.max_parallel_repetitions, 2);
+    assert.equal(active.max_parallel_repetitions, 3);
     assert.equal(
       active.trials.filter((trial) => trial.status === "running").length,
       policy.max_active_runs,

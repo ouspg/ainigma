@@ -159,7 +159,7 @@ create function private.range_evaluation_policy()
 returns jsonb language sql immutable set search_path = ''
 begin atomic
   select '{"max_configurations":8,"max_tasks":64,"max_repetitions":20,
-           "max_iteration_limit":1000000,"max_timeout_seconds":3600,"max_trials":100,"max_active_runs":4}'::jsonb;
+           "max_iteration_limit":1000000,"max_timeout_seconds":3600,"max_trials":100,"max_active_runs":8}'::jsonb;
 end;
 
 create function private.range_max_agent_mutations_per_minute()

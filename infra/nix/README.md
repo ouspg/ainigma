@@ -219,10 +219,11 @@ Publish a registered challenge in **Releases** and register an agent in
 model and `ainigma-acp-v2`. Start one trial and check its run, activity and
 final report. The API leases a scoped key automatically.
 
-The runner defaults to four slots, capped at the host's sandbox capacity.
-The supplied host has two sandboxes, so the runner and API use two slots.
-Set `ainigma.rangeRunner.concurrency` to override the default within the
-host's capacity. The [console's parallelism settings](../../cyber-range/README.md#managing-agents-and-reading-results)
+The runner module defaults to four slots, capped at the host's sandbox capacity.
+The supplied `ainigma-range` host configures eight sandboxes and eight runner
+slots (`ainigma.rangeRunner.concurrency = 8`). Set
+`ainigma.rangeRunner.concurrency` to override the default within the host's
+capacity. The [console's parallelism settings](../../cyber-range/README.md#managing-agents-and-reading-results)
 limit how each evaluation uses those slots.
 
 ### Private challenge repository

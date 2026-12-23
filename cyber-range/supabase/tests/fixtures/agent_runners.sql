@@ -25,7 +25,9 @@ select t.denied('ainigma_range_api', format($$select private.range_save_agent_ru
   jsonb_set(t.ref('save-runner')::jsonb, '{runner}', t.ref('runner')::jsonb || %L::jsonb))$$, patch),
   'PT400', 'invalid_agent_runner', 'reject invalid runner settings ' || patch)
 from unnest(array['{"configuration":null}', '{"release_id":"test"}', '{"task_ids":[]}',
-  '{"max_parallel_challenges":0}', '{"max_parallel_repetitions":5}', '{"max_parallel_repetitions":1.5}']) patch;
+  '{"max_parallel_challenges":0}',
+  jsonb_build_object('max_parallel_repetitions', (private.range_evaluation_policy()->>'max_active_runs')::integer + 1)::text,
+  '{"max_parallel_repetitions":1.5}']) patch;
 select t.denied('ainigma_range_api', format($$select private.range_save_agent_runner(t.ref('staff-session'),
   jsonb_set(t.ref('save-runner')::jsonb, '{runner,configuration}',
     (t.ref('runner')::jsonb->'configuration') || %L::jsonb))$$, patch),

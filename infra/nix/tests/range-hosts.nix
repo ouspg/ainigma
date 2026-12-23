@@ -222,6 +222,15 @@ assert builtins.all (
 ) (builtins.attrValues (builtins.removeAttrs hosts [ "ainigma-range" ]));
 
 # Registration is explicit, and database admin credentials stay on the database host.
+assert local.ainigma.challengeWorkers.maxSandboxes == 8;
+assert local.ainigma.challengeWorkers.sandboxStorageGiB == 1;
+assert local.ainigma.challengeWorkers.sandboxOverlayGiB == 1;
+assert local.ainigma.challengeWorkers.totalSandboxCpus == 8 * execution.sandbox_cpus;
+assert local.ainigma.challengeWorkers.totalSandboxMemoryMiB == 8 * execution.sandbox_memory_mib;
+assert local.ainigma.challengeWorkers.totalSandboxStorageGiB == 16;
+assert local.ainigma.rangeRunner.concurrency == 8;
+assert local.systemd.services.ainigma-podman-prune.environment.PODMAN_MIN_FREE_GIB == "31";
+assert remote.ainigma.rangeRunner.concurrency == 1;
 assert
   local.ainigma.supabase.enable && local.systemd.services.ainigma-range-register.wantedBy == [ ];
 assert builtins.elem state

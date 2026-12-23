@@ -10,6 +10,9 @@ let
   execution = builtins.fromJSON (
     builtins.readFile ../../../cyber-range/client/src/execution-policy.json
   );
+  maxSandboxes = 8;
+  sandboxStorageGiB = 1;
+  sandboxOverlayGiB = 1;
   workerState = config.users.users.ainigma-sandbox-worker.home;
   graph = ".local/share/containers/storage";
   legacyStore = "${state}/worker/${graph}";
@@ -79,6 +82,7 @@ in
   users.users.cloud-user.openssh.authorizedKeys.keys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIxFXeFWXwa3U35QLoDEhC390BekkCoGlX306OSl/plX ainigma_prod"
     "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDX1s7Ki370eVWsXqpNG4HHqF17wj5Pyi9Vm/yAWVfM+Oz/4SHTvqvDq1FSRhIlu+UB8IGB1Ql2B61aCQ4SiM5HfUVO2LE+qu6/BcqCp/bseTam/FpILBADNg1cMS/TNZsWC0KDWl1x49xr7yZ8Mgrp+Q0aP0Y0l7mhkw5BqkExbt5EBtFADNAZhzB6yBD+edUYIGfHDRkNSseVRztaHkCl4LPbx1yryH2PBfKIpJkcstslAUP1Xq10eoQ/J+X5qRU6j4jU0wrDG5tisv2cHPkn/ybV6lQCZ1W3SAAW+HbV8eNRKWZVc/XfW68+cTdQfF2khIV53FF+t/01k6P07tUZ JariJ@DESKTOP-BNOQ027"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINweBTkPVMIdJCYYZIvIG7Q+GJTH/jwKSMq0Y5WKUDXo claude@Jaris-MacBook-Pro.local"
   ];
 
   # Attach an encrypted, preformatted Cinder volume. Never initialize a device
@@ -104,8 +108,12 @@ in
     enable = true;
     podmanCacheRetentionHours = 168;
     minFreeGiB = 15;
+    inherit maxSandboxes sandboxStorageGiB sandboxOverlayGiB;
     sandboxCpus = execution.sandbox_cpus;
     sandboxMemoryMiB = execution.sandbox_memory_mib;
+    totalSandboxCpus = maxSandboxes * execution.sandbox_cpus;
+    totalSandboxMemoryMiB = maxSandboxes * execution.sandbox_memory_mib;
+    totalSandboxStorageGiB = maxSandboxes * (sandboxStorageGiB + sandboxOverlayGiB);
     admissionEnabled = true;
     publicHost = "challenge.local.test";
     ingressListenAddress = "127.0.0.1";
@@ -115,6 +123,7 @@ in
     ingressEnvironmentFile = "${credentials}/ingress.env";
     sandboxWorkerEnvironmentFile = "${credentials}/sandbox.env";
   };
+  ainigma.rangeRunner.concurrency = lib.mkDefault maxSandboxes;
   ainigma.artifactBuilder = {
     enable = true;
     enableStorage = false;

@@ -68,7 +68,7 @@ Each runner service defaults to four trial slots. Set `RANGE_RUNNER_CONCURRENCY`
 
 New console drafts default to four parallel challenges and one repetition at a time per challenge, capped by runner slots and the per-agent limit. Saved plans retain their settings subject to capacity checks. **Maximum parallel challenges** limits how many distinct challenges can run at once. **Maximum parallel repetitions per challenge** limits simultaneous attempts for each challenge. Different configurations of one challenge run sequentially.
 
-The console limits the product of these two settings to the smaller of the configured slot count and the per-agent limit of four active runs. With one slot, both controls stay at one. You can still select multiple challenges and repeat them sequentially. With four slots, two challenges can each run two repetitions at once. Other evaluations share the runner slots, and ordinary runs count toward the agent limit, so actual concurrency can be lower.
+The console limits the product of these two settings to the smaller of the configured slot count and the per-agent limit of eight active runs. With one slot, both controls stay at one. You can still select multiple challenges and repeat them sequentially. With four slots, two challenges can each run two repetitions at once. Other evaluations share the runner slots, and ordinary runs count toward the agent limit, so actual concurrency can be lower.
 
 Upgrade the Range database, API, runner and web client together while idle. The runner lease protocol now returns an assigned trial and requires a request UUID.
 

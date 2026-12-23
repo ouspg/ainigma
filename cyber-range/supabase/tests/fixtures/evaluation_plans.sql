@@ -248,7 +248,8 @@ select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.leas
 savepoint shared_capacity;
 select t.act('ainigma_range_api', $$select private.range_start(t.ref('owner-key'),
   jsonb_build_object('request_id',gen_random_uuid(),'release_id', t.ref('matrix')::jsonb->'release_id',
-    'task_id', t.ref('matrix')::jsonb#>'{task_ids,0}'))$$);
+    'task_id', t.ref('matrix')::jsonb#>'{task_ids,0}'))$$)
+from generate_series(1, (private.range_evaluation_policy()->>'max_active_runs')::integer - 3);
 select t.act('ainigma_range_api', $$select private.range_evaluation_create(
   t.ref('staff-session'), t.ref('matrix')::jsonb || jsonb_build_object('request_id', gen_random_uuid()))$$);
 select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
@@ -295,12 +296,13 @@ select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.leas
 savepoint ordinary_slot;
 select t.act('ainigma_range_api', $$select private.range_start(t.ref('owner-key'),
   jsonb_build_object('request_id',gen_random_uuid(),'release_id', t.ref('matrix')::jsonb->'release_id',
-    'task_id', t.ref('matrix')::jsonb#>'{task_ids,0}'))$$);
+    'task_id', t.ref('matrix')::jsonb#>'{task_ids,0}'))$$)
+from generate_series(1, (private.range_evaluation_policy()->>'max_active_runs')::integer - 3);
 select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())$$,
   '{"lease":null}', 'repetitions share the agent slots used by distinct challenges and ordinary runs');
 rollback to savepoint ordinary_slot;
 select t.is_json('ainigma_range_api', $$select private.range_runner_lease(t.lease_request())#>'{lease,trial,configuration}'$$,
-  t.ref('matrix')::jsonb#>'{configurations,0}', 'a repeat can use the last agent slot when it is available');
+  t.ref('matrix')::jsonb#>'{configurations,0}', 'a repeat can use an available agent slot');
 rollback to savepoint mixed_parallelism;
 
 savepoint repetition_limit;

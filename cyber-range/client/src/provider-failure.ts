@@ -18,12 +18,12 @@ const explanations = {
   completion_error: "The provider reported an error while generating the reply.",
   invalid_tool_call:
     "The provider returned an invalid or unsupported tool call. Check the model’s tool support and the tool definitions.",
+  too_many_tool_calls: "The model requested more than 32 tool calls in a single turn.",
   invalid_usage:
     "The provider returned invalid token usage. Check that the endpoint returns OpenAI-compatible usage counts.",
   empty_completion: "The model returned no usable text or tool calls.",
   catalog_too_large: "The model list exceeds Range’s 4 MiB discovery limit.",
-  response_too_large:
-    "The model reply exceeds Range’s 512 KiB limit. Reduce the output token limit.",
+  response_too_large: "The model reply exceeds Range’s 2 MiB limit. Reduce the output token limit.",
   too_many_models: "The provider listed more than 2,048 models. Use a smaller catalog.",
   redirect: "Range does not follow redirects. Enter the final API base URL directly.",
   bad_request: "The provider rejected the request. Check the request and model settings.",

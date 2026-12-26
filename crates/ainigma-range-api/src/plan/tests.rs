@@ -485,8 +485,40 @@ fn chat_input_translates_messages_and_tools_for_both_grants() {
             "tools":tool_json,
             "store":false,
             "stream":true,
+            "include":["reasoning.encrypted_content"],
             "reasoning":{"effort":"low"}
         })
+    );
+    // Encrypted reasoning items replay verbatim before assistant output and calls.
+    let mut with_reasoning = messages.clone();
+    with_reasoning[2].reasoning_items = Some(vec![crate::tool_calling::InferenceReasoningItem {
+        id: Some("rs_1".into()),
+        encrypted_content: "gAAAAABopaque".into(),
+    }]);
+    let replay_body = chat_input(&grant(), "fixture", Some("low"), &with_reasoning, &tools)
+        .ok()
+        .unwrap();
+    assert_eq!(
+        replay_body["input"][1],
+        json!({
+            "id":"rs_1",
+            "type":"reasoning",
+            "summary":[],
+            "encrypted_content":"gAAAAABopaque"
+        })
+    );
+    assert_eq!(
+        replay_body["input"][2],
+        json!({"role":"assistant","content":"Checking"})
+    );
+    assert_eq!(replay_body["input"][3]["type"], "function_call");
+
+    // Plaintext thinking belongs only to Chat Completions, not Responses input.
+    let mut with_thinking = messages.clone();
+    with_thinking[2].thinking = Some("plain thought".into());
+    assert_eq!(
+        chat_input(&grant(), "fixture", Some("low"), &with_thinking, &tools).err(),
+        Some(Error::InvalidInput)
     );
     let body = chat_input(&codex_grant(), "fixture", None, &messages, &tools)
         .ok()
@@ -614,6 +646,79 @@ fn chat_completion_returns_validated_tool_calls_and_usage() {
         .tool_calls
         .unwrap();
     assert_eq!(calls[0].arguments, json!({}));
+
+    // 32 parallel function_call items alongside encrypted reasoning and multi-block output_text succeed.
+    let batch_calls: Vec<Value> = (0..crate::tool_calling::MAX_TOOL_CALLS)
+        .map(|i| chat_call(&format!("batch_{i}"), "http", r#"{"path":"/"}"#))
+        .collect();
+    let mut batch_event = chat_completed(Some("Part 1. "), json!(batch_calls));
+    batch_event["response"]["output"][0] = json!({
+        "type":"reasoning",
+        "id":"rs_batch",
+        "summary":[{"text":"private"}],
+        "encrypted_content":"gAAAAABencrypted_state"
+    });
+    batch_event["response"]["output"][1]["content"] = json!([
+        {"type":"output_text","text":"Part 1. "},
+        {"type":"output_text","text":"Part 2."}
+    ]);
+    let mut stream = stream::Stream::new(Diagnostics {
+        access: &access,
+        prompt: "",
+    });
+    stream.feed(sse(&batch_event).as_bytes()).unwrap();
+    let batch_result = stream
+        .finish_chat("fixture", Some("low"), &allowed)
+        .ok()
+        .unwrap();
+    assert_eq!(batch_result.text, "Part 1. Part 2.");
+    assert_eq!(
+        batch_result.reasoning_items,
+        Some(vec![crate::tool_calling::InferenceReasoningItem {
+            id: Some("rs_batch".into()),
+            encrypted_content: "gAAAAABencrypted_state".into(),
+        }])
+    );
+    assert_eq!(
+        batch_result.tool_calls.unwrap().len(),
+        crate::tool_calling::MAX_TOOL_CALLS
+    );
+
+    // Oversized encrypted reasoning is dropped gracefully without aborting the turn.
+    let mut oversized_reasoning = chat_completed(Some("Still ok."), json!([]));
+    oversized_reasoning["response"]["output"][0] = json!({
+        "type":"reasoning",
+        "id":"rs_big",
+        "encrypted_content":"A".repeat(crate::tool_calling::MAX_ENCRYPTED_REASONING_BYTES + 1)
+    });
+    let mut stream = stream::Stream::new(Diagnostics {
+        access: &access,
+        prompt: "",
+    });
+    stream.feed(sse(&oversized_reasoning).as_bytes()).unwrap();
+    let dropped = stream
+        .finish_chat("fixture", Some("low"), &allowed)
+        .ok()
+        .unwrap();
+    assert_eq!(dropped.text, "Still ok.");
+    assert!(dropped.reasoning_items.is_none());
+
+    // Secret echo inside encrypted_content or reasoning id fails closed.
+    let mut leaked_reasoning = chat_completed(Some("ok"), json!([]));
+    leaked_reasoning["response"]["output"][0] = json!({
+        "type":"reasoning",
+        "id":"rs_1",
+        "encrypted_content":"prefix_fixture-grant_suffix"
+    });
+    let mut stream = stream::Stream::new(Diagnostics {
+        access: &access,
+        prompt: "",
+    });
+    stream.feed(sse(&leaked_reasoning).as_bytes()).unwrap();
+    assert_eq!(
+        stream.finish_chat("fixture", Some("low"), &allowed).err(),
+        Some(Error::InferenceFailed)
+    );
 }
 
 #[test]
@@ -653,7 +758,7 @@ fn chat_completion_rejects_invalid_or_unallowed_tool_calls() {
         json!([chat_call("call_1", "http", r#"{"echo":"fixture-grant"}"#)]),
         json!([ok_call, ok_call]),
         json!(
-            (0..9)
+            (0..=crate::tool_calling::MAX_TOOL_CALLS)
                 .map(|i| chat_call(&format!("call_{i}"), "http", "{}"))
                 .collect::<Vec<_>>()
         ),
@@ -670,6 +775,9 @@ fn chat_completion_rejects_invalid_or_unallowed_tool_calls() {
         decode(&chat_completed(None, json!([]))).err(),
         Some(Error::InferenceFailed)
     );
+    let mut refusal_event = chat_completed(Some("ok"), json!([]));
+    refusal_event["response"]["output"][1]["content"] = json!([{"type":"refusal","refusal":"no"}]);
+    assert_eq!(decode(&refusal_event).err(), Some(Error::InferenceFailed));
 }
 
 fn sse(event: &Value) -> String {
@@ -769,7 +877,7 @@ fn streaming_errors_never_return_partial_output() {
         format!("{ok}data: {{\"type\":\"error\"}}\n\n"),
         ok.trim_end().to_owned(),
         "data: {\"type\":\"delta\"}\n\n".repeat(8192) + &ok,
-        "x".repeat(256 * 1024 + 1),
+        "x".repeat(crate::tool_calling::MAX_PLAN_FRAME_BYTES + 1),
     ] {
         assert_eq!(
             decode(bad.as_bytes(), false).err(),
@@ -926,7 +1034,10 @@ async fn alternate_response_types_still_require_a_complete_validated_answer() {
         (JSON, format!("{response}garbage")),
         (JSON, completed("fixture-grant").to_string()),
         (JSON, json!({"output_text":"unverified"}).to_string()),
-        (JSON, "{".to_owned() + &" ".repeat(256 * 1024)),
+        (
+            JSON,
+            "{".to_owned() + &" ".repeat(crate::tool_calling::MAX_PLAN_FRAME_BYTES),
+        ),
     ] {
         assert_eq!(
             result(Some(mime), body).await.err(),

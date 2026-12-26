@@ -685,6 +685,7 @@ function compatibleProvider(
           return {
             role: "assistant" as const,
             ...(message.content === undefined ? {} : { content: message.content }),
+            ...(message.thinking === undefined ? {} : { thinking: message.thinking }),
             ...(message.tool_calls === undefined
               ? {}
               : {

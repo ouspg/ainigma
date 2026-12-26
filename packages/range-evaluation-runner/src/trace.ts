@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { httpExchangeSchema } from "./http-capture.ts";
+import { utf8Chunks } from "./utf8.ts";
 import {
   activityKind,
   activityPhase,
@@ -276,21 +277,5 @@ export function redactVisibleText(value: string) {
 
 export function visibleChunks(value: string, size = 512) {
   const clean = redactVisibleText(value).trim();
-  if (!clean) return [];
-  const encoder = new TextEncoder();
-  const chunks: string[] = [];
-  let current = "";
-  let bytes = 0;
-  for (const character of clean) {
-    const length = encoder.encode(character).byteLength;
-    if (bytes + length > size && current) {
-      chunks.push(current);
-      current = "";
-      bytes = 0;
-    }
-    current += character;
-    bytes += length;
-  }
-  if (current) chunks.push(current);
-  return chunks;
+  return clean ? utf8Chunks(clean, size) : [];
 }

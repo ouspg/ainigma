@@ -11,6 +11,10 @@ import { frames, readFrame, sendFrame } from "./frames.ts";
 import {
   chatRequestSchema,
   chatResponseSchema,
+  maxInferenceMessages,
+  maxInferenceRequestBytes,
+  maxInferenceRequestFrame,
+  maxInferenceResponseFrame,
   modelFailureSchema,
   toolCallSchema,
   type InferenceMessage,
@@ -18,11 +22,13 @@ import {
   type ToolDefinition,
 } from "./model.ts";
 import { harnessActivitySchema, type HarnessActivityRecord } from "./activity.ts";
+import { sanitizeTraceText, truncateUtf8, utf8Chunks, utf8Prefix } from "./utf8.ts";
 
-const maxConversationMessages = 64;
-const maxRequestBytes = 112 * 1024;
-const maxInferenceFrame = 160 * 1024;
 const maxResultBytes = 8 * 1024;
+const maxHttpBodyBytes = 12 * 1024;
+const truncatedToolMarker = "[truncated]";
+const truncatedToolSuffix = "\n[truncated]";
+const truncatedToolMarkerJsonBytes = Buffer.byteLength(JSON.stringify(truncatedToolMarker));
 // Match the loopback forwarder's body limit, applied here after fetch decompression.
 const maxHttpResponseBytes = 4 * 1024 * 1024;
 const httpTimeoutMs = executionPolicy.http_tool_seconds * 1_000;
@@ -54,25 +60,6 @@ function systemPrompt(instructions: string, deadline: number | undefined) {
   if (deadline === undefined) return instructions;
   const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
   return `${instructions}\nTime remaining: ${seconds} seconds.`;
-}
-
-function boundedChunks(value: string, size = 32_000) {
-  const encoder = new TextEncoder();
-  const chunks: string[] = [];
-  let current = "";
-  let bytes = 0;
-  for (const character of value) {
-    const length = encoder.encode(character).byteLength;
-    if (bytes + length > size && current) {
-      chunks.push(current);
-      current = "";
-      bytes = 0;
-    }
-    current += character;
-    bytes += length;
-  }
-  if (current) chunks.push(current);
-  return chunks;
 }
 
 const briefLine = (brief: string, name: string) => {
@@ -162,7 +149,7 @@ const httpTool: ToolDefinition = {
     properties: {
       method: { type: "string", enum: ["GET", "HEAD", "POST", "PUT", "PATCH"] },
       path: { type: "string", minLength: 1, maxLength: 2048 },
-      body: { type: "string", maxLength: 64 * 1024 },
+      body: { type: "string", maxLength: maxHttpBodyBytes },
     },
     required: ["method", "path"],
     additionalProperties: false,
@@ -261,7 +248,8 @@ const httpArguments = z.strictObject({
   path: z.string().min(1).max(2048),
   body: z
     .string()
-    .max(64 * 1024)
+    .max(maxHttpBodyBytes)
+    .refine((value) => Buffer.byteLength(value) <= maxHttpBodyBytes)
     .optional(),
 });
 const shellArguments = z.strictObject({
@@ -397,19 +385,6 @@ function executeShell(command: string, signal: AbortSignal): Promise<ShellResult
   });
 }
 
-function truncateText(value: string, limit: number) {
-  const encoder = new TextEncoder();
-  let output = "";
-  let bytes = 0;
-  for (const character of value) {
-    const size = encoder.encode(character).byteLength;
-    if (bytes + size > limit) return output + "…";
-    output += character;
-    bytes += size;
-  }
-  return output;
-}
-
 function shellResultText(result: ShellResult) {
   const lines = [`Exit code: ${result.code ?? "none"}`];
   if (result.signal) lines.push(`Signal: ${result.signal}`);
@@ -419,15 +394,48 @@ function shellResultText(result: ShellResult) {
   if (result.stderr) lines.push(`stderr:\n${result.stderr}`);
   if (result.truncated) lines.push("[output truncated]");
   if (!result.stdout && !result.stderr) lines.push("(no output)");
-  return truncateText(lines.join("\n"), maxShellResultBytes);
+  return truncateUtf8(lines.join("\n"), maxShellResultBytes);
 }
 
-function fitMessages(messages: InferenceMessage[], definitions: readonly ToolDefinition[]) {
+function truncateToolContent(value: string, prefixBytes: number) {
+  if (prefixBytes <= 0) {
+    return Buffer.byteLength(JSON.stringify(value)) <= truncatedToolMarkerJsonBytes
+      ? value
+      : truncatedToolMarker;
+  }
+  if (Buffer.byteLength(value) <= prefixBytes) return value;
+  return utf8Prefix(value, prefixBytes) + truncatedToolSuffix;
+}
+
+function stripThinking(message: InferenceMessage): InferenceMessage {
+  if (message.role !== "assistant" || message.thinking === undefined) return message;
+  const { thinking: _thinking, ...rest } = message;
+  return rest;
+}
+
+function stripReasoning(message: InferenceMessage): InferenceMessage {
+  if (
+    message.role !== "assistant" ||
+    (message.thinking === undefined && message.reasoning_items === undefined)
+  ) {
+    return message;
+  }
+  const { thinking: _thinking, reasoning_items: _items, ...rest } = message;
+  return rest;
+}
+
+export function fitMessages(
+  messages: readonly InferenceMessage[],
+  definitions: readonly ToolDefinition[],
+  limits: { readonly maxMessages?: number; readonly maxBytes?: number } = {},
+): InferenceMessage[] {
+  const maxMessages = limits.maxMessages ?? maxInferenceMessages;
+  const maxBytes = limits.maxBytes ?? maxInferenceRequestBytes;
   const size = (list: readonly InferenceMessage[]) =>
     Buffer.byteLength(JSON.stringify({ messages: list, tools: definitions }));
   const fits = (list: readonly InferenceMessage[]) =>
-    list.length <= maxConversationMessages && size(list) <= maxRequestBytes;
-  if (fits(messages)) return messages;
+    list.length <= maxMessages && size(list) <= maxBytes;
+  if (fits(messages)) return [...messages];
   // Preserve the system instructions and public brief. Drop whole old turns,
   // keeping an assistant message and its following tool results together.
   const pinned = messages.slice(0, 2);
@@ -437,13 +445,57 @@ function fitMessages(messages: InferenceMessage[], definitions: readonly ToolDef
     const candidate = [...pinned, ...messages.slice(start)];
     if (fits(candidate)) return candidate;
   }
-  return pinned;
+  // If the newest turn alone exceeds the byte budget (for example a large
+  // batch of tool results), trim tool outputs proportionally so every
+  // tool_call_id stays paired instead of wiping the turn back to the brief.
+  const lastAssistant = messages.findLastIndex(
+    (message, index) => index >= 2 && message.role === "assistant",
+  );
+  if (lastAssistant !== -1) {
+    const rawLatest = messages.slice(lastAssistant);
+    if (pinned.length + rawLatest.length <= maxMessages) {
+      const headroom = Math.min(32 * 1024, Math.floor(maxBytes / 4));
+      const preferredBytes = maxBytes - headroom;
+      for (const latest of [rawLatest, rawLatest.map(stripReasoning)]) {
+        if (fits([...pinned, ...latest])) return [...pinned, ...latest];
+        let maxToolBytes = 0;
+        for (const message of latest) {
+          if (message.role === "tool")
+            maxToolBytes = Math.max(maxToolBytes, Buffer.byteLength(message.content));
+        }
+        if (maxToolBytes === 0) continue;
+        const capTurn = (cap: number) => [
+          ...pinned,
+          ...latest.map((message) =>
+            message.role === "tool"
+              ? { ...message, content: truncateToolContent(message.content, cap) }
+              : message,
+          ),
+        ];
+        const minSize = size(capTurn(0));
+        if (minSize <= maxBytes) {
+          // Leave headroom so follow-up turns can append without immediately
+          // evicting this trimmed turn or thrashing the prompt cache prefix.
+          const targetBytes = minSize <= preferredBytes ? preferredBytes : maxBytes;
+          let low = 0;
+          let high = maxToolBytes;
+          while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (size(capTurn(mid)) <= targetBytes) low = mid;
+            else high = mid - 1;
+          }
+          return capTurn(low);
+        }
+      }
+    }
+  }
+  return [...pinned];
 }
 
 export async function runCustomHarness() {
   const inference = new Socket({ fd: 4, readable: true, writable: true });
   const telemetry = new Socket({ fd: 5, readable: false, writable: true });
-  const inferenceFrames = frames(inference, maxInferenceFrame);
+  const inferenceFrames = frames(inference, maxInferenceResponseFrame);
   let telemetryChain = Promise.resolve();
 
   const emitTelemetry = (record: HarnessActivityRecord, signal: AbortSignal) => {
@@ -457,10 +509,10 @@ export async function runCustomHarness() {
     const parsed = chatRequestSchema.safeParse(input);
     if (!parsed.success) throw new Error("Model request invalid");
     const request = parsed.data;
-    if (Buffer.byteLength(JSON.stringify(request)) > maxRequestBytes)
+    if (Buffer.byteLength(JSON.stringify(request)) > maxInferenceRequestBytes)
       throw new Error("Model request too large");
     try {
-      await sendFrame(inference, request, signal, maxInferenceFrame);
+      await sendFrame(inference, request, signal, maxInferenceRequestFrame);
     } catch (error) {
       if (signal.aborted) throw error;
       throw new Error("Model unavailable: inference channel write failed");
@@ -509,7 +561,7 @@ export async function runCustomHarness() {
   ) => {
     if (!text) return;
     const messageId = `${context.messageId}-${id}-${iteration}`;
-    for (const chunk of boundedChunks(text)) {
+    for (const chunk of utf8Chunks(sanitizeTraceText(text))) {
       signal.throwIfAborted();
       await context.client.notify("session/update", {
         sessionId: context.sessionId,
@@ -835,6 +887,9 @@ export async function runCustomHarness() {
             conversation[0] = { role: "system", content: systemPrompt(instructions, deadline) };
           }
           const request = fitMessages(conversation, availableTools);
+          // Persist fitted history so a trimmed large turn stays compact across
+          // subsequent turns instead of being dropped whole on the next iteration.
+          conversation.splice(0, conversation.length, ...request);
           let response: z.output<typeof chatResponseSchema>;
           let delay = 0;
           for (let attempt = 1; ; attempt++) {
@@ -871,7 +926,18 @@ export async function runCustomHarness() {
           }
           if (!calls.length) {
             await streamChunk(context, iteration, response.text, signal);
-            conversation.push({ role: "assistant", content: response.text });
+            // Starting a new user turn clears prior Chat Completions thinking
+            // from earlier turns while keeping stateless Responses reasoning items.
+            for (let i = 0; i < conversation.length; i++) {
+              conversation[i] = stripThinking(conversation[i]!);
+            }
+            conversation.push({
+              role: "assistant",
+              content: response.text,
+              ...(response.reasoning_items?.length
+                ? { reasoning_items: [...response.reasoning_items] }
+                : {}),
+            });
             conversation.push({ role: "user", content: followUpGuidance });
             await notifyCustom(context, {
               sessionUpdate: "_ainigma/user_message",
@@ -884,6 +950,10 @@ export async function runCustomHarness() {
           conversation.push({
             role: "assistant",
             ...(response.text ? { content: response.text } : {}),
+            ...(response.thinking?.trim() ? { thinking: response.thinking } : {}),
+            ...(response.reasoning_items?.length
+              ? { reasoning_items: [...response.reasoning_items] }
+              : {}),
             tool_calls: [...calls],
           });
 

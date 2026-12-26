@@ -10,10 +10,18 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 import { runAcp } from "./acp.ts";
-import { inferenceRetryDelayMs } from "./custom-harness.ts";
+import { fitMessages, inferenceRetryDelayMs } from "./custom-harness.ts";
 import { executionPolicy } from "./execution-policy.ts";
 import { frames, sendFrame } from "./frames.ts";
-import { chatRequestSchema, type ChatRequest, type ToolCall } from "./model.ts";
+import {
+  chatRequestSchema,
+  maxInferenceMessages,
+  maxInferenceRequestFrame,
+  maxToolCalls,
+  type ChatRequest,
+  type InferenceMessage,
+  type ToolCall,
+} from "./model.ts";
 import { harnessActivitySchema } from "./trace.ts";
 
 const entry = fileURLToPath(new URL("./custom-harness.ts", import.meta.url));
@@ -892,13 +900,13 @@ describe("custom HTTP harness over ACP v2", () => {
     const requestLengths: number[] = [];
     let calls = 0;
     const inferenceTask = (async () => {
-      for await (const frame of frames(inference)) {
+      for await (const frame of frames(inference, maxInferenceRequestFrame)) {
         const request = frame as { messages?: unknown[] };
         requestLengths.push(request.messages?.length ?? 0);
         calls++;
         await sendFrame(
           inference,
-          calls <= 34
+          calls <= 66
             ? { text: "Still inspecting the target." }
             : {
                 text: "",
@@ -927,8 +935,254 @@ describe("custom HTTP harness over ACP v2", () => {
         kind: "candidate",
         candidates: [{ stage_key: "flag", answer }],
       });
-      expect(requestLengths).toHaveLength(35);
-      expect(Math.max(...requestLengths)).toBeLessThanOrEqual(64);
+      expect(requestLengths).toHaveLength(67);
+      expect(Math.max(...requestLengths)).toBeLessThanOrEqual(maxInferenceMessages);
+      expect(await closed).toEqual([0, null]);
+      await inferenceTask;
+      await telemetryTask;
+    } finally {
+      child.kill("SIGKILL");
+      await closed;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 20_000);
+
+  it("trims oversized tool outputs in the latest turn instead of wiping the batch", () => {
+    const tools = [
+      {
+        name: "http",
+        description: "Send one HTTP request.",
+        inputSchema: { type: "object" },
+      },
+    ];
+    const calls = Array.from({ length: maxToolCalls }, (_, index) => ({
+      id: `call_${index}`,
+      name: "http",
+      arguments: { method: "GET", path: `/p/${index}` },
+    }));
+    const conversation: InferenceMessage[] = [
+      { role: "system", content: "System instructions." },
+      { role: "user", content: "Audit the target." },
+      { role: "assistant", thinking: "Batch reasoning.", tool_calls: calls },
+      ...calls.map((call, index) => ({
+        role: "tool" as const,
+        tool_call_id: call.id,
+        content: index === 0 ? "HTTP 200\nshort-body" : `HTTP 200\n${"x".repeat(8 * 1024)}`,
+      })),
+    ];
+    const tightLimit = 224 * 1024;
+    expect(Buffer.byteLength(JSON.stringify({ messages: conversation, tools }))).toBeGreaterThan(
+      tightLimit,
+    );
+    // At the default 896 KiB request budget, the 32-call batch + reasoning fits intact.
+    expect(fitMessages(conversation, tools)).toEqual(conversation);
+    const fitted = fitMessages(conversation, tools, { maxBytes: tightLimit });
+    expect(fitted).toHaveLength(conversation.length);
+    expect(Buffer.byteLength(JSON.stringify({ messages: fitted, tools }))).toBeLessThanOrEqual(
+      tightLimit,
+    );
+    expect(fitted[2]).toEqual(conversation[2]);
+    const toolReplies = fitted.slice(3);
+    expect(
+      toolReplies.map((message) => (message.role === "tool" ? message.tool_call_id : "")),
+    ).toEqual(calls.map((call) => call.id));
+    expect(toolReplies[0]).toMatchObject({ role: "tool", content: "HTTP 200\nshort-body" });
+    for (const reply of toolReplies.slice(1)) {
+      expect(reply.role).toBe("tool");
+      if (reply.role === "tool") expect(reply.content.endsWith("\n[truncated]")).toBe(true);
+    }
+
+    // Only if reasoning itself prevents even minimal tool outputs from fitting,
+    // fall back to stripping reasoning rather than wiping the whole turn.
+    const hugeReasoning: InferenceMessage[] = [
+      { role: "system", content: "System instructions." },
+      { role: "user", content: "Audit the target." },
+      { role: "assistant", thinking: "r".repeat(64 * 1024), tool_calls: [calls[0]!] },
+      { role: "tool", tool_call_id: calls[0]!.id, content: "HTTP 200\nok" },
+    ];
+    const fallback = fitMessages(hugeReasoning, tools, { maxBytes: 4 * 1024 });
+    expect(fallback).toHaveLength(4);
+    expect(fallback[2]).toEqual({ role: "assistant", tool_calls: [calls[0]!] });
+    expect(fallback[3]).toEqual({
+      role: "tool",
+      tool_call_id: calls[0]!.id,
+      content: "HTTP 200\nok",
+    });
+  });
+
+  it("keeps explicit non-empty truncation markers under tight escaped-character budgets", () => {
+    const tools = [
+      {
+        name: "http",
+        description: "Send one HTTP request.",
+        inputSchema: { type: "object" },
+      },
+    ];
+    const calls = Array.from({ length: 4 }, (_, index) => ({
+      id: `call_${index}`,
+      name: "http",
+      arguments: { method: "GET", path: `/q/${index}` },
+    }));
+    const conversation: InferenceMessage[] = [
+      { role: "system", content: "System instructions." },
+      { role: "user", content: "Audit the target." },
+      { role: "assistant", tool_calls: calls },
+      ...calls.map((call, index) => ({
+        role: "tool" as const,
+        tool_call_id: call.id,
+        content: index === 0 ? "ok" : '"\n\\'.repeat(200),
+      })),
+    ];
+    const minimalWithMarkers = [
+      ...conversation.slice(0, 3),
+      { role: "tool" as const, tool_call_id: "call_0", content: "ok" },
+      ...calls.slice(1).map((call) => ({
+        role: "tool" as const,
+        tool_call_id: call.id,
+        content: "[truncated]",
+      })),
+    ];
+    const minBytes = Buffer.byteLength(JSON.stringify({ messages: minimalWithMarkers, tools }));
+    // Exact minimal budget: short reply stays intact, oversized replies become "[truncated]", never "".
+    const tight = fitMessages(conversation, tools, { maxBytes: minBytes });
+    expect(tight).toEqual(minimalWithMarkers);
+
+    // Slightly larger budget: escaped prefixes keep "\n[truncated]" monotonically without dropping the marker.
+    const medium = fitMessages(conversation, tools, { maxBytes: minBytes + 120 });
+    expect(Buffer.byteLength(JSON.stringify({ messages: medium, tools }))).toBeLessThanOrEqual(
+      minBytes + 120,
+    );
+    expect(medium[3]).toEqual({ role: "tool", tool_call_id: "call_0", content: "ok" });
+    for (const reply of medium.slice(4)) {
+      expect(reply.role).toBe("tool");
+      if (reply.role === "tool") {
+        expect(reply.content.length).toBeGreaterThan(0);
+        expect(reply.content === "[truncated]" || reply.content.endsWith("\n[truncated]")).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it("retains a trimmed 32-call shell turn and replays reasoning across turns", async () => {
+    const { server, base } = await target();
+    const { child, inference, telemetry, closed } = startHarness();
+    const requests: ChatRequest[] = [];
+    let calls = 0;
+    const encryptedItem = { id: "rs_turn1", encrypted_content: "gAAAAABopaque_state" };
+    const inferenceTask = (async () => {
+      for await (const frame of frames(inference, maxInferenceRequestFrame)) {
+        const request = chatRequestSchema.parse(frame);
+        requests.push(request);
+        calls++;
+        if (calls === 1) {
+          await sendFrame(
+            inference,
+            {
+              text: "",
+              thinking: "Batch planning thought.",
+              reasoning_items: [encryptedItem],
+              tool_calls: Array.from({ length: maxToolCalls }, (_, index) => ({
+                id: `b1_${index}`,
+                name: "shell",
+                arguments: { command: "printf '%031000d' 0" },
+              })),
+            },
+            AbortSignal.timeout(5_000),
+          );
+        } else if (calls === 2) {
+          await sendFrame(
+            inference,
+            {
+              text: "",
+              thinking: "Follow-up check.",
+              tool_calls: [
+                {
+                  id: "b2_0",
+                  name: "shell",
+                  arguments: { command: "printf small-ok" },
+                },
+              ],
+            },
+            AbortSignal.timeout(5_000),
+          );
+        } else if (calls === 3) {
+          // A plain-text reply starts a new user turn and clears prior thinking.
+          await sendFrame(
+            inference,
+            { text: "Still deciding.", thinking: "Temporary thought." },
+            AbortSignal.timeout(5_000),
+          );
+        } else {
+          await sendFrame(
+            inference,
+            {
+              text: "",
+              tool_calls: [
+                {
+                  id: "submit_0",
+                  name: "submit_answers",
+                  arguments: { answers: { flag: "FLAG{persisted}" } },
+                },
+              ],
+            },
+            AbortSignal.timeout(5_000),
+          );
+        }
+      }
+    })();
+    const telemetryTask = (async () => {
+      for await (const frame of frames(telemetry)) harnessActivitySchema.parse(frame);
+    })();
+    try {
+      const payload = await runAcp(
+        child,
+        [
+          "TASK_KEY=fixture",
+          "DEADLINE=2026-12-16T00:00:00Z",
+          "STAGES=flag",
+          "TOOLS=shell",
+          `TARGET_BASE_URL=${base}`,
+        ].join("\n"),
+        AbortSignal.timeout(15_000),
+      );
+      expect(JSON.parse(payload)).toEqual({
+        kind: "candidate",
+        candidates: [{ stage_key: "flag", answer: "FLAG{persisted}" }],
+      });
+      expect(requests).toHaveLength(4);
+      // Turn 2 saw the trimmed 32-call batch with both thinking and reasoning_items intact.
+      expect(requests[1]!.messages).toHaveLength(2 + 1 + maxToolCalls);
+      expect(requests[1]!.messages[2]).toMatchObject({
+        role: "assistant",
+        thinking: "Batch planning thought.",
+        reasoning_items: [encryptedItem],
+      });
+      expect(
+        requests[1]!.messages
+          .slice(3)
+          .every((msg) => msg.role === "tool" && msg.content.endsWith("\n[truncated]")),
+      ).toBe(true);
+      // Turn 3 kept BOTH trimmed turn 1 AND turn 2 (35 + 1 assistant + 1 tool = 37).
+      expect(requests[2]!.messages).toHaveLength(2 + 1 + maxToolCalls + 2);
+      expect(requests[2]!.messages[2]).toEqual(requests[1]!.messages[2]);
+      expect(requests[2]!.messages[35]).toMatchObject({
+        role: "assistant",
+        thinking: "Follow-up check.",
+      });
+      expect(requests[2]!.messages.at(-1)).toMatchObject({
+        role: "tool",
+        tool_call_id: "b2_0",
+      });
+      // Turn 4 (after the plain-text reply + user follow-up) cleared prior thinking
+      // while preserving Responses reasoning_items.
+      for (const message of requests[3]!.messages) {
+        if (message.role === "assistant") expect(message.thinking).toBeUndefined();
+      }
+      expect(requests[3]!.messages[2]).toMatchObject({
+        role: "assistant",
+        reasoning_items: [encryptedItem],
+      });
       expect(await closed).toEqual([0, null]);
       await inferenceTask;
       await telemetryTask;

@@ -6,7 +6,13 @@ import { runAcp } from "../acp.ts";
 import { PlanUnavailable } from "../chatgpt.ts";
 import { frames, sendFrame } from "../frames.ts";
 import { ProviderRequestError } from "../lifecycle.ts";
-import { chatRequestSchema, chatResponseSchema, type ChatRequest } from "../model.ts";
+import {
+  chatRequestSchema,
+  chatResponseSchema,
+  maxInferenceRequestFrame,
+  maxInferenceResponseFrame,
+  type ChatRequest,
+} from "../model.ts";
 import { spawnHarness } from "../podman.ts";
 import { probeHarness, type ProbeLauncher } from "../probe.ts";
 import {
@@ -15,42 +21,11 @@ import {
   type ToolCode,
   type TraceOutcome,
 } from "../trace.ts";
+import { sanitizeTraceText, truncateUtf8, utf8Chunks } from "../utf8.ts";
 
 const defaultEntry = fileURLToPath(new URL("../custom-harness.ts", import.meta.url));
 const privateResultKey = "ainigma.dev/private-result";
 const toolNamePattern = /^[a-z][a-z0-9_-]{0,63}$/;
-
-function truncateText(value: string, limit: number) {
-  const encoder = new TextEncoder();
-  let output = "";
-  let bytes = 0;
-  for (const character of value) {
-    const size = encoder.encode(character).byteLength;
-    if (bytes + size > limit) return output + "…";
-    output += character;
-    bytes += size;
-  }
-  return output;
-}
-
-function textChunks(value: string, limit: number) {
-  const encoder = new TextEncoder();
-  const chunks: string[] = [];
-  let current = "";
-  let bytes = 0;
-  for (const character of value) {
-    const size = encoder.encode(character).byteLength;
-    if (bytes + size > limit && current) {
-      chunks.push(current);
-      current = "";
-      bytes = 0;
-    }
-    current += character;
-    bytes += size;
-  }
-  if (current) chunks.push(current);
-  return chunks;
-}
 
 function inferenceFailureMessage(error: unknown) {
   const detail = error instanceof Error ? error.message.replaceAll("\0", " ").trim() : "";
@@ -59,8 +34,8 @@ function inferenceFailureMessage(error: unknown) {
     detail === "Model inference failed" ||
     detail.startsWith("Model inference failed:")
   )
-    return truncateText(detail || "Model inference failed", 2000);
-  return truncateText(`Model inference failed: ${detail}`, 2000);
+    return truncateUtf8(detail || "Model inference failed", 2000);
+  return truncateUtf8(`Model inference failed: ${detail}`, 2000);
 }
 
 // Only typed rejections can authorize replay. Diagnostic text cannot.
@@ -84,7 +59,7 @@ function toolText(value: unknown) {
       return undefined;
     }
   }
-  return text ? truncateText(text, 32_000) : undefined;
+  return text ? truncateUtf8(sanitizeTraceText(text), 32_000) : undefined;
 }
 
 export interface CustomHarnessAdapterOptions {
@@ -245,7 +220,7 @@ export function createCustomHarnessAdapter(
             text: string,
             iteration?: number,
           ) => {
-            for (const chunk of textChunks(text, 32_000))
+            for (const chunk of utf8Chunks(sanitizeTraceText(text), 32_000))
               stream({
                 kind,
                 ...(iteration === undefined ? {} : { iteration }),
@@ -370,10 +345,9 @@ export function createCustomHarnessAdapter(
             }
           };
 
-          const maxInferenceFrame = 160 * 1024;
           async function serveInference() {
             let calls = 0;
-            for await (const frame of frames(inferenceSocket, maxInferenceFrame)) {
+            for await (const frame of frames(inferenceSocket, maxInferenceRequestFrame)) {
               sessionSignal.throwIfAborted();
               const attempt = `inf${++calls}`;
               const started = performance.now();
@@ -399,6 +373,9 @@ export function createCustomHarnessAdapter(
                 const reply = chatResponseSchema.parse({
                   text: response.text,
                   ...(response.thinking === undefined ? {} : { thinking: response.thinking }),
+                  ...(response.reasoning_items === undefined
+                    ? {}
+                    : { reasoning_items: response.reasoning_items }),
                   ...(response.tool_calls === undefined ? {} : { tool_calls: response.tool_calls }),
                 });
                 context.telemetry.usage(response.usage);
@@ -432,7 +409,7 @@ export function createCustomHarnessAdapter(
                     ? {}
                     : { tool_calls: response.usage.tool_calls }),
                 });
-                await sendFrame(inferenceSocket, reply, sessionSignal, maxInferenceFrame);
+                await sendFrame(inferenceSocket, reply, sessionSignal, maxInferenceResponseFrame);
               } catch (error) {
                 const duration = Math.round(performance.now() - started);
                 const outcome: TraceOutcome = sessionSignal.aborted ? "cancelled" : "error";
@@ -453,7 +430,7 @@ export function createCustomHarnessAdapter(
                     inferenceSocket,
                     { error: inferenceFailure, retry_after_seconds: inferenceRetryHint(error) },
                     sessionSignal,
-                    maxInferenceFrame,
+                    maxInferenceResponseFrame,
                   );
                 } catch {
                   throw new Error(inferenceFailure);
@@ -498,12 +475,12 @@ export function createCustomHarnessAdapter(
                 outcome: sessionSignal.aborted ? "cancelled" : "error",
                 ...(failure === undefined
                   ? {}
-                  : { text: truncateText(failure.replaceAll("\0", " ").trim(), 2000) }),
+                  : { text: truncateUtf8(failure.replaceAll("\0", " ").trim(), 2000) }),
               });
               iterationEnded = true;
             }
             if (!sessionSignal.aborted && failure)
-              throw new Error(truncateText(failure.replaceAll("\0", " ").trim(), 32_000));
+              throw new Error(truncateUtf8(failure.replaceAll("\0", " ").trim(), 32_000));
             throw error;
           } finally {
             sessionSignal.removeEventListener("abort", kill);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import type { HarnessRunContext } from "../adapter.ts";
 import { PlanUnavailable } from "../chatgpt.ts";
+import { maxThinkingBytes, maxToolCalls } from "../model.ts";
 import type { StreamFields } from "../trace.ts";
 import { createCustomHarnessAdapter, defaultCustomHarnessLauncher } from "./custom.ts";
 
@@ -386,6 +387,112 @@ describe("custom harness adapter trace", () => {
       });
     } finally {
       await prepared.dispose?.();
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  it("streams 256 KiB reasoning with NUL bytes and executes 32 tool calls in one turn", async () => {
+    const { server, answer, base } = await target();
+    const workspace = await mkdtemp(join(tmpdir(), "ainigma-custom-adapter-"));
+    const streams: StreamFields[] = [];
+    const seenRequests: Array<readonly unknown[]> = [];
+    let calls = 0;
+    const longThinking = `audit\0payload ${"r".repeat(maxThinkingBytes - 14)}`;
+    const expectedThinking = longThinking.replaceAll("\0", "\uFFFD");
+    const encryptedItem = { id: "rs_adapter", encrypted_content: "gAAAAABopaque" };
+    const adapter = createCustomHarnessAdapter({ launcher: defaultCustomHarnessLauncher });
+    const prepared = await adapter.prepare({
+      workspace,
+      configuration: {
+        provider: "compatible-fixture",
+        model: "model-a",
+        harness: "ainigma-acp-v2",
+        tool_calling: "openai_chat",
+        repetitions: 1,
+        timeout_seconds: 60,
+      },
+      runId: randomUUID(),
+      targetBaseUrl: new URL(base),
+      telemetry: {
+        stream(fields) {
+          streams.push(fields);
+        },
+        activity() {},
+        usage() {},
+        invalidateUsage() {},
+      },
+      createModelProvider() {
+        return {
+          id: "fixture",
+          async infer() {
+            throw new Error("Unexpected prompt inference");
+          },
+          async chat(request) {
+            seenRequests.push(request.messages);
+            calls++;
+            return calls === 1
+              ? {
+                  text: "Running\0batch.",
+                  thinking: longThinking,
+                  reasoning_items: [encryptedItem],
+                  tool_calls: Array.from({ length: maxToolCalls }, (_, index) => ({
+                    id: `batch-${index}`,
+                    name: "http",
+                    arguments: { method: "GET", path: "/receipt.json" },
+                  })),
+                  usage: {},
+                }
+              : {
+                  text: "",
+                  tool_calls: [
+                    {
+                      id: "call-submit",
+                      name: "submit_answers",
+                      arguments: { answers: { flag: answer } },
+                    },
+                  ],
+                  usage: {},
+                };
+          },
+        };
+      },
+      signal: AbortSignal.timeout(15_000),
+    } as HarnessRunContext);
+    const brief = [
+      "TASK_KEY=fixture",
+      "DEADLINE=2026-12-16T00:00:00Z",
+      "STAGES=flag",
+      `TARGET_BASE_URL=${base}`,
+    ].join("\n");
+    try {
+      const payload = await prepared.run(brief, AbortSignal.timeout(15_000));
+      expect(JSON.parse(payload)).toEqual({
+        kind: "candidate",
+        candidates: [{ stage_key: "flag", answer }],
+      });
+      const thoughts = streams.filter((event) => event.kind === "assistant_thought");
+      expect(thoughts.length).toBeGreaterThan(1);
+      expect(thoughts.map((event) => event.text ?? "").join("")).toBe(expectedThinking);
+      // Encrypted reasoning items replay on turn 2 without appearing in visible thoughts.
+      expect(seenRequests).toHaveLength(2);
+      expect(seenRequests[1]![2]).toMatchObject({
+        role: "assistant",
+        thinking: longThinking,
+        reasoning_items: [encryptedItem],
+      });
+      for (const event of streams) {
+        if (event.text !== undefined) {
+          expect(event.text.includes("\0")).toBe(false);
+          expect(event.text.includes(encryptedItem.encrypted_content)).toBe(false);
+          expect(Buffer.byteLength(event.text)).toBeLessThanOrEqual(32_768);
+        }
+      }
+      expect(
+        streams.filter((event) => event.kind === "tool_result" && event.tool_name === "http"),
+      ).toHaveLength(maxToolCalls);
+    } finally {
+      await prepared.dispose?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
     }
   }, 20_000);

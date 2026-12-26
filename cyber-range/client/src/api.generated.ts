@@ -1478,9 +1478,19 @@ export interface components {
         };
         InferenceMessage: {
             content?: string;
+            reasoning_items?: components["schemas"]["InferenceReasoningItem"][];
             role: components["schemas"]["InferenceRole"];
+            thinking?: string;
             tool_call_id?: string;
             tool_calls?: components["schemas"]["InferenceToolCall"][];
+        };
+        /**
+         * @description Opaque encrypted reasoning item returned by stateless Responses turns and
+         *     replayed verbatim on subsequent turns to preserve reasoning continuity.
+         */
+        InferenceReasoningItem: {
+            encrypted_content: string;
+            id?: string;
         };
         /** @enum {string} */
         InferenceRole: "system" | "user" | "assistant" | "tool";
@@ -1621,7 +1631,7 @@ export interface components {
             type?: string;
         };
         /** @enum {string} */
-        ProviderError: "connection_failed" | "connection_lost" | "request_timeout" | "invalid_response" | "completion_truncated" | "content_filtered" | "model_refusal" | "completion_error" | "invalid_tool_call" | "invalid_usage" | "empty_completion" | "catalog_too_large" | "response_too_large" | "too_many_models" | "redirect" | "bad_request" | "context_length_exceeded" | "unsupported_parameter" | "unsupported_value" | "invalid_value" | "missing_required_parameter" | "invalid_service_tier" | "authentication_rejected" | "invalid_api_key" | "access_denied" | "policy_violation" | "resource_not_found" | "model_not_found" | "request_conflict" | "unprocessable_request" | "limit_reached" | "rate_limit_exceeded" | "slow_down" | "insufficient_quota" | "credit_balance_exhausted" | "organization_spend_limit_exceeded" | "project_spend_limit_exceeded" | "api_key_spend_limit_exceeded" | "organization_usage_limit_exceeded" | "server_is_overloaded" | "server_error" | "request_rejected";
+        ProviderError: "connection_failed" | "connection_lost" | "request_timeout" | "invalid_response" | "completion_truncated" | "content_filtered" | "model_refusal" | "completion_error" | "invalid_tool_call" | "too_many_tool_calls" | "invalid_usage" | "empty_completion" | "catalog_too_large" | "response_too_large" | "too_many_models" | "redirect" | "bad_request" | "context_length_exceeded" | "unsupported_parameter" | "unsupported_value" | "invalid_value" | "missing_required_parameter" | "invalid_service_tier" | "authentication_rejected" | "invalid_api_key" | "access_denied" | "policy_violation" | "resource_not_found" | "model_not_found" | "request_conflict" | "unprocessable_request" | "limit_reached" | "rate_limit_exceeded" | "slow_down" | "insufficient_quota" | "credit_balance_exhausted" | "organization_spend_limit_exceeded" | "project_spend_limit_exceeded" | "api_key_spend_limit_exceeded" | "organization_usage_limit_exceeded" | "server_is_overloaded" | "server_error" | "request_rejected";
         /** @description A sanitized upstream failure, never an operator or agent authentication error. */
         ProviderFailure: {
             error: components["schemas"]["ProviderError"];

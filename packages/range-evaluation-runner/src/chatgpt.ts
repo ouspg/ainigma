@@ -5,7 +5,13 @@ import { executionPolicy } from "./execution-policy.ts";
 import { usageSchema } from "./lifecycle.ts";
 import {
   chatRequestSchema,
+  maxContentBytes,
+  maxPlanFrameBytes,
+  maxReasoningItems,
+  maxThinkingBytes,
+  maxToolCalls,
   modelSelection,
+  reasoningItemSchema,
   toolCallSchema,
   type ChatRequest,
   type ModelProvider,
@@ -26,7 +32,7 @@ export class PlanUnavailable extends Error {
   readonly code = "PLAN_UNAVAILABLE";
 }
 
-const maxMessageBytes = 256 * 1024;
+const maxMessageBytes = maxPlanFrameBytes;
 type Request = ModelSelection &
   (
     | { action: "complete"; prompt: string; schema?: object }
@@ -61,12 +67,10 @@ const completion = z.strictObject({
 });
 const chatCompletion = z
   .strictObject({
-    text: z.string().max(16 * 1024),
-    thinking: z
-      .string()
-      .max(32 * 1024)
-      .optional(),
-    tool_calls: z.array(toolCallSchema).min(1).max(8).optional(),
+    text: z.string().max(maxContentBytes),
+    thinking: z.string().max(maxThinkingBytes).optional(),
+    reasoning_items: z.array(reasoningItemSchema).min(1).max(maxReasoningItems).optional(),
+    tool_calls: z.array(toolCallSchema).min(1).max(maxToolCalls).optional(),
     usage: usageSchema,
   })
   .refine((reply) => reply.text.length > 0 || (reply.tool_calls?.length ?? 0) > 0)
@@ -278,10 +282,11 @@ export function chatgpt(
         },
         signal,
       );
-      const { text, thinking, tool_calls, usage } = chatCompletion.parse(reply);
+      const { text, thinking, reasoning_items, tool_calls, usage } = chatCompletion.parse(reply);
       return {
         text,
         ...(thinking === undefined ? {} : { thinking }),
+        ...(reasoning_items === undefined ? {} : { reasoning_items }),
         ...(tool_calls === undefined ? {} : { tool_calls }),
         usage,
       };

@@ -18,10 +18,8 @@ use crate::{
     model::JsonObject,
     plan,
     subscription::{self, AccessError, MAX_PROFILE, PROVIDER as CHATGPT, Subscription},
-    tool_calling::{InferenceMessage, InferenceTool},
+    tool_calling::{InferenceMessage, InferenceTool, MAX_PLAN_FRAME_BYTES as MAX_FRAME},
 };
-
-const MAX_FRAME: usize = 256 * 1024;
 
 pub enum Vault {
     Database(PgPool),
@@ -269,6 +267,11 @@ fn chat_reply(completion: compatible::Completion) -> Value {
     if let Some(thinking) = completion.thinking {
         reply["thinking"] = json!(thinking);
     }
+    if let Some(reasoning_items) = completion.reasoning_items
+        && !reasoning_items.is_empty()
+    {
+        reply["reasoning_items"] = json!(reasoning_items);
+    }
     if !calls.is_empty() {
         reply["tool_calls"] = json!(calls);
     }
@@ -417,6 +420,7 @@ mod tests {
         let reply = plan_reply(compatible::Completion {
             text: "answer".into(),
             thinking: None,
+            reasoning_items: None,
             input_tokens: Some(20),
             output_tokens: None,
             reasoning_tokens: None,
@@ -435,6 +439,10 @@ mod tests {
         let reply = chat_reply(compatible::Completion {
             text: "Checking".into(),
             thinking: Some("Considering".into()),
+            reasoning_items: Some(vec![crate::tool_calling::InferenceReasoningItem {
+                id: Some("rs_1".into()),
+                encrypted_content: "enc_payload".into(),
+            }]),
             input_tokens: Some(20),
             output_tokens: Some(4),
             reasoning_tokens: Some(1),
@@ -451,6 +459,7 @@ mod tests {
             json!({
                 "text":"Checking",
                 "thinking":"Considering",
+                "reasoning_items":[{"id":"rs_1","encrypted_content":"enc_payload"}],
                 "tool_calls":[{
                     "id":"call_1","name":"http","arguments":{"method":"GET","path":"/"}
                 }],

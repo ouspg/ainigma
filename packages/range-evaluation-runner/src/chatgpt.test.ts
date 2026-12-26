@@ -6,6 +6,7 @@ import { z } from "zod";
 import { fixtureOperator, fixturePlan } from "./fixture-plan.ts";
 import { policy } from "./fixture-policy.ts";
 import { createHost } from "./host.ts";
+import { maxPlanFrameBytes } from "./model.ts";
 import { chatgpt } from "./plan.ts";
 
 const model = "fixture-model";
@@ -165,7 +166,7 @@ describe("private plan pipe", () => {
       await expect(
         chatgpt(model, fixtureOperator.access_token).infer(input, active()),
       ).rejects.toThrow(failed);
-    const oversized = decision.describe("é".repeat(128 * 1024));
+    const oversized = decision.describe("é".repeat(maxPlanFrameBytes / 2));
     await expect(
       chatgpt(model, fixtureOperator.access_token, oversized).infer(prompt, active()),
     ).rejects.toThrow(failed);
@@ -216,7 +217,7 @@ describe("private plan pipe", () => {
   it.each([
     'process.stdout.write("private")',
     "process.stdout.write(Buffer.from([0xff]))",
-    'process.stdout.write(" ".repeat(256 * 1024) + JSON.stringify({ text: "ok", usage: {tool_calls: 0} }))',
+    `process.stdout.write(" ".repeat(${maxPlanFrameBytes}) + JSON.stringify({ text: "ok", usage: {tool_calls: 0} }))`,
     'process.stdout.write(JSON.stringify({ text: "ok", usage: {tool_calls: 0} })); process.exitCode = 1',
   ])("discards malformed output and command errors", async (body) => {
     // Record the request before execFile can kill the child for excess output.

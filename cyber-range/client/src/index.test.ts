@@ -252,6 +252,7 @@ it.each([
     "invalid_tool_call",
     "The provider returned an invalid or unsupported tool call. Check the model’s tool support and the tool definitions.",
   ],
+  ["too_many_tool_calls", "The model requested more than 32 tool calls in a single turn."],
   [
     "invalid_usage",
     "The provider returned invalid token usage. Check that the endpoint returns OpenAI-compatible usage counts.",
@@ -278,6 +279,28 @@ it.each([
   expect(result).toEqual(failure);
   if (!result || !("provider_status" in result)) throw new Error("Expected a provider failure");
   expect(providerErrorMessage(result)).toBe(`Model provider: ${message}`);
+});
+
+it("accepts inference completions with 256 KiB reasoning and 32 tool calls", async () => {
+  const completion = {
+    text: "Inspecting batch.",
+    thinking: "r".repeat(256 * 1024),
+    input_tokens: 48_328,
+    output_tokens: 9_034,
+    cache_read_tokens: 0,
+    reasoning_tokens: 8_519,
+    tool_calls: Array.from({ length: 32 }, (_, index) => ({
+      id: `call_${index}`,
+      name: "http",
+      arguments: { method: "GET", path: `/item/${index}` },
+    })),
+  };
+  expect(JSON.stringify(completion).length).toBeGreaterThan(256 * 1024);
+  const { data } = await createRangeClient(origin).POST("/v1/evaluations/inference", {
+    body: { run_id: runId, prompt: "test" },
+    fetch: async () => Response.json(completion),
+  });
+  expect(data).toEqual(completion);
 });
 
 it("accepts OpenRouter-style catalogs and preserves aliases and variants on both catalog routes", async () => {

@@ -145,10 +145,12 @@ export function createRangeClient(origin: string) {
       }
       // Boards include up to 150 staged runs. History includes up to 640 task
       // versions per page or 50 observations with their linked attempts.
+      // Inference completions can carry up to 256 KiB of reasoning plus tool calls.
       const large =
         schemaPath === "/v1/challenges" ||
         schemaPath === "/v1/evaluations/{evaluation_id}" ||
         schemaPath === "/v1/evaluations" ||
+        schemaPath === "/v1/evaluations/inference" ||
         schemaPath === "/v1/standings/{release_id}" ||
         schemaPath === "/v1/releases" ||
         schemaPath === "/v1/runs/{run_id}/evidence" ||

@@ -7,7 +7,12 @@ use super::{Diagnostics, Error, echoes_access, object, parse_error, valid_effort
 use crate::{
     compatible::Completion,
     model::JsonObject,
-    tool_calling::{InferenceToolCall, valid_tool_call_id, valid_tool_name},
+    tool_calling::{
+        InferenceReasoningItem, InferenceToolCall, MAX_CONTENT_BYTES,
+        MAX_ENCRYPTED_REASONING_BYTES, MAX_PLAN_FRAME_BYTES, MAX_PLAN_MESSAGE_CONTENT_ITEMS,
+        MAX_PLAN_OUTPUT_ITEMS, MAX_REASONING_ITEMS, MAX_TOOL_ARGUMENT_BYTES, MAX_TOOL_CALL_BYTES,
+        MAX_TOOL_CALLS, valid_encrypted_reasoning, valid_tool_call_id, valid_tool_name,
+    },
 };
 
 #[derive(Deserialize)]
@@ -43,11 +48,16 @@ struct Reasoning {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Output {
-    Reasoning {},
+    Reasoning {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        encrypted_content: Option<String>,
+    },
     Message {
         role: String,
         status: String,
-        content: [JsonObject<Content>; 1],
+        content: Vec<JsonObject<Content>>,
     },
     FunctionCall {
         call_id: String,
@@ -62,7 +72,8 @@ enum Output {
 struct Content {
     #[serde(rename = "type")]
     kind: String,
-    text: String,
+    #[serde(default)]
+    text: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -132,7 +143,7 @@ impl<'a> Stream<'a> {
                 self.json_body = byte == b'{';
             }
             if self.json_body {
-                if self.record.len() >= 256 * 1024 {
+                if self.record.len() >= MAX_PLAN_FRAME_BYTES {
                     return Err(Error::InferenceFailed);
                 }
                 self.record.push(byte);
@@ -154,7 +165,7 @@ impl<'a> Stream<'a> {
                     )
                 })?;
                 self.record.clear();
-            } else if self.record.len() >= 256 * 1024 {
+            } else if self.record.len() >= MAX_PLAN_FRAME_BYTES {
                 return Err(Error::InferenceFailed);
             } else {
                 self.record.push(byte);
@@ -279,7 +290,7 @@ impl<'a> Stream<'a> {
             || observed
                 .as_deref()
                 .is_some_and(|e| !valid_effort(e) || effort.is_some_and(|v| e != v))
-            || reply.output.len() > 16
+            || reply.output.len() > MAX_PLAN_OUTPUT_ITEMS
         {
             tracing::warn!(
                 trailing_bytes = self.record.len(),
@@ -295,22 +306,54 @@ impl<'a> Stream<'a> {
         }
         let mut message = None;
         let mut raw_calls = Vec::new();
+        let mut raw_reasoning = Vec::new();
         for JsonObject(output) in reply.output {
             match output {
-                Output::Reasoning {} => {}
+                Output::Reasoning {
+                    id,
+                    encrypted_content,
+                } => {
+                    if let Some(id) = id.as_deref()
+                        && echoes_access(id, access)
+                    {
+                        return Err(Error::InferenceFailed);
+                    }
+                    if let Some(encrypted) = encrypted_content {
+                        if echoes_access(&encrypted, access) {
+                            return Err(Error::InferenceFailed);
+                        }
+                        if tools.is_some() && !encrypted.is_empty() {
+                            raw_reasoning.push((id, encrypted));
+                        }
+                    }
+                }
                 Output::Message {
                     role,
                     status,
-                    content: [JsonObject(content)],
+                    content,
                 } => {
                     if message.is_some()
                         || role != "assistant"
                         || status != "completed"
-                        || content.kind != "output_text"
+                        || content.is_empty()
+                        || content.len() > MAX_PLAN_MESSAGE_CONTENT_ITEMS
                     {
                         return Err(Error::InferenceFailed);
                     }
-                    message = Some(content.text);
+                    let mut combined = String::new();
+                    for JsonObject(block) in content {
+                        if block.kind != "output_text" {
+                            return Err(Error::InferenceFailed);
+                        }
+                        let Some(text) = block.text else {
+                            return Err(Error::InferenceFailed);
+                        };
+                        combined.push_str(&text);
+                        if combined.len() > 64 * 1024 {
+                            return Err(Error::InferenceFailed);
+                        }
+                    }
+                    message = Some(combined);
                 }
                 Output::FunctionCall {
                     call_id,
@@ -338,9 +381,9 @@ impl<'a> Stream<'a> {
         );
         let result = if let Some(tools) = tools {
             let text = message.unwrap_or_default();
-            if text.len() > 16 * 1024
+            if text.len() > MAX_CONTENT_BYTES
                 || echoes_access(&text, access)
-                || raw_calls.len() > 8
+                || raw_calls.len() > MAX_TOOL_CALLS
                 || (text.is_empty() && raw_calls.is_empty())
                 || (raw_calls.is_empty() && text.trim().is_empty())
             {
@@ -348,7 +391,8 @@ impl<'a> Stream<'a> {
             }
             let mut seen = BTreeSet::new();
             let mut calls = Vec::with_capacity(raw_calls.len());
-            let mut total = 0usize;
+            let mut total_raw = 0usize;
+            let mut total_encoded = 0usize;
             for (call_id, name, arguments) in raw_calls {
                 if !valid_tool_call_id(&call_id)
                     || !seen.insert(call_id.clone())
@@ -361,7 +405,7 @@ impl<'a> Stream<'a> {
                 }
                 let raw = arguments.trim();
                 let raw = if raw.is_empty() { "{}" } else { raw };
-                if raw.len() > 16 * 1024 || echoes_access(raw, access) {
+                if raw.len() > MAX_TOOL_ARGUMENT_BYTES || echoes_access(raw, access) {
                     return Err(Error::InferenceFailed);
                 }
                 let arguments: Value =
@@ -369,8 +413,13 @@ impl<'a> Stream<'a> {
                 if !arguments.is_object() {
                     return Err(Error::InferenceFailed);
                 }
-                total += raw.len();
-                if total > 64 * 1024 {
+                let encoded = serde_json::to_vec(&arguments).map_err(|_| Error::InferenceFailed)?;
+                if encoded.len() > MAX_TOOL_ARGUMENT_BYTES {
+                    return Err(Error::InferenceFailed);
+                }
+                total_raw += raw.len();
+                total_encoded += encoded.len();
+                if total_raw > MAX_TOOL_CALL_BYTES || total_encoded > MAX_TOOL_CALL_BYTES {
                     return Err(Error::InferenceFailed);
                 }
                 calls.push(InferenceToolCall {
@@ -379,6 +428,44 @@ impl<'a> Stream<'a> {
                     arguments,
                 });
             }
+            let reasoning_items = if raw_reasoning.is_empty() {
+                None
+            } else {
+                let mut collected = Vec::with_capacity(raw_reasoning.len());
+                let mut total_encrypted = 0usize;
+                let mut usable = raw_reasoning.len() <= MAX_REASONING_ITEMS;
+                if usable {
+                    for (id, encrypted_content) in raw_reasoning {
+                        if id
+                            .as_deref()
+                            .is_some_and(|value| !valid_tool_call_id(value))
+                            || !valid_encrypted_reasoning(&encrypted_content)
+                        {
+                            usable = false;
+                            break;
+                        }
+                        total_encrypted += encrypted_content.len();
+                        if total_encrypted > MAX_ENCRYPTED_REASONING_BYTES {
+                            usable = false;
+                            break;
+                        }
+                        collected.push(InferenceReasoningItem {
+                            id,
+                            encrypted_content,
+                        });
+                    }
+                }
+                if usable {
+                    Some(collected)
+                } else {
+                    tracing::info!(
+                        total_encrypted,
+                        limit = MAX_ENCRYPTED_REASONING_BYTES,
+                        "omitted oversized or malformed encrypted reasoning items from replay"
+                    );
+                    None
+                }
+            };
             let (
                 input_tokens,
                 output_tokens,
@@ -389,6 +476,7 @@ impl<'a> Stream<'a> {
             Completion {
                 text,
                 thinking: None,
+                reasoning_items,
                 input_tokens,
                 output_tokens,
                 cache_read_tokens,
@@ -432,6 +520,7 @@ impl<'a> Stream<'a> {
             Completion {
                 text,
                 thinking: None,
+                reasoning_items: None,
                 input_tokens,
                 output_tokens,
                 cache_read_tokens,

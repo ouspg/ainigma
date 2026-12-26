@@ -336,3 +336,67 @@ async fn upstream_diagnostics_bound_unicode_fields_after_checking_for_secrets() 
     )
     .await;
 }
+
+#[tokio::test]
+async fn local_size_and_count_rejections_report_safe_numeric_diagnostics() {
+    let log = TestLog::start();
+    let fixture = Fixture::new(None).await;
+    assert!(fixture.complete(json!({})).await.is_err());
+    log.reset();
+
+    let calls = (0..33)
+        .map(|i| {
+            json!({
+                "id": format!("call_{i}"),
+                "type": "function",
+                "function": {"name": "http", "arguments": "{}"}
+            })
+        })
+        .collect::<Vec<_>>();
+    let too_many = provider_failure(
+        fixture
+            .complete_chat(json!({
+                "choices": [{"finish_reason": "tool_calls", "message": {"content": null, "tool_calls": calls}}]
+            }))
+            .await,
+    );
+    assert!(
+        diagnostic(&too_many)
+            == json!({
+                "field": "message.tool_calls",
+                "expected": "array of at most 32 calls",
+                "received": "33 calls"
+            })
+    );
+    assert_public_failure(
+        too_many,
+        json!({"error": "too_many_tool_calls", "provider_status": null}),
+    )
+    .await;
+
+    let oversized_content = provider_failure(
+        fixture
+            .complete_chat(json!({
+                "choices": [{"finish_reason": "stop", "message": {"content": "x".repeat(32 * 1024 + 1)}}]
+            }))
+            .await,
+    );
+    assert!(
+        diagnostic(&oversized_content)
+            == json!({
+                "field": "message.content",
+                "expected": "at most 32768 bytes",
+                "received": "32769 bytes"
+            })
+    );
+    assert_public_failure(
+        oversized_content,
+        json!({"error": "invalid_response", "provider_status": null}),
+    )
+    .await;
+
+    let records = log.take();
+    assert!(records.contains("TooManyToolCalls"));
+    assert!(records.contains("33 calls"));
+    assert!(records.contains("32769 bytes"));
+}

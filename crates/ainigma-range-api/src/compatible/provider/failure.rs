@@ -1,4 +1,7 @@
-use std::time::{Duration, SystemTime};
+use std::{
+    borrow::Cow,
+    time::{Duration, SystemTime},
+};
 
 use async_openai::error::OpenAIError;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -21,6 +24,7 @@ pub enum ProviderError {
     ModelRefusal,
     CompletionError,
     InvalidToolCall,
+    TooManyToolCalls,
     InvalidUsage,
     EmptyCompletion,
     CatalogTooLarge,
@@ -62,19 +66,35 @@ pub(crate) struct ReplyError {
     pub error: ProviderError,
     pub field: &'static str,
     pub expected: &'static str,
-    pub received: Option<&'static str>,
+    pub received: Option<Cow<'static, str>>,
 }
 
 impl ReplyError {
     pub(crate) fn received(mut self, value: &Value) -> Self {
-        self.received = Some(match value {
+        self.received = Some(Cow::Borrowed(match value {
             Value::Null => "null or missing",
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
             Value::Array(_) => "array",
             Value::Object(_) => "object",
-        });
+        }));
+        self
+    }
+
+    pub(crate) fn received_bytes(mut self, bytes: usize) -> Self {
+        self.received = Some(Cow::Owned(format!("{bytes} bytes")));
+        self
+    }
+
+    pub(crate) fn received_count(
+        mut self,
+        count: usize,
+        singular: &'static str,
+        plural: &'static str,
+    ) -> Self {
+        let unit = if count == 1 { singular } else { plural };
+        self.received = Some(Cow::Owned(format!("{count} {unit}")));
         self
     }
 }

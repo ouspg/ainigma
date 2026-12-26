@@ -45,7 +45,18 @@ await writeFile(
   new URL("./src/validators.generated.js", import.meta.url),
   `// Generated from cyber-range/openapi.json by generate-validators.mjs.
 import { fullFormats as formats } from "ajv-formats/dist/formats.js";
-const unicodeLength = (text) => Array.from(text).length;
+function unicodeLength(text) {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    count++;
+  }
+  return count;
+}
 ${code}
 export const validators = new Map([\n${validators.join(",\n")}\n]);
 `,

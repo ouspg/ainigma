@@ -4,7 +4,7 @@ mod failure;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::BTreeSet, time::Instant};
+use std::{borrow::Cow, collections::BTreeSet, time::Instant};
 
 use async_openai::{
     Client,
@@ -28,8 +28,9 @@ use crate::{
     error::Error,
     model::{JsonObject, MAX_SAFE_INTEGER},
     tool_calling::{
-        InferenceMessage, InferenceTool, InferenceToolCall, ReplyMode, ToolCallingCodec,
-        ToolCallingMode, ToolChatReply, codec,
+        InferenceMessage, InferenceReasoningItem, InferenceTool, InferenceToolCall,
+        MAX_PROVIDER_COMPLETION_BYTES, ReplyMode, ToolCallingCodec, ToolCallingMode, ToolChatReply,
+        codec,
     },
 };
 
@@ -79,11 +80,15 @@ impl Config for ProviderConfig {
 #[derive(Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Completion {
-    #[schema(min_length = 0, max_length = 16384)]
+    #[schema(min_length = 0, max_length = 32768)]
     pub text: String,
-    #[schema(nullable = false, max_length = 32768)]
+    #[schema(nullable = false, max_length = 262144)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    // Only the private plan protocol returns opaque encrypted Responses
+    // reasoning items for stateless multi-turn replay.
+    #[serde(skip)]
+    pub reasoning_items: Option<Vec<InferenceReasoningItem>>,
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
     pub input_tokens: Option<u64>,
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
@@ -97,7 +102,7 @@ pub struct Completion {
     #[schema(required = true, minimum = 0, maximum = 9007199254740991_i64)]
     pub reasoning_tokens: Option<u64>,
     /// Tool calls requested by the model. MCP-style name and object arguments.
-    #[schema(nullable = false, max_items = 8)]
+    #[schema(nullable = false, max_items = 32)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<InferenceToolCall>>,
 }
@@ -150,10 +155,15 @@ async fn transport(
     let sent = request.headers().clone();
     let mut reply = http.execute(request).await?;
     let status = reply.status();
-    // Catalogs include verbose pricing and capability metadata. Keep the
-    // smaller bound for all errors and all completion responses.
+    // Catalogs include verbose pricing and capability metadata; completions can
+    // carry long reasoning traces. Keep error bodies tightly bounded.
     let (limit, oversize) = if discovery && status.is_success() {
         (4 * 1024 * 1024, ProviderError::CatalogTooLarge)
+    } else if status.is_success() {
+        (
+            MAX_PROVIDER_COMPLETION_BYTES,
+            ProviderError::ResponseTooLarge,
+        )
     } else {
         (512 * 1024, ProviderError::ResponseTooLarge)
     };
@@ -203,12 +213,12 @@ async fn call<T>(future: impl Future<Output = Result<T, OpenAIError>>) -> Result
         Err(OpenAIError::JSONDeserialize(error, _)) => {
             let mut issue =
                 ProviderError::InvalidResponse.at("response", "JSON object matching the endpoint");
-            issue.received = Some(match error.classify() {
+            issue.received = Some(Cow::Borrowed(match error.classify() {
                 serde_json::error::Category::Eof => "empty or incomplete JSON",
                 serde_json::error::Category::Syntax => "malformed JSON",
                 serde_json::error::Category::Data => "unexpected JSON structure",
                 serde_json::error::Category::Io => "unreadable response",
-            });
+            }));
             ProviderFailure::validation(issue)
         }
         Err(_) => ProviderFailure::new(ProviderError::InvalidResponse),
@@ -265,6 +275,7 @@ fn completion(decoded: ToolChatReply, usage: &Value) -> Result<Completion, Reply
     let response = Completion {
         text: decoded.text,
         thinking: decoded.thinking,
+        reasoning_items: None,
         tool_calls: decoded.tool_calls,
         input_tokens: count(usage, "prompt_tokens")?,
         output_tokens: count(usage, "completion_tokens")?,
@@ -471,6 +482,7 @@ impl Authorized {
                 reason = ?issue.error,
                 field = issue.field,
                 expected = issue.expected,
+                received = issue.received.as_deref(),
                 prompt_tokens = usage["prompt_tokens"].as_u64(),
                 completion_tokens = usage["completion_tokens"].as_u64(),
                 reasoning_tokens = usage["completion_tokens_details"]["reasoning_tokens"].as_u64(),

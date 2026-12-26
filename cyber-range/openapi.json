@@ -9579,12 +9579,12 @@
           },
           "text": {
             "type": "string",
-            "maxLength": 16384,
+            "maxLength": 32768,
             "minLength": 0
           },
           "thinking": {
             "type": "string",
-            "maxLength": 32768
+            "maxLength": 262144
           },
           "tool_calls": {
             "type": "array",
@@ -9592,7 +9592,7 @@
               "$ref": "#/components/schemas/InferenceToolCall"
             },
             "description": "Tool calls requested by the model. MCP-style name and object arguments.",
-            "maxItems": 8
+            "maxItems": 32
           }
         },
         "additionalProperties": false
@@ -9960,7 +9960,7 @@
             "items": {
               "$ref": "#/components/schemas/InferenceMessage"
             },
-            "maxItems": 64,
+            "maxItems": 128,
             "minItems": 1
           },
           "prompt": {
@@ -10626,8 +10626,21 @@
             "type": "string",
             "maxLength": 32768
           },
+          "reasoning_items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InferenceReasoningItem"
+            },
+            "maxItems": 16,
+            "minItems": 1
+          },
           "role": {
             "$ref": "#/components/schemas/InferenceRole"
+          },
+          "thinking": {
+            "type": "string",
+            "maxLength": 262144,
+            "minLength": 1
           },
           "tool_call_id": {
             "type": "string",
@@ -10640,7 +10653,26 @@
             "items": {
               "$ref": "#/components/schemas/InferenceToolCall"
             },
-            "maxItems": 8
+            "maxItems": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "InferenceReasoningItem": {
+        "type": "object",
+        "description": "Opaque encrypted reasoning item returned by stateless Responses turns and\nreplayed verbatim on subsequent turns to preserve reasoning continuity.",
+        "required": ["encrypted_content"],
+        "properties": {
+          "encrypted_content": {
+            "type": "string",
+            "maxLength": 262144,
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           }
         },
         "additionalProperties": false
@@ -11049,6 +11081,7 @@
           "model_refusal",
           "completion_error",
           "invalid_tool_call",
+          "too_many_tool_calls",
           "invalid_usage",
           "empty_completion",
           "catalog_too_large",

@@ -426,7 +426,7 @@ fn chat_input(
         messages: Some(messages.to_vec()),
         tools: Some(tools.to_vec()),
     }
-    .validate()
+    .validate_plan()
     .map_err(|_| Error::InvalidInput)?;
     let codex = matches!(access, Access::Codex { .. });
     let mut instructions = Vec::new();
@@ -445,6 +445,19 @@ fn chat_input(
                 });
             }
             InferenceRole::Assistant => {
+                if message.thinking.is_some() {
+                    return Err(Error::InvalidInput);
+                }
+                for item in message.reasoning_items.iter().flatten() {
+                    let mut reasoning = serde_json::Map::new();
+                    if let Some(id) = &item.id {
+                        reasoning.insert("id".into(), json!(id));
+                    }
+                    reasoning.insert("type".into(), json!("reasoning"));
+                    reasoning.insert("summary".into(), json!([]));
+                    reasoning.insert("encrypted_content".into(), json!(&item.encrypted_content));
+                    input.push(Value::Object(reasoning));
+                }
                 if let Some(text) = message.content.as_deref() {
                     input.push(if codex {
                         json!({"role":"assistant","content":[{"type":"output_text","text":text}]})
@@ -483,6 +496,7 @@ fn chat_input(
         })).collect::<Vec<_>>(),
         "store": false,
         "stream": true,
+        "include": ["reasoning.encrypted_content"],
     });
     if !instructions.is_empty() || codex {
         body["instructions"] = json!(if instructions.is_empty() {

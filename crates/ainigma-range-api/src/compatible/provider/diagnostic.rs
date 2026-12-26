@@ -1,5 +1,5 @@
 //! Display-only details. Neither classification nor retries consume this type.
-use std::{fmt, sync::LazyLock, time::Duration};
+use std::{borrow::Cow, fmt, sync::LazyLock, time::Duration};
 
 use axum::http::{HeaderMap, header::AUTHORIZATION};
 use regex::Regex;
@@ -61,7 +61,7 @@ pub struct ProviderDiagnostic {
     expected: Option<&'static str>,
     #[schema(nullable = false, max_length = 128)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    received: Option<&'static str>,
+    received: Option<Cow<'static, str>>,
 }
 
 impl fmt::Debug for ProviderDiagnostic {
@@ -135,7 +135,7 @@ impl ProviderDiagnostic {
         Box::new(Self {
             field: Some(issue.field),
             expected: Some(issue.expected),
-            received: issue.received,
+            received: issue.received.clone(),
             ..Self::default()
         })
     }

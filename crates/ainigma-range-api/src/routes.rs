@@ -110,10 +110,12 @@ impl Access {
         // A single diagnostic event can include two escaped body previews and
         // two bounded header lists. Structured evaluation inference carries a
         // bounded tool conversation and its tool definitions.
-        if route.1.paths.contains_key("/v1/stream")
-            || route.1.paths.contains_key("/v1/evaluations/inference")
-        {
+        if route.1.paths.contains_key("/v1/stream") {
             route.2 = route.2.layer(DefaultBodyLimit::max(192 * 1024));
+        } else if route.1.paths.contains_key("/v1/evaluations/inference") {
+            route.2 = route.2.layer(DefaultBodyLimit::max(
+                crate::tool_calling::MAX_INFERENCE_BODY_BYTES,
+            ));
         }
         if matches!(self, Self::Operator | Self::OperatorOrAgent) {
             route.2 = route.2.layer(middleware::from_fn(auth::authenticate));

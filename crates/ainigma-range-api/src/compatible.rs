@@ -16,7 +16,9 @@ use tokio::{sync::Semaphore, time::timeout};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::tool_calling::{InferenceMessage, InferenceTool, ToolCallingMode};
+use crate::tool_calling::{
+    InferenceMessage, InferenceTool, MAX_INFERENCE_MESSAGES, MAX_INFERENCE_TOOLS, ToolCallingMode,
+};
 use crate::{
     catalog::{token, valid_model_id, valid_name},
     error::Error,
@@ -644,7 +646,10 @@ impl Service {
         let id = provider
             .strip_prefix("compatible-")
             .ok_or(Error::InvalidInput)?;
-        if messages.is_empty() || messages.len() > 64 || tools.len() > 16 {
+        if messages.is_empty()
+            || messages.len() > MAX_INFERENCE_MESSAGES
+            || tools.len() > MAX_INFERENCE_TOOLS
+        {
             return Err(Error::InvalidInput);
         }
         let _slot = host.requests.try_acquire().map_err(|_| Error::Throttled)?;
@@ -663,5 +668,67 @@ impl Service {
         Authorized::new(&entry.connection, &credential, host.allow_dev_endpoints)?
             .complete_chat(mode, model, messages, tools, defaults, effort)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool_calling::InferenceRole;
+
+    fn service_without_slots() -> Service {
+        let db = PgPool::connect_lazy("postgres://127.0.0.1:1/range").unwrap();
+        Service(Arc::new(Host {
+            db,
+            allow_dev_endpoints: false,
+            requests: Semaphore::new(0),
+        }))
+    }
+
+    fn user_message() -> InferenceMessage {
+        InferenceMessage {
+            role: InferenceRole::User,
+            content: Some("ping".into()),
+            thinking: None,
+            reasoning_items: None,
+            tool_calls: None,
+            tool_call_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn complete_chat_accepts_up_to_max_inference_messages() {
+        let service = service_without_slots();
+        for count in [65, 68, MAX_INFERENCE_MESSAGES] {
+            let messages = vec![user_message(); count];
+            let result = service
+                .complete_chat(
+                    Uuid::new_v4(),
+                    "compatible-test",
+                    ToolCallingMode::OpenAiChat,
+                    "model",
+                    &messages,
+                    &[],
+                    None,
+                )
+                .await;
+            assert!(
+                matches!(result, Err(Error::Throttled)),
+                "expected {count} messages to pass count validation"
+            );
+        }
+        let oversized = vec![user_message(); MAX_INFERENCE_MESSAGES + 1];
+        let result = service
+            .complete_chat(
+                Uuid::new_v4(),
+                "compatible-test",
+                ToolCallingMode::OpenAiChat,
+                "model",
+                &oversized,
+                &[],
+                None,
+            )
+            .await;
+        assert!(matches!(result, Err(Error::InvalidInput)));
     }
 }

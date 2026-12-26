@@ -19,19 +19,13 @@ use crate::{
     error::Error,
     model::StandingConfiguration,
     tool_calling::{
-        InferenceMessage, InferenceRole, InferenceTool, ToolCallingMode, valid_tool_call_id,
-        valid_tool_name,
+        InferenceMessage, InferenceRole, InferenceTool, MAX_ENCRYPTED_REASONING_BYTES,
+        MAX_INFERENCE_BYTES, MAX_INFERENCE_MESSAGES, MAX_INFERENCE_TOOLS, MAX_MESSAGE_BYTES,
+        MAX_REASONING_ITEMS, MAX_THINKING_BYTES, MAX_TOOL_ARGUMENT_BYTES, MAX_TOOL_CALL_BYTES,
+        MAX_TOOL_CALLS, MAX_TOOL_SCHEMA_BYTES, ToolCallingMode, valid_encrypted_reasoning,
+        valid_tool_call_id, valid_tool_name,
     },
 };
-
-const MAX_INFERENCE_MESSAGES: usize = 64;
-const MAX_INFERENCE_TOOLS: usize = 16;
-const MAX_INFERENCE_TOOL_CALLS: usize = 8;
-const MAX_MESSAGE_BYTES: usize = 32 * 1024;
-const MAX_TOOL_SCHEMA_BYTES: usize = 8 * 1024;
-const MAX_TOOL_ARGUMENT_BYTES: usize = 16 * 1024;
-const MAX_TOOL_CALL_BYTES: usize = 64 * 1024;
-const MAX_INFERENCE_BYTES: usize = 128 * 1024;
 
 fn default_true() -> bool {
     true
@@ -599,7 +593,7 @@ pub struct EvaluationInference {
     #[schema(nullable = false, min_length = 1, max_length = 15000)]
     pub prompt: Option<String>,
     #[serde(default, deserialize_with = "crate::model::present_objects")]
-    #[schema(nullable = false, min_items = 1, max_items = 64)]
+    #[schema(nullable = false, min_items = 1, max_items = 128)]
     pub messages: Option<Vec<InferenceMessage>>,
     #[serde(default, deserialize_with = "crate::model::present_objects")]
     #[schema(nullable = false, min_items = 1, max_items = 16)]
@@ -610,6 +604,16 @@ impl EvaluationInference {
     /// Validate before reserving a paid grant, so malformed requests never
     /// consume one of the trial's limited inference requests.
     pub fn validate(&self) -> Result<(), Error> {
+        self.validate_with(false)
+    }
+
+    /// Validate a Responses chat request over the private plan pipe, where
+    /// stateless encrypted reasoning items replace plaintext Chat Completions thinking.
+    pub(crate) fn validate_plan(&self) -> Result<(), Error> {
+        self.validate_with(true)
+    }
+
+    fn validate_with(&self, encrypted_reasoning: bool) -> Result<(), Error> {
         match (&self.prompt, &self.messages) {
             (Some(prompt), None) => {
                 if self.tools.is_some() || prompt.len() > 15_000 || prompt.trim().is_empty() {
@@ -651,10 +655,19 @@ impl EvaluationInference {
                 let mut bytes = tool_bytes;
                 let mut pending = HashSet::new();
                 for message in messages {
+                    // Tool outputs must immediately follow the assistant
+                    // message that invoked them.
+                    if !pending.is_empty() && !matches!(message.role, InferenceRole::Tool) {
+                        return Err(Error::InvalidInput);
+                    }
                     let mut add = 64usize;
                     match message.role {
                         InferenceRole::System | InferenceRole::User => {
-                            if message.tool_calls.is_some() || message.tool_call_id.is_some() {
+                            if message.tool_calls.is_some()
+                                || message.tool_call_id.is_some()
+                                || message.thinking.is_some()
+                                || message.reasoning_items.is_some()
+                            {
                                 return Err(Error::InvalidInput);
                             }
                             let content = message.content.as_deref().ok_or(Error::InvalidInput)?;
@@ -677,13 +690,46 @@ impl EvaluationInference {
                                 }
                                 None => false,
                             };
+                            if let Some(thinking) = &message.thinking {
+                                if encrypted_reasoning
+                                    || thinking.trim().is_empty()
+                                    || thinking.len() > MAX_THINKING_BYTES
+                                {
+                                    return Err(Error::InvalidInput);
+                                }
+                                add += thinking.len();
+                            }
+                            if let Some(items) = &message.reasoning_items {
+                                if !encrypted_reasoning
+                                    || items.is_empty()
+                                    || items.len() > MAX_REASONING_ITEMS
+                                {
+                                    return Err(Error::InvalidInput);
+                                }
+                                let mut encrypted_bytes = 0usize;
+                                for item in items {
+                                    if item.id.as_deref().is_some_and(|id| !valid_tool_call_id(id))
+                                        || !valid_encrypted_reasoning(&item.encrypted_content)
+                                    {
+                                        return Err(Error::InvalidInput);
+                                    }
+                                    encrypted_bytes += item.encrypted_content.len();
+                                    if encrypted_bytes > MAX_ENCRYPTED_REASONING_BYTES {
+                                        return Err(Error::InvalidInput);
+                                    }
+                                    add += item.encrypted_content.len()
+                                        + item.id.as_deref().map_or(0, str::len)
+                                        + 64;
+                                }
+                            }
                             let mut has_calls = false;
                             if let Some(calls) = &message.tool_calls {
-                                if calls.is_empty() || calls.len() > MAX_INFERENCE_TOOL_CALLS {
+                                if calls.is_empty() || calls.len() > MAX_TOOL_CALLS {
                                     return Err(Error::InvalidInput);
                                 }
                                 has_calls = true;
                                 let mut ids = HashSet::new();
+                                let mut arg_bytes = 0usize;
                                 let mut call_bytes = 0usize;
                                 for call in calls {
                                     if !valid_tool_call_id(&call.id)
@@ -700,11 +746,12 @@ impl EvaluationInference {
                                     if arguments.len() > MAX_TOOL_ARGUMENT_BYTES {
                                         return Err(Error::InvalidInput);
                                     }
-                                    call_bytes +=
-                                        arguments.len() + call.id.len() + call.name.len() + 64;
-                                    if call_bytes > MAX_TOOL_CALL_BYTES {
+                                    arg_bytes += arguments.len();
+                                    if arg_bytes > MAX_TOOL_CALL_BYTES {
                                         return Err(Error::InvalidInput);
                                     }
+                                    call_bytes +=
+                                        arguments.len() + call.id.len() + call.name.len() + 64;
                                     pending.insert(call.id.as_str());
                                 }
                                 add += call_bytes;
@@ -714,7 +761,10 @@ impl EvaluationInference {
                             }
                         }
                         InferenceRole::Tool => {
-                            if message.tool_calls.is_some() {
+                            if message.tool_calls.is_some()
+                                || message.thinking.is_some()
+                                || message.reasoning_items.is_some()
+                            {
                                 return Err(Error::InvalidInput);
                             }
                             let id = message.tool_call_id.as_deref().ok_or(Error::InvalidInput)?;
@@ -1061,6 +1111,30 @@ mod tests {
                 {"role":"assistant","content":"","tool_calls":[{
                     "id":"call_1","name":"other","arguments":{}
                 }]}
+            ],"tools":[{
+                "name":"http","description":"Fetch.","inputSchema":{"type":"object"}
+            }]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"user","content":"hi","thinking":"nope"}
+            ]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"assistant","content":"hi","thinking":"   "}
+            ]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"assistant","content":"hi","reasoning_items":[{"id":"rs_1","encrypted_content":"opaque"}]}
+            ]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"assistant","content":"hi","reasoning_items":[]}
+            ]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"assistant","content":"hi","reasoning_items":[{"encrypted_content":"bad space"}]}
+            ]}),
+            json!({"run_id":run_id,"messages":[
+                {"role":"assistant","content":"","tool_calls":[{
+                    "id":"call_1","name":"http","arguments":{}
+                }]},
+                {"role":"user","content":"interleaved"},
+                {"role":"tool","tool_call_id":"call_1","content":"result"}
             ],"tools":[{
                 "name":"http","description":"Fetch.","inputSchema":{"type":"object"}
             }]}),

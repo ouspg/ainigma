@@ -306,7 +306,7 @@ async fn discovery_preserves_large_catalogs_aliases_and_variants_without_raising
     ] {
         assert!(ids.iter().any(|value| value == id));
     }
-    let reply = json!({"choices":[{"message":{"content":"ok"}}],"metadata":"x".repeat(512 * 1024)});
+    let reply = json!({"choices":[{"message":{"content":"ok"}}],"metadata":"x".repeat(MAX_PROVIDER_COMPLETION_BYTES)});
     assert!(matches!(
         fixture.complete(reply).await,
         Err(Error::Provider(ProviderFailure {
@@ -549,15 +549,26 @@ async fn inference_accepts_missing_and_null_optional_fields_without_inventing_us
 }
 
 #[tokio::test]
-async fn plain_answers_ignore_unused_reasoning_while_chat_bounds_it() {
-    let fixture = Fixture::new(None).await;
+async fn plain_answers_ignore_unused_reasoning_while_chat_truncates_and_checks_secrets() {
+    let key = Uuid::new_v4().to_string();
+    let fixture = Fixture::new(Some(key.clone())).await;
+    let oversized = "a".repeat(crate::tool_calling::MAX_THINKING_BYTES + 4096);
     let reply = json!({"choices":[{"finish_reason":"stop",
-        "message":{"content":"Hello", "reasoning_content":"a".repeat(32769)}}]});
-    let result = fixture.complete(reply.clone()).await.ok().unwrap();
-    assert_eq!(result.text, "Hello");
-    assert!(result.thinking.is_none());
+        "message":{"content":"Hello", "reasoning_content":oversized}}]});
+    let plain = fixture.complete(reply.clone()).await.ok().unwrap();
+    assert_eq!(plain.text, "Hello");
+    assert!(plain.thinking.is_none());
+
+    let chat = fixture.complete_chat(reply).await.ok().unwrap();
+    let thinking = chat.thinking.unwrap();
+    assert!(thinking.len() <= crate::tool_calling::MAX_THINKING_BYTES);
+    assert!(thinking.contains("\n[reasoning truncated: "));
+    assert!(thinking.ends_with(" bytes omitted]"));
+
+    let leaked = json!({"choices":[{"finish_reason":"stop",
+        "message":{"content":"Hello", "reasoning_content":format!("{}{key}", "a".repeat(crate::tool_calling::MAX_THINKING_BYTES + 64))}}]});
     assert_provider_failure(
-        fixture.complete_chat(reply).await,
+        fixture.complete_chat(leaked).await,
         ProviderError::InvalidResponse,
     );
 }
@@ -615,7 +626,7 @@ async fn inference_rejects_bad_shapes_and_credential_echoes() {
         json!({"choices":[{"message":{"content":[]}}]}),
         json!({"choices":[{"message":{"content":fixture.key}}]}),
         json!({"choices":[{"message":{"content":escaped}}]}),
-        json!({"choices":[{"message":{"content":"a".repeat(16385)}}]}),
+        json!({"choices":[{"message":{"content":"a".repeat(crate::tool_calling::MAX_CONTENT_BYTES + 1)}}]}),
     ] {
         fixture
             .assert_completion_failure(reply, ProviderError::InvalidResponse)
@@ -1015,7 +1026,7 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
             {"role":"user","content":"Hi"},
             {
                 "role":"assistant",
-                "content":"",
+                "content":null,
                 "tool_calls":[{
                     "id":"call_1",
                     "type":"function",
@@ -1097,12 +1108,22 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
         assert_eq!(calls[0].arguments["path"], json!("/next"));
     }
 
+    // Empty or whitespace-only arguments normalize to an empty JSON object.
+    for empty in ["", " "] {
+        let mut empty_arguments = call.clone();
+        empty_arguments["function"]["arguments"] = json!(empty);
+        let empty_reply = json!({"choices":[{
+            "message":{"content":null,"tool_calls":[empty_arguments]},
+            "finish_reason":"tool_calls"
+        }]});
+        let decoded = complete_chat(empty_reply).await.ok().unwrap();
+        assert_eq!(decoded.tool_calls.unwrap()[0].arguments, json!({}));
+    }
+
     let mut unknown_tool = call.clone();
     unknown_tool["function"]["name"] = json!("other");
     let mut array_arguments = call.clone();
     array_arguments["function"]["arguments"] = json!("[]");
-    let mut blank_arguments = call.clone();
-    blank_arguments["function"]["arguments"] = json!(" ");
     let mut escaped_arguments = call.clone();
     let nested = json!({"values":[fixture.key]})
         .to_string()
@@ -1119,7 +1140,6 @@ async fn chat_completion_translates_mcp_tools_and_validates_structured_calls() {
         json!([partial]),
         json!([unknown_tool]),
         json!([array_arguments]),
-        json!([blank_arguments]),
         json!([escaped_arguments]),
         json!([invalid_id]),
         json!([unsupported_type]),
